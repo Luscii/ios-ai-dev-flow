@@ -18,11 +18,29 @@ enum Framework {
     )
   }
 
+  /// The thin package's pin of the framework, as the last resolve wrote it: its location, version and revision
+  static func pin(_ ctx: Context) -> JSON? {
+    let resolved = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/Scripts/Tool/Package.resolved"))) ?? .null
+    return resolved["pins"].array?.first { $0["identity"].string == "dev-flow" }
+  }
+
+  /// What's wrong with the pinned checkout against the pin: a bump can run a binary another checkout built
+  /// while this checkout's is the version before, until install resolves it
+  static func staleCheckout(_ ctx: Context) -> String? {
+    guard let pin = pin(ctx), let revision = pin["state"]["revision"].string,
+      let checkout = ctx.git(["rev-parse", "HEAD"], in: ctx.frameworkCheckout), checkout != revision
+    else {
+      return nil
+    }
+
+    let version = pin["state"]["version"].string.map { " (\($0))" } ?? ""
+    return
+      "\(ctx.relative(ctx.frameworkCheckout)) is at \(checkout.prefix(7)), not the pin's \(revision.prefix(7))\(version): run ./Scripts/dev install"
+  }
+
   /// The latest version tagged where the framework comes from: the thin package's pin, or the checkout's origin
   static func latestTag(of framework: String, _ ctx: Context) -> String? {
-    let resolved = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/Scripts/Tool/Package.resolved"))) ?? .null
-    let pin = resolved["pins"].array?.first { $0["identity"].string == "dev-flow" }?["location"].string
-    guard let url = pin ?? ctx.git(["remote", "get-url", "origin"], in: framework) else {
+    guard let url = pin(ctx)?["location"].string ?? ctx.git(["remote", "get-url", "origin"], in: framework) else {
       return nil
     }
 
@@ -335,7 +353,11 @@ public enum DoctorCommand {
         "The framework link points at \(framework), an override an earlier install left, not the pinned checkout"
       )
     }
-    var problems = setup.items.compactMap(setup.problem)
+    var problems: [String] = []
+    if framework == ctx.frameworkCheckout, let stale = Framework.staleCheckout(ctx) {
+      problems.append(stale)
+    }
+    problems += setup.items.compactMap(setup.problem)
     if ctx.git(["config", "core.hooksPath"]) != "Scripts/hooks" {
       problems.append("The git hooks aren't installed: core.hooksPath isn't Scripts/hooks")
     }
@@ -385,21 +407,42 @@ public enum DoctorCommand {
       ("project.name, a name", json["project"]["name"].string.map { $0.isEmpty == false } ?? false),
       ("project.skills, a list of skill sets", json["project"]["skills"].array != nil),
       (
-        "families, each with its modelPrefix and reviewer.model",
+        "families, each with its modelPrefix, its efforts, and its reviewer's model and effort",
         families.isEmpty == false
-          && families.values.allSatisfy { $0["modelPrefix"].string != nil && $0["reviewer"]["model"].string != nil },
+          && families.values.allSatisfy {
+            $0["modelPrefix"].string != nil && ($0["efforts"].array ?? []).isEmpty == false
+              && $0["reviewer"]["model"].string != nil && $0["reviewer"]["effort"].string != nil
+          },
       ),
       (
         "checks, each with its name and command",
         checks.isEmpty == false && checks.allSatisfy { $0["name"].string != nil && $0["command"].string != nil },
       ),
       (
-        "checklists.ticket, its stages each with id, title and owner",
+        "checklists.ticket, its stages each with id, title and an owner of session, reviewer or javier",
         stages.isEmpty == false
-          && stages.allSatisfy { $0["id"].string != nil && $0["title"].string != nil && $0["owner"].string != nil },
+          && stages.allSatisfy {
+            $0["id"].string != nil && $0["title"].string != nil && $0["owner"].isIn("session", "reviewer", "javier")
+          },
       ),
     ]
-    return required.filter { $0.1 == false }.map { "\(Project.configFile) lacks \($0.0)" }
+    var problems = required.filter { $0.1 == false }.map { "\(Project.configFile) lacks \($0.0)" }
+    // A reviewer's effort is one its own family lists, as the engine resolves it when a task starts
+    for (name, family) in families.sorted(by: { $0.key < $1.key }) {
+      guard let model = family["reviewer"]["model"].string, let effort = family["reviewer"]["effort"].string,
+        let reviewers = families.first(where: { model.hasPrefix($0.value["modelPrefix"].string ?? "\u{0}") })
+      else {
+        continue
+      }
+
+      let efforts = reviewers.value["efforts"].array?.compactMap(\.string) ?? []
+      if efforts.contains(effort) == false {
+        problems.append(
+          "\(Project.configFile)'s \(name) reviewer \(model) at \(effort): \(reviewers.key) models have no \(effort) effort"
+        )
+      }
+    }
+    return problems
   }
 }
 
