@@ -4,4 +4,5 @@ Versions a project pins by tag. A stricter gate is a minor bump; a change to the
 
 ## Unreleased
 
+- `dev suites` (`./Scripts/suites.sh`) runs the bash suites in `Scripts/tests/` and the tool's Swift tests, as `check` does when anything under `Scripts/` changed; the dev-flow repository runs it as one of its checks, with `swift build` and `swift test`, through its own `.dev/config.json` and `AGENTS.md`.
 - The flow extracted from Tepuy's `Scripts/Tool` as two products, `DevFlow` (the engine) and `DevFlowApple` (the Apple platform commands), merged with the variants the five copies carried (`--mac`, a package at the repository root, no Watch), reading the project's values from `.dev/config.json`, with the task's state in `.dev/tasks/` and a PR's review material in `.dev/review/`. No behavior changed.

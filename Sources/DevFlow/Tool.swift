@@ -54,6 +54,10 @@ public enum Tool {
       name: "pre-push", summary: "The pre-push hook: the size limit and the force-push guard", run: PrePushCommand.run,
     ),
     Command(
+      name: "suites", summary: "Run the process scripts' bash suites and the tool's Swift tests",
+      run: SuitesCommand.run,
+    ),
+    Command(
       name: "setup-hooks", summary: "Install the git hooks (pre-push: size limit, force-push guard)",
       run: SetupHooksCommand.run,
     ),

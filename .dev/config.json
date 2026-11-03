@@ -1,0 +1,153 @@
+{
+  "about": "The dev-flow repository's own flow: who works each stage of a task, and who reviews. Every stage a session owns runs on the session's own model and effort, saved when task.sh starts the task. Only reviews run on the other family's reviewer below. A task with any of the risks below needs a design and its architecture review before it's implemented: detect is what the changes show it by. Checks are the project scripts S5 runs on the candidate's commit, from the worktree's root. A task keeps the settings it started with: an edit here applies to new tasks. See \"Task progress\" in Docs/development-process.md.",
+  "project": {
+    "name": "dev-flow",
+    "bundleID": "com.hatilustudio.dev-flow",
+    "platforms": [
+      "macos"
+    ],
+    "packageAtRoot": true,
+    "environmentPrefix": "DEV_FLOW",
+    "vault": "~/Vaults/Brain/javier/personal/product/dev-flow",
+    "skills": [
+      "process"
+    ]
+  },
+  "size": {
+    "target": 300,
+    "limit": 500,
+    "uncounted": [
+      "Templates/"
+    ],
+    "frozenSnapshots": null
+  },
+  "sync": [],
+  "kitDependencies": ".dev/kit-dependencies.txt",
+  "families": {
+    "claude": {
+      "modelPrefix": "claude-",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "reviewer": {
+        "model": "gpt-6.1-sol",
+        "effort": "high"
+      }
+    },
+    "gpt": {
+      "modelPrefix": "gpt-",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "reviewer": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    }
+  },
+  "checks": [
+    {
+      "name": "build",
+      "command": "swift build"
+    },
+    {
+      "name": "test",
+      "command": "swift test"
+    },
+    {
+      "name": "suites",
+      "command": "./Scripts/suites.sh"
+    }
+  ],
+  "risks": {
+    "config": {
+      "title": "a change to the config's keys or the .dev/ layout, which every project migrates",
+      "detect": "^Templates/config\\.json$|^Sources/DevFlow/Core/Project\\.swift$"
+    },
+    "contracts": {
+      "title": "a change to the engine's public API, which a project's thin package compiles against"
+    },
+    "modules": {
+      "title": "a substantial change across the engine and the Apple layer"
+    }
+  },
+  "checklists": {
+    "ticket": [
+      {
+        "id": "S1",
+        "title": "Requirements and risk assessment",
+        "owner": "session"
+      },
+      {
+        "id": "S2",
+        "title": "Technical design",
+        "owner": "session"
+      },
+      {
+        "id": "S3",
+        "title": "Independent architecture review",
+        "owner": "reviewer"
+      },
+      {
+        "id": "S4",
+        "title": "Implementation and tests",
+        "owner": "session"
+      },
+      {
+        "id": "S5",
+        "title": "Local automated checks",
+        "owner": "session"
+      },
+      {
+        "id": "S6",
+        "title": "Review candidate snapshot",
+        "owner": "session"
+      },
+      {
+        "id": "S7",
+        "title": "Independent local review",
+        "owner": "reviewer"
+      },
+      {
+        "id": "S8",
+        "title": "Final local gate",
+        "owner": "session"
+      },
+      {
+        "id": "PR",
+        "title": "Open or update the PR",
+        "owner": "session"
+      },
+      {
+        "id": "S9",
+        "title": "Javier's review",
+        "owner": "javier"
+      },
+      {
+        "id": "S10",
+        "title": "Merge",
+        "owner": "javier"
+      }
+    ],
+    "release": [
+      {
+        "id": "S11",
+        "title": "Release validation",
+        "owner": "session"
+      },
+      {
+        "id": "S12",
+        "title": "Deploy and monitor",
+        "owner": "javier"
+      }
+    ]
+  }
+}

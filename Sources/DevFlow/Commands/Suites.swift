@@ -1,0 +1,79 @@
+import Foundation
+
+/// suites.sh: the process scripts' own tests, the bash suites in Scripts/tests, each in its own environment, and
+/// the tool's Swift tests. check runs them when anything under Scripts/ changed; the dev-flow repository runs
+/// them as one of its checks.
+public enum SuitesCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    try runAll(ctx)
+    Log.success("Every suite passed")
+  }
+
+  /// The bash suites in Scripts/tests, each in its own environment, and the tool's own Swift tests
+  public static func runAll(_ ctx: Context) throws {
+    let log = NSTemporaryDirectory() + "dev-flow-suite-\(getpid()).log"
+    defer { try? FileManager.default.removeItem(atPath: log) }
+    // The root and the Scripts folder of this checkout, which a suite's stand-in scripts would take for their
+    // own, and a size override given to this gate, which is no part of what the size suite checks
+    // Nothing of this run reaches the suites, DEV_FLOW_TOOL least of all: each tests the tool its stand-ins build
+    let suiteContext = ctx.with([
+      "PROJECT_ROOT": nil, "SCRIPT_DIR": nil, "DEV_FLOW_SCRIPTS": nil, "PR_SIZE_OVERRIDE": nil, "DEV_FLOW_TOOL": nil,
+    ])
+    var failed: [String] = []
+    let tests = "\(ctx.scripts)/tests"
+    let suites = ((try? FileManager.default.contentsOfDirectory(atPath: tests)) ?? [])
+      .filter { $0.hasPrefix("test-") && $0.hasSuffix(".sh") }
+      .sorted()
+    for suite in suites {
+      let name = String(suite.dropLast(3))
+      if logged(["bash", "\(tests)/\(suite)"], suiteContext, to: log) == 0 {
+        Log.success("\(name) passed")
+      } else {
+        Log.write((try? String(contentsOfFile: log, encoding: .utf8)) ?? "")
+        Log.error("\(name) failed")
+        failed.append(name)
+      }
+    }
+    // The tool's own tests, Swift Testing in the project's Scripts/Tool, or the framework's own package
+    let package = ctx.directoryExists("\(ctx.scripts)/Tool/Tests") ? "\(ctx.scripts)/Tool" : ctx.root
+    if logged(["swift", "test", "--package-path", package], ctx, to: log) == 0 {
+      Log.success("The tool's tests passed")
+    } else {
+      let lines = ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n")
+      Log.write(lines.suffix(40).joined(separator: "\n"))
+      Log.error("The tool's tests failed")
+      failed.append("Tool")
+    }
+    if failed.isEmpty == false {
+      throw Failure("Script tests failed: \(failed.joined(separator: " "))")
+    }
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: suites.sh
+
+    Run the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests:
+    Scripts/Tool's in a project, or this package's in the dev-flow repository.
+
+    Options:
+      -h, --help    Show this help message
+    """
+
+  /// A command with both outputs in a log file
+  static func logged(_ arguments: [String], _ ctx: Context, to log: String) -> Int32 {
+    FileManager.default.createFile(atPath: log, contents: nil)
+    guard let handle = FileHandle(forWritingAtPath: log) else {
+      return 1
+    }
+
+    defer { try? handle.close() }
+    return Shell.stream(arguments, in: ctx.root, environment: ctx.environment, output: handle, errorOutput: handle)
+  }
+}
