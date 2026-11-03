@@ -1,26 +1,28 @@
 ---
-name: tepuy-roadmap
-description: Read and update Tepuy's product docs in the Obsidian vault — product roadmap (with premium markers) and task backlog. Use when the user says "what's on the roadmap", "what's next", "add X to the backlog", "mark X as shipped/done", "plan the next release", "what's planned for 1.12", "add a feature idea", "update the roadmap", or when shipped work should be reflected in product docs.
+name: roadmap
+description: Read and update the project's product docs in the Obsidian vault — product roadmap (with premium markers) and task backlog. Use when the user says "what's on the roadmap", "what's next", "add X to the backlog", "mark X as shipped/done", "plan the next release", "what's planned for 1.12", "add a feature idea", "update the roadmap", or when shipped work should be reflected in product docs.
 ---
 
-# Tepuy Roadmap & Backlog
+# Roadmap & Backlog
 
-Product docs live in `~/Vaults/Brain/javier/personal/product/tepuy/` (access already granted). Hub note: `2026-05-04-1211-tepuy.md`. Two documents with distinct jobs — put information in the right one:
+Product docs live in the vault folder `./Scripts/config.sh vault` prints (access already granted). Its last component, `<folder>` below, names the project's notes: the hub note is the folder's `YYYY-MM-DD-HHMM-<folder>.md`. Two documents with distinct jobs — put information in the right one:
 
 | File | Job | When to touch |
 |---|---|---|
-| `2026-05-05-0741-product-roadmap.md` | **Implementation status** across pillars (Workouts, Body Measures, Disciplines, Coaching, Intakes, Recovery, Recipes, Insights, Social) | Marking things shipped/planned, adding items to a pillar |
-| `tepuy-tasks.md` | **Flat actionable backlog** (Obsidian Tasks plugin) | Concrete work items, release milestones, priorities, dates |
+| `YYYY-MM-DD-HHMM-product-roadmap.md` | **Implementation status** across the product's pillars, the roadmap's own sections | Marking things shipped/planned, adding items to a pillar |
+| `<folder>-tasks.md` | **Flat actionable backlog** (Obsidian Tasks plugin) | Concrete work items, release milestones, priorities, dates |
 
-Vision flows downstream: an idea enters the roadmap as a 📋 item (💎 if premium), becomes tasks when actionable, and the roadmap item flips to ✅ when shipped. Done tasks are archived to `archive/tepuy-tasks-done.md`; growth/marketing briefs live in `growth/`.
+Vision flows downstream: an idea enters the roadmap as a 📋 item (💎 if premium), becomes tasks when actionable, and the roadmap item flips to ✅ when shipped. Done tasks are archived to `archive/<folder>-tasks-done.md`. A folder with no roadmap note keeps the backlog alone: everything below about the roadmap waits until the user starts one.
+
+When `.dev/skills/roadmap.md` exists, read it too: the project's own additions to this skill, such as its pillars or another folder of the vault it keeps.
 
 ## Reading ("what's next", "what's planned")
 
-- Next release scope: open tasks in `tepuy-tasks.md` above the next `Release X.Y.Z 📅` milestone line — tasks are grouped by release, separated by blank lines.
-- Overall status: `2026-05-05-0741-product-roadmap.md` markers — ✅ shipped, 📋 planned, 💎 premium (markers combine, e.g. `💎 📋`).
+- Next release scope: open tasks in `<folder>-tasks.md` above the next `Release X.Y.Z 📅` milestone line — tasks are grouped by release, separated by blank lines.
+- Overall status: the roadmap note's markers — ✅ shipped, 📋 planned, 💎 premium (markers combine, e.g. `💎 📋`).
 - Don't trust ✅ blindly for recent work — cross-check against recent git log when it matters.
 
-## Updating the backlog (`tepuy-tasks.md`)
+## Updating the backlog (`<folder>-tasks.md`)
 
 Append to the `## Tasks` section (the source of truth — the `## Open` block is a query, never edit it):
 
@@ -28,7 +30,7 @@ Append to the `## Tasks` section (the source of truth — the `## Open` block is
 - [ ] <Prefix>: <description> <priority emoji> 📅 YYYY-MM-DD
 ```
 
-- Prefixes in use: `Feature:`, `UI:`, `Maintenance:`, `Assets:`, `Localization:`, `Marketing:`, `Release`.
+- Prefixes: the ones the backlog already uses, such as `Feature:`, `UI:`, `Maintenance:`, `Localization:` and `Release`. Add a new one only when none fits.
 - Priority emojis: 🔺 highest, ⏫ high, 🔼 medium, 🔽 low, ⏬ lowest — one or none.
 - 📅 dates only for items that must surface in the cross-area dashboards (releases always have one); plain features stay undated, ordered by priority.
 - Place the task in the correct release group (before the matching `Release X.Y.Z` line).
@@ -37,9 +39,9 @@ Append to the `## Tasks` section (the source of truth — the `## Open` block is
 ## Updating the roadmap
 
 - Match the existing structure: numbered items under `###` sub-sections, status emoji first.
-- Shipping a feature: flip 📋 → ✅ in `2026-05-05-0741-product-roadmap.md` AND check off the matching task in `tepuy-tasks.md` — keep the two consistent.
+- Shipping a feature: flip 📋 → ✅ in the roadmap note AND check off the matching task in `<folder>-tasks.md` — keep the two consistent.
 - New committed feature: add 📋 item under the right pillar (with 💎 if premium).
-- Keep frontmatter intact (`source-project: tepuy`); preserve `[[wikilinks]]`; don't restructure sections without being asked.
+- Keep frontmatter intact (`source-project: <folder>`); preserve `[[wikilinks]]`; don't restructure sections without being asked.
 
 ## After shipping work in the repo
 

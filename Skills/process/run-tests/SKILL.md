@@ -1,20 +1,23 @@
 ---
 name: run-tests
-description: Run the Tepuy test suite (AllTests scheme), with recovery steps for stale workspace or mocks. Use when the user says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run ModelKit tests", or after changes that need test verification.
+description: Run the project's test suite (an app's AllTests scheme), with recovery steps for stale workspace or mocks. Use when the user says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run ModelKit tests", or after changes that need test verification.
 ---
 
 ```bash
 ./Scripts/test.sh
 ```
 
-Runs every test on its own "Tepuy Tests" simulator, which it creates on first use with the device type and runtime of the "Tepuy" simulator. Tests never shut down "Tepuy", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
+Runs every test on its own "<name> Tests" simulator, which it creates on first use with the device type and runtime of the "<name>" simulator, `<name>` being the app's (`./Scripts/config.sh name`). Tests never shut down "<name>", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
 
 ```bash
 ./Scripts/test.sh --kit ModelKit             # only ModelKit's tests; repeat --kit for more Kits
-./Scripts/test.sh --simulator "iPhone 16"   # specific simulator
+./Scripts/test.sh --mac                      # on the Mac, with no simulator, when the app ships there
+./Scripts/test.sh --simulator "<simulator>"  # specific simulator
 ./Scripts/test.sh --device                   # auto-detect connected device
 ./Scripts/test.sh --device 00001234-ABCDEF   # specific device by UUID
 ```
+
+When `.dev/skills/run-tests.md` exists, read it too: the project's own additions to this skill, such as a suite that needs a step of its own.
 
 `--kit` is for runs while iterating. It still builds every test target, and a change in one Kit can break another Kit's tests, so run the full suite before every push.
 
@@ -66,11 +69,11 @@ Use this only for diagnosis, then rerun `./Scripts/test.sh` normally for final e
 Some toolchains diagnose a throwing or `rethrows` collection operation inside `#expect` as `call can throw, but it is not marked with 'try'`. Evaluate the operation before the macro and assert the result:
 
 ```swift
-let allNeedUpload = steps.allSatisfy(\.needsUpload)
-#expect(allNeedUpload)
+let allArchived = items.allSatisfy(\.isArchived)
+#expect(allArchived)
 
-let persistedSteps = try modelContext.fetchAll(CombinedExerciseStep.self)
-#expect(persistedSteps.count == 2)
+let persisted = try modelContext.fetchAll(Item.self)
+#expect(persisted.count == 2)
 ```
 
 Precomputing also prevents SwiftFormat from converting a closure back into a key-path expression inside `#expect`.

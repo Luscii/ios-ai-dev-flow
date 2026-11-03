@@ -1,0 +1,118 @@
+#!/bin/bash
+# Regression tests for the generic skills and the process doc: the two sets hold the skills they name, each
+# skill is named after its folder and reads the project's notes for it, none carries a project's values, and
+# every link in them resolves from a project that dev install set up on them
+#
+# Usage: ./Scripts/tests/test-skills.sh
+
+set -uo pipefail
+
+SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$SCRIPTS/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+TMP="$(cd "$TMP" && pwd -P)"
+failures=0
+# The tool the stand-in's copies of the scripts run, built once here
+export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+
+pass() {
+  echo "ok:   $1"
+}
+
+fail() {
+  echo "FAIL: $1"
+  echo "$2" | sed 's/^/    /'
+  failures=$((failures + 1))
+}
+
+# expect <name> <condition>: passes when the condition, a bash expression evaluated whole, holds, and shows the
+# last output otherwise
+expect() {
+  if eval "$2"; then
+    pass "$1"
+  else
+    fail "$1" "$output"
+  fi
+}
+
+# The sets and their skills, as the spec names them
+output="$(ls "$REPO/Skills/process" | tr '\n' ' ')"
+expect "the process set holds its skills" '[ "$output" = "adding-mocked-protocol adding-preview adding-service adding-view dependency-injection opening-pr package-folder-structure roadmap run-tests sync-worktrees ux-design validate-ui writing-spec writing-tickets " ]'
+output="$(ls "$REPO/Skills/apple" | tr '\n' ' ')"
+expect "the apple set holds its skills" '[ "$output" = "adding-feature-flag adding-kit-package bump-version deploy-device localization release-notes swiftdata-models " ]'
+
+# Each skill is named after its folder, says when to use it, and reads the project's notes for it
+output=""
+for skill in "$REPO"/Skills/*/*/; do
+  name="$(basename "$skill")"
+  file="$skill/SKILL.md"
+  [ "$(sed -n 's/^name: //p' "$file" | head -1)" = "$name" ] || output+="$name: its name isn't its folder's"$'\n'
+  grep -q '^description: ' "$file" || output+="$name: no description"$'\n'
+  grep -qF ".dev/skills/$name.md" "$file" || output+="$name: doesn't read .dev/skills/$name.md"$'\n'
+done
+expect "each skill is named after its folder and reads its notes" '[ -z "$output" ]'
+
+# No project's values: its name, its bundle ids, its vault folder, its simulators. The doc's History records
+# where the rules were decided, so only the rules above it are searched
+output="$(grep -rn -i -E 'tepuy|hatilustudio|agenda|Vaults/|"iPhone [0-9]' "$REPO/Skills"; \
+  sed '/^## History/,$d' "$REPO/Docs/development-process.md" | grep -n -i -E 'tepuy|hatilustudio|Vaults/|"iPhone [0-9]')"
+expect "no skill, and no rule of the doc, names a project's values" '[ -z "$output" ]'
+
+# A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a
+# project with its own vision and AGENTS.md, set up on it by install
+FW="$TMP/dev-flow"
+mkdir -p "$FW/Scripts/hooks"
+cp -R "$REPO/Skills" "$REPO/Docs" "$REPO/Templates" "$FW/"
+cp "$SCRIPTS/dev" "$FW/Scripts/"
+cp "$SCRIPTS/hooks/pre-push" "$FW/Scripts/hooks/"
+printf '# Changelog\n\n## 1.0.0\n\n- First\n' > "$FW/CHANGELOG.md"
+PROJECT="$TMP/app"
+git init --quiet -b main "$PROJECT"
+mkdir -p "$PROJECT/Scripts" "$PROJECT/.dev" "$PROJECT/Docs"
+cp "$SCRIPTS/dev" "$PROJECT/Scripts/"
+cp "$SCRIPTS/tests/config.json" "$PROJECT/.dev/config.json"
+echo "# Vision" > "$PROJECT/Docs/vision.md"
+echo "# App" > "$PROJECT/AGENTS.md"
+output="$(cd "$PROJECT" && DEV_FLOW_PATH="$FW" ./Scripts/dev install 2>&1)"
+status=$?
+expect "install sets the project up on the real skills" '[ "$status" -eq 0 ] \
+  && [ "$(ls "$PROJECT/.agents/skills" | wc -l | tr -d " ")" = 21 ] && [ "$(ls "$PROJECT/.claude/skills" | wc -l | tr -d " ")" = 21 ] \
+  && [ -f "$PROJECT/.claude/skills/roadmap/SKILL.md" ] && [ -f "$PROJECT/Docs/development-process.md" ]'
+
+# Every link in the skills and the doc, read where the project has them: a relative path from the file's
+# folder in the project, as an agent resolves it, and an anchor to a heading of the file it names
+output="$(cd "$PROJECT" && python3 -I - .agents/skills/*/SKILL.md .claude/skills/*/SKILL.md Docs/development-process.md <<'PY'
+import os, re, sys
+
+def anchors(path):
+    text = open(path, encoding="utf-8").read()
+    text = re.sub(r"```.*?```", "", text, flags=re.S)
+    slugs = set()
+    for heading in re.findall(r"^#+ (.+)$", text, flags=re.M):
+        slug = re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+        slugs.add(slug)
+    return slugs
+
+for path in sys.argv[1:]:
+    text = re.sub(r"```.*?```", "", open(path, encoding="utf-8").read(), flags=re.S)
+    for target in re.findall(r"\]\(([^)\s]+)\)", text):
+        if re.match(r"[a-z]+:", target):
+            continue
+        file, _, anchor = target.partition("#")
+        linked = os.path.normpath(os.path.join(os.path.dirname(path), file)) if file else path
+        if not os.path.exists(linked):
+            print(f"{path}: {target} names no file from the project")
+        elif anchor and linked.endswith(".md") and anchor not in anchors(linked):
+            print(f"{path}: {target} names no heading of {linked}")
+PY
+)"
+expect "every link in the skills and the doc resolves from the project" '[ -z "$output" ]'
+
+echo
+if [ "$failures" -eq 0 ]; then
+  echo "All skills tests passed"
+else
+  echo "$failures skills test(s) failed"
+  exit 1
+fi

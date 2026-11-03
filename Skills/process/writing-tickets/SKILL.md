@@ -1,16 +1,18 @@
 ---
 name: writing-tickets
-description: Split a spec into tickets that each land as one PR — propose the breakdown, then after approval write ticket notes in the vault's issues/ folder and task lines in tepuy-tasks.md. Also covers combining written tickets into bigger ones, fetching a ticket, finding the next one, logging progress on it, and marking it done when its PR merges. Use when the user says "break this into tickets", "create the tickets", "split the spec", "combine the tickets", "re-slice the tickets", "what's the next ticket", "fetch the ticket", "work on <ticket>", "the PR is merged", or right after a spec note is written.
+description: Split a spec into tickets that each land as one PR — propose the breakdown, then after approval write ticket notes in the vault's issues/ folder and task lines in the project's backlog. Also covers combining written tickets into bigger ones, fetching a ticket, finding the next one, logging progress on it, and marking it done when its PR merges. Use when the user says "break this into tickets", "create the tickets", "split the spec", "combine the tickets", "re-slice the tickets", "what's the next ticket", "fetch the ticket", "work on <ticket>", "the PR is merged", or right after a spec note is written.
 ---
 
 # Writing Tickets
 
-Tepuy tracks work in the Obsidian vault, never on GitHub; never create GitHub issues. A ticket is a note in `issues/` plus a task line in `tepuy-tasks.md` that links to it. General backlog conventions (prefixes, priorities, release groups, the roadmap) are in the `tepuy-roadmap` skill. This skill covers the ticket-specific parts.
+The project tracks work in the Obsidian vault, never on GitHub; never create GitHub issues. A ticket is a note in `issues/` plus a task line in the backlog that links to it. General backlog conventions (prefixes, priorities, release groups, the roadmap) are in the `roadmap` skill. This skill covers the ticket-specific parts.
 
-- **Product folder**: `~/Vaults/Brain/javier/personal/product/tepuy/`
+- **Product folder**: the vault folder `./Scripts/config.sh vault` prints. Its last component, `<folder>` below, names the project's notes.
 - **Specs**: `specs/`. Tickets link to their spec.
 - **Ticket notes**: `issues/`
-- **Backlog**: `tepuy-tasks.md`, section `## Tasks`. The `## Open` and `## Recently done` blocks are queries; never edit them.
+- **Backlog**: `<folder>-tasks.md`, section `## Tasks`. The `## Open` and `## Recently done` blocks are queries; never edit them.
+
+When `.dev/skills/writing-tickets.md` exists, read it too: the project's own additions to this skill, such as a prefix or a criterion its tickets always carry.
 
 ## 1. Propose the breakdown
 
@@ -26,13 +28,13 @@ Wait for the user to approve the breakdown before writing anything.
 
 Size and shape rules (from `Docs/development-process.md`):
 
-- **One ticket is one PR, at 150–300 lines**: estimate 150 to 300 added lines of logic and infrastructure: hand-written Swift, scripts, build and tool config, and the development process's files (AGENTS.md, `Docs/development-process.md`, the skills, and the PR template). Tests, demo fixtures (the Dev datasets, the demo history, and the previews' sample data), generated files, localizations, other docs, and assets don't count. Split anything estimated over 300. Code moved into a new type or file counts every moved line as added, so estimate a refactor at the size of what it moves.
+- **One ticket is one PR, at 150–300 lines**: estimate 150 to 300 added lines of logic and infrastructure: hand-written Swift, scripts, build and tool config, and the development process's files (AGENTS.md, `Docs/development-process.md`, the skills, and the PR template). Tests, demo fixtures (what the config's `size.uncounted` leaves out, such as datasets and the previews' sample data), generated files, localizations, other docs, and assets don't count. Split anything estimated over 300. Code moved into a new type or file counts every moved line as added, so estimate a refactor at the size of what it moves.
  A PR may still come out bigger than its estimate, up to the 500-line limit. Below 150, combine the ticket with work in the same area (the same screens or Kits), since every PR carries about an hour of fixed cost whatever its size. A ticket under 150 is fine only when it must land alone: a schema change, an urgent fix, or nothing else nearby.
 - **Bugs**: bugs on the same screen or Kit share one ticket. When you write a bug ticket and an open one covers the same screen or Kit, add the new bug to it instead. An unrelated bug, or an urgent one, gets its own ticket.
 - **Slices are independently mergeable**: each one builds, passes tests, and leaves `main` releasable.
 - **Flags**: if the feature's user-facing work spans more than one ticket, the first ticket that needs it adds the feature's `DevelopmentFlag`, and its user-facing tickets work behind that flag. The last ticket is "Launch \<feature\>", which deletes the flag.
 - **Schema changes**: each SwiftData schema change gets its own ticket, which lands early and is final on merge.
-- **Test data**: a simulator check's rows come from a dataset (the `validate-ui` skill lists them). A ticket whose check needs rows no recipe has names the recipe it adds or extends, Recipes are demo fixtures, so they don't count toward its estimate.
+- **Test data**: when the project has datasets (`.dev/datasets.md` lists them), a simulator check's rows come from one. A ticket whose check needs rows no recipe has names the recipe it adds or extends. Recipes are demo fixtures, so they don't count toward its estimate.
 
 ## 2. Write the ticket notes
 
@@ -41,10 +43,10 @@ One file per ticket in `issues/`, named `<feature-slug>-NN-<slug>.md` and number
 ```markdown
 ---
 date: YYYY-MM-DD
-tags: [tepuy, issue]
+tags: [<folder>, issue]
 type: task
 status: ready-for-agent
-source-project: tepuy
+source-project: <folder>
 spec: "[[<spec-note-name>]]"
 ---
 
@@ -75,11 +77,11 @@ A visual ticket's criteria say how it's validated: the text sizes, devices and a
 
 - Check each against the Human Interface Guidelines with the `ux-design` skill. Standard iOS behavior, such as a floating button over content at rest or the system navigation bar truncating its subtitle, isn't a finding. Leave it out, or name it as checked and left as it is.
 - Verify each on the simulator as the ticket will describe it, so the ticket names the screen, the state and what breaks, and a fix can start from the code.
-- Copy the screenshots a ticket cites into `issues/attachments/<ticket-note>/` in the vault, and link them from the note. A worktree's `.review/` and `.task/` are deleted with it.
+- Copy the screenshots a ticket cites into `issues/attachments/<ticket-note>/` in the vault, and link them from the note. A worktree's `.dev/review/` and `.dev/tasks/` are deleted with it.
 
 ## 3. Append the task lines
 
-Append one line per ticket to `## Tasks` in `tepuy-tasks.md`, inside its release group (above the matching `Release: X.Y.Z` line), in the same order:
+Append one line per ticket to `## Tasks` in `<folder>-tasks.md`, inside its release group (above the matching `Release: X.Y.Z` line), in the same order:
 
 ```
 - [ ] <Prefix>: <title> [[<issue-note>]] <priority> 🆔 <id> ⛔ <blocker-id>, <blocker-id>

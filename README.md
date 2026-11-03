@@ -10,6 +10,8 @@ The shared development flow behind the `dev` command: a ticket's stages (require
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources, the shims (`./Scripts/<command>.sh`), the git hooks, and the bash suites in `tests/`.
 - `Templates/`: a project's starting `.dev/config.json` and thin `Tool/` package, the review schemas as documents, the PR template, the agents' MCP configs, and the dev-flow block of `AGENTS.md`.
+- `Skills/`: the generic skills, in two sets a project's config picks from: `process`, for every project, and `apple`, for an Apple app. They read a project's values through `dev config` and its specifics from its `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`.
+- `Docs/development-process.md`: the rules of the flow and the reasons for them, which every project links as its own `Docs/development-process.md`.
 
 ## A project
 

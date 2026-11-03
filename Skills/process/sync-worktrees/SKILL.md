@@ -7,7 +7,7 @@ description: Sync gitignored-but-needed files (.env, Config plists, local Claude
 
 ## Overview
 
-Git only checks tracked files into a worktree. Tepuy keeps several
+Git only checks tracked files into a worktree. A project can keep several
 **gitignored-but-required** files in the main checkout (secrets, generated
 config with API keys, local Claude settings, and large seed/media assets). A fresh worktree is missing all of them and won't
 build or seed until they are copied over.
@@ -16,48 +16,45 @@ This skill copies those files from the main worktree into the worktrees under
 `.worktrees/`. It is idempotent (rsync — only changed files move) and never
 touches build/generated artifacts, which each worktree regenerates itself.
 
+When `.dev/skills/sync-worktrees.md` exists, read it too: the project's own additions to this skill, such as a file it regenerates rather than syncs.
+
 **Announce at start:** "Using the sync-worktrees skill to copy ignored files into the worktrees."
 
 ## When to use
 
 - Right after creating a worktree (`git worktree add .worktrees/<name> ...`).
-- When a worktree can't build/run because `.env*`, `Config-*.plist`,
-  `Media.xcassets`, or `workouts_*.json` are missing.
+- When a worktree can't build/run because a file the allowlist names is missing,
+  such as an `.env` file or a Config plist.
 - After editing a secret, local config, or seed/media asset in main that the
   worktrees should also have.
 
 ## How to run
 
-The skill is a thin wrapper around `sync-ignored.sh`, which lives next to this
-file and runs the project's tool, `Scripts/tepuy`. A fresh worktree runs the
-build another checkout made of the same sources, or builds the tool first, about
-half a minute, before the files are copied.
+The skill runs the project's tool through `./Scripts/sync-worktrees.sh`. A fresh
+worktree runs the build another checkout made of the same sources, or builds the
+tool first, about half a minute, before the files are copied.
 Run it from anywhere inside the repo (it resolves the main worktree from
 the shared git dir):
 
 ```bash
 # Sync every worktree under .worktrees/
-.agents/skills/sync-worktrees/sync-ignored.sh
+./Scripts/sync-worktrees.sh
 
 # Sync only specific worktrees
-.agents/skills/sync-worktrees/sync-ignored.sh tepuy-feature
+./Scripts/sync-worktrees.sh <worktree-name>
 
 # Preview what would change without copying anything
-DRY_RUN=1 .agents/skills/sync-worktrees/sync-ignored.sh
+DRY_RUN=1 ./Scripts/sync-worktrees.sh
 ```
 
 ## What it copies
 
-Maintained as an explicit allowlist, `SyncWorktreesCommand.paths` in
-`Scripts/Tool/Sources/TepuyTool/Commands/Utilities.swift` (`sync-ignored.sh` runs
-that command of the project's Swift tool), so the behavior is predictable and
-never sweeps in junk. Currently:
-
-- `.env.dev`, `.env.prod`, `.netrc`
-- `ConfigKit/.../Config-Dev.plist`, `Config-Prod.plist`
-- `.claude/settings.local.json`
-- Seed data: `DataKit/.../workouts_*.json`
-- Media: `WorkoutMediaKit/.../Media.xcassets`
+Maintained as an explicit allowlist, the project's `sync` list in
+`.dev/config.json`, paths relative to the main checkout with globs allowed, so
+the behavior is predictable and never sweeps in junk.
+`./Scripts/config.sh sync` prints it. A project whose config leaves the list
+out syncs `.env.dev`, `.env.prod`, `.netrc` and `.claude/settings.local.json`;
+an empty list syncs nothing.
 
 Sources missing from main are reported and skipped, not treated as errors.
 
@@ -72,6 +69,6 @@ Build/generated output — each worktree creates its own:
 ## Maintaining the allowlist
 
 When a new gitignored file becomes required across worktrees, add its
-main-relative path (globs allowed) to the `paths` list of `SyncWorktreesCommand`
-in `Scripts/Tool`. Keep build/generated artifacts out — if a worktree needs
-them, regenerate in place instead of syncing.
+main-relative path (globs allowed) to `sync` in `.dev/config.json`, in the PR that
+needs it. Keep build/generated artifacts out — if a worktree needs them,
+regenerate in place instead of syncing.

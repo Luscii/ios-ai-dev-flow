@@ -20,9 +20,9 @@
   `ux-design` skill's audit checklist, keep them as the candidate's captures
   (`evidence.sh`), and once the PR is open, present them to the user in an Artifact
   that never goes on the PR.
-- A simulator check's test data comes from a dataset (`validate-ui` skill). When a
-  check needs rows no recipe has, the same PR adds or extends a recipe and lists it
-  in `.dev/datasets.md`. Leave no hand-made rows.
+- A simulator check's test data comes from a dataset, as `.dev/datasets.md` says
+  (`validate-ui` skill). When a check needs rows no recipe has, the same PR adds or
+  extends a recipe and lists it there. Leave no hand-made rows.
 - Before removing a merged PR's worktree, close its workspace in Xcode
   (`XcodeCloseWorkspace`) and run `./Scripts/clean-derived.sh` in it, which deletes
   its DerivedData and simulators.

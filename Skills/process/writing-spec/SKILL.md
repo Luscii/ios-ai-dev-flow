@@ -15,26 +15,28 @@ A new feature moves from idea to code in five steps (see `Docs/development-proce
 
 Start only once the user has approved the plan. The spec records what the grilling and the plan settled. Don't add decisions they didn't make: anything still unresolved goes under Further Notes as an open question.
 
+When `.dev/skills/writing-spec.md` exists, read it too: the project's own additions to this skill, such as a section its specs always carry.
+
 ## Where it goes
 
-- **Product folder**: `~/Vaults/Brain/javier/personal/product/tepuy/`
+- **Product folder**: the vault folder `./Scripts/config.sh vault` prints. Its last component, `<folder>` below, names the project's notes, and `./Scripts/config.sh name`, `<name>` below, is the project's name.
 - **Spec note**: `specs/YYYY-MM-DD-HHMM-<feature-slug>-spec.md`, stamped with the current local time
-- **Hub note**: `2026-05-04-1211-tepuy.md`. Add `- [[<spec-note-name>]] — <one-line summary>` under "Key documents".
+- **Hub note**: the folder's `YYYY-MM-DD-HHMM-<folder>.md`. Add `- [[<spec-note-name>]] — <one-line summary>` under "Key documents".
 
 ## Format
 
 ```markdown
 ---
 date: YYYY-MM-DD HH:MM
-tags: [tepuy, spec]
+tags: [<folder>, spec]
 type: reference
 status: ready-for-agent
-source-project: tepuy
+source-project: <folder>
 ---
 
 # <Feature> — spec for <version>
 
-Part of [[2026-05-04-1211-tepuy|Tepuy]]. Tasks live in [[tepuy-tasks]]; roadmap items in [[2026-05-05-0741-product-roadmap]].
+Part of [[<hub note>|<name>]]. Tasks live in [[<folder>-tasks]]; roadmap items in [[<roadmap note>]].
 
 ## Problem Statement
 ## Solution
@@ -45,11 +47,13 @@ Part of [[2026-05-04-1211-tepuy|Tepuy]]. Tasks live in [[tepuy-tasks]]; roadmap 
 ## Further Notes
 ```
 
+The links name the hub note and the roadmap note without their `.md`. The roadmap note is the folder's `YYYY-MM-DD-HHMM-product-roadmap.md`; for a folder without one, leave out the roadmap's part of the sentence.
+
 - **Problem Statement**: the problem in the user's words, from their side of the app.
 - **Solution**: what gets built, as the user will experience it.
 - **User Stories**: a numbered list of "As a \<user\>, I want \<capability\>, so that \<benefit\>." Cover the whole feature, including edge cases and empty states.
 - **Implementation Decisions**: every decision the grilling and plan settled. Include:
-  - the Kits touched
+  - the Kits or modules touched
   - model and schema changes, which are the approved design and final once merged
   - the development flag and the entry points it gates
   - interfaces

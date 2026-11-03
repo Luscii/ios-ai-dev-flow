@@ -1,17 +1,19 @@
 ---
 name: bump-version
-description: Bump Tepuy's marketing version in Project.swift and regenerate the workspace. Use when the user says "bump the version", "raise it to 1.12", "set the version for the release", "prepare a new release", "time to ship a new version", or anything about changing the app version for an App Store submission.
+description: Bump the app's marketing version in Project.swift and regenerate the workspace. Use when the user says "bump the version", "raise it to 1.12", "set the version for the release", "prepare a new release", "time to ship a new version", or anything about changing the app version for an App Store submission.
 ---
 
 # Bump Marketing Version
 
-The marketing version is hardcoded in **`Project.swift` in five places** (the project's shared settings, the app, the Watch app, the Watch widget, and the iPhone widget). All five must stay identical—search before editing so a newly added target cannot be missed:
+The marketing version is hardcoded in **`Project.swift`, once in the project's shared settings and once for each target that sets its own**, such as the app, a widget, or the app on another platform. Every occurrence must stay identical—search before editing so a newly added target cannot be missed:
 
 ```bash
 rg -n '"MARKETING_VERSION"' Project.swift
 ```
 
 The build number (`CURRENT_PROJECT_VERSION`) is auto-derived from the build timestamp (`yyyyMMddHHmm`) — **never bump it manually**.
+
+When `.dev/skills/bump-version.md` exists, read it too: the project's own additions to this skill, such as the targets that carry the version.
 
 ## Steps
 
