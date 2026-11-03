@@ -54,10 +54,26 @@ dev_pinned() {
   (cd "$PROJECT" && PATH="$TMP/bin:$PATH" ./Scripts/dev "$@" 2>&1)
 }
 
+# The thin package, a real manifest SwiftPM evaluates, with another dependency pinned by exact version before
+# dev-flow. The swift stand-in hands its evaluation to the real swift, which fetches nothing for it
 mkdir -p "$TMP/bin" "$PROJECT/Scripts/Tool"
-printf '// the thin package\n.package(url: "https://github.com/javier/dev-flow.git", exact: "1.3.0")\n' > "$PROJECT/Scripts/Tool/Package.swift"
+cat > "$PROJECT/Scripts/Tool/Package.swift" <<'MANIFEST'
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+  name: "Tool",
+  dependencies: [
+    .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.5.0"),
+    .package(url: "https://github.com/javier/dev-flow.git", exact: "1.3.0"),
+  ],
+  targets: []
+)
+MANIFEST
+REAL_SWIFT="$(command -v swift)"
 cat > "$TMP/bin/swift" <<EOF
 #!/bin/bash
+[ "\$1 \$2" = "package dump-package" ] && exec "$REAL_SWIFT" "\$@"
 [ "\$1 \$2" = "package resolve" ] || exit 1
 mkdir -p "\$4/.build/checkouts"
 rm -rf "\$4/.build/checkouts/dev-flow"
@@ -224,7 +240,7 @@ expect "install with no override resolves the pinned framework and links its che
   && [ "$(cat "$PROJECT/.agents/skills/opening-pr/SKILL.md")" = "# Opening a PR" ]'
 output="$(dev_pinned doctor)"
 status=$?
-expect "doctor on the pinned framework reports no override" \
+expect "doctor on the pinned framework reports no override, reading dev-flow's own pin past another exact one" \
   '[ "$status" -eq 0 ] && ! grep -q "override" <<< "$output" && grep -q "dev-flow 1.2.0" <<< "$output"'
 # A bump that runs a binary another checkout built leaves this checkout's checkout behind: doctor says so
 # against the pin, and install resolves it
@@ -241,7 +257,7 @@ sed -i '' 's/exact: "1.3.0"/exact: "1.4.0"/' "$PROJECT/Scripts/Tool/Package.swif
 output="$(dev_pinned doctor)"
 status=$?
 expect "doctor names a manifest pin the last resolve was not of" '[ "$status" -eq 1 ] \
-  && grep -q "Scripts/Tool/Package.swift pins 1.4.0, but the last resolve was of 1.3.0: run ./Scripts/dev install" <<< "$output"'
+  && grep -q "Scripts/Tool/Package.swift pins dev-flow 1.4.0, but the last resolve was of 1.3.0: run ./Scripts/dev install" <<< "$output"'
 sed -i '' 's/exact: "1.4.0"/exact: "1.3.0"/' "$PROJECT/Scripts/Tool/Package.swift"
 printf '# Changelog\n\n## 1.1.0\n' > "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow/CHANGELOG.md"
 output="$(dev_pinned install)"

@@ -31,14 +31,25 @@ enum Framework {
       return nil
     }
 
-    // The manifest's exact version is the pin; the resolve that wrote Package.resolved may be of the one before
-    let manifest = (try? String(contentsOfFile: "\(ctx.root)/Scripts/Tool/Package.swift", encoding: .utf8)) ?? ""
-    let version = pin["state"]["version"].string
-    if let pinned = manifest.firstMatch(of: /exact: "([0-9]+\.[0-9]+\.[0-9]+)"/).map({ String($0.1) }),
-      pinned != version
-    {
+    // The pin is the exact version the manifest gives dev-flow, as SwiftPM evaluates it, whatever else it
+    // depends on: the resolve that wrote Package.resolved may be of the version before
+    let dump = ctx.with(["DEV_FLOW_PATH": nil]).capture(
+      ["swift", "package", "dump-package", "--package-path", "\(ctx.root)/Scripts/Tool"]
+    )
+    guard dump.succeeded, let manifest = try? JSONDecoder().decode(JSON.self, from: Data(dump.stdout.utf8)) else {
       return
-        "Scripts/Tool/Package.swift pins \(pinned), but the last resolve was of \(version ?? "another version"): run ./Scripts/dev install"
+        "Scripts/Tool/Package.swift doesn't evaluate: \(dump.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    let version = pin["state"]["version"].string
+    let devFlow = manifest["dependencies"]
+      .elements
+      .lazy
+      .map { $0["sourceControl"][0] }
+      .first { $0["identity"].string == "dev-flow" }
+    if let pinned = devFlow?["requirement"]["exact"][0].string, pinned != version {
+      return
+        "Scripts/Tool/Package.swift pins dev-flow \(pinned), but the last resolve was of \(version ?? "another version"): run ./Scripts/dev install"
     }
     guard let checkout = ctx.git(["rev-parse", "HEAD"], in: ctx.frameworkCheckout), checkout != revision else {
       return nil
