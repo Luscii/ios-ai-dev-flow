@@ -693,9 +693,12 @@ struct Review {
     let listing = Context(
       root: ctx.root, scripts: ctx.scripts, callerDirectory: ctx.callerDirectory, environment: environment,
     )
-    .capture(command, in: ctx.root, errorOutput: .merge)
+    .capture(command, in: ctx.root, errorOutput: .capture)
     guard listing.succeeded else {
-      throw Failure("Codex couldn't list its MCP servers (\(command.joined(separator: " "))): \(listing.text)")
+      let diagnostics = [listing.text, listing.stderr.trimmingCharacters(in: .newlines)].filter { !$0.isEmpty }
+      throw Failure(
+        "Codex couldn't list its MCP servers (\(command.joined(separator: " "))): \(diagnostics.joined(separator: "\n"))"
+      )
     }
     guard let data = listing.stdout.data(using: .utf8),
       let servers = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]

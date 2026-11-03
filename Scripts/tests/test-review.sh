@@ -42,11 +42,13 @@ printf '# Ticket\n' > "$TMP/ticket.md"
 mkdir -p "$TMP/bin" "$TMP/fake"
 cat > "$TMP/bin/codex" <<EOF
 #!/bin/bash
-# The MCP listing, with the plugins off: one server a config file defines, and one already disabled
+# The MCP listing, with the plugins off: one server a config file defines, and one already disabled; a warning
+# on stderr beside the JSON, as a PATH alias draws, must not stop it
 if [[ " \$* " == *" mcp list "* ]]; then
   # A listing the test fails or garbles, and one that names the owning session's server when its CODEX_HOME leaks
   if [ "\$(cat "$TMP/fake/listing")" = "fail" ]; then echo "listing failed" >&2; exit 1; fi
-  if [ -s "$TMP/fake/listing" ]; then cat "$TMP/fake/listing"; exit 0; fi
+  if [ "\$(cat "$TMP/fake/listing")" = "warn" ]; then echo "warning: a PATH alias shadows codex" >&2
+  elif [ -s "$TMP/fake/listing" ]; then cat "$TMP/fake/listing"; exit 0; fi
   if [ -n "\${CODEX_HOME:-}" ]; then echo '[{"name": "owner", "enabled": true}]'; exit 0; fi
   if grep -q -- "mcp_servers.xcode.enabled=false" <<< "\$*"; then echo '[{"name": "xcode", "enabled": false}, {"name": "off", "enabled": false}]'
   else echo '[{"name": "xcode", "enabled": true}, {"name": "off", "enabled": false}]'; fi
@@ -535,6 +537,13 @@ output="$(CODEX_HOME="$TMP/owner" review_from claude code --context "$TMP/ticket
 status=$?
 expect "The listing runs in the reviewer's environment, not the owning session's" test "$status" -eq 0 \
   -a "$(grep -c "mcp_servers.owner.enabled=false" "$TMP/calls.log")" = "0" && called 'mcp_servers.xcode.enabled=false'
+reset claude-opus-5-5 high
+at_s7
+fake listing warn
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A listing that warns on stderr beside its JSON still starts Codex" test "$status" -eq 0 \
+  -a -e "$TMP/calls.log" && called 'mcp_servers.xcode.enabled=false'
 
 # The reviewer fails: the session sees the end of its log, and the run stays failed
 reset claude-opus-5-5 high
