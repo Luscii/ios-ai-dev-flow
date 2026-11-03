@@ -1,0 +1,76 @@
+---
+name: run-tests
+description: Run the Tepuy test suite (AllTests scheme), with recovery steps for stale workspace or mocks. Use when the user says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run ModelKit tests", or after changes that need test verification.
+---
+
+```bash
+./Scripts/test.sh
+```
+
+Runs every test on its own "Tepuy Tests" simulator, which it creates on first use with the device type and runtime of the "Tepuy" simulator. Tests never shut down "Tepuy", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
+
+```bash
+./Scripts/test.sh --kit ModelKit             # only ModelKit's tests; repeat --kit for more Kits
+./Scripts/test.sh --simulator "iPhone 16"   # specific simulator
+./Scripts/test.sh --device                   # auto-detect connected device
+./Scripts/test.sh --device 00001234-ABCDEF   # specific device by UUID
+```
+
+`--kit` is for runs while iterating. It still builds every test target, and a change in one Kit can break another Kit's tests, so run the full suite before every push.
+
+## Test targets included
+
+The `AllTests` scheme is generated from `allTestTargets` in `Project.swift`. Treat that array as the source of truth; do not maintain a duplicate target list in this skill.
+
+## If tests fail to launch
+
+The workspace may need regenerating:
+
+```bash
+./Scripts/generate.sh
+./Scripts/test.sh
+```
+
+## If a mock is stale or missing
+
+Regenerate mocks first:
+
+```bash
+./Scripts/sourcery.sh
+./Scripts/test.sh
+```
+
+## Clean-state verification
+
+An incremental test pass can hide stale generated files. Before declaring a broad test or refactor task complete, run the clean project gate:
+
+```bash
+./Scripts/local-pipeline.sh
+```
+
+It cleans, regenerates, checks, builds, and runs `AllTests` with the pinned toolchain.
+
+## If xcbeautify hides the compiler diagnostic
+
+Filter a rerun to errors while preserving the test script's exit status:
+
+```bash
+set -o pipefail
+./Scripts/test.sh 2>&1 | rg -C 3 '(\[x\]|error:|Testing failed|failures\)|Tests failed)'
+```
+
+Use this only for diagnosis, then rerun `./Scripts/test.sh` normally for final evidence.
+
+## If a Swift Testing macro reports an unhandled throw
+
+Some toolchains diagnose a throwing or `rethrows` collection operation inside `#expect` as `call can throw, but it is not marked with 'try'`. Evaluate the operation before the macro and assert the result:
+
+```swift
+let allNeedUpload = steps.allSatisfy(\.needsUpload)
+#expect(allNeedUpload)
+
+let persistedSteps = try modelContext.fetchAll(CombinedExerciseStep.self)
+#expect(persistedSteps.count == 2)
+```
+
+Precomputing also prevents SwiftFormat from converting a closure back into a key-path expression inside `#expect`.

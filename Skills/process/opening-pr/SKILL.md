@@ -1,0 +1,96 @@
+---
+name: opening-pr
+description: The stages every change passes before it becomes a pull request — conflict check, the local checks and size limit, UI validation and its captures, the review candidate, the other family's local review and fixing what it finds, the final gate, the user's input on open questions, publishing the PR with its report and screenshots, the user's review — and stopping after the PR is open. Use when the user says "open a PR", "create a pull request", "ship it", "push this", "send it for review", "I'm done with the ticket", or whenever a branch's work is finished and needs to land on main.
+---
+
+# Opening a PR
+
+The rules behind these steps are in `Docs/development-process.md` ("Task progress" has every stage's rules). Run every step from the branch's own worktree, never from the main checkout. The task was started with `./Scripts/flow.sh start` when the worktree was set up, with the ticket note as context, or for a chore with no ticket a short note of its why and what done looks like. After each step below, run `./Scripts/flow.sh` again and show the user the checklist it prints when a stage changed: it takes every step that needs no one, and says whose turn is next. When it exits 2, ask the user what it names, record the answer as it says, and run it again.
+
+## 1. Check the branch
+
+- The branch is `<type>/<kebab-slug>` (`feat`, `fix`, `chore`, `refactor`, `docs`, `test`), cut from `origin/main`, and not stacked on another unmerged branch.
+- The worktree has its untracked files. If `sync-worktrees` wasn't run when the worktree was created, run it now: `.agents/skills/sync-worktrees/sync-ignored.sh <worktree-name>`.
+- It covers one ticket. If it grew past one ticket, stop and propose a split to the user before going further.
+
+## 2. Resolve conflicts with main
+
+```bash
+git fetch origin
+git merge-tree --write-tree origin/main HEAD > /dev/null || git rebase origin/main
+```
+
+Rebase only when `merge-tree` reports a conflict; squash merge doesn't need an up-to-date branch. Do it before the candidate (S6), since a rebase makes a new one, and its checks and review start over.
+
+## 3. Pass the checks (S4–S5)
+
+Commit the implementation with its tests and complete S4 (`./Scripts/task.sh stage S4 completed`). `flow.sh` then runs the checks in `Scripts/workflow.json` on that commit, and reruns only the ones that haven't passed on it:
+
+```bash
+./Scripts/check.sh    # SwiftGen, Sourcery, format, lint, Kit dependencies, the script tests when Scripts/ changed, and the PR size limit
+./Scripts/build.sh    # Build the app for the simulator
+./Scripts/test.sh     # AllTests
+```
+
+All three must pass on the commit. `test.sh` runs only the Kits' test bundles and never compiles the app or its extensions; `build.sh` does. A check that changes the sources doesn't pass: commit what `check.sh` regenerated or reformatted, and `flow.sh` checks the new commit. `test.sh --kit <Kit>` is only for runs while iterating.
+
+- **Over 300 counted lines**: fine up to 500, the hard limit, since 300 is the target for estimates and a PR often lands bigger. Only logic and infrastructure count, the development process's files included: tests, demo fixtures, generated files, localizations, other docs, and assets don't. Don't squeeze code to get under a number. Over 500, split the work. Don't set `PR_SIZE_OVERRIDE` unless the user explicitly approved going past 500 in chat for this PR.
+- **UI change**: verify it with the `validate-ui` skill: its components' previews first, through Xcode's MCP server, then in the simulator what previews can't show, in a subagent on the session's model and effort, as that skill describes, with the relevant flags on (`./Scripts/run.sh --flag <name>`). Check both flag states.
+
+## 4. Record the candidate (S6)
+
+A change is visual when anything a screen shows changes, not only its layout or styling: a flow (a sheet that no longer opens), a control's state (a timer that pauses), or a value now filled in, on the Watch as well as the phone. When unsure, treat it as visual.
+
+For a visual change, take the screenshots of each changed screen and state once the last change is committed, formatting included, with the `validate-ui` skill's subagent, in light and dark mode, with the relevant flags on. Watch screenshots come from the paired Watch simulator, in dark mode only, since watchOS has no light mode. Check them against the `ux-design` skill's audit checklist, so the change looks like Apple built it: fix what fails and take them again, or note why it stays. Keep them, and the previews worth showing, right after taking them:
+
+```bash
+./Scripts/evidence.sh add simulator <image>... --caption "<what it shows>"
+./Scripts/evidence.sh add preview <image>... --caption "<what it shows>"
+```
+
+Then record the candidate: `./Scripts/task.sh candidate`, or `task.sh candidate --no-ui --reason <why>` when nothing a screen shows changed.
+
+## 5. Fix what the review finds (S7–S8)
+
+`flow.sh` hands the candidate to the other family's reviewer and records its code and UI/UX outcomes. Go through its findings:
+
+1. **Decide.** Critical and High are fixed. Medium is fixed, unless the user accepts its risk. Low can wait without asking the user, and the PR's report lists it. Before rejecting a finding, accepting a risk, or a fix beyond the ticket, ask the user, wait ([recording the wait](#waiting-on-the-user)), and record the answer with `task.sh decide <id> <accept|reject|extend> --reason <what the user decided>`.
+2. **Fix** with `task.sh back S4 --reason <why>` (`--fix <id>` for a Low one you fix too), commit, and complete S4. A finding whose fix changes the design goes back to S2 instead (S1 for a routine task), so its architecture review comes before it's built: `flow.sh` names the stage. The fix returns through the checks and a new candidate, with new captures if it changes what a screen shows. `flow.sh` gives its recheck targeted coverage when the fix touches only the files the findings name, and full otherwise; say otherwise with `flow.sh --coverage <targeted|full> --reason <why>` when you know better.
+
+Run at most two rounds of fixes on your own. If the third review still has findings that need action, `flow.sh` stops: show the user what's left. Once the review needs nothing more, `flow.sh` passes the final gate (S8).
+
+## 6. Ask for the user's input
+
+Settle any open question before the PR exists, such as a decision the ticket didn't settle or an assumption the user should confirm, and wait for the answers, [recording the wait](#waiting-on-the-user). When there's nothing to ask, go on without waiting: the PR opens without the user asking for it. Screenshots don't wait for approval here: the user approves them on the PR (step 8).
+
+## 7. Publish the PR
+
+```bash
+./Scripts/publish.sh --title "<Imperative sentence describing the outcome>" --body <filled-template> \
+  --ticket ~/Vaults/Brain/javier/personal/product/tepuy/issues/<ticket-note>.md \
+  [--screenshot <capture id>[#<alt text>]]... [--artifact <artifact-folder>]
+```
+
+- **Title**: a plain imperative sentence, like the history on `main` ("Keep event names as typed in the race form"). No `feat:` prefix. It becomes the squash commit subject.
+- **Body**: copy `.github/pull_request_template.md`, fill in every section, and delete the HTML comments. It becomes the squash commit body. Paste the `pr-size.sh` count into Size, and name the ticket note under Ticket. When the PR lands several fixes, as a bundle of same-area bugs does, give each one its own section under What changed. Each should also be its own commit, so the reviewer can step through them. `publish.sh` adds the Local review section: the candidate, its checks, where the task's time went, the review's outcomes, and each finding fixed, decided, or deferred.
+- **Screenshots**: for a visual change, pick the captures that show it best (`evidence.sh list --candidate <commit>` lists their ids), with alt text. gh attaches them to the PR, and they're never committed.
+- **Artifact**: for a visual change, publish an Artifact with every screenshot, each labelled with what it shows, and in a PR with several fixes, which fix it shows. Keep the screenshots as separate image files with alt text, not embedded data, and pass its folder as `--artifact`. Never add the artifact to the PR: not in its body, its comments, or the repository.
+
+`publish.sh` runs the final gate again, pushes, opens the PR, copies the ticket and the artifact to `.review/<PR number>/`, and ticks what the size doesn't count as viewed (`mark-viewed.sh`). Run it again for every later push: it updates the same PR, keeps the screenshots it shows of the same candidate unless `--screenshot` names new ones, and returns the task to the PR stage itself once the user's review had started.
+
+## 8. The user's review (S9) and stop
+
+Report the PR URL, the Artifact's link for a visual change, what was verified, and what the review found and what you fixed. [Notify](#notifications) the user that the PR is ready for review. Then stop:
+
+- When the user asks for changes that are exactly what they asked, record them with `task.sh back S4 --by javier --reason <what the user asked>`, and take them through steps 3, 4 and 7: the checks run, a visual change gets new captures, and the candidate passes S7 without the reviewer, since the user reviews it again on the same PR, whose report says the candidate wasn't independently reviewed. A change that goes further than what they asked is recorded with `task.sh back S4 --reason <why>` and goes through step 5 too, with a `targeted` recheck. When the user approves, record it: `task.sh stage S9 completed --reason <what the user approved>`.
+- Never merge, approve, or enable auto-merge. Only the user merges.
+- Don't start the next slice of the same feature until this PR merges. An independent ticket in another worktree is fine.
+- Leave the ticket open. When the user says the PR merged, record it (`task.sh stage S10 completed`), mark the ticket done (`writing-tickets` skill), close the worktree's workspace in Xcode (`XcodeCloseWorkspace`), since Xcode keeps an open workspace's DerivedData in use, run `./Scripts/clean-derived.sh` in the worktree to delete its DerivedData, remove the worktree and local branch, and end your reply by asking the user to run `/compact`.
+
+## Waiting on the user
+
+Whenever the task pauses for the user's answer in the chat, at any stage, record it: `./Scripts/task.sh wait start --reason <what's asked>` right before asking, and `./Scripts/task.sh wait end` once they answer. The timings then count it as waiting on the user, not as the stage's own time, and the checklist shows the question while it's open. That includes a stop `flow.sh` makes for the user's decision (exit 2), unless the checklist shows the stage blocked (`[!]`), which counts already: some of those stops, such as an approval it names, leave the stage active.
+
+## Notifications
+
+The user often follows the session from their phone. When you're waiting on them, for a decision `flow.sh` stopped on or a PR ready for review (step 8), push a notification if you have a push tool. In Claude that's `PushNotification`, one line that leads with what to act on, such as "PR #95 ready for review: local review clean after 1 fix". Codex has no push tool and skips this.
