@@ -1,0 +1,302 @@
+import DevFlow
+import Foundation
+
+/// The simulators and devices the scripts build for, run on, and take screenshots with. Every listing is read
+/// whole before it's matched.
+public enum Simulators {
+  // MARK: Public
+
+  /// The --device and --simulator options build, test, run and analyze take
+  public struct Target {
+    public var useDevice = false
+    public var deviceID: String?
+    public var simulator: String?
+    /// The Mac itself, for the app's macOS destination
+    public var useMac = false
+
+    /// parse_target_args: -h shows the usage, and an unknown option fails
+    public static func parse(_ arguments: [String], script: String, usage: String) throws -> Target {
+      var target = Target()
+      var rest = arguments[...]
+      while let argument = rest.popFirst() {
+        switch argument {
+        case "--help",
+          "-h":
+          throw Usage.show(usage)
+
+        case "--device",
+          "-d":
+          target.useDevice = true
+          if let next = rest.first, next.isEmpty == false, next.hasPrefix("-") == false {
+            target.deviceID = next
+            rest.removeFirst()
+          }
+
+        case "--simulator",
+          "-s":
+          guard let next = rest.first, next.isEmpty == false, next.hasPrefix("-") == false else {
+            throw Failure("--simulator requires a name")
+          }
+
+          target.simulator = next
+          rest.removeFirst()
+
+        case "--mac",
+          "-m":
+          target.useMac = true
+
+        default:
+          Log.error("Unknown option: \(argument)")
+          Log.write("Run '\(script) --help' for usage")
+          throw Exit(1)
+        }
+      }
+      if target.useDevice, target.simulator != nil {
+        throw Failure("--device and --simulator are mutually exclusive")
+      }
+      if target.useMac, target.useDevice || target.simulator != nil {
+        throw Failure("--mac takes no device or simulator")
+      }
+      return target
+    }
+  }
+
+  /// check_simulator_exists: whether a simulator with the name is listed, with the iPhones listed when it isn't
+  public static func check(_ name: String, _ ctx: Context) -> Bool {
+    let listing = available(ctx)
+    guard listing.contains(where: { $0.contains("\(name) (") }) else {
+      Log.error("Simulator '\(name)' not found")
+      Log.info("Available simulators:")
+      for line in listing where line.contains("iPhone") {
+        Log.write("  \(line)")
+      }
+      return false
+    }
+
+    Log.debug("Found simulator: \(name)")
+    return true
+  }
+
+  public static func require(_ name: String, _ ctx: Context) throws {
+    if check(name, ctx) == false {
+      throw Exit(1)
+    }
+  }
+
+  /// Waits for the simulator to boot, a second at a time
+  public static func waitForBoot(_ name: String, maxWait: Int = 30, _ ctx: Context) -> Bool {
+    Log.debug("Waiting for simulator to boot...")
+    let booted = try? NSRegularExpression(pattern: "\(NSRegularExpression.escapedPattern(for: name)) \\(.*Booted")
+    for waited in 0..<maxWait {
+      let listing = ctx.capture(["xcrun", "simctl", "list", "devices"], errorOutput: .terminal).stdout
+      if let booted, booted.firstMatch(in: listing, range: NSRange(listing.startIndex..., in: listing)) != nil {
+        Log.debug("Simulator booted in \(waited)s")
+        return true
+      }
+      sleep(1)
+    }
+    Log.error("Simulator failed to boot within \(maxWait)s")
+    return false
+  }
+
+  /// The simulator this checkout runs on and takes screenshots with: the project's name in the main checkout, and in a
+  /// worktree one of its own, "<name> <worktree folder>", so two tickets' checks never install over each other.
+  /// Its Watch pair is "<name> Watch". See "Parallel agents" in Docs/development-process.md.
+  public static func checkoutName(_ ctx: Context) -> String {
+    if ctx.isLinkedWorktree {
+      "\(ctx.project.name) \((ctx.root as NSString).lastPathComponent)"
+    } else {
+      ctx.project.name
+    }
+  }
+
+  /// Whether an available simulator has exactly that name
+  public static func exists(_ name: String, _ ctx: Context) -> Bool {
+    available(ctx).contains { $0.contains("    \(name) (") }
+  }
+
+  /// Creates a simulator with the base simulator's device type and runtime, and returns its UDID
+  public static func createLike(_ name: String, _ base: String, _ ctx: Context) -> String? {
+    guard let baseUDID = udid(of: base, ctx) else {
+      return nil
+    }
+
+    let json = ctx.capture(["xcrun", "simctl", "list", "devices", "--json"], errorOutput: .terminal).stdout
+    var found: (type: String, runtime: String)?
+    if let data = json.data(using: .utf8), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let runtimes = root["devices"] as? [String: [[String: Any]]]
+    {
+      for (runtime, devices) in runtimes {
+        for device in devices where device["udid"] as? String == baseUDID {
+          if let type = device["deviceTypeIdentifier"] as? String, type.isEmpty == false {
+            found = (type, runtime)
+          }
+        }
+      }
+    }
+    guard let found else {
+      Log.error("Could not read the device type and runtime of simulator '\(base)'")
+      return nil
+    }
+
+    Log.step("Creating the \(name) simulator, with the device type and runtime of \(base)...", to: .stderr)
+    let created = ctx.capture(["xcrun", "simctl", "create", name, found.type, found.runtime], errorOutput: .terminal)
+    return created.succeeded ? created.text : nil
+  }
+
+  /// This checkout's own simulator when it exists, created on first use in a worktree like the main checkout's, and
+  /// otherwise the first iPhone of the newest installed iOS runtime, so the pipeline never depends on a booted
+  /// simulator from an older runtime
+  public static func resolveDefault(_ ctx: Context) -> String? {
+    let name = checkoutName(ctx)
+    if exists(name, ctx) {
+      Log.debug("Using preferred simulator: \(name)", to: .stderr)
+      return name
+    }
+    if name != ctx.project.name, exists(ctx.project.name, ctx) {
+      guard createLike(name, ctx.project.name, ctx) != nil else {
+        return nil
+      }
+
+      return name
+    }
+    var inIOS = false
+    var foundInRuntime = false
+    var chosen = ""
+    for line in available(ctx) {
+      if line.hasPrefix("-- iOS ") {
+        inIOS = true
+        foundInRuntime = false
+        continue
+      }
+      if line.hasPrefix("-- ") {
+        inIOS = false
+        continue
+      }
+      guard inIOS, foundInRuntime == false, line.range(of: #"iPhone[^(]*\("#, options: .regularExpression) != nil else {
+        continue
+      }
+
+      var device = line.drop { $0 == " " || $0 == "\t" }
+      if let open = device.firstIndex(of: "(") {
+        device = device[..<open]
+      }
+      chosen = String(device).trimmingCharacters(in: .whitespaces)
+      foundInRuntime = true
+    }
+    guard chosen.isEmpty == false else {
+      Log.error("No iPhone simulator found")
+      Log.info("Create one in Xcode → Settings → Platforms")
+      return nil
+    }
+
+    Log.debug("Using available simulator: \(chosen)", to: .stderr)
+    return chosen
+  }
+
+  /// The simulator's UDID. simctl lists runtimes oldest to newest, so the last match is the newest runtime's
+  /// when a name exists more than once.
+  public static func udid(of name: String, _ ctx: Context) -> String? {
+    let line = available(ctx).last { $0.contains("\(name) (") } ?? ""
+    let pattern = #"\(([0-9A-Fa-f-]{36})\)"#
+    if let regex = try? NSRegularExpression(pattern: pattern),
+      let match = regex.matches(in: line, range: NSRange(line.startIndex..., in: line)).last,
+      let range = Range(match.range(at: 1), in: line)
+    {
+      return String(line[range])
+    }
+    Log.error("Could not resolve the UDID for simulator '\(name)'")
+    return nil
+  }
+
+  /// The iPhones xctrace lists as connected devices
+  public static func connectedDevices(_ ctx: Context) -> [String] {
+    let listing = ctx.capture(["xcrun", "xctrace", "list", "devices"], errorOutput: .merge).lines
+    guard let start = listing.firstIndex(of: "== Devices ==") else {
+      return []
+    }
+
+    let rest = listing[start...]
+    let end = rest.firstIndex(of: "== Simulators ==") ?? rest.endIndex
+    return rest[..<end].filter {
+      $0.hasPrefix("==") == false && $0.isEmpty == false && $0.lowercased().contains("iphone")
+    }
+  }
+
+  /// The UDID of the device given, when it's connected, or of the first connected iPhone
+  public static func resolveDevice(_ identifier: String?, _ ctx: Context) -> String? {
+    let devices = connectedDevices(ctx)
+    if let identifier, identifier.isEmpty == false {
+      guard devices.contains(where: { $0.contains(identifier) }) else {
+        Log.error("Device '\(identifier)' not connected")
+        Log.info("Connected devices:")
+        if devices.isEmpty {
+          Log.write("  (none)")
+        }
+        for device in devices {
+          Log.write("  \(device)")
+        }
+        return nil
+      }
+
+      return identifier
+    }
+    guard let first = devices.first else {
+      Log.error("No connected iOS devices found")
+      Log.info("Connect a device via USB or enable wireless development in Xcode")
+      return nil
+    }
+
+    var udid = first
+    if first.hasSuffix(")"), let open = first.lastIndex(of: "(") {
+      udid = String(first[first.index(after: open)..<first.index(before: first.endIndex)])
+    }
+    var name = first
+    if let open = first.firstIndex(of: "(") {
+      name = String(first[..<open]).trimmingCharacters(in: .whitespaces)
+    }
+    Log.info("Auto-detected device: \(name) (\(udid))", to: .stderr)
+    return udid
+  }
+
+  /// The xcodebuild destination: the Mac, the device, or the simulator named or the default one
+  public static func destination(
+    useDevice: Bool, deviceID: String?, simulator: String?, useMac: Bool = false, _ ctx: Context,
+  ) throws
+    -> String
+  {
+    if useMac {
+      return "platform=macOS"
+    }
+    if useDevice {
+      guard let udid = resolveDevice(deviceID, ctx) else {
+        throw Exit(1)
+      }
+
+      return "platform=iOS,id=\(udid)"
+    }
+    let name: String
+    if let simulator, simulator.isEmpty == false {
+      name = simulator
+    } else {
+      guard let resolved = resolveDefault(ctx) else {
+        throw Exit(1)
+      }
+
+      name = resolved
+    }
+    try require(name, ctx)
+    guard let udid = udid(of: name, ctx) else {
+      throw Exit(1)
+    }
+
+    return "platform=iOS Simulator,id=\(udid)"
+  }
+
+  // MARK: Internal
+
+  /// The simulators simctl lists as available
+  static func available(_ ctx: Context) -> [String] {
+    ctx.capture(["xcrun", "simctl", "list", "devices", "available"], errorOutput: .discard).lines
+  }
+}

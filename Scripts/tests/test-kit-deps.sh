@@ -1,0 +1,187 @@
+#!/bin/bash
+# Regression tests for kit-deps.sh, run against throwaway trees of fake Kits
+#
+# Usage: ./Scripts/tests/test-kit-deps.sh
+
+set -uo pipefail
+
+SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
+failures=0
+trees=()
+trap 'rm -rf "${trees[@]}"' EXIT
+# The tool the stand-in's copies of the scripts run, built once here
+export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+
+# make_kit <Kit> "<library deps>" "<test deps, or empty for no test target>" ["<third-party products>"]
+# Writes <Kit>/Package.swift and one source file per target that imports each declared Kit.
+make_kit() {
+  local kit="$1" lib_deps="$2" test_deps="$3" products="${4:-}" dep packages
+  mkdir -p "$kit/Sources/$kit"
+  { for dep in $lib_deps; do echo "internal import $dep"; done; echo "struct $kit {}"; } > "$kit/Sources/$kit/$kit.swift"
+  packages="$(for dep in $lib_deps $test_deps; do echo "$dep"; done | sort -u | grep -v "^$kit$")"
+
+  {
+    echo '// swift-tools-version: 6.0'
+    echo 'import PackageDescription'
+    echo ''
+    echo 'let package = Package('
+    echo "  name: \"$kit\","
+    echo '  dependencies: ['
+    for dep in $packages; do echo "    .package(path: \"../$dep\"),"; done
+    echo '  ],'
+    echo '  targets: ['
+    echo '    .target('
+    echo "      name: \"$kit\","
+    echo '      dependencies: ['
+    for dep in $lib_deps; do echo "        \"$dep\","; done
+    for dep in $products; do echo "        .product(name: \"$dep\", package: \"vendor\"),"; done
+    echo '      ],'
+    echo '    ),'
+    if [ -n "$test_deps" ]; then
+      echo '    .testTarget('
+      echo "      name: \"${kit}Tests\","
+      echo "      dependencies: [\"$kit\", $(for dep in $test_deps; do printf '"%s", ' "$dep"; done)],"
+      echo '    ),'
+    fi
+    echo '  ],'
+    echo ')'
+  } > "$kit/Package.swift"
+
+  if [ -n "$test_deps" ]; then
+    mkdir -p "$kit/Tests/${kit}Tests"
+    { echo "@testable import $kit"; for dep in $test_deps; do echo "import $dep"; done; } > "$kit/Tests/${kit}Tests/${kit}Tests.swift"
+  fi
+}
+
+# A tree that follows every rule: CoreKit and TestSupportKit (foundation), SharedKit (shared),
+# AKit and BKit (feature), AppKit (composition), and a Project.swift test target for AKit.
+new_tree() {
+  TREE="$(mktemp -d)"
+  trees+=("$TREE")
+  cd "$TREE" || exit 1
+  mkdir -p Scripts
+  cp "$SCRIPTS/dev" "$SCRIPTS/kit-deps.sh" Scripts/
+  mkdir -p .dev
+  cat > .dev/kit-dependencies.txt << 'EOF'
+# Test rules
+layer CoreKit foundation
+layer TestSupportKit foundation
+layer SharedKit shared
+layer AKit feature
+layer BKit feature
+layer AppKit composition
+
+wrapper Mixpanel CoreKit
+test-only TestSupportKit
+EOF
+  make_kit CoreKit "" "" "Mixpanel"
+  make_kit TestSupportKit "CoreKit" ""
+  make_kit SharedKit "CoreKit" ""
+  make_kit AKit "SharedKit CoreKit" "TestSupportKit"
+  make_kit BKit "CoreKit" ""
+  make_kit AppKit "AKit BKit SharedKit" ""
+  cat > Project.swift << 'EOF'
+let project = Project(
+  targets: [
+    .target(
+      name: "AKitTests",
+      product: .unitTests,
+      sources: ["AKit/Tests/AKitTests/**"],
+      dependencies: [
+        .package(product: "AKit", type: .runtime),
+        .package(product: "TestSupportKit", type: .runtime),
+      ]
+    ),
+  ]
+)
+EOF
+}
+
+# check <name> <expected exit> <expected output substring, or - to skip>
+check() {
+  local name="$1" expected_exit="$2" expected_text="$3" output status
+  output="$(./Scripts/kit-deps.sh 2>&1)"
+  status=$?
+  if [ "$status" -ne "$expected_exit" ] || { [ "$expected_text" != "-" ] && ! grep -qF -- "$expected_text" <<< "$output"; }; then
+    echo "FAIL: $name (exit $status; expected exit $expected_exit and \"$expected_text\")"
+    echo "$output" | sed 's/^/    /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $name"
+  fi
+}
+
+new_tree
+check "a tree that follows the rules passes" 0 "follow the layer rules"
+
+new_tree
+make_kit AKit "SharedKit CoreKit BKit" "TestSupportKit"
+check "a feature Kit depending on another feature fails" 1 "AKit/Package.swift: AKit depends on BKit: feature Kits never depend on each other"
+
+new_tree
+make_kit SharedKit "CoreKit AKit" ""
+check "a dependency pointing up a layer fails" 1 "SharedKit depends on AKit: a shared Kit may not depend on a feature Kit"
+
+new_tree
+make_kit AKit "SharedKit CoreKit TestSupportKit" ""
+check "a library depending on a test-only Kit fails" 1 "TestSupportKit is test-only, so only test targets may depend on it"
+
+new_tree
+make_kit CoreKit "" "TestSupportKit" "Mixpanel"
+check "a test target depending on a Kit that depends back fails" 1 "CoreKitTests depends on TestSupportKit: TestSupportKit depends back on CoreKit, a package cycle"
+
+new_tree
+sed -i '' '/import CoreKit/d' AKit/Sources/AKit/AKit.swift
+check "a declared Kit no file imports fails" 1 "AKit declares CoreKit, but none of its files import it"
+
+new_tree
+echo "internal import CoreKit" >> SharedKit/Sources/SharedKit/SharedKit.swift
+sed -i '' '/"CoreKit",/d' SharedKit/Package.swift
+check "an imported Kit the target doesn't declare fails" 1 "SharedKit imports CoreKit without declaring it"
+
+new_tree
+sed -i '' '/"CoreKit",/d; /import CoreKit/d' SharedKit/Package.swift SharedKit/Sources/SharedKit/SharedKit.swift
+check "a package dependency no target uses fails" 1 "SharedKit/Package.swift lists ../CoreKit, but no target depends on it"
+
+new_tree
+make_kit CKit "CoreKit" ""
+check "a Kit with no layer fails" 1 "CKit has no layer"
+
+new_tree
+make_kit BKit "CoreKit" "" "Mixpanel"
+check "a third-party package outside its wrapper fails" 1 "BKit depends on Mixpanel, but only CoreKit may"
+
+new_tree
+echo "internal import Mixpanel" >> BKit/Sources/BKit/BKit.swift
+check "a vendor module imported outside its wrapper fails" 1 "BKit imports Mixpanel, but only CoreKit may"
+
+new_tree
+sed -i '' 's/"CoreKit",/.product(name: "CoreKit", package: "CoreKit"),/' SharedKit/Package.swift
+check "a Kit declared with .product counts as a Kit dependency" 0 "follow the layer rules"
+
+new_tree
+make_kit AKit "SharedKit CoreKit" "TestSupportKit" "BKit"
+echo "internal import BKit" >> AKit/Sources/AKit/AKit.swift
+check "a Kit declared with .product follows the layer rules" 1 "AKit depends on BKit: feature Kits never depend on each other"
+
+new_tree
+sed -i '' 's/\.package(product: "TestSupportKit", type: .runtime),/&\
+        .package(product: "BKit", type: .runtime),/' Project.swift
+echo "import BKit" >> AKit/Tests/AKitTests/AKitTests.swift
+check "a Project.swift test target is checked too" 1 "Project.swift: AKitTests depends on BKit: feature Kits never depend on each other"
+
+new_tree
+make_kit AKit "SharedKit CoreKit BKit" "TestSupportKit"
+echo "exception AKit BKit some-ticket" >> .dev/kit-dependencies.txt
+check "an exception lets its offender through" 0 "follow the layer rules"
+
+new_tree
+echo "exception AKit BKit some-ticket" >> .dev/kit-dependencies.txt
+check "an exception that is no longer needed fails" 1 "the exception for AKit -> BKit is no longer needed"
+
+echo ""
+if [ "$failures" -gt 0 ]; then
+  echo "$failures test(s) failed"
+  exit 1
+fi
+echo "All kit-deps.sh tests passed"

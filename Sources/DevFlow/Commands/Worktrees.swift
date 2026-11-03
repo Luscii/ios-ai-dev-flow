@@ -1,0 +1,193 @@
+import Foundation
+
+// MARK: - SetupHooksCommand
+
+/// setup-hooks.sh: the git hooks, from Scripts/hooks. The path is relative, so every worktree runs the hooks
+/// from its own checkout.
+public enum SetupHooksCommand {
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show("Usage: setup-hooks.sh\n\nSets up git hooks by pointing to the Scripts directory")
+    }
+    let code = ctx.run(["git", "-C", ctx.root, "config", "core.hooksPath", "Scripts/hooks"])
+    if code != 0 {
+      throw Exit(code)
+    }
+    Log.write("Git hooks configured to use Scripts/hooks/")
+  }
+}
+
+// MARK: - WorktreeCommand
+
+/// wt.sh: pick a worktree, name the session, and start Claude in it
+public enum WorktreeCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    let worktrees = try "\(mainCheckout(ctx))/.worktrees"
+    let names = ((try? FileManager.default.contentsOfDirectory(atPath: worktrees)) ?? [])
+      .filter { ctx.directoryExists("\(worktrees)/\($0)") }
+      .sorted()
+    guard names.isEmpty == false else {
+      Log.write("No worktrees under \(worktrees)")
+      throw Exit(1)
+    }
+
+    var selected = arguments.first ?? ""
+    if selected.isEmpty {
+      Log.write("Select a worktree:")
+      while selected.isEmpty {
+        for (index, name) in names.enumerated() {
+          Log.write("\(index + 1)) \(name)", to: .stderr)
+        }
+        try? FileHandle.standardError.write(contentsOf: Data("worktree> ".utf8))
+        guard let answer = readLine() else {
+          throw Exit(1)
+        }
+
+        if let number = Int(answer.trimmingCharacters(in: .whitespaces)), names.indices.contains(number - 1) {
+          selected = names[number - 1]
+        } else {
+          Log.write("Invalid choice — enter a number from the list.")
+        }
+      }
+    }
+    let destination = "\(worktrees)/\(selected)"
+    guard ctx.directoryExists(destination) else {
+      Log.write("No worktree at \(destination)")
+      throw Exit(1)
+    }
+
+    try? FileHandle.standardError.write(contentsOf: Data("Session name [\(selected)]: ".utf8))
+    guard let typed = readLine() else {
+      throw Exit(1)
+    }
+
+    let name = typed.isEmpty ? selected : typed
+    FileManager.default.changeCurrentDirectoryPath(destination)
+    Log.write("→ claude --name \"\(name)\"  (\(destination))")
+    throw Exit(Shell.exec(["claude", "--name", name], environment: ctx.environment))
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: wt.sh [worktree]
+
+    Pick a worktree under .worktrees/, name the session, and run `claude --name <name>` in it. The name shows
+    in the session picker and terminal title. Exit claude to return to where you were.
+    """
+
+  /// The main checkout, the primary worktree, from the shared git directory, whichever worktree this runs in
+  static func mainCheckout(_ ctx: Context) throws -> String {
+    guard let common = ctx.git(["rev-parse", "--git-common-dir"]) else {
+      throw Failure("Not a git repository: \(ctx.root)")
+    }
+
+    let gitDirectory = common.hasPrefix("/") ? common : "\(ctx.root)/\(common)"
+    return physical((gitDirectory as NSString).deletingLastPathComponent)
+  }
+
+  /// The path with its symlinks resolved, as pwd -P prints it
+  static func physical(_ path: String) -> String {
+    guard let resolved = realpath(path, nil) else {
+      return path
+    }
+
+    defer { free(resolved) }
+    return String(cString: resolved)
+  }
+}
+
+// MARK: - SyncWorktreesCommand
+
+/// sync-worktrees: the files git doesn't track, which every worktree needs to build, copied from the main
+/// checkout into the worktrees under .worktrees/ (the sync-worktrees skill)
+public enum SyncWorktreesCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    let main = try WorktreeCommand.mainCheckout(ctx)
+    let worktrees = "\(main)/.worktrees"
+    var options = ["-aR"]
+    if ctx.environment["DRY_RUN"] == "1" {
+      options += ["-n", "-v"]
+    }
+    let targets =
+      arguments.isEmpty
+      ? ((try? FileManager.default.contentsOfDirectory(atPath: worktrees)) ?? [])
+        .filter { ctx.directoryExists("\(worktrees)/\($0)") }
+        .sorted()
+      : arguments
+    if targets.isEmpty {
+      Log.write("No worktrees found under \(worktrees) — nothing to sync.")
+      return
+    }
+
+    // The paths, expanded against the main checkout, dropping any that don't exist there
+    var existing: [String] = []
+    for pattern in paths(ctx) {
+      let matched = glob(pattern, in: main)
+      if matched.isEmpty {
+        Log.write("  skip (not present in main): \(pattern)")
+      }
+      existing += matched
+    }
+
+    for name in targets {
+      let destination = "\(worktrees)/\(name)"
+      guard ctx.directoryExists(destination) else {
+        Log.write("!! \(name): no such worktree at \(destination) — skipping")
+        continue
+      }
+
+      Log.write("==> syncing into \(name)")
+      let code = ctx.run(["rsync"] + options + existing + ["\(destination)/"], in: main)
+      if code != 0 {
+        throw Exit(code)
+      }
+    }
+    Log.write("Done.")
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: sync-ignored.sh [worktree...]
+
+    Copy the gitignored-but-needed files from the main checkout into every linked worktree under
+    .worktrees/, or only the ones named. DRY_RUN=1 previews the copy without copying anything.
+    """
+
+  /// The paths to sync, relative to the main checkout, globs allowed, from the project's config. Build and
+  /// generated artifacts (.build, .swiftpm, Derived, the workspace, DerivedData) are deliberately left out: each
+  /// worktree generates its own.
+  static func paths(_ ctx: Context) -> [String] {
+    ctx.project.syncPaths
+  }
+
+  /// The paths a pattern names in a folder, files and symlinks that exist, as the shell expands it
+  static func glob(_ pattern: String, in directory: String) -> [String] {
+    guard pattern.contains("*") else {
+      return exists("\(directory)/\(pattern)") ? [pattern] : []
+    }
+
+    let parent = (pattern as NSString).deletingLastPathComponent
+    let name = (pattern as NSString).lastPathComponent
+    let entries = ((try? FileManager.default.contentsOfDirectory(atPath: "\(directory)/\(parent)")) ?? []).sorted()
+    return entries.filter { fnmatch(name, $0, 0) == 0 }.map { "\(parent)/\($0)" }.filter {
+      exists("\(directory)/\($0)")
+    }
+  }
+
+  static func exists(_ path: String) -> Bool {
+    FileManager.default.fileExists(atPath: path)
+      || (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
+  }
+}

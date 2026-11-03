@@ -1,0 +1,4 @@
+#!/bin/bash
+# The pre-push hook: it blocks force pushes to main and pushes over the PR size limit (`dev pre-push`, in
+# Scripts/Tool), reading the refs git gives it on stdin. ./Scripts/setup-hooks.sh installs it.
+exec "$(git rev-parse --show-toplevel)/Scripts/dev" pre-push "$@"

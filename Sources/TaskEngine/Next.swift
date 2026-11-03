@@ -1,0 +1,263 @@
+import Foundation
+
+extension TaskState {
+  /// What the task needs next, and who does it, for flow.sh: a flow step is one flow.sh takes itself, through
+  /// task.sh and review.sh, and the session's turn and Javier's stop it, with what to do
+  public func next(designSha: String, head: String, coverageGiven: Bool, changed: [String]) throws -> JSON {
+    func turn(_ actor: String, _ stage: String?, _ say: String) -> JSON {
+      ["actor": .string(actor), "stage": stage.map { .string($0) } ?? .null, "say": .string(say)]
+    }
+    func step(_ stage: String, _ step: String) -> JSON {
+      ["actor": "flow", "stage": .string(stage), "step": .string(step)]
+    }
+    // A review continues the reviewer session of the last one of its type, while the task has the same reviewer.
+    // One whose last two runs failed the same way starts afresh: a resumed reviewer repeats the answer that failed
+    func review(_ stage: String, _ type: String) -> JSON {
+      var result = step(stage, "review")
+      result["type"] = .string(type)
+      let last = json["reviews"].elements.last { $0["type"].string == type }
+      let runs = last?["runs"].elements.suffix(2) ?? []
+      let repeated =
+        runs.count == 2 && runs.allSatisfy { $0["status"].string == "failed" }
+        && runs.first?["reason"] == runs.last?["reason"]
+      if let last, repeated {
+        result["resume"] = .null
+        result["afresh"] = .string(
+          "review \(last["id"].int ?? 0)'s last two runs failed the same way: \(runs.last?["reason"].string ?? "")"
+        )
+      } else if let last, last["reviewer"] == json["reviewer"], last["session"] != .null {
+        result["resume"] = last["id"]
+      } else {
+        result["resume"] = .null
+      }
+      return result
+    }
+
+    // What the findings that need action wait on: Javier for a fix beyond the ticket, and the session otherwise
+    func fix(_ stage: String) -> JSON {
+      let todo = needsAction
+      let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
+      let designStage = isDesignTask ? "S2" : "S1"
+      if beyond.isEmpty == false {
+        return turn(
+          "javier", stage,
+          "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask Javier, and record his answer: task.sh decide <id> <extend|accept|reject> --reason <what Javier decided>",
+        )
+      }
+      let designFindings = todo.filter { $0["route"].string == "design" }
+      if designFindings.isEmpty == false {
+        return turn(
+          "session", stage,
+          "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): task.sh back \(designStage) --reason <why>",
+        )
+      }
+      return turn(
+        "session", stage,
+        "Fix \(Self.ids(todo)): task.sh back S4 --reason <why>, then fix them, commit, and complete S4. A Medium one can go to Javier instead: task.sh decide <id> accept --reason <what Javier decided>",
+      )
+    }
+
+    let design = design
+    let candidate = lastCandidate
+    let blocked = stages.first { $0["status"].string == "blocked" }
+    let active = stages.first { $0["status"].string == "active" }
+    let pending = stages.first { $0["status"].string == "pending" }
+    var missing: [String] = []
+    if isDesignTask {
+      let approved = json["approvals"].elements.filter { $0["design"] == design["version"] }.compactMap {
+        $0["risk"].string
+      }
+      missing = classifiedRisks.filter { config["risks"][$0]["approval"] != .null && approved.contains($0) == false }
+    }
+    let pr = json["pr"]
+
+    guard isTicket else {
+      return turn("session", nil, "A release works its S11–S12 with task.sh --release <version>, not flow.sh")
+    }
+
+    if let blocked {
+      let id = blocked["id"].string ?? ""
+      return turn(
+        "javier", id,
+        "\(id) is blocked: \(blocked["reason"].string ?? ""). Once Javier answers, record it, set \(id) active again (task.sh stage \(id) active), and run flow.sh",
+      )
+    }
+    guard let active else {
+      guard let pending else {
+        return turn("javier", nil, "Every stage is done")
+      }
+
+      let id = pending["id"].string ?? ""
+      if id == "PR", pr != .null {
+        return turn(
+          "session", "PR",
+          "Update PR #\(pr["number"].int ?? 0) with the candidate: publish.sh [--screenshot <capture id>]...",
+        )
+      }
+      if id == "PR" {
+        return turn(
+          "session", "PR",
+          "Open the PR: publish.sh --title <title> --body <filled-in template> [--screenshot <capture id>]... --ticket <note> [--artifact <folder>]",
+        )
+      }
+      if id == "S10" {
+        return turn("javier", "S10", "Only Javier merges PR #\(pr["number"].int ?? 0)")
+      }
+      if id == "S4", missing.isEmpty == false {
+        let approvals = missing.compactMap { config["risks"][$0]["approval"].string }.joined(separator: "; ")
+        return turn(
+          "javier", "S4",
+          "\(approvals), for design v\(design["version"].int ?? 0). Ask Javier, then: task.sh approve \(missing[0]) --reason <what Javier approved, and where>",
+        )
+      }
+      return step(id, "activate")
+    }
+
+    switch active["id"].string ?? "" {
+    case "S1":
+      return turn(
+        "session", "S1",
+        "Classify the task from its ticket: task.sh classify <routine|design> [--risk <kind>]... --reason <why>",
+      )
+
+    case "S2":
+      // S2 hands its design to review once one is recorded after S2 last became active, so a design sent back,
+      // or one a fix returns to, waits for its revision
+      let events = json["events"].elements
+      let since = events.lastIndex { event in
+        let kind = event["event"].string ?? ""
+        if kind == "classify", event["as"].string == "design" {
+          return true
+        }
+        return (kind == "back" || kind == "stage") && event["stage"].string == "S2"
+          && (event["status"].string ?? "active") == "active"
+      }
+      let recorded = events[((since ?? -1) + 1)...].contains { $0["event"].string == "design" }
+      if design != .null, design["sha"].string == designSha, recorded {
+        return step("S2", "complete")
+      }
+      return turn(
+        "session", "S2",
+        "Write the technical design, answering the S2 checklist in Docs/development-process.md (isolation contracts, state lifetime, injected failures), and record it once it is ready for review: task.sh design <file>",
+      )
+
+    case "S3":
+      let record = try stage("S3")["review"]
+      if design["sha"].string != designSha {
+        return turn(
+          "session", "S3",
+          "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded. Record it again from S2: task.sh back S2 --reason <why>",
+        )
+      }
+      if record["sha"] != design["sha"] || record["outcome"].string == "needs-input" {
+        return review("S3", "architecture")
+      }
+      if (record["medium"].int ?? 0) > 0 {
+        return turn(
+          "javier", "S3",
+          "Review \(record["id"].int ?? 0) has Medium findings. Ask Javier, then: task.sh stage S3 completed --reason <what Javier decided>, or revise the design: task.sh back S2 --reason <why>",
+        )
+      }
+      return step("S3", "complete")
+
+    case "S4":
+      return turn(
+        "session", "S4", "Implement the ticket with its tests, commit it, and complete S4: task.sh stage S4 completed",
+      )
+
+    case "S5":
+      if head == "dirty" {
+        return turn("session", "S5", "Commit the changes, so the checks cover a commit")
+      }
+      let missingChecks = try unchecked(head)
+      if missingChecks.isEmpty == false {
+        var result = step("S5", "check")
+        result["checks"] = .array(missingChecks.map { .string($0) })
+        return result
+      }
+      return step("S5", "complete")
+
+    case "S6":
+      // A commit after the checks passed, such as a note added at S6, is the commit the candidate would be, so
+      // the task returns to S4 and completes it on that commit, and the checks run again
+      if head != "dirty", try unchecked(head).isEmpty == false {
+        let checked = json["checks"].elements.last?["commit"].string ?? ""
+        var result = step("S4", "back")
+        result["reason"] = .string("HEAD moved to \(head.prefix(7)) after the checks passed on \(checked.prefix(7))")
+        return result
+      }
+      return turn(
+        "session", "S6",
+        "Keep the previews and screenshots of this commit (evidence.sh add <preview|simulator> <image>...), and record it: task.sh candidate, or task.sh candidate --no-ui --reason <why> when nothing a screen shows changed",
+      )
+
+    case "S7":
+      let record = try stage("S7")["review"]
+      // The coverage a run of this candidate saved, so a recheck that stopped resumes without asking again
+      let saved =
+        json["reviews"]
+        .elements
+        .filter { $0["type"].string == "code" }
+        .flatMap { $0["runs"].elements }
+        .filter { $0["candidate"] == candidate["commit"] && $0["coverage"] != .null }
+        .last?["coverage"] ?? .null
+      let reviewed = json["reviewed"].elements
+      // The change Javier asked for, exactly as asked, passes without the reviewer
+      if candidate["directed"] != .null, record == .null || record["commit"] != candidate["commit"] {
+        return blocking.isEmpty ? step("S7", "complete") : fix("S7")
+      }
+      if record != .null, record["commit"] == candidate["commit"], (record["questions"].int ?? 0) == 0 {
+        return blocking.isEmpty ? step("S7", "complete") : fix("S7")
+      }
+      var result = review("S7", "code")
+      if reviewed.isEmpty == false, reviewed.last != candidate["id"], coverageGiven == false, saved == .null {
+        result["coverage"] = defaultCoverage(changed: changed)
+      } else {
+        result["coverage"] = saved
+      }
+      return result
+
+    case "S8":
+      return needsAction.isEmpty ? step("S8", "complete") : fix("S8")
+
+    case "PR":
+      return turn(
+        "session", "PR",
+        "PR #\(pr["number"].int ?? 0) is published, but not all of it. Run publish.sh again to update it",
+      )
+
+    case "S9":
+      return turn(
+        "javier", "S9",
+        "Javier reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""): the UI, the code, and the outcome. A change he asks for starts from S4: task.sh back S4 --by javier --reason <what Javier asked> when the fix is exactly what he asked, which passes S7 without a review, and task.sh back S4 --reason <why> when it goes further, so the reviewer rechecks it. Only Javier merges",
+      )
+
+    case let id:
+      return turn("javier", id, "Only Javier works \(id)")
+    }
+  }
+
+  /// What a recheck covers unless the session says: targeted when the fix changes only files the findings
+  /// name, which gets the earlier findings and the changes since the last candidate reviewed, and full otherwise
+  public func defaultCoverage(changed: [String]) -> JSON {
+    let named = json["findings"]
+      .elements
+      .compactMap { $0["location"].string?.split(separator: ":", maxSplits: 1).first }
+      .map(String.init)
+      .filter { $0.isEmpty == false }
+    let beyond = changed.filter { path in named.contains { path == $0 || path.hasSuffix("/" + $0) } == false }
+    if changed.isEmpty == false, beyond.isEmpty {
+      return [
+        "scope": "targeted",
+        "reason": .string("The fix changes only files the findings name: \(changed.joined(separator: ", "))"),
+      ]
+    }
+    if changed.isEmpty {
+      return ["scope": "full", "reason": "The changes since the last candidate reviewed are unknown"]
+    }
+    return [
+      "scope": "full",
+      "reason": .string("The fix changes files the findings do not name: \(beyond.joined(separator: ", "))"),
+    ]
+  }
+}

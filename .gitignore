@@ -1,0 +1,13 @@
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# The flow's runtime state in this checkout, which the tool keeps under .dev/
+.dev/tasks/
+.dev/review/
+
+# Worktrees
+.worktrees/
+
+.DS_Store

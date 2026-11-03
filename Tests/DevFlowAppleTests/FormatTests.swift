@@ -1,0 +1,99 @@
+@testable import DevFlow
+@testable import DevFlowApple
+import Foundation
+import Testing
+
+/// format.sh runs SwiftFormat and Apple swift-format until a pass changes no file
+struct FormatTests {
+  /// A checkout with fakes that settle as the real pair does: the fake swift-format wraps a "long" line, and
+  /// the fake SwiftFormat settles a "wrapped" one on the next pass. Each logs its call.
+  static func fixture(
+    swiftFormat: String = "sed -i '' 's/^wrapped$/settled/' \"$file\"",
+    appleFormat: String = "sed -i '' 's/^long$/wrapped/' \"$file\"",
+  ) -> Fixture {
+    let fixture = Fixture()
+    fixture.fakeTool(
+      "mise",
+      """
+      echo "mise $*" >> "$(dirname "$0")/../calls.log"
+      shift 3
+      for file in "$@"; do
+        case "$file" in
+          -*) break ;;
+          *) \(swiftFormat) ;;
+        esac
+      done
+      """,
+    )
+    fixture.fakeTool(
+      "xcrun",
+      """
+      if [ "$1" = "--find" ]; then
+        echo /usr/bin/swift-format
+        exit 0
+      fi
+      echo "xcrun $*" >> "$(dirname "$0")/../calls.log"
+      for file in "$@"; do
+        case "$file" in
+          *.swift) \(appleFormat) ;;
+        esac
+      done
+      """,
+    )
+    return fixture
+  }
+
+  static func format(_ file: String, in fixture: Fixture) throws -> Log.Capture {
+    let messages = Log.Capture()
+    try Log.$capture.withValue(messages) {
+      try FormatCommand.run(["\(fixture.root)/\(file)"], ctx: fixture.context)
+    }
+    return messages
+  }
+
+  @Test func `a file the formatters settle on their second pass is formatted in one run`() throws {
+    let fixture = Self.fixture()
+    fixture.write("Sample.swift", "long\n")
+    let messages = try Self.format("Sample.swift", in: fixture)
+    #expect(fixture.context.lines(of: "\(fixture.root)/Sample.swift") == ["settled"])
+    #expect(fixture.calls.count(where: { $0.hasPrefix("mise exec -- swiftformat") }) == 3)
+    #expect(fixture.calls.count(where: { $0.hasPrefix("xcrun swift-format format --in-place") }) == 3)
+    #expect(messages.contains("The formatters changed 1 file(s). Formatting again, until a pass changes none"))
+    #expect(messages.contains("Run format.sh again") == false)
+  }
+
+  @Test func `a formatted file gets one pass`() throws {
+    let fixture = Self.fixture()
+    fixture.write("Sample.swift", "settled\n")
+    let messages = try Self.format("Sample.swift", in: fixture)
+    #expect(fixture.calls.count == 2)
+    #expect(messages.contains("Formatting again") == false)
+  }
+
+  @Test func `formatters that never settle get three passes and a warning`() throws {
+    let fixture = Self.fixture(appleFormat: "echo more >> \"$file\"")
+    fixture.write("Sample.swift", "long\n")
+    let messages = try Self.format("Sample.swift", in: fixture)
+    #expect(fixture.calls.count(where: { $0.hasPrefix("xcrun") }) == 3)
+    #expect(messages.contains("The formatters still changed 1 file(s) on pass 3. Run format.sh again"))
+  }
+
+  @Test func `a file whose content ends as it started keeps its date, and a changed one gets a new date`() throws {
+    let fixture = Self.fixture()
+    fixture.write("Settled.swift", "settled\n")
+    fixture.write("Long.swift", "long\n")
+    let earlier = Date(timeIntervalSinceNow: -3600)
+    for file in ["Settled.swift", "Long.swift"] {
+      try FileManager.default.setAttributes([.modificationDate: earlier], ofItemAtPath: "\(fixture.root)/\(file)")
+    }
+    let messages = Log.Capture()
+    try Log.$capture.withValue(messages) {
+      try FormatCommand.run(["\(fixture.root)/Settled.swift", "\(fixture.root)/Long.swift"], ctx: fixture.context)
+    }
+    func date(_ file: String) throws -> Date? {
+      try FileManager.default.attributesOfItem(atPath: "\(fixture.root)/\(file)")[.modificationDate] as? Date
+    }
+    #expect(try date("Settled.swift") == earlier)
+    #expect(try date("Long.swift").map { $0 > earlier } == true)
+  }
+}

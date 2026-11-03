@@ -1,0 +1,349 @@
+import Foundation
+import TaskEngine
+
+/// flow.sh: this worktree's task through its stages: each step that needs no one, the design and the candidate
+/// handed to the other family's reviewer, and a stop at the session's next turn or at what only Javier decides.
+/// The session that owns the task runs it, and keeps its own model and effort for everything it does. See
+/// "Task progress" in Docs/development-process.md. Tests: Scripts/tests/test-flow.sh
+public enum FlowCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    var rest = arguments[...]
+    let starting = rest.first == "start"
+    if starting {
+      rest.removeFirst()
+    }
+    var model = ""
+    var effort = ""
+    var coverage = ""
+    var why = ""
+    var context: [String] = []
+    while let argument = rest.popFirst() {
+      switch argument {
+      case "--help",
+        "-h":
+        throw Usage.show(usage)
+
+      case "--context",
+        "--coverage",
+        "--effort",
+        "--model",
+        "--reason":
+        guard let value = rest.popFirst() else {
+          throw Failure("\(argument) needs a value")
+        }
+
+        switch argument {
+        case "--model":
+          model = value
+        case "--effort":
+          effort = value
+        case "--coverage":
+          coverage = value
+        case "--reason":
+          why = value
+        default:
+          let file = ctx.absolute(value)
+          guard ctx.fileExists(file) else {
+            throw Failure("--context needs a file: \(value)")
+          }
+
+          context.append(file)
+        }
+
+      default:
+        throw Failure("Unknown option: \(argument)")
+      }
+    }
+    if coverage.isEmpty == false, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
+      throw Failure("Say what the recheck covers, and why: --coverage <targeted|full> --reason <why>")
+    }
+
+    // One runner per worktree at a time, from before a task starts, so only the session edits the worktree, a
+    // review runs on a candidate nobody moves, and no second start overwrites the saved state. The lock is an
+    // flock on the file, which the system releases however the runner ends. The file names the runner holding it.
+    try FileManager.default.createDirectory(atPath: "\(ctx.root)/\(Task.folder)", withIntermediateDirectories: true)
+    let lockPath = "\(ctx.root)/\(Task.folder)/flow.lock"
+    let lock = open(lockPath, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+    guard lock >= 0 else {
+      throw Failure("Couldn't open \(ctx.relative(lockPath))")
+    }
+
+    if flock(lock, LOCK_EX | LOCK_NB) != 0 {
+      let holder = ((try? String(contentsOfFile: lockPath, encoding: .utf8)) ?? "").trimmingCharacters(
+        in: .whitespacesAndNewlines
+      )
+      throw Failure("flow.sh (process \(holder)) is already advancing this worktree's task. One runs at a time.")
+    }
+    _ = fcntl(lock, F_SETFD, FD_CLOEXEC)
+    ftruncate(lock, 0)
+    _ = "\(getpid())\n".withCString { write(lock, $0, strlen($0)) }
+
+    let task = try Task.current(ctx)
+    if starting {
+      if context.isEmpty {
+        throw Failure(
+          "Give the reviewers the ticket, with its acceptance criteria, and the decisions so far, or for a chore with no ticket a short note with its why and what done looks like: --context <file>"
+        )
+      }
+      _ = try task.start(model: model, effort: effort)
+    }
+    var state = try task.load()
+    let savedModel = state.json["session"]["model"].string ?? ""
+    let savedEffort = state.json["session"]["effort"].string ?? ""
+    // A stage change never changes the session's settings: only Javier does, and task.sh switch records it. An
+    // effort the task started without is recorded once the session reads it.
+    if model.isEmpty == false, model != savedModel {
+      throw Failure(
+        "This session works as \(model), but the task saved \(savedModel). Only Javier changes the model. Ask him, then: task.sh switch --model <id> [--effort <level>] --reason <what Javier asked>",
+        code: 2,
+      )
+    }
+    if effort.isEmpty == false, savedEffort.isEmpty {
+      try task.update {
+        try $0.switchSettings(model: savedModel, effort: effort, reason: "The session read its effort")
+      }
+    } else if effort.isEmpty == false, effort != savedEffort {
+      throw Failure(
+        "This session works at \(effort), but the task saved \(savedEffort). Only Javier changes the effort. Ask him, then: task.sh switch --model <id> --effort <level> --reason <what Javier asked>",
+        code: 2,
+      )
+    }
+
+    // The context every review gets, kept with the task
+    if context.isEmpty == false {
+      try task.update { $0.addContext(context) }
+    }
+    state = try task.load()
+    let contextFiles = state.json["context"].elements.compactMap(\.string)
+
+    // What the stages need from this Mac, for either family. A missing reviewer stops the task. Previews or
+    // screenshots that can't be attached are reported, so the session says which check stood in.
+    if starting {
+      let cli = state.json["reviewer"]["family"].string == "claude" ? "claude" : "codex"
+      guard ctx.which(cli) != nil else {
+        throw Failure(
+          "\(cli) isn't installed, so no \(state.json["reviewer"]["model"].string ?? "") review can run at S3 or S7"
+        )
+      }
+
+      if ctx.capture(["xcrun", "--find", "mcpbridge"], errorOutput: .discard).succeeded == false {
+        Log.warning(
+          "Xcode has no MCP bridge (xcrun mcpbridge), so no preview renders. Say so, and which simulator check stands in."
+        )
+      }
+      for config in [".mcp.json", ".codex/config.toml"] {
+        let text = (try? String(contentsOfFile: "\(ctx.root)/\(config)", encoding: .utf8)) ?? ""
+        if text.contains("mcpbridge") == false {
+          Log.warning("\(config) doesn't give its agent Xcode's MCP server, so previews don't render from that family")
+        }
+      }
+      if ctx.capture(["gh", "pr", "create", "--help"], errorOutput: .merge).stdout.contains("--attach") == false {
+        Log.warning("This gh can't attach screenshots to a PR, which publish.sh needs for a UI change: brew upgrade gh")
+      }
+    }
+
+    // The checklist is shown when the task starts, and again after a run that advanced it
+    if starting {
+      Log.write(state.show())
+    }
+    var steps = 0
+    while true {
+      state = try task.load()
+      let next = try task.next(state, coverageGiven: coverage.isEmpty == false)
+      let actor = next["actor"].string ?? ""
+      let stage = next["stage"].string ?? ""
+      let step = next["step"].string ?? ""
+      if actor != "flow" {
+        if steps > 0 {
+          Log.write("")
+          Log.write(state.show())
+        }
+        Log.write("")
+        if stage.isEmpty == false {
+          Log.write("Next: \(title(stage, state)) · \(who(actor, state))")
+        }
+        if actor == "javier" {
+          Log.write("\(next["say"].string ?? "").")
+          Log.warning("Waiting on Javier. Ask him in the chat, and let nothing that depends on his answer go ahead.")
+          throw Exit(2)
+        }
+        Log.write("\(next["say"].string ?? ""). Then run flow.sh again.")
+        return
+      }
+
+      let before = Shell.sha256(of: task.statePath)
+      var code: Int32 = 0
+      let cleanup = Interrupts.shared.push {
+        Log.error("Interrupted at \(stage). Run flow.sh again to continue.")
+      }
+      switch step {
+      case "activate":
+        do {
+          try task.stage(stage, "active")
+          Log.step("\(title(stage, state)) · \(role(stage, state))")
+        } catch {
+          report(error)
+          code = 1
+        }
+
+      case "complete":
+        do {
+          try task.stage(stage, "completed")
+          Log.success("\(title(stage, state)) completed")
+        } catch {
+          report(error)
+          code = 1
+        }
+
+      case "check":
+        do {
+          _ = try task.check(next["checks"].elements.compactMap(\.string), state: task.load())
+        } catch {
+          report(error)
+          code = 1
+        }
+
+      case "back":
+        // The task returns to the stage and completes it on the commit the worktree holds, so the checks run again
+        do {
+          let reason = next["reason"].string ?? ""
+          try task.back(to: stage, reason: reason)
+          try task.stage(stage, "completed")
+          Log.step(
+            "\(title(stage, state)) again, since \(reason), and completed on the new commit: the checks run on it"
+          )
+        } catch {
+          report(error)
+          code = 1
+        }
+
+      case "review":
+        let type = next["type"].string ?? ""
+
+        var arguments: [String] = []
+        if let resume = next["resume"].int {
+          arguments = ["resume", String(resume)]
+        } else {
+          arguments = [type]
+        }
+        for file in contextFiles {
+          arguments += ["--context", file]
+        }
+        // The coverage given now, or the one an interrupted or failed run of this candidate's recheck saved
+        let scope = coverage.isEmpty ? (next["coverage"]["scope"].string ?? "") : coverage
+        let scopeWhy = why.isEmpty ? (next["coverage"]["reason"].string ?? "") : why
+        if type == "code", scope.isEmpty == false {
+          arguments += ["--coverage", scope, "--reason", scopeWhy]
+        }
+        Log.write("")
+        var handing = "Handing \(title(stage, state)) to the \(role(stage, state))"
+        if let resume = next["resume"].int {
+          handing += ", in its review \(resume)"
+        } else if let afresh = next["afresh"].string {
+          handing += ", in a new review, since \(afresh)"
+        }
+
+        Log.step(handing)
+        // The review exits 2 when it needs Javier, and blocks its stage, which the next step reports
+        do {
+          try ReviewCommand.run(arguments, ctx: ctx)
+        } catch let exit as Exit {
+          code = exit.code == 2 ? 0 : exit.code
+        } catch {
+          report(error)
+          code = 1
+        }
+
+      default:
+        throw Failure("The flow has no step \(step)")
+      }
+      Interrupts.shared.pop(cleanup)
+      if code == 130 {
+        throw Exit(130)
+      }
+      if code != 0 {
+        throw Failure(
+          "Stopped at \(title(stage, state)): its \(step) didn't succeed, so nothing after it ran. Fix what it says, then run flow.sh again."
+        )
+      }
+      if Shell.sha256(of: task.statePath) == before {
+        throw Failure("The \(step) of \(title(stage, state)) changed nothing, so flow.sh stops rather than repeat it")
+      }
+      steps += 1
+    }
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: flow.sh start --model <id> [--effort <level>] --context <file>...
+           flow.sh [--model <id>] [--effort <level>] [--context <file>]... [--coverage <targeted|full> --reason <why>]
+
+    start saves the task with task.sh start, keeps the --context files (the ticket, the spec, decisions) for
+    every review, and checks the tools the stages need. Then, and on every later run, it takes each step
+    that needs no one: it activates the next stage, runs the checks that haven't passed on this commit,
+    completes a stage whose gate passes, and has the other family review the design at S3 and the
+    candidate at S7, or continues a review that was interrupted. It stops at the session's turn, such as
+    the implementation, the candidate, or publishing, and at what only Javier decides, and says what's next.
+    --model and --effort, when given, have to be the settings the task saved. The effort is given when the
+    session can read it, Claude in the desktop app from get_session self and Codex from its config, and a
+    later run records one the task started without. A fix's recheck covers what the fix changed: targeted
+    when it changes only files the findings name, and full otherwise, unless --coverage says what it covers,
+    as review.sh takes it. It never merges, and never publishes. The checklist is shown on start, and after
+    a run that advanced the task; otherwise only what's next.
+
+    Exits 0 at the session's turn, 2 at Javier's, 130 when interrupted, and 1 on failure.
+
+    Options:
+      -h, --help    Show this help message
+    """
+
+  /// A step's error, as the engine printed it when it ran as its own process
+  static func report(_ error: Error) {
+    switch error {
+    case let failure as Failure:
+      if failure.message.isEmpty == false {
+        Log.error(failure.message)
+      }
+
+    case let taskError as TaskError:
+      Log.error(taskError.message)
+
+    case is Exit:
+      break
+
+    default:
+      Log.error("\(error)")
+    }
+  }
+
+  /// Who that is, and for the session, the settings any work it delegates runs with
+  static func who(_ actor: String, _ state: TaskState) -> String {
+    switch actor {
+    case "javier":
+      return "Javier"
+
+    case "reviewer":
+      return "reviewer: \(Settings(state.json["reviewer"])?.at ?? "")"
+
+    default:
+      let at = Settings(state.json["session"])?.at ?? ""
+      return "session: \(at). Anything it delegates, UI validation included, runs as \(at) too"
+    }
+  }
+
+  /// Who works the stage
+  static func role(_ stage: String, _ state: TaskState) -> String {
+    who((try? state.stage(stage))?["owner"].string ?? "", state)
+  }
+
+  static func title(_ stage: String, _ state: TaskState) -> String {
+    let record = (try? state.stage(stage)) ?? .null
+    return "\(record["id"].string ?? stage) \(record["title"].string ?? "")"
+  }
+}

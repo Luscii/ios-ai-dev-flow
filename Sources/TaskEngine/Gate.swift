@@ -1,0 +1,202 @@
+import Foundation
+
+extension TaskState {
+  /// What a ticket's stage needs before it takes a status: S1 completes by classifying, only a routine
+  /// classification skips S2–S3, and S4 needs the design that S3 accepted, with the approvals its risks need.
+  /// S5 needs every check passed on the commit the worktree holds (`head`, or "dirty" when it has changes), S6
+  /// completes by recording the candidate, and S7 by a review of that candidate with nothing blocking, or
+  /// the change Javier asked for. S8, the final gate, needs that review, checks, and material to still cover
+  /// the worktree, and no finding to need action. The PR opens or updates only while S8 still passes, and
+  /// completes by publishing the candidate.
+  public func gate(
+    _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
+    material: [String],
+  ) throws {
+    guard isTicket else {
+      return
+    }
+
+    switch (id, status) {
+    case ("S1", "completed"):
+      throw TaskError("Complete S1 by classifying the task: classify <routine|design> --reason <why>")
+
+    case ("S2", "skipped"),
+      ("S3", "skipped"):
+      throw TaskError("Only a routine classification skips \(id): back S1 --reason <why>, then classify routine")
+
+    case ("S2", "completed"):
+      try currentDesign(sha: designSha)
+      let sentBack = try stage("S3")["history"].elements.contains {
+        $0["review"]["sha"] == design["sha"] && $0["review"]["outcome"].string == "changes-required"
+      }
+      if sentBack {
+        throw TaskError(
+          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: design <file>"
+        )
+      }
+
+    case ("S3", "active"),
+      ("S3", "completed"):
+      if stageStatus("S2") != "completed" {
+        throw TaskError("S3 reviews the design S2 completed. Complete S2 first: stage S2 completed")
+      }
+      if status == "completed" {
+        try currentDesign(sha: designSha)
+        let review = try stage("S3")["review"]
+        if review["sha"] != design["sha"] || review["outcome"].string != "accepted" {
+          throw TaskError(
+            "No architecture review accepted design v\(design["version"].int ?? 0). Have it reviewed: review.sh architecture"
+          )
+        }
+        if (review["medium"].int ?? 0) > 0, reason.isEmpty {
+          throw TaskError(
+            "Review \(review["id"].int ?? 0) has Medium findings. Revise the design (back S2 --reason <why>), or give Javier's decision: --reason <what Javier decided>"
+          )
+        }
+      }
+
+    case ("S4", "active"),
+      ("S4", "completed"):
+      if stageStatus("S1") != "completed" {
+        throw TaskError("Classify the task before S4: classify <routine|design> --reason <why>")
+      } else if isDesignTask == false {
+        if stageStatus("S2") != "skipped" || stageStatus("S3") != "skipped" {
+          throw TaskError("A routine task skips S2 and S3")
+        }
+      } else if stageStatus("S3") != "completed" {
+        throw TaskError("S4 waits for S3 to accept the design")
+      } else {
+        try currentDesign(sha: designSha)
+        let version = design["version"]
+        let approved = json["approvals"].elements.filter { $0["design"] == version }.compactMap { $0["risk"].string }
+        let missing = classifiedRisks.filter {
+          config["risks"][$0]["approval"] != .null && approved.contains($0) == false
+        }
+        if let first = missing.first {
+          let approvals = missing.compactMap { config["risks"][$0]["approval"].string }.joined(separator: "; ")
+          throw TaskError(
+            "An architecture review doesn't replace Javier's approval: \(approvals), for design v\(version.int ?? 0). Ask Javier, then: approve \(first) --reason <what Javier approved, and where>"
+          )
+        }
+      }
+      if status == "completed" {
+        let unchanged = json["classification"]["unchanged"].elements.compactMap(\.string)
+        let leftOut = detected.filter { classifiedRisks.contains($0) == false && unchanged.contains($0) == false }
+        if leftOut.isEmpty == false {
+          throw TaskError(
+            "The changes show \(titles(of: leftOut)), which the classification left out. Classify again: back S1 --reason <why>"
+          )
+        }
+      }
+
+    case ("S5", "completed"):
+      if head == "dirty" {
+        throw TaskError("Commit the changes, then check that commit: check")
+      }
+      let missing = try unchecked(head)
+      if missing.isEmpty == false {
+        throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(head.prefix(7)). Run: check")
+      }
+
+    case ("S6", "completed"):
+      throw TaskError("Complete S6 by recording the candidate: candidate")
+
+    case ("S7", "active"):
+      if stageStatus("S6") != "completed" {
+        throw TaskError("S7 reviews the candidate S6 recorded. Record it first: candidate")
+      }
+
+    case ("S7", "completed"):
+      let review = try stage("S7")["review"]
+      let candidate = lastCandidate
+      let recorded = try stage("S6")["candidate"]
+      // The change Javier asked for on the PR, exactly as asked, passes without a review: Javier reviews it again at S9
+      if candidate["directed"] != .null, candidate["commit"] == recorded,
+        review == .null || review["commit"] != candidate["commit"]
+      {
+        if head != candidate["commit"].string {
+          throw TaskError(
+            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: back S5 --reason <why>"
+          )
+        }
+        if blocking.isEmpty == false {
+          throw TaskError(
+            "\(Self.ids(blocking)) block the candidate. Fix them (back S4 --reason <why>), unless Javier rejects them: decide <id> reject --reason <what Javier decided>"
+          )
+        }
+      } else if review == .null || review["commit"] != recorded {
+        throw TaskError("No review covers the candidate. Have it reviewed: review.sh code")
+      } else if head != review["commit"].string {
+        throw TaskError(
+          "The worktree isn't candidate \(review["candidate"].int ?? 0) anymore. Go back to S5 to check the change: back S5 --reason <why>"
+        )
+      } else if (review["questions"].int ?? 0) > 0 {
+        throw TaskError(
+          "Review \(review["id"].int ?? 0) asks Javier questions. Once answered, have it rechecked: review.sh resume \(review["id"].int ?? 0)"
+        )
+      } else if blocking.isEmpty == false {
+        throw TaskError(
+          "\(Self.ids(blocking)) block the candidate. Fix them (back S4 --reason <why>), unless Javier rejects them: decide <id> reject --reason <what Javier decided>"
+        )
+      }
+
+    case ("S8", "completed"):
+      try finalGate(designSha: designSha, head: head, material: material)
+
+    case ("PR", "active"):
+      if stageStatus("S8") != "completed" {
+        throw TaskError("The PR opens or updates after the final local gate. Complete S8 first: stage S8 completed")
+      }
+      try finalGate(designSha: designSha, head: head, material: material)
+
+    case ("PR", "completed"):
+      throw TaskError("Complete the PR stage by publishing the candidate: publish.sh")
+
+    default:
+      return
+    }
+  }
+
+  /// S8: the candidate S7 passed, or whose review Javier skipped with its reason recorded, with its checks, diff
+  /// and captures as recorded, the design as accepted, and no finding that needs action
+  private func finalGate(designSha: String, head: String, material: [String]) throws {
+    let s7 = try stage("S7")
+    let review = s7["review"]
+    let candidate = lastCandidate
+    let commit = candidate["commit"]
+    let reviewCovers = review["commit"] == commit
+    let recorded = try stage("S6")["candidate"]
+    let reviewed = s7["status"].string == "completed" && (reviewCovers || s7["directed"]["commit"] == commit)
+    // A skipped review is Javier's decision, recorded with its reason, on the candidate S6 recorded
+    let skipped = s7["status"].string == "skipped"
+    if (reviewed || skipped) == false || recorded != commit {
+      throw TaskError("S8 passes the candidate S7 reviewed. Complete S7 first: stage S7 completed")
+    }
+    let short = (commit.string ?? "").prefix(7)
+    if head != commit.string {
+      let after = reviewCovers ? "review \(review["id"].int ?? 0) of" : "candidate \(candidate["id"].int ?? 0),"
+      throw TaskError("The worktree changed after \(after) \(short). Check the change from S5: back S5 --reason <why>")
+    }
+    let missing = try unchecked(commit.string ?? "")
+    if missing.isEmpty == false {
+      throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(short). Run: check")
+    }
+    let recordedMaterial = [candidate["diffSha"]] + candidate["ui"]["captures"].elements.map { $0["sha"] }
+    if material.map(JSON.string) != recordedMaterial {
+      throw TaskError(
+        "Candidate \(candidate["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record it again: back S6 --reason <why>"
+      )
+    }
+    if isDesignTask {
+      try currentDesign(sha: designSha)
+      if try stage("S3")["review"]["sha"] != design["sha"] {
+        throw TaskError("The design changed after S3 accepted it. Have it reviewed from S2: back S2 --reason <why>")
+      }
+    }
+    if needsAction.isEmpty == false {
+      throw TaskError(
+        "\(Self.ids(needsAction)) still need action: a fix (back S4 --reason <why>), or Javier's decision: decide <id> <accept|reject> --reason <what Javier decided>"
+      )
+    }
+  }
+}

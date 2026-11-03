@@ -1,0 +1,606 @@
+import Foundation
+
+// MARK: - ReviewAnswer
+
+/// A finding's answer from a code review, as review.sh records it through `reviewed`
+public struct ReviewAnswer {
+  // MARK: Lifecycle
+
+  public init(json: JSON) {
+    self.json = json
+  }
+
+  // MARK: Public
+
+  public let json: JSON
+}
+
+extension TaskState {
+  // MARK: start
+
+  /// A new task: the session's settings, the reviewer's, the configuration as it is, and the checklist
+  public static func start(
+    task: String, kind: String, branch: String?, model: String?, effort: String?, config: JSON, now: String,
+  ) throws -> TaskState {
+    let (session, reviewer) = try resolve(model: model, effort: effort, in: config)
+    let checklist = config["checklists"][kind]
+    guard checklist != .null else {
+      throw TaskError(".dev/config.json has no \(kind) checklist")
+    }
+
+    if checklist.elements.contains(where: { $0["owner"].isIn("session", "reviewer", "javier") == false }) {
+      throw TaskError("Every stage in .dev/config.json is owned by the session, the reviewer, or javier")
+    }
+    var stages = checklist.elements.map { stage -> JSON in
+      var stage = stage
+      stage.merge(["status": "pending", "history": []])
+      return stage
+    }
+    var state = TaskState(
+      json: [
+        "task": .string(task), "kind": .string(kind), "branch": branch.map { .string($0) } ?? .null,
+        "created": .string(now),
+        "session": session.json, "reviewer": reviewer.json, "config": config, "stages": .array(stages),
+        "events": [["at": .string(now), "event": "start", "session": session.json, "reviewer": reviewer.json]],
+      ], now: now,
+    )
+    stages[0].merge(["status": "active", "by": state.by(stage: stages[0]), "at": .string(now)])
+    state.json["stages"] = .array(stages)
+    return state
+  }
+
+  // MARK: stage
+
+  /// Sets a stage's status, one active at a time, through its gate
+  public mutating func setStage(
+    _ id: String, _ status: String, reason: String, candidate: String, designSha: String, detected: [String],
+    head: String, material: [String],
+  ) throws {
+    let stamp = JSON.string(now)
+    let i = try position(id)
+    let other = stages.first { $0["status"].string == "active" && $0["id"].string != id }?["id"].string
+    if stages[(i + 1)...].contains(where: { $0["status"].string != "pending" }) {
+      throw TaskError("Later stages have results. Return to \(id) with: back \(id) --reason <why>")
+    }
+    if status == "active", let other {
+      throw TaskError("\(other) is still active. Complete, skip, or block it first")
+    }
+    try gate(id, status, reason: reason, designSha: designSha, detected: detected, head: head, material: material)
+    // Only Javier merges, so the merge completes his review if nothing recorded it
+    if id == "S10", status == "completed",
+      let review = stages.firstIndex(where: { $0["id"].string == "S9" && $0["status"].isIn("pending", "active") })
+    {
+      let reviewer = by(stage: stages[review])
+      update(stage: review) { $0.merge(["status": "completed", "reason": "Merged", "by": reviewer, "at": stamp]) }
+      record(event: ["event": "stage", "stage": "S9", "status": "completed", "reason": "Merged"])
+    }
+    let last = lastCandidate
+    update(stage: i) { stage in
+      stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
+      if candidate.isEmpty == false {
+        stage["candidate"] = .string(candidate)
+      }
+      // S7 completed on the change Javier asked for records that, with the candidate, in place of a review
+      if id == "S7", status == "completed", last["directed"] != .null,
+        stage["review"] == .null || stage["review"]["commit"] != last["commit"]
+      {
+        stage["directed"] = ["candidate": last["id"], "commit": last["commit"], "reason": last["directed"]["reason"]]
+      }
+    }
+    if status == "active" || status == "completed" {
+      let worker = by(stage: stages[i])
+      update(stage: i) { $0["by"] = worker }
+    }
+    record(event: ["event": "stage", "stage": .string(id), "status": .string(status), "reason": stages[i]["reason"]])
+  }
+
+  // MARK: amend
+
+  /// Corrects the classification's reason while S4 is active, as an amendment that keeps the reason it replaces.
+  /// The kind and the risks stay: changing them goes back to S1.
+  public mutating func amendClassification(reason: String) throws {
+    let stamp = JSON.string(now)
+    guard json["classification"] != .null else {
+      throw TaskError("This task isn't classified yet: classify <routine|design> --reason <why>")
+    }
+    guard try stage("S4")["status"].string == "active" else {
+      throw TaskError("A classification is amended while S4 is active. To classify again: back S1 --reason <why>")
+    }
+
+    let replaced = json["classification"]["reason"]
+    json["classification"]["amendments"] = .array(
+      json["classification"]["amendments"].elements + [["reason": replaced, "at": stamp]]
+    )
+    json["classification"]["reason"] = .string(reason)
+    for (index, stage) in stages.enumerated() where stage["id"].isIn("S2", "S3") && stage["status"] == "skipped" {
+      update(stage: index) { $0["reason"] = .string("Routine: \(reason)") }
+    }
+    record(event: ["event": "amend", "reason": .string(reason), "replaced": replaced])
+  }
+
+  // MARK: wait
+
+  /// Starts or ends a wait on Javier's answer in the chat, which the timings count as waiting on him
+  public mutating func wait(_ status: String, reason: String) throws {
+    let waiting = json["waiting"] != .null
+    switch status {
+    case "start":
+      if waiting {
+        throw TaskError("Already waiting on Javier: \(json["waiting"]["reason"].string ?? ""). End it first: wait end")
+      }
+      if reason.isEmpty {
+        throw TaskError("Say what Javier is asked: wait start --reason <what's asked>")
+      }
+      json["waiting"] = ["reason": .string(reason), "at": .string(now)]
+
+    case "end":
+      if waiting == false {
+        throw TaskError(
+          "Nothing is waiting on Javier. Start a wait when you ask him: wait start --reason <what's asked>"
+        )
+      }
+      json["waiting"] = .null
+
+    default:
+      throw TaskError("A wait starts or ends: wait <start|end>")
+    }
+    record(event: ["event": "wait", "status": .string(status), "reason": reason.isEmpty ? .null : .string(reason)])
+  }
+
+  // MARK: classify
+
+  /// Completes S1: a design task goes through S2–S3, a routine one skips them. A risk in `unchanged` is one whose
+  /// paths the changes touch without changing their logic, as a formatter's pass does, so it isn't left out
+  public mutating func classify(
+    as kind: String, risks: [String], unchanged: [String] = [], reason: String, detected: [String],
+  ) throws {
+    let stamp = JSON.string(now)
+    guard isTicket else {
+      throw TaskError("Only a ticket is classified")
+    }
+
+    let i = try position("S1")
+    let known = config["risks"]
+    guard known != .null else {
+      throw TaskError("This task's configuration has no risks to classify by")
+    }
+
+    let knownRisks = known.fields.keys.sorted()
+    if stages[i]["status"].isIn("active", "blocked") == false {
+      throw TaskError("S1 isn't active. To classify again: back S1 --reason <why>")
+    }
+    let unknown = (risks + unchanged).filter { knownRisks.contains($0) == false }
+    if unknown.isEmpty == false {
+      throw TaskError("No risk \(unknown.joined(separator: ", ")). Use: \(knownRisks.joined(separator: ", "))")
+    }
+    if kind == "routine", risks.isEmpty == false {
+      throw TaskError("A task with a risk needs a design: classify design")
+    }
+    if kind == "routine" {
+      let fixing = json["fixing"].elements.compactMap(\.string)
+      let designFixes = try addressed(named: fixing).filter { $0["route"].string == "design" }
+      if designFixes.isEmpty == false {
+        throw TaskError(
+          "\(Self.ids(designFixes)) change the design, so its fix needs a design and its review: classify design"
+        )
+      }
+    }
+    let leftOut = detected.filter { risks.contains($0) == false && unchanged.contains($0) == false }
+    if leftOut.isEmpty == false {
+      throw TaskError(
+        "The changes show \(titles(of: leftOut)), so classify with: \(leftOut.lazy.map { "--risk \($0)" }.joined(separator: " ")), or --logic-unchanged <kind> for one whose logic they keep"
+      )
+    }
+    json["classification"] = [
+      "design": .bool(kind == "design"), "risks": .array(risks.map { .string($0) }),
+      "unchanged": .array(unchanged.map { .string($0) }),
+      "detected": .array(detected.map { .string($0) }), "reason": .string(reason), "at": stamp,
+    ]
+    let worker = by(stage: stages[i])
+    update(stage: i) { $0.merge(["status": "completed", "reason": .null, "by": worker, "at": stamp]) }
+    if kind == "routine" {
+      for (index, stage) in stages.enumerated() where stage["id"].isIn("S2", "S3") {
+        update(stage: index) { $0.merge(["status": "skipped", "reason": .string("Routine: \(reason)"), "at": stamp]) }
+      }
+    } else {
+      let nextBy = by(stage: stages[i + 1])
+      update(stage: i + 1) { $0.merge(["status": "active", "by": nextBy, "at": stamp]) }
+    }
+    record(event: [
+      "event": "classify", "as": .string(kind), "risks": .array(risks.map { .string($0) }),
+      "unchanged": .array(unchanged.map { .string($0) }),
+      "detected": .array(detected.map { .string($0) }), "reason": .string(reason),
+    ])
+  }
+
+  // MARK: design
+
+  /// Records the next version of the design, while S2 is active
+  public mutating func recordDesign(file: String, copy: String, sha: String) throws -> Int {
+    let stamp = JSON.string(now)
+    guard isTicket, stageStatus("S2") == "active" else {
+      throw TaskError("A design is recorded while S2 is active")
+    }
+
+    let version = json["designs"].elements.count + 1
+    json["designs"].append([
+      "version": .int(version), "file": .string(file), "copy": .string(copy), "sha": .string(sha), "at": stamp,
+    ])
+    record(event: ["event": "design", "version": .int(version), "sha": .string(sha)])
+    return version
+  }
+
+  // MARK: approve
+
+  /// Records Javier's approval of the current design, as its risk needs
+  public mutating func approve(risk: String, reason: String, designSha: String) throws {
+    let stamp = JSON.string(now)
+    try currentDesign(sha: designSha)
+    guard classifiedRisks.contains(risk), config["risks"][risk]["approval"] != .null else {
+      throw TaskError("The classification has no risk \(risk) that needs Javier's approval")
+    }
+
+    json["approvals"].append([
+      "risk": .string(risk), "design": design["version"], "reason": .string(reason), "at": stamp,
+    ])
+    record(event: ["event": "approve", "risk": .string(risk), "design": design["version"], "reason": .string(reason)])
+  }
+
+  // MARK: back
+
+  /// Returns to an earlier stage, invalidating the later results
+  public mutating func back(to id: String, reason: String, fixes: [String], by: String) throws {
+    let stamp = JSON.string(now)
+    let i = try position(id)
+    if stages[(i + 1)...].contains(where: { $0["status"].string != "pending" }) == false {
+      throw TaskError("No later stage has a result. Use: stage \(id) active")
+    }
+    if let active = stages[..<i].first(where: { $0["status"].string == "active" })?["id"].string {
+      throw TaskError("\(active) is active, before \(id)")
+    }
+    // A ticket's fix records the findings it addresses, so a recheck counts an unsuccessful fix only for those
+    if isTicket {
+      try route(to: i, named: fixes)
+      let s6 = try position("S6")
+      if i <= s6 {
+        let addressed = try addressed(named: fixes).compactMap { $0["id"].string }
+        let fixing = Array(Set(json["fixing"].elements.compactMap(\.string) + addressed)).sorted()
+        json["fixing"] = .array(fixing.map { .string($0) })
+      }
+    }
+    // The change Javier asked for on the PR, exactly as asked, marks the next candidate to pass S7 without a
+    // review, since Javier reviews it again at S9. Any other return clears it: the change is the session's too.
+    if by.isEmpty {
+      json["directed"] = .null
+    } else if isTicket == false {
+      throw TaskError("Only a ticket has a change Javier asked for on its PR")
+    } else if json["pr"] == .null {
+      throw TaskError(
+        "A change Javier asks for comes from his review of the PR (S9), and this task has no PR yet. Its candidate gets the independent review: back \(id) --reason <why>"
+      )
+    } else if try i < position("S4") || i > position("S6") {
+      throw TaskError(
+        "A change Javier asked for returns to S4, S5 or S6. One that changes the design needs its review: back \(id) --reason <why>"
+      )
+    } else if needsAction.isEmpty == false {
+      throw TaskError(
+        "\(Self.ids(needsAction)) still need action, so the next candidate gets the independent review: back \(id) --reason <why>"
+      )
+    } else {
+      json["directed"] = ["reason": .string(reason), "at": stamp]
+    }
+    for index in stages.indices where index >= i {
+      let invalidated = invalidated(stages[index], why: reason)
+      update(stage: index) { $0 = invalidated }
+    }
+    let nowBy = self.by(stage: stages[i])
+    update(stage: i) { $0.merge(["status": "active", "by": nowBy, "at": stamp]) }
+    record(event: [
+      "event": "back", "stage": .string(id), "reason": .string(reason), "fixing": json["fixing"],
+      "by": by.isEmpty ? .null : .string(by),
+    ])
+  }
+
+  // MARK: check
+
+  /// Records a check's run on a commit
+  public mutating func recordCheck(
+    name: String, command: String, commit: String, status: String, reason: String?, log: String, started: String,
+  ) {
+    let stamp = JSON.string(now)
+    json["checks"].append([
+      "name": .string(name), "command": .string(command), "commit": .string(commit), "status": .string(status),
+      "reason": reason.map { .string($0) } ?? .null, "log": .string(log), "started": .string(started), "at": stamp,
+    ])
+    record(event: ["event": "check", "name": .string(name), "commit": .string(commit), "status": .string(status)])
+  }
+
+  // MARK: candidate
+
+  /// Completes S6: records this commit as the review candidate, with its diff, its checks, and the captures
+  public mutating func recordCandidate(
+    id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
+    reason: String,
+  ) throws {
+    let stamp = JSON.string(now)
+    guard isTicket, stageStatus("S6") == "active" else {
+      throw TaskError("A candidate is recorded while S6 is active")
+    }
+
+    let missing = try unchecked(commit)
+    if missing.isEmpty == false {
+      throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(commit.prefix(7)). Run: check")
+    }
+    let i = try position("S6")
+    let ui: JSON =
+      noUI ? ["applies": false, "reason": .string(reason)] : ["applies": true, "captures": .array(captures)]
+    json["candidates"].append([
+      "id": .int(id), "commit": .string(commit), "base": .string(base), "tree": .string(tree), "diff": .string(diff),
+      "diffSha": .string(diffSha), "checks": .array(checks(on: commit)), "directed": json["directed"], "ui": ui,
+      "at": stamp,
+    ])
+    let worker = by(stage: stages[i])
+    update(stage: i) {
+      $0.merge(["status": "completed", "reason": .null, "candidate": .string(commit), "by": worker, "at": stamp])
+    }
+    record(event: [
+      "event": "candidate", "id": .int(id), "commit": .string(commit), "base": .string(base),
+      "directed": .bool(json["directed"] != .null),
+    ])
+    json["directed"] = .null
+  }
+
+  // MARK: reviewed
+
+  /// Records a code review's answer on S7, with its findings. Each keeps its id across rechecks, which say
+  /// whether it's fixed or remains.
+  public mutating func reviewed(reviewID: Int, run: Int, answer: JSON) throws {
+    let stamp = JSON.string(now)
+    let candidate = lastCandidate
+    let open = openFindings
+    let count = json["findings"].elements.count
+    let fixing = json["fixing"].elements.compactMap(\.string)
+    // The answer accounts for every open finding. One it also names from an earlier run, fixed since, is passed
+    // over: a resumed reviewer remembers it, and refusing such an answer cost three runs on 2026-10-28
+    let openIDs = open.compactMap { $0["id"].string }
+    let answered = answer["earlier"].elements
+    if openIDs.contains(where: { id in answered.contains { $0["id"].string == id } == false }) {
+      let answeredIDs = answered.compactMap { $0["id"].string }
+      throw TaskError(
+        "Its answer accounts for earlier findings [\(answeredIDs.joined(separator: ", "))], not [\(Self.ids(open))]: each is fixed or remains"
+      )
+    }
+    let earlier = answered.filter { openIDs.contains($0["id"].string ?? "") }
+    // One status per finding: two entries for one, fixed and remains, would let the last one decide
+    let twice = openIDs.filter { id in earlier.count(where: { $0["id"].string == id }) > 1 }
+    if twice.isEmpty == false {
+      throw TaskError(
+        "Its answer gives \(twice.joined(separator: ", ")) more than one status: each earlier finding is fixed or remains, once"
+      )
+    }
+
+    let found =
+      answer["code"]["findings"].elements.map { finding -> JSON in
+        var f = finding
+        f["part"] = "code"
+        return f
+      }
+      + answer["ui"]["findings"].elements.map { finding -> JSON in
+        var f = finding
+        f["part"] = "ui"
+        return f
+      }
+    let listed = found.compactMap { $0["id"].string }.filter { $0.isEmpty == false }.sorted()
+    let remaining = earlier.filter { $0["status"].string == "remains" }.compactMap { $0["id"].string }.sorted()
+    if listed != remaining {
+      throw TaskError("Its findings list each earlier one that remains once, with its id, and no other earlier one")
+    }
+    let said = Dictionary(
+      earlier.compactMap { entry in entry["id"].string.map { ($0, entry) } }, uniquingKeysWith: { _, last in last },
+    )
+    let candidateID = candidate["id"]
+    var findings = json["findings"].elements.map { finding -> JSON in
+      guard finding["status"].string == "open", let id = finding["id"].string, let entry = said[id] else {
+        return finding
+      }
+
+      var finding = finding
+      finding["notes"].append([
+        "review": .int(reviewID), "run": .int(run), "candidate": candidateID, "status": entry["status"],
+        "note": entry["note"], "at": stamp,
+      ])
+      if entry["status"].string == "fixed" {
+        finding["status"] = "fixed"
+        return finding
+      }
+      let fresh = found.first { $0["id"].string == id } ?? .null
+      // Remaining on a new candidate after a fix that addressed it is an unsuccessful one, and a new severity
+      // needs a new decision
+      if finding["seen"] != candidateID, fixing.contains(id) {
+        finding["attempts"] = .int((finding["attempts"].int ?? 0) + 1)
+      }
+      if fresh["severity"] != finding["severity"] {
+        finding["decision"] = .null
+      }
+      var merged = fresh.fields
+      merged.removeValue(forKey: "id")
+      finding.merge(merged)
+      finding["seen"] = candidateID
+      return finding
+    }
+    for (offset, finding) in found.filter({ ($0["id"].string ?? "").isEmpty }).enumerated() {
+      var finding = finding
+      finding.merge([
+        "id": .string("F\(count + offset + 1)"), "status": "open", "review": .int(reviewID), "run": .int(run),
+        "candidate": candidateID, "seen": candidateID, "attempts": 0, "decision": .null, "notes": [], "at": stamp,
+      ])
+      findings.append(finding)
+    }
+    json["findings"] = .array(findings)
+    let reviewedIDs = Set(json["reviewed"].elements.compactMap(\.int) + [candidateID.int ?? 0]).sorted()
+    json["reviewed"] = .array(reviewedIDs.map { .int($0) })
+    json["fixing"] = []
+    let coverage =
+      json["reviews"]
+      .elements
+      .first { $0["id"].int == reviewID }?["runs"]
+      .elements
+      .first { $0["run"].int == run }?["coverage"] ?? .null
+    var review: JSON = [
+      "id": .int(reviewID), "run": .int(run), "candidate": candidateID, "commit": candidate["commit"],
+      "coverage": coverage, "questions": .int(answer["questions"].elements.count),
+    ]
+    for part in ["code", "ui"] {
+      let findings = answer[part]["findings"].elements
+      let outcome =
+        if part == "ui", candidate["ui"]["applies"].bool != true {
+          "not-applicable"
+        } else if findings.contains(where: { $0["severity"].isIn("Critical", "High") }) {
+          "changes-required"
+        } else {
+          "accepted"
+        }
+      review[part] = [
+        "outcome": .string(outcome),
+        "medium": .int(findings.count(where: { $0["severity"].string == "Medium" })),
+        "low": .int(findings.count(where: { $0["severity"].string == "Low" })),
+      ]
+    }
+    let s7 = try position("S7")
+    update(stage: s7) { $0["review"] = review }
+    if capped {
+      let reason =
+        "Review \(reviewID) still finds \(Self.ids(needsAction)) to act on after \(rounds) rounds of fixes, the most without Javier"
+      update(stage: s7) { $0.merge(["status": "blocked", "at": stamp, "reason": .string(reason)]) }
+    }
+    record(event: [
+      "event": "reviewed", "review": .int(reviewID), "run": .int(run), "candidate": candidateID,
+      "open": .array(openFindings.map { $0["id"] }),
+    ])
+  }
+
+  // MARK: published
+
+  /// Records the PR publish.sh opened or updated with the last candidate, and completes the PR stage unless an
+  /// attachment failed to upload
+  public mutating func published(number: Int, url: String, complete: Bool) throws {
+    let stamp = JSON.string(now)
+    let candidate = lastCandidate
+    let i = try position("PR")
+    guard stages[i]["status"].string == "active" else {
+      throw TaskError("A PR is published while the PR stage is active")
+    }
+
+    if let existing = json["pr"]["number"].int, existing != number {
+      throw TaskError("This task's PR is #\(existing), not #\(number)")
+    }
+    json["pr"] = ["number": .int(number), "url": .string(url)]
+    json["publications"].append([
+      "pr": .int(number), "candidate": candidate["id"], "commit": candidate["commit"], "complete": .bool(complete),
+      "at": stamp,
+    ])
+    if complete {
+      let worker = by(stage: stages[i])
+      update(stage: i) {
+        $0.merge(["status": "completed", "reason": .null, "candidate": candidate["commit"], "by": worker, "at": stamp])
+      }
+    }
+    record(event: ["event": "published", "pr": .int(number), "candidate": candidate["id"], "complete": .bool(complete)])
+  }
+
+  // MARK: decide
+
+  /// Records what Javier decided: a finding's risk accepted, rejected as wrong, or the ticket extended to fix
+  /// it, or a round of fixes past the two allowed
+  public mutating func decide(_ id: String, kind: String, reason: String) throws {
+    let stamp = JSON.string(now)
+    if kind == "round" {
+      guard capped else {
+        throw TaskError("No finding waits on a round of fixes past those allowed")
+      }
+
+      json["grants"].append(["reason": .string(reason), "at": stamp])
+    } else {
+      guard let finding = openFindings.first(where: { $0["id"].string == id }) else {
+        throw TaskError("No finding \(id) is open")
+      }
+
+      if kind == "accept", finding["severity"].string != "Medium" {
+        throw TaskError(
+          "Javier accepts the risk of a Medium finding only. \(id) is \(finding["severity"].string ?? ""): it gets fixed, unless Javier rejects it as wrong"
+        )
+      }
+      if kind == "extend", finding["inScope"].bool == true {
+        throw TaskError("Fixing \(id) is within the ticket")
+      }
+      json["findings"] = .array(
+        json["findings"].elements.map { finding in
+          guard finding["id"].string == id else {
+            return finding
+          }
+
+          var finding = finding
+          finding["decision"] = ["kind": .string(kind), "reason": .string(reason), "at": stamp]
+          return finding
+        }
+      )
+    }
+    record(event: ["event": "decide", "finding": .string(id), "kind": .string(kind), "reason": .string(reason)])
+  }
+
+  // MARK: rootcause
+
+  /// Records the root cause of a finding that survived two fixes
+  public mutating func rootCause(_ id: String, reason: String) throws {
+    let stamp = JSON.string(now)
+    guard openFindings.contains(where: { $0["id"].string == id }) else {
+      throw TaskError("No finding \(id) is open")
+    }
+
+    json["findings"] = .array(
+      json["findings"].elements.map { finding in
+        guard finding["id"].string == id else {
+          return finding
+        }
+
+        var finding = finding
+        finding["rootCauses"].append(["attempts": finding["attempts"], "reason": .string(reason), "at": stamp])
+        return finding
+      }
+    )
+    record(event: ["event": "rootcause", "finding": .string(id), "reason": .string(reason)])
+  }
+
+  // MARK: switch
+
+  /// Changes the session's settings, only when Javier asks, or records the effort a task started without
+  public mutating func switchSettings(model: String?, effort: String?, reason: String) throws {
+    let (session, reviewer) = try Self.resolve(model: model, effort: effort, in: config)
+    record(event: [
+      "event": "switch", "from": json["session"], "to": session.json, "reviewer": reviewer.json,
+      "reason": .string(reason),
+    ])
+    json["session"] = session.json
+    json["reviewer"] = reviewer.json
+    for index in stages.indices where stages[index]["status"].string == "active" {
+      let worker = self.by(stage: stages[index])
+      update(stage: index) { $0["by"] = worker }
+    }
+  }
+
+  // MARK: reviewer
+
+  /// The reviewer the saved settings choose, resolved again from the saved session and configuration, so a
+  /// hand-edited reviewer can't review its own family's work
+  public func savedReviewer() throws -> JSON {
+    let saved = Settings(json["session"])
+    let (session, reviewer) = try Self.resolve(model: saved?.model, effort: saved?.effort, in: config)
+    guard session.json == json["session"], reviewer.json == json["reviewer"] else {
+      throw TaskError(
+        "\(json["task"].string ?? "")'s saved reviewer doesn't follow from its saved session and configuration"
+      )
+    }
+
+    return json["reviewer"]
+  }
+}

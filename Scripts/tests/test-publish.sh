@@ -1,0 +1,392 @@
+#!/bin/bash
+# Regression tests for publish.sh: when a candidate may be published, opening its PR or updating the saved
+# one, the report and screenshots it carries, and what it refuses
+#
+# Usage: ./Scripts/tests/test-publish.sh
+
+set -uo pipefail
+
+SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+failures=0
+# The tool the stand-in's copies of the scripts run, built once here
+export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+
+# A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
+# the tool runs every script from the root of its own checkout, and a bare repository as its origin
+REPO="$TMP/worktree"
+git init --quiet -b chore/race-screen "$REPO"
+REPO="$(cd "$REPO" && pwd -P)"
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Start"
+git init --quiet --bare "$TMP/origin.git"
+git -C "$REPO" remote add origin "$TMP/origin.git"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" fetch --quiet origin main
+mkdir -p "$REPO/Scripts"
+cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$REPO/Scripts/"
+printf '.dev/\nScripts/\n' >> "$REPO/.git/info/exclude"
+# Checks that pass at once
+mkdir -p "$TMP/checks" "$TMP/bin" "$TMP/fake"
+for name in check build test; do
+  echo "true" > "$TMP/checks/$name"
+done
+mkdir -p "$REPO/.dev"
+jq --arg dir "$TMP/checks" '.checks |= map(.command = "bash \($dir)/\(.name)")' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
+
+# A fake gh, so nothing reaches GitHub. It records each call's arguments, and for a create or an edit, its
+# body and whether each attachment is there for it to upload. For the mark-viewed step it answers the PR's
+# head and an empty file list, recording the PR asked about in viewed.log. $TMP/fake holds its switches:
+# no-attach for a gh too old to attach images, attach-fails for an upload that fails, and open-pr, the number
+# of the branch's open PR.
+cat > "$TMP/bin/gh" <<EOF
+#!/bin/bash
+case "\$*" in
+  --version) echo "gh version 2.86.0 (2026-01-21)" ;;
+  *--help)
+    [ -e "$TMP/fake/no-attach" ] || echo "      --attach file   Attach an image or video file"
+    # As long as gh's own help, so a reader that stops at --attach leaves gh writing to a closed pipe
+    for i in \$(seq 2000); do echo "      --option-\$i   Another option"; done
+    ;;
+  "pr view"*headRefOid*) git -C "$REPO" rev-parse HEAD ;;
+  "pr list"*) cat "$TMP/fake/open-pr" 2> /dev/null || echo null ;;
+  "pr view"*) cat "$TMP/fake/body.md" ;;
+  "api graphql"*)
+    for arg in "\$@"; do case "\$arg" in number=*) echo "\${arg#number=}" >> "$TMP/viewed.log" ;; esac; done
+    ;;
+  "pr create"* | "pr edit"*)
+    echo "\$*" >> "$TMP/calls.log"
+    while [ "\$#" -gt 0 ]; do
+      case "\$1" in
+        --body-file) cp "\$2" "$TMP/fake/body.md" ;;
+        --attach) f="\${2%%#*}"; [ -f "\$f" ] && echo "\$2" >> "$TMP/attached.log" ;;
+      esac
+      shift
+    done
+    echo "https://github.com/javier/tepuy-ios/pull/151"
+    [ ! -e "$TMP/fake/attach-fails" ]
+    ;;
+  *) echo "unexpected gh \$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$TMP/bin/gh"
+
+printf '## Ticket\n\nlocal-ai-workflow-06\n\n## Why\n\nJavier reviews a finished candidate.\n' > "$TMP/template.md"
+printf 'not a screenshot\n' > "$TMP/after.png"
+
+task() {
+  "$REPO/Scripts/task.sh" "$@" 2>&1
+}
+
+publish() {
+  (cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh "$@" 2>&1)
+}
+
+state() {
+  jq -r "$1" "$REPO/.dev/tasks/chore-race-screen.json"
+}
+
+# commit <line>: commits a change on the ticket's branch
+commit() {
+  echo "$1" >> "$REPO/RaceScreen.swift"
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Change"
+}
+
+# finding <severity> [id]: one finding of a code review's answer, new unless it has an id
+finding() {
+  jq -nc --arg severity "$1" --arg id "${2:-}" '{id: $id, severity: $severity, location: "RaceScreen.swift:1",
+    evidence: "The splits re-sort on every render.", expected: "They sort once", remedy: "Sort them on load.",
+    route: "implementation", inScope: true}'
+}
+
+# review <code findings> [earlier]: a code review of the last candidate, as review.sh records it, with its answer
+review() {
+  echo "{\"summary\": \"The candidate\", \"code\": {\"summary\": \"The splits are sound.\", \"findings\": $1},
+    \"ui\": {\"summary\": \"The race screen reads well.\", \"findings\": []}, \"earlier\": ${2:-[]}, \"questions\": []}" \
+    > "$TMP/answer.json"
+  task reviewed 1 1 "$TMP/answer.json" > /dev/null
+  jq --arg result "$TMP/answer.json" '.reviews = [{id: 1, reviewer: {family: "gpt", model: "gpt-6.1-sol", effort: "high"}, runs: [{run: 1, result: $result}]}]' \
+    "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+}
+
+# to_s7 [--no-ui]: the next change committed, checked, and recorded as a candidate, with S7 active. A UI
+# candidate gets a capture of its commit.
+to_s7() {
+  commit "// change $RANDOM"
+  task stage S4 completed > /dev/null
+  task stage S5 active > /dev/null
+  task check > /dev/null
+  task stage S5 completed > /dev/null
+  task stage S6 active > /dev/null
+  if [ "${1:-}" = "--no-ui" ]; then
+    task candidate --no-ui --reason "Only the store changed" > /dev/null
+  else
+    (cd "$REPO" && ./Scripts/evidence.sh add simulator "$TMP/after.png" --caption "The race screen [after], in dark mode") > /dev/null
+    task candidate > /dev/null
+  fi
+  task stage S7 active > /dev/null
+}
+
+# to_s8 [findings] [earlier] [--no-ui]: the next candidate reviewed, with S7 and S8 completed
+to_s8() {
+  to_s7 "${3:-}"
+  review "${1:-[]}" "${2:-[]}"
+  task stage S7 completed > /dev/null
+  task stage S8 active > /dev/null
+  task stage S8 completed > /dev/null
+}
+
+# reset: a new routine task at S4, with no PR and nothing published
+reset() {
+  rm -rf "$REPO/.dev/tasks" "$REPO/.dev/review" "$TMP/fake/"* "$TMP/calls.log" "$TMP/attached.log" "$TMP/viewed.log"
+  task start --model claude-opus-5-5 --effort high > /dev/null
+  task classify routine --reason "A fix on an established pattern" > /dev/null
+  task stage S4 active > /dev/null
+}
+
+pass() {
+  echo "ok:   $1"
+}
+
+fail() {
+  echo "FAIL: $1"
+  echo "$2" | sed 's/^/    /'
+  failures=$((failures + 1))
+}
+
+expect() {
+  local name="$1"
+  shift
+  if "$@"; then
+    pass "$name"
+  else
+    fail "$name" "exit $status
+$output"
+  fi
+}
+
+has() {
+  grep -qF -- "$1" "$2" 2> /dev/null
+}
+
+# Before S8 passes, nothing is pushed or opened
+reset
+to_s7 --no-ui
+review "[]"
+task stage S7 completed > /dev/null
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A candidate S8 hasn't passed isn't published" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "Complete S8 first" <<< "$output")" -a -z "$(git -C "$TMP/origin.git" branch --list chore/race-screen)"
+
+# A new PR needs its title and body
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+output="$(publish --title "Publish the review package")"
+status=$?
+expect "A new PR without its body is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F -- "--title <title> --body <file>" <<< "$output")"
+
+# A commit after S8 passed makes it stale
+commit "// after the gate"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A commit after the final gate isn't published" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "The worktree changed after review" <<< "$output")"
+git -C "$REPO" reset --quiet --hard HEAD~1
+
+# So does a check that fails on the candidate after S8 passed, since publishing passes S8's gate again
+echo "false" > "$TMP/checks/test"
+task check test > /dev/null
+echo "true" > "$TMP/checks/test"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A check failing after the final gate stops the publication" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "test didn't pass" <<< "$output")"
+
+# A candidate whose review Javier skipped passes S8 and is published, with the report saying so
+reset
+to_s7 --no-ui
+task stage S7 skipped --reason "Javier skipped the review for this PR" > /dev/null
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A candidate whose review Javier skipped is published" test "$status" -eq 0 \
+  -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(state '.pr.number')" = "151"
+expect "The report says the review was skipped, and why" \
+  has "**Independent review**: skipped by Javier's decision. Javier skipped the review for this PR." "$TMP/fake/body.md"
+expect "The report has no review outcomes to give" test -z "$(grep -F -- "- Code:" "$TMP/fake/body.md")" \
+  -a -n "$(grep -F "**Findings**, after 0 rounds of fixes:" "$TMP/fake/body.md")"
+
+# A PR opened by hand for the branch, which the task hasn't recorded, is updated rather than duplicated
+reset
+to_s8 "[]" "[]" --no-ui
+echo 151 > "$TMP/fake/open-pr"
+output="$(publish --body "$TMP/template.md")"
+status=$?
+expect "The branch's open PR is adopted and updated" test "$status" -eq 0 \
+  -a -z "$(grep "^pr create" "$TMP/calls.log")" -a "$(grep -c "^pr edit 151 --body-file body.md" "$TMP/calls.log")" = "1" \
+  -a "$(state '.pr.number')" = "151" \
+  -a -n "$(grep -F "PR #151 is open for chore/race-screen, though the task hadn't recorded it" <<< "$output")"
+
+# A current candidate opens a PR, with the template's sections and the report, and is pushed and saved
+reset
+to_s8 "[$(finding Low)]" "[]" --no-ui
+COMMIT="$(git -C "$REPO" rev-parse HEAD)"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" \
+  --ticket "$TMP/template.md" --artifact "$TMP/fake/../checks")"
+status=$?
+expect "A current candidate opens its PR" test "$status" -eq 0 \
+  -a "$(grep -c "^pr create --base main --head chore/race-screen --title Publish the review package" "$TMP/calls.log")" = "1"
+expect "The candidate is pushed" test "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$COMMIT"
+expect "The PR is saved and its stage completed" test "$(state '"\(.pr.number) \(.pr.url)"')" = "151 https://github.com/javier/tepuy-ios/pull/151" \
+  -a "$(state '(.stages[] | select(.id == "PR")) | "\(.status) \(.candidate)"')" = "completed $COMMIT"
+expect "The body keeps the template's sections" has "Javier reviews a finished candidate." "$TMP/fake/body.md"
+expect "The report names the candidate's commit" has "Candidate 1, \`${COMMIT:0:7}\`" "$TMP/fake/body.md"
+expect "The report says where the time went" has "**Timings**: S" "$TMP/fake/body.md"
+expect "The report says the checks ran locally, not on GitHub CI" \
+  has "on Javier's Mac, not GitHub CI: build passed, check passed, test passed." "$TMP/fake/body.md"
+expect "The report gives the code and UI/UX outcomes apart" has "- Code: accepted. The splits are sound." "$TMP/fake/body.md"
+expect "UI/UX that doesn't apply says why" has "- UI/UX: not applicable. Only the store changed" "$TMP/fake/body.md"
+expect "A deferred Low finding is reported" \
+  has "- F1 Low, code, \`RaceScreen.swift:1\`: The splits re-sort on every render. Deferred: Sort them on load." "$TMP/fake/body.md"
+expect "The uncounted files are ticked as viewed" test "$(cat "$TMP/viewed.log")" = "151"
+expect "The ticket and artifact are left for the reviewer" test -f "$REPO/.dev/review/151/ticket.md" -a -f "$REPO/.dev/review/151/test"
+expect "Nothing is attached for a candidate with no UI" test ! -e "$TMP/attached.log"
+
+expect "A body without an attribution ends with the report" test "$(tail -n 1 "$TMP/fake/body.md")" = "<!-- local-review:end -->"
+
+# A fix goes through S8 again, and updates the same PR, keeping its body and replacing the report, which goes
+# before the body's closing attribution
+printf '\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' >> "$TMP/fake/body.md"
+task stage S9 active > /dev/null
+task back S4 --reason "Javier asked for the splits sorted" --fix F1 > /dev/null
+to_s8 "[]" "[{\"id\": \"F1\", \"status\": \"fixed\", \"note\": \"They sort on load.\"}]" --no-ui
+NEXT="$(git -C "$REPO" rev-parse HEAD)"
+output="$(publish)"
+status=$?
+expect "A later candidate updates the saved PR instead of opening another" test "$status" -eq 0 \
+  -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(grep -c "^pr edit 151 --body-file body.md" "$TMP/calls.log")" = "1" \
+  -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$NEXT"
+expect "The updated body keeps the template's sections" has "Javier reviews a finished candidate." "$TMP/fake/body.md"
+expect "The report is replaced, not added to" test "$(grep -c "## Local review" "$TMP/fake/body.md")" = "1" \
+  -a -z "$(grep -F "${COMMIT:0:7}" "$TMP/fake/body.md")"
+expect "The attribution stays the body's last line, after the report" \
+  test "$(tail -n 1 "$TMP/fake/body.md")" = "🤖 Generated with [Claude Code](https://claude.com/claude-code)" \
+  -a "$(tail -n 3 "$TMP/fake/body.md" | head -n 1)" = "<!-- local-review:end -->"
+expect "The report names the new candidate" has "Candidate 2, \`${NEXT:0:7}\`" "$TMP/fake/body.md"
+expect "A fixed finding is reported with its fix, ending in one period" has "Fixed: They sort on load." "$TMP/fake/body.md"
+expect "A note's own period isn't doubled" test -z "$(grep -F "on load.." "$TMP/fake/body.md")"
+expect "The rounds of fixes are reported" has "after 1 round of fixes" "$TMP/fake/body.md"
+expect "mark-viewed runs after every push" test "$(tr '\n' ' ' < "$TMP/viewed.log")" = "151 151 "
+
+# A change Javier asks for at S9, exactly as asked, updates the PR without a new review, and the report says so
+task stage S9 active > /dev/null
+task back S4 --by javier --reason "Javier: rename the Splits section" > /dev/null
+to_s7 --no-ui
+task stage S7 completed > /dev/null
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+LAST="$(git -C "$REPO" rev-parse HEAD)"
+output="$(publish)"
+status=$?
+expect "The change Javier asked for updates the PR" test "$status" -eq 0 \
+  -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$LAST"
+expect "The report says the candidate is Javier's change, not independently reviewed" \
+  has "**Change requested by Javier** at S9, not independently reviewed, since it is exactly what he asked: Javier: rename the Splits section." "$TMP/fake/body.md"
+expect "The report names the last independent review and its candidate" \
+  has "**Last independent review**, of candidate 2 (\`${NEXT:0:7}\`) by gpt-6.1-sol at high, review 1 run 1:" "$TMP/fake/body.md"
+expect "Its outcomes are reported for that candidate" has "- Code: accepted. The splits are sound." "$TMP/fake/body.md"
+expect "No round of fixes is added" has "after 1 round of fixes" "$TMP/fake/body.md"
+
+# A UI candidate needs its screenshots chosen from its own captures
+reset
+to_s8 "[]"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A UI candidate without screenshots is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "Choose its screenshots: --screenshot <capture id>" <<< "$output")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot 7)"
+status=$?
+expect "A capture that isn't of the candidate is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "Capture 7 doesn't show candidate 1" <<< "$output")"
+touch "$TMP/fake/no-attach"
+CAPTURE="$(state '.candidates[0].ui.captures[0].id')"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE")"
+status=$?
+expect "A gh that can't attach images is refused before anything is pushed" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "gh version 2.86.0 (2026-01-21) can't attach images" <<< "$output")" \
+  -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" != "$(git -C "$REPO" rev-parse HEAD)"
+rm "$TMP/fake/no-attach"
+
+# Screenshots are uploaded with their captions as alt text, and the body refers to them by the same names
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE")"
+status=$?
+expect "A screenshot is attached with its caption as alt text" test "$status" -eq 0 \
+  -a "$(cat "$TMP/attached.log")" = "screenshot-$CAPTURE.png#The race screen after, in dark mode"
+expect "The body refers to the screenshot gh uploads" has "![The race screen after, in dark mode](screenshot-$CAPTURE.png)" "$TMP/fake/body.md"
+expect "The UI/UX outcome is reported" has "- UI/UX: accepted. The race screen reads well." "$TMP/fake/body.md"
+
+# An update of the same candidate keeps the screenshots the PR shows, and once Javier's review started it
+# returns to the PR stage itself
+task stage S9 active > /dev/null
+printf '## Why\n\nThe body, rewritten.\n' > "$TMP/rewritten.md"
+output="$(publish --body "$TMP/rewritten.md")"
+status=$?
+expect "An update without --screenshot keeps the PR's screenshots of the candidate" test "$status" -eq 0 \
+  -a "$(wc -l < "$TMP/attached.log" | tr -d ' ')" = "1" -a -n "$(grep -F "keeps the screenshots it shows of candidate 1" <<< "$output")"
+expect "The new body shows them still" has "![The race screen after, in dark mode](screenshot-$CAPTURE.png)" "$TMP/fake/body.md"
+expect "And the rewritten sections" has "The body, rewritten." "$TMP/fake/body.md"
+expect "Javier's review is returned to the PR stage, which completes again" \
+  test "$(state '[.stages[] | select(.id == "PR" or .id == "S9") | .status] | join(" ")')" = "completed pending" \
+  -a "$(state '.stages[] | select(.id == "S9") | .history | length')" = "1"
+output="$(publish --screenshot "$CAPTURE#The race screen, again")"
+status=$?
+expect "A new --screenshot replaces them" test "$status" -eq 0 \
+  -a "$(tail -1 "$TMP/attached.log")" = "screenshot-$CAPTURE.png#The race screen, again" \
+  -a "$(grep -c '^!\[' "$TMP/fake/body.md")" = "1"
+
+# An upload that fails still saves the PR, without completing its stage, and the next run updates it
+reset
+to_s8 "[]"
+touch "$TMP/fake/attach-fails"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE#The race screen" \
+  --ticket "$TMP/template.md")"
+status=$?
+expect "A failed upload saves the PR and leaves its stage active" test "$status" -eq 1 \
+  -a "$(state '"\(.pr.number) \(.stages[] | select(.id == "PR") | .status)"')" = "151 active" \
+  -a -n "$(grep -F "some screenshots didn't upload" <<< "$output")"
+expect "A failed upload still ticks the viewed files and leaves the review material" \
+  test "$(cat "$TMP/viewed.log")" = "151" -a -f "$REPO/.dev/review/151/ticket.md"
+rm "$TMP/fake/attach-fails"
+output="$(publish --screenshot "$CAPTURE#The race screen")"
+status=$?
+expect "Running it again updates that PR" test "$status" -eq 0 \
+  -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(grep -c "^pr edit 151" "$TMP/calls.log")" = "1" \
+  -a "$(tail -1 "$TMP/attached.log")" = "screenshot-$CAPTURE.png#The race screen" \
+  -a "$(state '(.stages[] | select(.id == "PR")) | .status')" = "completed"
+
+# The report credits the reviewer that ran the review, even after Javier switches the session's family
+reset
+to_s8 "[]" "[]" --no-ui
+task switch --model gpt-6.1-sol --effort high --reason "Javier moved the task to Codex" > /dev/null
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A switch after the review keeps its reviewer in the report" test "$status" -eq 0 \
+  -a "$(state '.reviewer.model')" = "claude-opus-5-5"
+expect "The report names the reviewer that ran" has "by gpt-6.1-sol at high, review 1 run 1" "$TMP/fake/body.md"
+
+# The PR stage completes only by publishing
+reset
+output="$(task stage PR completed)"
+status=$?
+expect "The PR stage completes only by publishing" test "$status" -eq 1 -a -n "$(grep -F "publish.sh" <<< "$output")"
+
+echo ""
+if [ "$failures" -gt 0 ]; then
+  echo "$failures test(s) failed"
+  exit 1
+fi
+echo "All publish.sh tests passed"

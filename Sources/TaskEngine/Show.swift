@@ -1,0 +1,108 @@
+import Foundation
+
+extension TaskState {
+  /// The checklist: one line per stage, [x] completed, [>] active, [-] skipped, [!] blocked, [ ] pending, with
+  /// who works it, and the findings with what became of each
+  public func show() -> String {
+    var lines: [String] = []
+    let session = Settings(json["session"])?.at ?? ""
+    let reviewer = Settings(json["reviewer"])?.at ?? ""
+    lines.append("\(json["task"].string ?? "") (\(kind), started \(json["created"].string ?? ""))")
+    lines.append("Session: \(session). Reviewer: \(reviewer).")
+    let classification = json["classification"]
+    if classification != .null {
+      var line = "Classification: \(classification["design"].bool == true ? "design" : "routine")"
+      let risks = classification["risks"].elements.compactMap(\.string)
+      if risks.isEmpty == false {
+        line += ", for \(risks.joined(separator: ", "))"
+      }
+      let amended = classification["amendments"].elements.isEmpty ? "" : " (amended)"
+      lines.append(line + "\(amended): \(classification["reason"].string ?? "")")
+      let unchanged = classification["unchanged"].elements.compactMap(\.string)
+      if unchanged.isEmpty == false {
+        lines.append(
+          "Logic unchanged in the paths of \(titles(of: unchanged)): the reviewer checks that their changes keep their behavior"
+        )
+      }
+    }
+    if design != .null {
+      lines.append("Design: v\(design["version"].int ?? 0), from \(design["file"].string ?? "")")
+    }
+    if json["waiting"] != .null {
+      lines.append("Waiting on Javier in the chat: \(json["waiting"]["reason"].string ?? "")")
+    }
+    if json["pr"] != .null {
+      lines.append("PR: #\(json["pr"]["number"].int ?? 0), \(json["pr"]["url"].string ?? "")")
+    }
+    if json["directed"] != .null {
+      lines.append(
+        "Next candidate: the change Javier asked for, exactly as asked, which passes S7 without a review: \(json["directed"]["reason"].string ?? "")"
+      )
+    }
+    let marks = ["completed": "[x]", "active": "[>]", "skipped": "[-]", "blocked": "[!]", "pending": "[ ]"]
+    for stage in stages {
+      let id = stage["id"].string ?? ""
+      let status = stage["status"].string ?? "pending"
+      var line =
+        "  \(marks[status] ?? "[ ]") \(id)\(String(repeating: " ", count: max(4 - id.count, 0)))\(stage["title"].string ?? "") · "
+      if status == "skipped" || status == "blocked" {
+        line += "\(status): \(stage["reason"].string ?? "")"
+      } else {
+        line += who(stage)
+      }
+      if let candidate = stage["candidate"].string {
+        line += " · \(candidate)"
+      }
+      let review = stage["review"]
+      if review["design"] != .null {
+        line +=
+          " · review \(review["id"].int ?? 0): \(review["outcome"].string ?? ""), design v\(review["design"].int ?? 0)"
+      } else if review != .null {
+        line +=
+          " · review \(review["id"].int ?? 0): code \(review["code"]["outcome"].string ?? ""), UI/UX \(review["ui"]["outcome"].string ?? "")"
+      } else if stage["directed"] != .null {
+        line +=
+          " · candidate \(stage["directed"]["candidate"].int ?? 0): the change Javier asked for, not independently reviewed"
+      }
+      let history = stage["history"].elements.count
+      if history > 0 {
+        line += " · earlier results invalidated: \(history)"
+      }
+      lines.append(line)
+    }
+    let findings = json["findings"].elements
+    if findings.isEmpty == false {
+      lines.append("Findings, after \(rounds) of \(allowedRounds) rounds of fixes:")
+    }
+    for finding in findings {
+      var line =
+        "  \(finding["id"].string ?? "") \(finding["severity"].string ?? "") \(finding["part"].string ?? "") · \(finding["location"].string ?? "") · "
+      if finding["status"].string == "fixed" {
+        line += "fixed"
+      } else if finding["decision"] != .null {
+        line += "\(finding["decision"]["kind"].string ?? "") by Javier: \(finding["decision"]["reason"].string ?? "")"
+      } else if finding["severity"].string == "Low" {
+        line += "deferred"
+      } else {
+        line += "open"
+      }
+      if let attempts = finding["attempts"].int, attempts > 0 {
+        line += " · unsuccessful fixes: \(attempts)"
+      }
+      lines.append(line)
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// Who works a stage, with the model and effort the task saved
+  private func who(_ stage: JSON) -> String {
+    if stage["owner"].string == "javier" {
+      return "Javier"
+    }
+    guard stage["by"] != .null, let by = Settings(stage["by"]) else {
+      return stage["owner"].string ?? ""
+    }
+
+    return "\(stage["owner"].string ?? ""): \(by.at)"
+  }
+}

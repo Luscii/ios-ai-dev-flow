@@ -1,0 +1,125 @@
+import Foundation
+
+/// mark-viewed.sh: a PR's files that don't count toward its size, ticked as viewed on GitHub, so its Files
+/// changed tab leaves only the logic and infrastructure pr-size counts. The Viewed checkbox is per person, and
+/// gh acts as Javier, so the files show as viewed to Javier. GitHub unticks a file whenever a push changes it,
+/// so this runs again after every push. See "Viewed files" in Docs/development-process.md.
+/// Tests: Scripts/tests/test-mark-viewed.sh
+public enum MarkViewedCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    guard let pr = arguments.first, pr.isEmpty == false, pr.allSatisfy(\.isNumber) else {
+      throw Failure("Give the PR number: mark-viewed.sh <PR number>")
+    }
+
+    // GitHub ticks a file as of the PR's head, and unticks it once a later head changes it, so wait until the
+    // PR has this worktree's last commit: GitHub takes a few seconds to take in a push
+    let headSha = ctx.headCommit ?? ""
+    let project = ctx.project
+    let interval = Double(ctx.environment["DEV_FLOW_POLL_INTERVAL"] ?? "") ?? 2
+    var prHead = ""
+    for _ in 1...15 {
+      let view = ctx.capture(
+        ["gh", "pr", "view", pr, "--json", "headRefOid", "--jq", ".headRefOid"], errorOutput: .terminal,
+      )
+      guard view.succeeded else {
+        throw Exit(view.status)
+      }
+
+      prHead = view.text
+      if prHead == headSha {
+        break
+      }
+      Thread.sleep(forTimeInterval: interval)
+    }
+    guard prHead == headSha else {
+      throw Failure(
+        "PR #\(pr) is at \(prHead.prefix(7)), but this worktree is at \(headSha.prefix(7)). Push first, from the PR's worktree."
+      )
+    }
+
+    // The PR's files, one "<PR id><TAB><viewed state><TAB><path>" line each
+    let files = ctx.capture(
+      [
+        "gh", "api", "graphql", "--paginate", "-F", "owner={owner}", "-F", "repo={repo}", "-F", "number=\(pr)", "-f",
+        "query=\(filesQuery)", "--jq",
+        ".data.repository.pullRequest | .id as $id | .files.nodes[] | [$id, .viewerViewedState, .path] | @tsv",
+      ], errorOutput: .terminal,
+    )
+    guard files.succeeded else {
+      throw Exit(files.status)
+    }
+
+    var ticked = 0
+    var counted = 0
+    for line in files.lines {
+      let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+      guard fields.count >= 3, fields[2].isEmpty == false else {
+        continue
+      }
+
+      let id = fields[0]
+      let state = fields[1]
+      let path = fields[2]
+      if CountedFiles.isCounted(path, project: project) {
+        counted += 1
+      } else if state != "VIEWED" {
+        let mark = ctx.capture(
+          ["gh", "api", "graphql", "-f", "query=\(markMutation)", "-f", "id=\(id)", "-f", "path=\(path)"],
+          errorOutput: .terminal,
+        )
+        guard mark.succeeded else {
+          throw Failure("Couldn't tick \(path) as viewed on PR #\(pr).")
+        }
+
+        Log.debug("Ticked \(path)")
+        ticked += 1
+      }
+    }
+    Log.success(
+      "PR #\(pr): ticked \(ticked) files as viewed, leaving \(counted) of logic and infrastructure to review."
+    )
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: mark-viewed.sh <PR number>
+
+    Tick the PR's files that pr-size.sh doesn't count as viewed on GitHub: tests,
+    demo fixtures, generated files, localizations, other docs, assets, and other
+    resources. Run it from the PR's worktree once the PR is open, and again after
+    every push, since GitHub unticks a file whenever a push changes it. It waits
+    until GitHub has this worktree's last commit, and never unticks a file.
+
+    Options:
+      -h, --help    Show this help message
+
+    Environment:
+      DEBUG=1                 List each file it ticks
+      DEV_FLOW_POLL_INTERVAL=<s> Seconds between its checks that GitHub has the last commit (2)
+    """
+
+  static let filesQuery = """
+    query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+      repository(owner: $owner, name: $repo) {
+        pullRequest(number: $number) {
+          id
+          files(first: 100, after: $endCursor) {
+            nodes { path viewerViewedState }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }
+    }
+    """
+  static let markMutation = """
+    mutation($id: ID!, $path: String!) {
+      markFileAsViewed(input: {pullRequestId: $id, path: $path}) { clientMutationId }
+    }
+    """
+}

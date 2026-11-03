@@ -1,0 +1,87 @@
+import Foundation
+
+/// Where a command runs: the project root every command works from, the Scripts folder beside the tool (its
+/// configuration, schemas, hooks and tests), the folder the command was called from, for files given relative
+/// to it, and the environment its tools run with. The test suites give their stand-in checkouts copies of the
+/// scripts and set PROJECT_ROOT, so no command assumes the checkout it was built in.
+public struct Context: Sendable {
+  // MARK: Lifecycle
+
+  public init(root: String, scripts: String, callerDirectory: String, environment: [String: String]) {
+    self.root = root
+    self.scripts = scripts
+    self.callerDirectory = callerDirectory
+    self.environment = environment
+  }
+
+  // MARK: Public
+
+  public let root: String
+  public let scripts: String
+  public let callerDirectory: String
+  public let environment: [String: String]
+
+  public var home: String {
+    environment["HOME"] ?? NSHomeDirectory()
+  }
+
+  /// The project this checkout belongs to, from .dev/config.json
+  public var project: Project {
+    Project.load(root: root)
+  }
+
+  /// DEBUG=1: verbose output
+  public var debug: Bool {
+    environment["DEBUG"] == "1"
+  }
+
+  /// The Scripts folder the bootstrap named in DEV_FLOW_SCRIPTS, or Scripts under the current folder, and the root
+  /// PROJECT_ROOT names when it's set, or the Scripts folder's parent, as common.sh resolved them
+  public static func fromEnvironment(_ environment: [String: String] = ProcessInfo.processInfo.environment)
+    -> Context
+  {
+    let current = FileManager.default.currentDirectoryPath
+    let scripts = environment["DEV_FLOW_SCRIPTS"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(current)/Scripts"
+    let root =
+      environment["PROJECT_ROOT"].flatMap { $0.isEmpty ? nil : $0 } ?? (scripts as NSString).deletingLastPathComponent
+    return Context(root: root, scripts: scripts, callerDirectory: current, environment: environment)
+  }
+
+  /// A path given relative to where the command was called, as an absolute path
+  public func absolute(_ path: String) -> String {
+    if path.isEmpty || path.hasPrefix("/") {
+      path
+    } else {
+      "\(callerDirectory)/\(path)"
+    }
+  }
+
+  /// A path under the root, as the scripts print it: relative to the root
+  public func relative(_ path: String) -> String {
+    if path.hasPrefix(root + "/") {
+      String(path.dropFirst(root.count + 1))
+    } else {
+      path
+    }
+  }
+
+  /// The same context with other variables in its environment, as a tool runs with
+  public func with(_ variables: [String: String?]) -> Context {
+    var environment = environment
+    for (name, value) in variables {
+      environment[name] = value
+    }
+    return Context(root: root, scripts: scripts, callerDirectory: callerDirectory, environment: environment)
+  }
+
+  /// Whether a file exists at the path
+  public func fileExists(_ path: String) -> Bool {
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue == false
+  }
+
+  public func directoryExists(_ path: String) -> Bool {
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+  }
+}

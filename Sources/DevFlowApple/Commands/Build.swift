@@ -1,0 +1,117 @@
+import DevFlow
+import Foundation
+
+/// build.sh: the app, for the simulator or a device
+public enum BuildCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    var kits: [String] = []
+    var others: [String] = []
+    var rest = arguments[...]
+    while let argument = rest.popFirst() {
+      guard argument == "--kit" else {
+        others.append(argument)
+        continue
+      }
+      guard let kit = rest.popFirst(), kit.isEmpty == false, kit.hasPrefix("-") == false else {
+        throw Failure("--kit needs a Kit, such as ModelKit")
+      }
+
+      kits.append(kit)
+    }
+    if kits.isEmpty == false {
+      guard others.isEmpty else {
+        throw Failure("--kit builds a Kit alone, with no destination: \(others.joined(separator: " "))")
+      }
+
+      try buildKits(kits, ctx)
+      return
+    }
+    let target = try Simulators.Target.parse(arguments, script: "build.sh", usage: usage)
+
+    let destination = try Simulators.destination(
+      useDevice: target.useDevice, deviceID: target.deviceID, simulator: target.simulator, useMac: target.useMac, ctx,
+    )
+    Log.info("Destination: \(destination)")
+    try GenerateCommand.run(["--auto"], ctx: ctx)
+    try ctx.requireXcodeTool("xcodebuild")
+    try Xcode.requireWorkspace(ctx)
+    try Xcode.requireScheme(Xcode.appScheme(ctx), ctx)
+    try Xcode.build(scheme: Xcode.appScheme(ctx), configuration: Xcode.configuration, destination: destination, ctx)
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: build.sh [OPTIONS]
+
+    Build the app for the iOS Simulator, a real device, or the Mac. Any warning the build leaves fails it.
+    --kit <Kit> builds that Kit alone with swift build, for the simulator SDK, into the Kit's own .build
+    folder: a subagent that edited one Kit compiles it there without touching the worktree's DerivedData,
+    so several subagents build their Kits at once. It compiles the Kit and the Kits it depends on, and
+    runs no test; the app, its extensions and the Watch still build with build.sh alone.
+
+    Options:
+      -h, --help               Show this help message
+      -d, --device [UUID]      Build for a real device (auto-detect or specify UUID)
+      -s, --simulator <name>   Build for a specific simulator
+      -m, --mac                Build for the Mac
+      --kit <Kit>              Build only that Kit, with swift build (repeatable)
+
+    Environment:
+      DEBUG=1                  Enable verbose output
+
+    Examples:
+      build.sh                              # auto-detect simulator
+      build.sh --device                     # auto-detect connected device
+      build.sh --device 00001234-ABCDEF     # specific device
+      build.sh --simulator "iPhone 16"      # specific simulator
+      build.sh --mac                        # the Mac
+      build.sh --kit WorkoutSessionKit      # that Kit alone, into WorkoutSessionKit/.build
+    """
+
+  /// Each Kit compiled by swift build for the simulator SDK, in its own .build folder, which clean-packages.sh
+  /// removes. The manifest compiles for the Mac, so the SDK goes to the build alone, not to xcrun
+  static func buildKits(_ kits: [String], _ ctx: Context) throws {
+    try ctx.requireXcodeTool("swift")
+    let sdk = ctx.capture(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"])
+      .stdout
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let version = ctx.capture(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"])
+      .stdout
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard sdk.isEmpty == false, version.isEmpty == false else {
+      throw Failure("No iOS Simulator SDK: xcrun --sdk iphonesimulator --show-sdk-path")
+    }
+
+    let arch = ctx.capture(["uname", "-m"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    for kit in kits {
+      // A package repository keeps its one package at the root: its name builds that package
+      var packagePath = "\(ctx.root)/\(kit)"
+      if ctx.fileExists("\(packagePath)/Package.swift") == false, ctx.fileExists("\(ctx.root)/Package.swift"),
+        ctx.directoryExists("\(ctx.root)/Sources/\(kit)")
+      {
+        packagePath = ctx.root
+      }
+      guard ctx.fileExists("\(packagePath)/Package.swift") else {
+        throw Failure("No Kit \(kit): \(ctx.relative("\(ctx.root)/\(kit)/Package.swift")) doesn't exist")
+      }
+
+      let start = Date()
+      Log.step("Building \(kit) alone, for the simulator SDK \(version)...")
+      let code = ctx.run([
+        "swift", "build", "--package-path", packagePath, "--triple", "\(arch)-apple-ios\(version)-simulator",
+        "--sdk", sdk,
+      ])
+      guard code == 0 else {
+        throw Failure("\(kit) didn't build", code: code)
+      }
+
+      Log.duration("\(kit)", since: start)
+    }
+    Log.success(
+      "\(kits.joined(separator: ", ")) built. Only those Kits compiled: build the app with build.sh before pushing"
+    )
+  }
+}

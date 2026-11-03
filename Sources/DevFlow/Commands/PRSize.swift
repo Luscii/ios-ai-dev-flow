@@ -1,0 +1,221 @@
+import Foundation
+
+// MARK: - CountedFiles
+
+/// Which changed files count toward a PR's size: logic and infrastructure, written by hand, the development
+/// process included. The rest doesn't count (tests, demo fixtures, generated files, frozen model snapshots,
+/// localizations, other docs, assets, and other resources), and mark-viewed ticks it as viewed on the PR, so
+/// the files ticked are always exactly the ones the size leaves out. See "Size limit" in
+/// Docs/development-process.md. Tests: Scripts/tests/test-pr-size.sh and test-mark-viewed.sh
+public enum CountedFiles {
+  // MARK: Public
+
+  public static func isCounted(_ path: String, project: Project) -> Bool {
+    let name = (path as NSString).lastPathComponent
+    // Tests, and the helpers only tests use
+    if ("/" + path).range(of: testsFolder, options: .regularExpression) != nil || path.hasPrefix("TestSupportKit/") {
+      return false
+    }
+    // What the project leaves out, such as demo fixtures: the Dev datasets, the demo history, the previews'
+    // sample data
+    if project.uncounted.contains(where: { path.hasPrefix($0) }) {
+      return false
+    }
+    // Generated: Sourcery mocks and SwiftGen strings
+    if ("/" + path).contains("/Generated/") {
+      return false
+    }
+    // Frozen model snapshots for a schema migration, per the swiftdata-models skill
+    if let frozen = project.frozenSnapshots, path.hasPrefix(frozen),
+      name.range(of: frozenSnapshot, options: .regularExpression) != nil,
+      name.hasPrefix("Schema_") == false
+    {
+      return false
+    }
+    if countedExtensions.contains((name as NSString).pathExtension) || countedNames.contains(name) {
+      return true
+    }
+    // The scripts' other files, such as the git hooks, and the project's config and Kit layer rules in .dev/
+    if path.hasPrefix("Scripts/") || path.hasPrefix("\(Project.folder)/") {
+      return true
+    }
+    // The development process: the agents' guidance, skills, and settings, and the PR template
+    if path == "AGENTS.md" || path == "Docs/development-process.md" || path.hasPrefix(".agents/")
+      || path.hasPrefix(".claude/") || path.hasPrefix(".github/")
+    {
+      return true
+    }
+    // The prompts a Kit ships with
+    if path.contains("/Sources/"), path.hasSuffix(".txt") {
+      return true
+    }
+    return false
+  }
+
+  // MARK: Internal
+
+  /// Folders of tests: Tests or tests, or one named like KitTests
+  static let testsFolder = #"/(tests|[A-Za-z]*Tests)/"#
+  static let frozenSnapshot = #"^[A-Za-z]+_[0-9]+_[0-9]+_[0-9]+\.swift$"#
+  static let countedExtensions = [
+    // Logic, scripts, and Sourcery's templates
+    "swift", "sh", "py", "stencil",
+    // Build and tool config
+    "yml", "yaml", "toml", "plist", "entitlements", "xcconfig",
+  ]
+  static let countedNames = [".swiftformat", "swift-format.json", ".gitignore", ".env.example"]
+}
+
+// MARK: - PRSizeCommand
+
+/// pr-size.sh: a branch's added lines of logic and infrastructure against the PR size target and limit:
+/// tickets are estimated at 300 lines at most, and a PR can land bigger, up to 500. Above 500, the check fails
+/// unless PR_SIZE_OVERRIDE carries the user's approval.
+public enum PRSizeCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    let commit = arguments.first ?? ""
+    guard ctx.git(["rev-parse", "--verify", "--quiet", baseRef]) != nil else {
+      throw Failure("\(baseRef) not found. Run 'git fetch origin' first.")
+    }
+    guard let base = ctx.git(["merge-base", baseRef, commit.isEmpty ? "HEAD" : commit]) else {
+      throw Failure(
+        commit.isEmpty
+          ? "HEAD has no common commit with \(baseRef). Run 'git fetch origin' first."
+          : "'\(commit)' isn't a commit of this repository, or has no common commit with \(baseRef)."
+      )
+    }
+
+    let numstat: Output? =
+      if commit.isEmpty == false {
+        ctx.gitOutput(["diff", "--numstat", "-z", "-M", base, commit])
+      } else {
+        // The whole working tree, untracked files included, in a throwaway copy of the index, so rename detection
+        // also sees moves that aren't staged yet. The real index is never touched.
+        ctx.withSnapshotIndex { variables in
+          ctx.gitOutput(["diff", "--cached", "--numstat", "-z", "-M", base], variables: variables)
+        }
+      }
+    guard let numstat, numstat.succeeded else {
+      throw Failure("git diff failed, so the PR size can't be counted.")
+    }
+
+    var total = 0
+    let project = ctx.project
+    let target = project.sizeTarget
+    let limit = project.sizeLimit
+    for (added, path) in parse(numstat.stdout) where CountedFiles.isCounted(path, project: project) {
+      Log.debug("\(added)\t\(path)")
+      total += added
+    }
+
+    let summary = "\(total) / \(target) added lines of logic and infrastructure"
+    if total <= target {
+      Log.success("PR size: \(summary)")
+    } else if total <= limit {
+      Log.success("PR size: \(summary), over the target but within the \(limit)-line limit")
+    } else if let override = ctx.environment["PR_SIZE_OVERRIDE"], override.isEmpty == false {
+      Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(override)")
+    } else {
+      Log.error("PR size: \(summary), over the \(limit)-line limit")
+      Log.info("Split the work into more PRs. Going past the limit needs the user's explicit approval, then:")
+      Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" git push")
+      Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
+      throw Exit(1)
+    }
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: pr-size.sh [COMMIT]
+
+    Count the added lines of logic and infrastructure since the branch left
+    origin/main against the PR size target (300 unless the config says), and fail
+    above the limit (500). Without COMMIT, counts the working tree, including uncommitted and
+    untracked files.
+
+    Counted: hand-written Swift, scripts, build and tool config, and the
+    development process. Not counted: tests, demo fixtures, generated files,
+    frozen model snapshots, localizations, other docs, assets, deleted lines, and
+    unchanged lines of renamed or moved files.
+
+    Options:
+      -h, --help    Show this help message
+
+    Environment:
+      PR_SIZE_OVERRIDE="<reason>"  Allow going over the limit (needs the user's approval)
+      DEBUG=1                      List the count per file
+    """
+
+  static let baseRef = "origin/main"
+
+  /// Added lines per changed file, from git's -z numstat: a rename is "added<TAB>deleted<TAB>" followed by the
+  /// old and new paths as separate fields, so moved files count only their changed lines. Binary files are
+  /// left out.
+  static func parse(_ output: String) -> [(added: Int, path: String)] {
+    var counts: [(Int, String)] = []
+    let records = output.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+    var index = 0
+    while index < records.count {
+      let fields = records[index].split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+      index += 1
+      guard fields.count >= 2 else {
+        continue
+      }
+
+      var path = fields.count > 2 ? String(fields[2]) : ""
+      if path.isEmpty, index + 1 < records.count {
+        path = records[index + 1]
+        index += 2
+      }
+      if let added = Int(fields[0]), path.isEmpty == false {
+        counts.append((added, path))
+      }
+    }
+    return counts
+  }
+}
+
+// MARK: - PrePushCommand
+
+/// The pre-push hook: it blocks force pushes to the protected branches and pushes over the PR size limit.
+/// git gives it one "local ref, local sha, remote ref, remote sha" line per ref on stdin.
+public enum PrePushCommand {
+  // MARK: Public
+
+  public static func run(_: [String], ctx: Context) throws {
+    while let line = readLine() {
+      let fields = line.split(separator: " ").map(String.init)
+      guard fields.count >= 4 else {
+        continue
+      }
+
+      let localSha = fields[1]
+      let remoteRef = fields[2]
+      let remoteSha = fields[3]
+      let remoteBranch =
+        remoteRef.hasPrefix("refs/heads/") ? String(remoteRef.dropFirst("refs/heads/".count)) : remoteRef
+      for protected in ["main", "master"] where remoteBranch == protected && remoteSha != zero {
+        // A force push: the remote's commit is no ancestor of the one pushed
+        if ctx.gitOutput(["merge-base", "--is-ancestor", remoteSha, localSha]).succeeded == false {
+          Log.write("ERROR: Force push to '\(protected)' is blocked by pre-push hook.")
+          Log.write("If you really need to force push, use --no-verify.")
+          throw Exit(1)
+        }
+      }
+      // The PR size limit on every branch push (not tags or branch deletions)
+      if localSha != zero, remoteRef.hasPrefix("refs/heads/") {
+        try PRSizeCommand.run([localSha], ctx: ctx)
+      }
+    }
+  }
+
+  // MARK: Internal
+
+  static let zero: String = .init(repeating: "0", count: 40)
+}

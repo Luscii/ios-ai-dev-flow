@@ -1,0 +1,3 @@
+#!/bin/bash
+# This checkout's iPhone and Watch simulators: phone, watch (--udid for simctl), delete: `dev simulators`, in Scripts/Tool. -h shows its options, and DEBUG=1 gives verbose output.
+exec "$(dirname "$0")/dev" simulators "$@"

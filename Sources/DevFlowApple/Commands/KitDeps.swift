@@ -1,0 +1,382 @@
+import DevFlow
+import Foundation
+
+// MARK: - KitDependencies
+
+/// Every Kit dependency against the layer rules in Scripts/kit-dependencies.txt: dependencies point down a
+/// layer, feature Kits never depend on each other, no package cycles, test-only Kits only in test targets,
+/// third-party packages only in their wrapper Kit, and each target declares exactly the Kits it imports. The
+/// facts come from every *Kit/Package.swift (library and test targets) and the Kit test targets in
+/// Project.swift. The rules and their reasons are in .agents/skills/package-folder-structure/SKILL.md.
+public struct KitDependencies {
+  // MARK: Lifecycle
+
+  public init(ctx: Context, rules: String) {
+    self.ctx = ctx
+    self.rules = rules
+  }
+
+  // MARK: Public
+
+  /// The errors, sorted, or none when every dependency follows the rules
+  public mutating func check() -> [String] {
+    readRules()
+    let manifests = ((try? FileManager.default.contentsOfDirectory(atPath: ctx.root)) ?? [])
+      .filter { $0.hasSuffix("Kit") && ctx.fileExists("\(ctx.root)/\($0)/Package.swift") }
+      .sorted()
+      .map { "\($0)/Package.swift" }
+    for manifest in manifests {
+      readPackage(manifest)
+    }
+    if ctx.fileExists("\(ctx.root)/Project.swift") {
+      readProject()
+    }
+    verify()
+    return errors.sorted()
+  }
+
+  // MARK: Internal
+
+  /// A target, by its manifest and name
+  struct Target: Hashable {
+    let manifest: String
+    let name: String
+
+    var description: String {
+      "\(manifest): \(name)"
+    }
+  }
+
+  /// A target's dependency on, or import of, a module
+  struct Edge: Hashable {
+    let target: Target
+    let module: String
+  }
+
+  struct Pair: Hashable {
+    let from: String
+    let to: String
+  }
+
+  static let ranks = ["foundation": 1, "shared": 2, "feature": 3, "composition": 4]
+
+  let ctx: Context
+  let rules: String
+  var errors: [String] = []
+
+  var layer: [String: String] = [:]
+  var wrapper: [String: String] = [:]
+  var testOnly: Set<String> = []
+  var exceptions: Set<Pair> = []
+  var kits: Set<String> = []
+  var moduleKit: [String: String] = [:]
+  var packageDependencies: Set<Pair> = []
+  var kind: [Target: String] = [:]
+  var owner: [Target: String] = [:]
+  var declared: Set<Edge> = []
+  var products: Set<Edge> = []
+  var imported: Set<Edge> = []
+
+  mutating func fail(_ message: String) {
+    errors.append("error: \(message)")
+  }
+
+  mutating func readRules() {
+    for line in ctx.lines(of: "\(ctx.root)/\(rules)") ?? [] {
+      let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+      guard let first = fields.first, first.hasPrefix("#") == false else {
+        continue
+      }
+
+      switch (first, fields.count) {
+      case ("layer", 3...):
+        if Self.ranks[fields[2]] == nil {
+          fail("\(rules): \(fields[1]) has unknown layer \"\(fields[2])\"")
+        }
+        layer[fields[1]] = fields[2]
+
+      case ("wrapper", 3...):
+        wrapper[fields[1]] = fields[2]
+
+      case ("test-only", 2...):
+        testOnly.insert(fields[1])
+
+      case ("exception", 3...):
+        exceptions.insert(Pair(from: fields[1], to: fields[2]))
+
+      default:
+        break
+      }
+    }
+  }
+
+  /// The kit, module, target, dep, product and pkgdep facts of one Package.swift
+  mutating func readPackage(_ manifest: String) {
+    let kit = String(manifest.dropLast("/Package.swift".count))
+    kits.insert(kit)
+    let text = ((try? String(contentsOfFile: "\(ctx.root)/\(manifest)", encoding: .utf8)) ?? "")
+      .replacing("\n", with: " ")
+    for match in matches(#"\.package\( *path: *"\.\./([A-Za-z0-9_]+)""#, in: text) {
+      packageDependencies.insert(Pair(from: kit, to: match[1]))
+    }
+    let starts = matches(#"\.(target|testTarget)\("#, in: text, ranges: true)
+    for (index, start) in starts.enumerated() {
+      let kind = start.text.contains("testTarget") ? "test" : "lib"
+      let end = index + 1 < starts.count ? starts[index + 1].range.lowerBound : text.endIndex
+      let block = String(text[start.range.upperBound..<end])
+      guard let name = matches(#"name: *"([A-Za-z0-9_]+)""#, in: block).first?[1] else {
+        continue
+      }
+
+      let target = Target(manifest: manifest, name: name)
+      self.kind[target] = kind
+      owner[target] = kit
+      if kind == "lib" {
+        moduleKit[name] = kit
+      }
+      guard var dependencies = matches(#"dependencies: *\[[^\]]*\]"#, in: block).first?[0] else {
+        continue
+      }
+
+      for product in matches(#"\.product\( *name: *"([A-Za-z0-9_]+)"[^)]*\)"#, in: dependencies) {
+        products.insert(Edge(target: target, module: product[1]))
+        dependencies = dependencies.replacing(product[0], with: "")
+      }
+      for dependency in matches(#""([A-Za-z0-9_]+)""#, in: dependencies) {
+        declared.insert(Edge(target: target, module: dependency[1]))
+      }
+    }
+    for (target, kind) in kind where target.manifest == manifest {
+      let folder = kind == "lib" ? "\(kit)/Sources/\(target.name)" : "\(kit)/Tests/\(target.name)"
+      readImports(of: target, under: [folder])
+    }
+  }
+
+  /// The target, dep and import facts of the Kit test targets in Project.swift, the ones AllTests runs
+  mutating func readProject() {
+    let text = ((try? String(contentsOfFile: "\(ctx.root)/Project.swift", encoding: .utf8)) ?? "")
+      .replacing("\n", with: " ")
+    for block in text.components(separatedBy: ".target(").dropFirst().map({ ".target(" + $0 }) {
+      guard block.contains("product: .unitTests"),
+        let name = matches(#"^\.target\( *name: *"([A-Za-z0-9_]+)""#, in: block).first?[1]
+      else {
+        continue
+      }
+
+      let kitOwner = name.hasSuffix("Tests") ? String(name.dropLast(5)) : name
+      guard ctx.fileExists("\(ctx.root)/\(kitOwner)/Package.swift") else {
+        continue
+      }
+
+      let target = Target(manifest: "Project.swift", name: name)
+      kind[target] = "test"
+      owner[target] = kitOwner
+      for dependency in matches(#"\.package\( *product: *"([A-Za-z0-9_]+)""#, in: block) {
+        declared.insert(Edge(target: target, module: dependency[1]))
+      }
+      let sources = matches(#"sources: *\[([^\]]*)\]"#, in: block).first?[1] ?? ""
+      let folders = matches(#""([^"]+)""#, in: sources).map { source -> String in
+        let path = source[1]
+        return path.hasSuffix("/**") ? String(path.dropLast(3)) : path
+      }
+      readImports(of: target, under: folders)
+    }
+  }
+
+  /// One import fact per module the Swift files under the folders import
+  mutating func readImports(of target: Target, under folders: [String]) {
+    let pattern =
+      #"^\s*(@[A-Za-z]+\s+)*((public|package|internal|fileprivate|private)\s+)?import\s+((struct|class|enum|protocol|typealias|func|var|let)\s+)?([A-Za-z0-9_]+)"#
+    guard let regex = try? NSRegularExpression(pattern: pattern) else {
+      return
+    }
+
+    for folder in folders {
+      // A source is a folder, or one file, as Project.swift lists both
+      let base = "\(ctx.root)/\(folder)"
+      var files: [String] = []
+      if ctx.fileExists(base) {
+        files = [base]
+      } else if let enumerator = FileManager.default.enumerator(atPath: base) {
+        while let path = enumerator.nextObject() as? String {
+          if path.hasSuffix(".swift") {
+            files.append("\(base)/\(path)")
+          }
+        }
+      }
+      for file in files {
+        for line in ctx.lines(of: file) ?? [] {
+          if let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+            let range = Range(match.range(at: 6), in: line)
+          {
+            imported.insert(Edge(target: target, module: String(line[range])))
+          }
+        }
+      }
+    }
+  }
+
+  mutating func verify() {
+    for kit in kits where layer[kit] == nil {
+      fail("\(kit) has no layer in \(rules)")
+    }
+    for kit in layer.keys where kits.contains(kit) == false {
+      fail("\(rules) lists \(kit), which has no Package.swift")
+    }
+
+    // A .product(...) that names a Kit module is a Kit dependency, like a plain "Kit" string.
+    for product in products where moduleKit[product.module] != nil {
+      declared.insert(product)
+      products.remove(product)
+    }
+
+    // Packages each package reaches through Package.swift, to find cycles.
+    var reach = packageDependencies
+    for middle in kits {
+      for from in kits where reach.contains(Pair(from: from, to: middle)) {
+        for to in kits where reach.contains(Pair(from: middle, to: to)) {
+          reach.insert(Pair(from: from, to: to))
+        }
+      }
+    }
+
+    var usedPackages = Set<Pair>()
+    var needed = Set<Pair>()
+    for edge in declared {
+      let target = edge.target
+      let module = edge.module
+      let location = target.description
+      guard let to = moduleKit[module] else {
+        fail("\(location) depends on \(module), which no *Kit/Package.swift defines")
+        continue
+      }
+
+      if imported.contains(edge) == false {
+        fail("\(location) declares \(module), but none of its files import it")
+      }
+      let from = owner[target] ?? ""
+      if target.manifest != "Project.swift" {
+        usedPackages.insert(Pair(from: from, to: to))
+      }
+      guard from != to, let fromLayer = layer[from], let toLayer = layer[to] else {
+        continue
+      }
+
+      var reason = ""
+      if testOnly.contains(to), kind[target] == "lib" {
+        reason = "\(to) is test-only, so only test targets may depend on it"
+      } else if Self.ranks[toLayer, default: 0] > Self.ranks[fromLayer, default: 0] {
+        reason = "a \(fromLayer) Kit may not depend on a \(toLayer) Kit"
+      } else if fromLayer == "feature", toLayer == "feature" {
+        reason = "feature Kits never depend on each other"
+      } else if kind[target] == "test", reach.contains(Pair(from: to, to: from)) {
+        // SwiftPM rejects cycles between library targets, so a cycle that gets past it runs through a test target.
+        reason = "\(to) depends back on \(from), a package cycle"
+      }
+      if reason.isEmpty {
+        continue
+      }
+      let exception = Pair(from: target.name, to: to)
+      if exceptions.contains(exception) {
+        needed.insert(exception)
+        continue
+      }
+      fail("\(location) depends on \(to): \(reason)")
+    }
+    for edge in imported {
+      let location = edge.target.description
+      // A vendor module is visible through its wrapper Kit, so check imports, not just declared products.
+      if let wrapperKit = wrapper[edge.module], wrapperKit != owner[edge.target] {
+        fail("\(location) imports \(edge.module), but only \(wrapperKit) may")
+      }
+      if moduleKit[edge.module] != nil, declared.contains(edge) == false, edge.module != edge.target.name {
+        fail("\(location) imports \(edge.module) without declaring it")
+      }
+    }
+    for dependency in packageDependencies where usedPackages.contains(dependency) == false {
+      fail("\(dependency.from)/Package.swift lists ../\(dependency.to), but no target depends on it")
+    }
+    for product in products {
+      let from = owner[product.target] ?? ""
+      guard let wrapperKit = wrapper[product.module] else {
+        fail("\(product.target.description) depends on \(product.module), which has no wrapper Kit in \(rules)")
+        continue
+      }
+
+      if wrapperKit != from {
+        fail("\(product.target.description) depends on \(product.module), but only \(wrapperKit) may")
+      }
+    }
+    for exception in exceptions where needed.contains(exception) == false {
+      fail("\(rules): the exception for \(exception.from) -> \(exception.to) is no longer needed; delete it")
+    }
+  }
+
+  /// Every match of a pattern, as the whole match and its groups
+  func matches(_ pattern: String, in text: String) -> [[String]] {
+    matches(pattern, in: text, ranges: true).map(\.groups)
+  }
+
+  func matches(_ pattern: String, in text: String, ranges _: Bool) -> [(
+    text: String, range: Range<String.Index>, groups: [String],
+  )] {
+    guard let regex = try? NSRegularExpression(pattern: pattern) else {
+      return []
+    }
+
+    return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+      guard let range = Range(match.range, in: text) else {
+        return nil
+      }
+
+      let groups = (0..<match.numberOfRanges).map { index -> String in
+        guard let groupRange = Range(match.range(at: index), in: text) else {
+          return ""
+        }
+
+        return String(text[groupRange])
+      }
+      return (String(text[range]), range, groups)
+    }
+  }
+}
+
+// MARK: - KitDepsCommand
+
+/// kit-deps.sh. Tests: Scripts/tests/test-kit-deps.sh
+public enum KitDepsCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    let rules = ctx.project.kitRules
+    try ctx.requireFile("\(ctx.root)/\(rules)", message: "Kit dependency rules")
+    Log.step("Checking Kit dependencies...")
+    var dependencies = KitDependencies(ctx: ctx, rules: rules)
+    let errors = dependencies.check()
+    if errors.isEmpty == false {
+      for error in errors {
+        Log.write(error)
+      }
+      Log.error("Kit dependencies break the rules in \(rules) (see .agents/skills/package-folder-structure/SKILL.md)")
+      throw Exit(1)
+    }
+    Log.success("Kit dependencies follow the layer rules")
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: kit-deps.sh
+
+    Check every Kit dependency against the layer rules the config names (.dev/kit-dependencies.txt):
+    dependencies point down a layer, feature Kits never depend on each other, no package
+    cycles, test-only Kits only in test targets, third-party packages only in their wrapper
+    Kit, and each target declares exactly the Kits it imports.
+
+    Options:
+      -h, --help    Show this help message
+    """
+}

@@ -1,0 +1,143 @@
+#!/bin/bash
+# Regression tests for pr-size.sh and the pre-push hook, run in throwaway repositories
+#
+# Usage: ./Scripts/tests/test-pr-size.sh
+
+set -uo pipefail
+
+SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
+ZERO_SHA="0000000000000000000000000000000000000000"
+failures=0
+repos=()
+trap 'rm -rf "${repos[@]}"' EXIT
+# The tool the stand-in's copies of the scripts run, built once here
+export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+
+lines() {
+  for i in $(seq 1 "$1"); do echo "let value$i = $i"; done
+}
+
+commit_all() {
+  git add -A && git -c user.name=test -c user.email=test@example.com commit -q -m "$1"
+}
+
+# A repo whose origin/main holds a 700-line Swift file, with a feature branch checked out
+new_repo() {
+  REPO="$(mktemp -d)"
+  repos+=("$REPO")
+  cd "$REPO" || exit 1
+  git init -q -b main
+  mkdir -p Scripts/hooks Kit/Sources/Kit/Generated ModelKit/Sources/ModelKit/Models/Schema
+  cp "$SCRIPTS/dev" "$SCRIPTS/pr-size.sh" Scripts/
+  cp "$SCRIPTS/hooks/pre-push" Scripts/hooks/
+  mkdir -p .dev && cp "$SCRIPTS/tests/config.json" .dev/config.json
+  lines 700 > Kit/Sources/Kit/Big.swift
+  commit_all "base"
+  git update-ref refs/remotes/origin/main HEAD
+  git checkout -q -b feat/test
+}
+
+# check <name> <expected exit> <expected count, or - to skip> <command...>
+check() {
+  local name="$1" expected_exit="$2" expected_count="$3"
+  shift 3
+  local output status count
+  output="$("$@" 2>&1)"
+  status=$?
+  count="$(sed -n 's/.*PR size: \([0-9]*\) \/.*/\1/p' <<< "$output" | head -1)"
+
+  if [ "$status" -ne "$expected_exit" ] || { [ "$expected_count" != "-" ] && [ "$count" != "$expected_count" ]; }; then
+    echo "FAIL: $name (exit $status, count ${count:-none}; expected exit $expected_exit, count $expected_count)"
+    echo "$output" | sed 's/^/    /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $name"
+  fi
+}
+
+push() {
+  echo "refs/heads/feat/test $1 refs/heads/feat/test $ZERO_SHA" | ./Scripts/hooks/pre-push origin url
+}
+
+new_repo
+lines 300 > Kit/Sources/Kit/New.swift
+check "untracked hand-written file counts" 0 300 ./Scripts/pr-size.sh
+
+new_repo
+mkdir -p Kit/Tests/KitTests TepuyWatch/Tests TestSupportKit/Sources/TestSupportKit Scripts/tests \
+  DataKit/Sources/DataKit/Services/DebugSeed ModelPreviewKit/Sources/ModelPreviewKit Kit/Sources/Kit/Resources/de.lproj \
+  Kit/Sources/Kit/Resources/Colors.xcassets Docs/AppStore
+lines 1000 > Kit/Tests/KitTests/RaceTests.swift
+lines 1000 > TepuyWatch/Tests/WatchTests.swift
+lines 1000 > TestSupportKit/Sources/TestSupportKit/TestModelContainer.swift
+lines 1000 > Scripts/tests/test-new.sh
+lines 1000 > DataKit/Sources/DataKit/Services/DebugSeed/DebugNewRecipe.swift
+lines 1000 > ModelPreviewKit/Sources/ModelPreviewKit/SampleData.swift
+lines 1000 > Kit/Sources/Kit/Generated/Mocks.generated.swift
+lines 1000 > ModelKit/Sources/ModelKit/Models/Schema/WorkoutSession_1_3_0.swift
+lines 1000 > Kit/Sources/Kit/Resources/de.lproj/Localizable.strings
+lines 1000 > Kit/Sources/Kit/Resources/de.lproj/Localizable.stringsdict
+lines 1000 > Kit/Sources/Kit/Resources/Colors.xcassets/Contents.json
+lines 1000 > Docs/AppStore/en.txt
+lines 900 > notes.md
+lines 30 > ModelKit/Sources/ModelKit/Models/Schema/Schema_1_4_0.swift
+check "tests, demo fixtures, generated files, snapshots, localizations, docs, and assets are skipped" 0 30 ./Scripts/pr-size.sh
+
+new_repo
+mkdir -p App Kit/Sources/Kit/Resources Docs .agents/skills/new-skill .claude/skills .github
+lines 10 > Scripts/new.sh
+lines 5 > Scripts/hooks/pre-commit
+lines 1 > Scripts/kit-dependencies.txt
+lines 4 > .swiftlint.yml
+lines 3 > mise.toml
+lines 2 > App/Info.plist
+lines 6 > Kit/Sources/Kit/Resources/prompt-v1.txt
+lines 7 > AGENTS.md
+lines 8 > Docs/development-process.md
+lines 9 > .agents/skills/new-skill/SKILL.md
+ln -s ../../.agents/skills/new-skill .claude/skills/new-skill
+lines 2 > .github/pull_request_template.md
+lines 900 > Docs/CloudKitSync.md
+check "scripts, build and tool config, prompts, and the development process count" 0 58 ./Scripts/pr-size.sh
+
+new_repo
+git rm -q Kit/Sources/Kit/Big.swift
+check "deletions are free" 0 0 ./Scripts/pr-size.sh
+
+new_repo
+mv Kit/Sources/Kit/Big.swift Kit/Sources/Kit/Moved.swift
+check "unstaged move counts zero" 0 0 ./Scripts/pr-size.sh
+echo "let changed = true" >> Kit/Sources/Kit/Moved.swift
+check "unstaged move with one changed line counts one" 0 1 ./Scripts/pr-size.sh
+git diff --cached --quiet || { echo "FAIL: the real index was modified"; failures=$((failures + 1)); }
+
+new_repo
+lines 500 > Kit/Sources/Kit/Big2.swift
+commit_all "within the limit"
+check "over the target, up to the limit, passes" 0 500 ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+check "pre-push allows up to the limit" 0 500 push "$(git rev-parse HEAD)"
+
+new_repo
+lines 501 > Kit/Sources/Kit/Huge.swift
+commit_all "huge"
+check "over the limit fails" 1 501 ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+check "override allows going over" 0 501 env PR_SIZE_OVERRIDE="approved" ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+check "pre-push rejects over the limit" 1 501 push "$(git rev-parse HEAD)"
+check "pre-push skips tags" 0 - sh -c "echo 'refs/tags/v1 $(git rev-parse HEAD) refs/tags/v1 $ZERO_SHA' | ./Scripts/hooks/pre-push origin url"
+
+new_repo
+lines 501 > Kit/Sources/Kit/Huge.swift
+commit_all "huge"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.algorithm GIT_CONFIG_VALUE_0=bogus
+check "failed diff fails in commit mode" 1 - ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+check "failed diff fails in working-tree mode" 1 - ./Scripts/pr-size.sh
+check "pre-push rejects when the diff fails" 1 - push "$(git rev-parse HEAD)"
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+
+echo ""
+if [ "$failures" -eq 0 ]; then
+  echo "All pr-size tests passed"
+else
+  echo "$failures pr-size test(s) failed"
+  exit 1
+fi

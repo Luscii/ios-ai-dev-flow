@@ -1,0 +1,190 @@
+import Foundation
+
+// MARK: - Timings
+
+/// Where a task's time went, replayed from its events
+public struct Timings {
+  public var spent: [String: Double]
+  public var visits: [String: Int]
+  public var total: Double
+  public var waiting: Double
+  public var reviewRuns: Int
+  public var reviewTime: Double
+  public var checkRuns: Int
+  public var checkTime: Double
+
+  /// Seconds since 1970 of a timestamp the engine wrote, "2026-10-26T20:10:00Z"
+  public static func seconds(_ timestamp: String) -> Double? {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    return formatter.date(from: timestamp)?.timeIntervalSince1970
+  }
+
+  /// Seconds as the checklist shows them: 45s, 12m, 2h 14m
+  public static func minutes(_ seconds: Double) -> String {
+    let whole = Int(seconds.rounded(.down))
+    if whole < 60 {
+      return "\(whole)s"
+    }
+    if whole < 3600 {
+      return "\(whole / 60)m"
+    }
+    return "\(whole / 3600)h \(whole % 3600 / 60)m"
+  }
+}
+
+extension TaskState {
+  /// Each event leaves a stage active, or none between stages, or "blocked" while a stage waits on Javier, and
+  /// the time until the next event goes to it, up to `end`. A wait on Javier's answer in the chat counts as
+  /// "waiting" while it lasts, whatever stage the events leave active meanwhile.
+  public func timings(end: Double) -> Timings {
+    var stage: String?
+    var waiting = false
+    var since: Double?
+    var spent: [String: Double] = [:]
+    var visits: [String: Int] = [:]
+    let events = json["events"].elements
+    for event in events {
+      guard let time = Timings.seconds(event["at"].string ?? "") else {
+        continue
+      }
+
+      if let active = waiting ? "waiting" : stage, let since {
+        spent[active, default: 0] += time - since
+      }
+      since = time
+      if event["event"].string == "wait" {
+        waiting = event["status"].string == "start"
+        continue
+      }
+      let next: String? =
+        switch event["event"].string ?? "" {
+        case "start":
+          "S1"
+
+        case "stage":
+          switch event["status"].string {
+          case "active":
+            event["stage"].string
+          case "blocked":
+            "blocked"
+          default:
+            nil
+          }
+
+        case "classify":
+          event["as"].string == "design" ? "S2" : nil
+
+        case "back":
+          event["stage"].string
+
+        case "candidate",
+          "published":
+          nil
+
+        default:
+          stage
+        }
+      if let next, next != stage {
+        visits[next, default: 0] += 1
+      }
+      stage = next
+    }
+    if let active = waiting ? "waiting" : stage, let since {
+      spent[active, default: 0] += end - since
+    }
+    let first = events.first.flatMap { Timings.seconds($0["at"].string ?? "") } ?? end
+    var reviewRuns = 0
+    var reviewTime = 0.0
+    walk(json) { object in
+      guard let started = object["started"].string, let finished = object["finished"].string,
+        let from = Timings.seconds(started), let to = Timings.seconds(finished)
+      else {
+        return
+      }
+
+      reviewRuns += 1
+      reviewTime += to - from
+    }
+    let checks = json["checks"].elements.compactMap { check -> Double? in
+      guard let started = Timings.seconds(check["started"].string ?? ""),
+        let at = Timings.seconds(check["at"].string ?? "")
+      else {
+        return nil
+      }
+
+      return at - started
+    }
+    return Timings(
+      spent: spent, visits: visits, total: end - first,
+      waiting: (spent["blocked"] ?? 0) + (spent["waiting"] ?? 0) + (spent["S9"] ?? 0) + (spent["S10"] ?? 0),
+      reviewRuns: reviewRuns, reviewTime: reviewTime, checkRuns: checks.count, checkTime: checks.reduce(0, +),
+    )
+  }
+
+  /// The timings as text: the stages in order with their time and visits, then the reviews and the checks, or
+  /// one line of it all for the PR's report
+  public func timingsText(end: Double, summary: Bool) -> String {
+    let timings = timings(end: end)
+    let stageLines = stages.compactMap { stage -> (id: String, title: String, spent: Double, visits: Int)? in
+      guard let id = stage["id"].string, let spent = timings.spent[id] else {
+        return nil
+      }
+
+      return (id, stage["title"].string ?? "", spent, timings.visits[id] ?? 1)
+    }
+    func runs(_ count: Int) -> String {
+      if count == 1 {
+        "run"
+      } else {
+        "runs"
+      }
+    }
+    if summary {
+      return stageLines.map { "\($0.id) \(Timings.minutes($0.spent))" }.joined(separator: ", ")
+        + "; \(timings.reviewRuns) review \(runs(timings.reviewRuns)), \(Timings.minutes(timings.reviewTime))"
+        + "; \(timings.checkRuns) check \(runs(timings.checkRuns)), \(Timings.minutes(timings.checkTime))"
+        + "; \(Timings.minutes(timings.waiting)) waiting on Javier; \(Timings.minutes(timings.total)) since the start"
+    }
+    var lines = [
+      "\(json["task"].string ?? ""): \(Timings.minutes(timings.total)) since the start, \(Timings.minutes(timings.waiting)) waiting on Javier"
+    ]
+    for stage in stageLines {
+      var line =
+        "  \(stage.id)\(String(repeating: " ", count: max(4 - stage.id.count, 0)))\(stage.title) · \(Timings.minutes(stage.spent))"
+      if stage.visits > 1 {
+        line += " · \(stage.visits) visits"
+      }
+      lines.append(line)
+    }
+    if let blocked = timings.spent["blocked"] {
+      lines.append("  Blocked, waiting on Javier · \(Timings.minutes(blocked))")
+    }
+    if let waiting = timings.spent["waiting"] {
+      lines.append("  Waiting on Javier's answer in the chat · \(Timings.minutes(waiting))")
+    }
+    lines.append(
+      "  Reviews: \(timings.reviewRuns) \(runs(timings.reviewRuns)), \(Timings.minutes(timings.reviewTime)) · Checks: \(timings.checkRuns) \(runs(timings.checkRuns)), \(Timings.minutes(timings.checkTime))"
+    )
+    return lines.joined(separator: "\n")
+  }
+
+  /// Visits every object in a value, as jq's `..`
+  private func walk(_ value: JSON, _ visit: (JSON) -> Void) {
+    switch value {
+    case .object:
+      visit(value)
+      for (_, child) in value.fields {
+        walk(child, visit)
+      }
+
+    case .array(let elements):
+      for child in elements {
+        walk(child, visit)
+      }
+
+    default:
+      return
+    }
+  }
+}

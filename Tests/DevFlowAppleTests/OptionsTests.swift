@@ -1,0 +1,204 @@
+@testable import DevFlow
+@testable import DevFlowApple
+import Foundation
+import Testing
+
+// MARK: - LaunchOptionsTests
+
+/// run's launch options: --no-icloud and --flag <name>, against a DevelopmentFlag source with two flags
+struct LaunchOptionsTests {
+  static let source = """
+    /// Local flags. A comment mentioning case notAFlag must not count.
+    public enum DevelopmentFlag: String, CaseIterable, Sendable {
+      /// Hyrox race logging.
+      case hyrox
+      case raceForm
+
+      var defaultsKey: String {
+        "developmentFlag.\\(rawValue)"
+      }
+    }
+    """
+
+  static func context() -> (Fixture, Context) {
+    let fixture = Fixture()
+    fixture.write("DevelopmentFlag.swift", source)
+    return (fixture, fixture.context.with(["DEVELOPMENT_FLAG_SOURCE": "\(fixture.root)/DevelopmentFlag.swift"]))
+  }
+
+  @Test func `a known flag is accepted`() throws {
+    let (_, ctx) = Self.context()
+    let options = try LaunchOptions.parse(["--flag", "hyrox"], ctx)
+    #expect(options.noICloud == false)
+    #expect(options.flags == ["hyrox"])
+    #expect(options.rest == [])
+  }
+
+  @Test func `repeated flags combine with --no-icloud and keep the target options`() throws {
+    let (_, ctx) = Self.context()
+    let options = try LaunchOptions.parse(
+      ["--simulator", "iPhone 16", "--flag", "hyrox", "--no-icloud", "--flag", "raceForm"], ctx,
+    )
+    #expect(options.noICloud == true)
+    #expect(options.flags == ["hyrox", "raceForm"])
+    #expect(options.rest == ["--simulator", "iPhone 16"])
+  }
+
+  @Test(arguments: [["hyr.x"], [".*"], ["hyro"], ["hyrox2"], ["notAFlag"], ["unknown"], [], ["--no-icloud"]])
+  func `anything but a whole flag name is rejected`(value: [String]) {
+    let (_, ctx) = Self.context()
+    #expect(throws: Failure.self) {
+      try LaunchOptions.parse(["--flag"] + value, ctx)
+    }
+    do {
+      _ = try LaunchOptions.parse(["--flag"] + value, ctx)
+    } catch let failure as Failure {
+      #expect(failure.message.hasPrefix("Unknown development flag"))
+      #expect(failure.message.hasSuffix("The flags are: hyrox, raceForm."))
+    } catch {
+      Issue.record("A Failure was expected, not \(error)")
+    }
+  }
+}
+
+// MARK: - TestOptionsTests
+
+/// test's --kit option and its default simulator, against a Project.swift with two Kits in AllTests and a test
+/// target outside it
+struct TestOptionsTests {
+  static let project = """
+    let allTestTargets: [TestableTarget] = [
+      "DesignKitTests",
+      "ModelKitTests",
+    ]
+
+    let otherTargets = [
+      "WidgetKitTests",
+    ]
+    """
+
+  static let tepuy = "8060F782-48FB-4E66-90DE-3367E7556669"
+  static let olderPhone = "11111111-1111-4111-8111-111111111111"
+  static let newerPhone = "22222222-2222-4222-8222-222222222222"
+
+  static func context() -> (Fixture, Context) {
+    let fixture = Fixture()
+    fixture.write("Project.swift", project)
+    // simctl lists devices.txt and devices.json, and every call is logged
+    fixture.fakeTool(
+      "xcrun",
+      """
+      echo "xcrun $*" >> "\(fixture.root)/calls.log"
+      case "$*" in
+        "simctl list devices available") cat "\(fixture.root)/devices.txt" ;;
+        "simctl list devices --json") cat "\(fixture.root)/devices.json" ;;
+      esac
+      """,
+    )
+    return (fixture, fixture.context.with(["TEST_TARGET_SOURCE": "\(fixture.root)/Project.swift"]))
+  }
+
+  /// The simulators simctl lists, all with these device types and runtimes
+  static func devices(_ fixture: Fixture, _ listing: String) {
+    fixture.write("devices.txt", listing + "\n")
+    fixture.write(
+      "devices.json",
+      """
+      { "devices": {
+        "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [
+          { "name": "iPhone 16", "udid": "\(olderPhone)", "deviceTypeIdentifier": "iPhone-16" }
+        ],
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+          { "name": "Tepuy", "udid": "\(tepuy)", "deviceTypeIdentifier": "iPhone-18-Pro-Max" },
+          { "name": "iPhone 17 Pro", "udid": "\(newerPhone)", "deviceTypeIdentifier": "iPhone-17-Pro" }
+        ]
+      } }
+      """,
+    )
+    fixture.remove("calls.log")
+  }
+
+  @Test func `a Kit's tests run on their own`() throws {
+    let (_, ctx) = Self.context()
+    let options = try TestOptions.parse(["--kit", "ModelKit"], ctx)
+    #expect(options.kits == ["ModelKit"])
+    #expect(options.onlyTesting == ["-only-testing:ModelKitTests"])
+    #expect(options.rest == [])
+  }
+
+  @Test func `repeated Kits combine and keep the target options`() throws {
+    let (_, ctx) = Self.context()
+    let options = try TestOptions.parse(["--kit", "ModelKit", "--simulator", "iPhone 16", "--kit", "DesignKit"], ctx)
+    #expect(options.kits == ["ModelKit", "DesignKit"])
+    #expect(options.onlyTesting == ["-only-testing:ModelKitTests", "-only-testing:DesignKitTests"])
+    #expect(options.rest == ["--simulator", "iPhone 16"])
+  }
+
+  @Test func `without --kit every test runs`() throws {
+    let (_, ctx) = Self.context()
+    let options = try TestOptions.parse(["--device"], ctx)
+    #expect(options.kits.isEmpty)
+    #expect(options.rest == ["--device"])
+  }
+
+  @Test(arguments: [["Model"], ["ModelKitTests"], ["Model.*"], ["WidgetKit"], [], ["--device"]])
+  func `anything but a whole Kit with tests in AllTests is rejected`(value: [String]) {
+    let (_, ctx) = Self.context()
+    do {
+      _ = try TestOptions.parse(["--kit"] + value, ctx)
+      Issue.record("\(value) was accepted")
+    } catch let failure as Failure {
+      #expect(failure.message.contains("The Kits with tests are: DesignKit, ModelKit."))
+    } catch {
+      Issue.record("A Failure was expected, not \(error)")
+    }
+  }
+
+  @Test func `an existing test simulator is used as it is`() {
+    let (fixture, ctx) = Self.context()
+    Self.devices(
+      fixture,
+      "-- iOS 27.0 --\n    Tepuy (\(Self.tepuy)) (Booted)\n    Tepuy Tests (33333333-3333-4333-8333-333333333333) (Shutdown)",
+    )
+    #expect(TestOptions.resolveTestSimulator(ctx) == "Tepuy Tests")
+    #expect(fixture.calls.contains { $0.contains("simctl create") } == false)
+  }
+
+  @Test func `the test simulator is created like Tepuy`() {
+    let (fixture, ctx) = Self.context()
+    Self.devices(
+      fixture,
+      "-- iOS 27.0 --\n    Tepuy (\(Self.tepuy)) (Booted)\n    Tepuy Watch (44444444-4444-4444-8444-444444444444) (Booted)",
+    )
+    #expect(TestOptions.resolveTestSimulator(ctx) == "Tepuy Tests")
+    #expect(
+      fixture.calls.filter { $0.contains("simctl create") }
+        == ["xcrun simctl create Tepuy Tests iPhone-18-Pro-Max com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
+    )
+  }
+
+  @Test func `without Tepuy it's created like the newest iPhone`() {
+    let (fixture, ctx) = Self.context()
+    Self.devices(
+      fixture,
+      "-- iOS 26.0 --\n    iPhone 16 (\(Self.olderPhone)) (Shutdown)\n-- iOS 27.0 --\n    iPhone 17 Pro (\(Self.newerPhone)) (Shutdown)",
+    )
+    #expect(TestOptions.resolveTestSimulator(ctx) == "Tepuy Tests")
+    #expect(
+      fixture.calls.contains(
+        "xcrun simctl create Tepuy Tests iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+      )
+    )
+  }
+
+  @Test func `a simulator missing from the JSON listing is reported, not guessed`() {
+    let (fixture, ctx) = Self.context()
+    Self.devices(fixture, "-- iOS 27.0 --\n    Tepuy (55555555-5555-4555-8555-555555555555) (Booted)")
+    let messages = Log.Capture()
+    Log.$capture.withValue(messages) {
+      #expect(TestOptions.resolveTestSimulator(ctx) == nil)
+    }
+    #expect(messages.contains("Could not read the device type and runtime of simulator 'Tepuy'"))
+    #expect(fixture.calls.contains { $0.contains("simctl create") } == false)
+  }
+}

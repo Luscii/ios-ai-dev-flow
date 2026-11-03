@@ -1,0 +1,57 @@
+#!/bin/bash
+# The development flow's command-line tool, `dev`: a Swift package this script builds once for each version of
+# its sources, and keeps in the repository's shared git folder for every checkout, the main one and each
+# worktree. In a project, the package is Scripts/Tool, a thin package depending on dev-flow by tag; in the
+# dev-flow repository itself, it's the repository's own package. Every script in this folder runs one of its
+# commands: ./Scripts/<name>.sh is `dev <name>`.
+#
+# Usage: ./Scripts/dev <command> [options]    (./Scripts/dev --help lists the commands)
+#        ./Scripts/dev engine                  (prints the built tool's path, for the test suites)
+#
+# DEV_FLOW_TOOL names a built tool, as the suites do for their stand-in copies of the scripts. The tool reads
+# this folder from DEV_FLOW_SCRIPTS, and the project root from PROJECT_ROOT when it's set, or this folder's
+# parent. See "Task progress" in Docs/development-process.md.
+
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+if [ -n "${DEV_FLOW_TOOL:-}" ]; then
+  TOOL="$DEV_FLOW_TOOL"
+else
+  if [ -f "$SCRIPT_DIR/Tool/Package.swift" ]; then
+    PACKAGE="$SCRIPT_DIR/Tool"
+    WHERE="Scripts/Tool"
+  else
+    PACKAGE="$(cd "$SCRIPT_DIR/.." && pwd)"
+    WHERE="the package"
+  fi
+  # The build of these sources, under a hash of the files and their paths, so a new worktree, or a pull that
+  # brings in a version another checkout built, runs that build. Times don't count: a pull stamps new ones
+  SOURCES="$(cd "$PACKAGE" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)"
+  BUILDS="$(git -C "$SCRIPT_DIR" rev-parse --path-format=absolute --git-common-dir)/dev-flow-tool"
+  TOOL="$BUILDS/$SOURCES/dev"
+  if [ ! -x "$TOOL" ]; then
+    mkdir -p "$PACKAGE/.build"
+    echo "🔄 Building the tool, $WHERE..." >&2
+    # A fresh environment: an Xcode build phase sets SDKROOT and the platform for the app's build, not the Mac's
+    if ! env -i HOME="$HOME" PATH="$PATH:/usr/bin:/bin" TMPDIR="${TMPDIR:-/tmp}" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
+      swift build -c release --package-path "$PACKAGE" --product dev > "$PACKAGE/.build/build.log" 2>&1; then
+      tail -n 20 "$PACKAGE/.build/build.log" >&2
+      echo "❌ The tool didn't build. Its log: $WHERE/.build/build.log" >&2
+      exit 1
+    fi
+    # Built in this checkout's own .build, so builds stay incremental and two checkouts never build in one
+    # folder, then copied in under another name and renamed, so a checkout running it never runs half a file.
+    # Only the 20 versions built last are kept
+    mkdir -p "$BUILDS/$SOURCES"
+    cp "$PACKAGE/.build/release/dev" "$TOOL.$$"
+    mv -f "$TOOL.$$" "$TOOL"
+    (cd "$BUILDS" && ls -t | tail -n +21 | xargs rm -rf)
+  fi
+fi
+
+if [ "${1:-}" = "engine" ]; then
+  echo "$TOOL"
+  exit 0
+fi
+exec env DEV_FLOW_SCRIPTS="$SCRIPT_DIR" "$TOOL" "$@"

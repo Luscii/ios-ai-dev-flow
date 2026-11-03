@@ -1,0 +1,663 @@
+import Foundation
+import TaskEngine
+
+// MARK: - Task
+
+/// A task as the commands find it: this worktree's branch, or a release, with where its state is saved:
+/// .dev/tasks/ of the worktree, which git ignores. Each load stamps the state with the time of the command, as every
+/// record it writes is stamped.
+public struct Task {
+  // MARK: Lifecycle
+
+  init(ctx: Context, kind: String, name: String, branch: String?, configPath: String) {
+    self.ctx = ctx
+    self.kind = kind
+    self.name = name
+    self.branch = branch
+    self.configPath = configPath
+    statePath = "\(ctx.root)/\(Task.folder)/\(name).json"
+    directory = "\(ctx.root)/\(Task.folder)/\(name)"
+  }
+
+  // MARK: Public
+
+  /// Where a checkout's tasks are saved, which git ignores
+  public static let folder = "\(Project.folder)/tasks"
+
+  public let ctx: Context
+  public let kind: String
+  public let name: String
+  public let branch: String?
+  public let statePath: String
+  public let directory: String
+  public let configPath: String
+
+  public var exists: Bool {
+    FileManager.default.fileExists(atPath: statePath)
+  }
+
+  /// The ticket of the worktree's branch, or the release given
+  public static func current(release: String? = nil, _ ctx: Context) throws -> Task {
+    let configPath =
+      ctx.environment["DEV_FLOW_CONFIG"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(ctx.root)/\(Project.configFile)"
+    if let release, release.isEmpty == false {
+      guard release.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else {
+        throw Failure("Give the release as a version, like 1.23.0")
+      }
+
+      return Task(ctx: ctx, kind: "release", name: "release-\(release)", branch: nil, configPath: configPath)
+    }
+    guard let branch = ctx.currentBranch else {
+      throw Failure("This worktree is on a detached HEAD. A ticket's task is its branch.")
+    }
+
+    return Task(
+      ctx: ctx, kind: "ticket", name: branch.replacing("/", with: "-"), branch: branch,
+      configPath: configPath,
+    )
+  }
+
+  public func load() throws -> TaskState {
+    guard exists else {
+      throw Failure("No task is saved for \(name). Start it with: task.sh start --model <id> --effort <level>")
+    }
+
+    do {
+      return try TaskState(json: JSON.read(file: URL(fileURLWithPath: statePath)), now: Shell.now())
+    } catch {
+      throw Failure("The saved task \(statePath) can't be read: \(error)")
+    }
+  }
+
+  public func save(_ state: TaskState) throws {
+    do {
+      try FileManager.default.createDirectory(atPath: "\(ctx.root)/\(Task.folder)", withIntermediateDirectories: true)
+      try state.json.text().write(toFile: statePath, atomically: true, encoding: .utf8)
+    } catch {
+      throw Failure("The task's state couldn't be saved: \(error)")
+    }
+  }
+
+  /// Applies a change to the state as it is saved now, and saves it, as a jq update did
+  public func update(_ change: (inout TaskState) throws -> Void) throws {
+    var state = try load()
+    try change(&state)
+    try save(state)
+  }
+
+  public func loadConfig() throws -> JSON {
+    do {
+      return try JSON.read(file: URL(fileURLWithPath: configPath))
+    } catch {
+      throw Failure("\(ctx.relative(configPath)) can't be read: \(error)")
+    }
+  }
+
+  /// The commit the worktree holds, or "dirty" when it has changes, untracked files included
+  public func headCommit() -> String {
+    if ctx.isDirty {
+      return "dirty"
+    }
+    return ctx.headCommit ?? "dirty"
+  }
+
+  /// The content hash of the file the last design was recorded from, or "missing"
+  public func designSha(_ state: TaskState) -> String {
+    guard let file = state.design["file"].string, let sha = Shell.sha256(of: file) else {
+      return "missing"
+    }
+
+    return sha
+  }
+
+  /// The risks of the task's configuration that its changes since origin/main show. Each risk's pattern reads
+  /// the paths changed, and the lines changed in Swift sources outside tests.
+  public func detectedRisks(_ state: TaskState) throws -> [String] {
+    guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
+      throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
+    }
+
+    let sources = ["*.swift", ":(exclude)*Tests/*"]
+    var changes = (ctx.git(["diff", "--name-only", base]) ?? "") + "\n"
+    changes += (ctx.git(["ls-files", "-o", "--exclude-standard"]) ?? "") + "\n"
+    let diff = ctx.git(["diff", base, "--"] + sources) ?? ""
+    changes +=
+      diff.split(separator: "\n").filter { $0.hasPrefix("+") || $0.hasPrefix("-") }.joined(separator: "\n") + "\n"
+    for untracked in (ctx.git(["ls-files", "-o", "--exclude-standard", "--"] + sources) ?? "").split(separator: "\n") {
+      if let content = try? String(contentsOfFile: "\(ctx.root)/\(untracked)", encoding: .utf8) {
+        changes +=
+          content.split(separator: "\n", omittingEmptySubsequences: false).lazy.map { "+" + $0 }.joined(separator: "\n")
+          + "\n"
+      }
+    }
+    return state.config["risks"].fields.keys.sorted().filter { risk in
+      guard let pattern = state.config["risks"][risk]["detect"].string,
+        let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
+      else {
+        return false
+      }
+
+      return regex.firstMatch(in: changes, range: NSRange(changes.startIndex..., in: changes)) != nil
+    }
+  }
+
+  /// The hashes of the last candidate's diff and captures as they are now, for S8 to compare with S6's
+  public func material(_ state: TaskState) -> [String] {
+    let candidate = state.lastCandidate
+    guard candidate != .null else {
+      return []
+    }
+
+    let files = [candidate["diff"].string ?? ""] + candidate["ui"]["captures"].elements.compactMap { $0["copy"].string }
+    return files.map { Shell.sha256(of: $0) ?? "missing" }
+  }
+
+  /// Saves a new task: the session's settings, the reviewer's, the configuration as it is, and the checklist
+  public func start(model: String, effort: String) throws -> TaskState {
+    if exists {
+      let created = (try? JSON.read(file: URL(fileURLWithPath: statePath)))?["created"].string ?? ""
+      throw Failure("\(name) already started on \(created), and keeps its saved settings. See: task.sh status")
+    }
+    if model.isEmpty {
+      throw Failure(
+        "Give the session's exact model: --model <id>, and its effort with --effort <level> when the session can read it. Claude in the desktop app reads both from get_session self, and Codex from its config. Never guess them from a settings file."
+      )
+    }
+    let state = try TaskState.start(
+      task: name, kind: kind, branch: branch, model: model, effort: effort, config: loadConfig(), now: Shell.now(),
+    )
+    try save(state)
+    return state
+  }
+
+  /// Sets a stage's status, as `task.sh stage <id> <status>` does, from the flow and a review too. S4's
+  /// completion records the risks detected in the worktree, and S8's completion and PR's activation the
+  /// candidate's diff and captures as they are now, which the gate compares with what S6 recorded.
+  public func stage(_ id: String, _ status: String, reason: String = "", candidate: String = "") throws {
+    try update { state in
+      let detected = state.isTicket && id == "S4" && status == "completed" ? try detectedRisks(state) : []
+      let hashes =
+        state.isTicket && ((id == "S8" && status == "completed") || (id == "PR" && status == "active"))
+        ? material(state) : []
+      try state.setStage(
+        id, status, reason: reason, candidate: candidate, designSha: designSha(state), detected: detected,
+        head: headCommit(), material: hashes,
+      )
+    }
+  }
+
+  /// Returns to an earlier stage, as `task.sh back <id> --reason <why>` does from a review
+  public func back(to id: String, reason: String) throws {
+    try update { try $0.back(to: id, reason: reason, fixes: [], by: "") }
+  }
+
+  /// Runs the checks named, or every configured one, on the commit the worktree holds, recording each result
+  /// with that commit and its log, for S5. Fails on the first check that doesn't pass.
+  public func check(_ names: [String], state initial: TaskState) throws -> TaskState {
+    var state = initial
+    if headCommit() == "dirty" {
+      throw Failure("Commit the changes first: checks run on a commit, so the candidate is exactly what they checked")
+    }
+    let commit = ctx.headCommit ?? ""
+    let configured = state.config["checks"].elements
+    let names = names.isEmpty ? configured.compactMap { $0["name"].string } : names
+    for name in names {
+      guard let runCommand = configured.first(where: { $0["name"].string == name })?["command"].string else {
+        throw Failure("No check \(name). Use: \(configured.compactMap { $0["name"].string }.joined(separator: ", "))")
+      }
+
+      let log = "\(directory)/checks/\(state.json["checks"].elements.count + 1)-\(name).log"
+      let relativeLog = ctx.relative(log)
+      try? FileManager.default.createDirectory(atPath: "\(directory)/checks", withIntermediateDirectories: true)
+      Log.step("\(name) on \(commit.prefix(7)): \(runCommand). The log is in \(relativeLog).")
+      let started = Shell.now()
+      let code = Shell.logged(runCommand, in: ctx.root, environment: ctx.environment, to: log)
+      // A check that changes the sources, as formatting and generated files can, checked a commit that's no
+      // longer the one to review
+      let result: String
+      let why: String?
+      if ctx.headCommit != commit {
+        (result, why) = ("failed", "The commit changed while it ran")
+      } else if headCommit() == "dirty" {
+        (result, why) = (
+          "changed-sources", "It changed the sources. Commit its changes if they're right, and check the new commit",
+        )
+      } else if code != 0 {
+        (result, why) = ("failed", "It exited with \(code)")
+      } else {
+        (result, why) = ("passed", nil)
+      }
+      state = TaskState(json: state.json, now: Shell.now())
+      state.recordCheck(
+        name: name, command: runCommand, commit: commit, status: result, reason: why, log: log, started: started,
+      )
+      try save(state)
+      if result != "passed" {
+        let lines =
+          (try? String(contentsOfFile: log, encoding: .utf8))?.split(separator: "\n", omittingEmptySubsequences: false)
+          ?? []
+        Log.write(lines.suffix(20).joined(separator: "\n"))
+        throw Failure("\(name) on \(commit.prefix(7)): \(result). \(why ?? ""). Its log: \(relativeLog)")
+      }
+      Log.success("\(name) passed on \(commit.prefix(7))")
+    }
+    return state
+  }
+
+  // MARK: Internal
+
+  /// The checklist's text with a stage's status set, for the commands that print it
+  func show(_ state: TaskState) {
+    Log.write(state.show())
+  }
+}
+
+// MARK: - TaskCommand
+
+/// task.sh: a task's checklist, checks, candidate, findings and decisions, through the engine in TaskEngine.
+/// Tests: Scripts/tests/test-task.sh, and the engine's own.
+public enum TaskCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    // Every command answers --help, with the risks a classification takes from .dev/config.json
+    guard let command = arguments.first, arguments.contains("-h") == false, arguments.contains("--help") == false else {
+      let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
+      let risks = (config?["risks"].fields ?? [:]).sorted { $0.key < $1.key }.map { risk in
+        "  \(risk.key)\(String(repeating: " ", count: max(12 - risk.key.count, 1)))\(risk.value["title"].string ?? "")"
+      }
+      throw Usage.show(
+        usage + (risks.isEmpty ? "" : "\nRisks, for classify --risk <kind>:\n" + risks.joined(separator: "\n"))
+      )
+    }
+
+    var rest = arguments.dropFirst()[...]
+    var release = ""
+    var model = ""
+    var effort = ""
+    var reason = ""
+    var candidateOption = ""
+    var by = ""
+    var noUI = false
+    var amend = false
+    var summary = false
+    var positional: [String] = []
+    var risks: [String] = []
+    var unchanged: [String] = []
+    var fixes: [String] = []
+    while let argument = rest.popFirst() {
+      switch argument {
+      case "--by",
+        "--candidate",
+        "--effort",
+        "--fix",
+        "--logic-unchanged",
+        "--model",
+        "--reason",
+        "--release",
+        "--risk":
+        guard let value = rest.popFirst() else {
+          throw Failure("\(argument) needs a value")
+        }
+
+        switch argument {
+        case "--release":
+          release = value
+        case "--model":
+          model = value
+        case "--effort":
+          effort = value
+        case "--reason":
+          reason = value
+        case "--candidate":
+          candidateOption = value
+        case "--risk":
+          risks.append(value)
+        case "--logic-unchanged":
+          unchanged.append(value)
+        case "--fix":
+          fixes.append(value)
+        default:
+          by = value
+        }
+
+      case "--no-ui":
+        noUI = true
+
+      case "--amend":
+        amend = true
+
+      case "--summary":
+        summary = true
+
+      case _ where argument.hasPrefix("-"):
+        throw Failure("Unknown option: \(argument)")
+
+      default:
+        positional.append(argument)
+      }
+    }
+
+    let task = try Task.current(release: release, ctx)
+
+    switch command {
+    case "start":
+      try task.show(task.start(model: model, effort: effort))
+
+    case "status":
+      try task.show(task.load())
+
+    case "stage":
+      guard positional.count >= 2, ["active", "completed", "skipped", "blocked"].contains(positional[1]) else {
+        throw Failure("Give a stage and its status: stage <id> <active|completed|skipped|blocked>")
+      }
+
+      let id = positional[0]
+      let status = positional[1]
+      if ["skipped", "blocked"].contains(status), reason.isEmpty {
+        throw Failure("Say why \(id) is \(status): --reason <why>")
+      }
+      try task.stage(id, status, reason: reason, candidate: candidateOption)
+      try task.show(task.load())
+
+    case "classify" where amend:
+      var state = try task.load()
+      guard positional.isEmpty, risks.isEmpty, unchanged.isEmpty, reason.isEmpty == false else {
+        throw Failure("Give the corrected reason alone: classify --amend --reason <why>")
+      }
+
+      try state.amendClassification(reason: reason)
+      try task.save(state)
+      task.show(state)
+
+    case "wait":
+      var state = try task.load()
+      try state.wait(positional.first ?? "", reason: reason)
+      try task.save(state)
+      task.show(state)
+
+    case "classify":
+      var state = try task.load()
+      guard let kindGiven = positional.first, ["routine", "design"].contains(kindGiven), reason.isEmpty == false else {
+        throw Failure("Classify the task and say why: classify <routine|design> [--risk <kind>]... --reason <why>")
+      }
+
+      let detected = state.isTicket ? try task.detectedRisks(state) : []
+      try state.classify(as: kindGiven, risks: risks, unchanged: unchanged, reason: reason, detected: detected)
+      try task.save(state)
+      task.show(state)
+
+    case "design":
+      var state = try task.load()
+      guard let given = positional.first, FileManager.default.fileExists(atPath: given) else {
+        throw Failure("Give the design's file: design <file>")
+      }
+
+      let file = URL(fileURLWithPath: given).standardizedFileURL.resolvingSymlinksInPath().path
+      let version = state.json["designs"].elements.count + 1
+      // The copy is what the reviewer reads, so a later edit to the file can't change a reviewed design
+      let copy = "\(task.directory)/designs/v\(version).md"
+      guard let sha = Shell.sha256(of: file) else {
+        throw Failure("Give the design's file: design <file>")
+      }
+
+      _ = try state.recordDesign(file: file, copy: copy, sha: sha)
+      try task.save(state)
+      try FileManager.default.createDirectory(atPath: "\(task.directory)/designs", withIntermediateDirectories: true)
+      if FileManager.default.fileExists(atPath: copy) {
+        try FileManager.default.removeItem(atPath: copy)
+      }
+      try FileManager.default.copyItem(atPath: file, toPath: copy)
+      task.show(state)
+
+    case "approve":
+      var state = try task.load()
+      guard let risk = positional.first, reason.isEmpty == false else {
+        throw Failure("Give the risk and what Javier approved, and where: approve <risk> --reason <why>")
+      }
+
+      try state.approve(risk: risk, reason: reason, designSha: task.designSha(state))
+      try task.save(state)
+      task.show(state)
+
+    case "back":
+      var state = try task.load()
+      guard let id = positional.first, reason.isEmpty == false else {
+        throw Failure("Give the stage and why: back <id> --reason <why>")
+      }
+
+      if by.isEmpty == false, by != "javier" || fixes.isEmpty == false {
+        throw Failure(
+          "Only Javier directs a change, and it fixes no finding, since the reviewer rechecks a fix: back <id> --by javier --reason <what Javier asked>"
+        )
+      }
+      try state.back(to: id, reason: reason, fixes: fixes, by: by)
+      try task.save(state)
+      task.show(state)
+
+    case "check":
+      let state = try task.check(positional, state: task.load())
+      task.show(state)
+
+    case "candidate":
+      var state = try task.load()
+      if task.headCommit() == "dirty" {
+        throw Failure("Commit the changes first: the candidate is a commit")
+      }
+      if noUI, reason.isEmpty {
+        throw Failure("Say why nothing a screen shows changed: --no-ui --reason <why>")
+      }
+      guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
+        throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
+      }
+
+      let commit = ctx.headCommit ?? ""
+      let tree = ctx.git(["rev-parse", "HEAD^{tree}"]) ?? ""
+      let id = state.json["candidates"].elements.count + 1
+      let dir = "\(task.directory)/candidates/\(id)"
+      let evidenceDir = "\(task.directory)/evidence"
+      // Only captures of this commit's source count, from evidence.sh: of exactly its tree, or of an earlier
+      // one whose changes since touch none of the sources they name. Exploratory ones stay behind.
+      var captures: [JSON] = []
+      if noUI == false, let manifest = try? JSON.read(file: URL(fileURLWithPath: "\(evidenceDir)/evidence.json")) {
+        captures = manifest.elements.filter { EvidenceCommand.shows($0, tree: tree, ctx: ctx) }
+      }
+      if noUI == false, captures.isEmpty {
+        throw Failure(
+          "No UI capture shows \(commit.prefix(7)). Take this commit's previews and screenshots, and keep them: evidence.sh add <preview|simulator> <image>... If nothing a screen shows changed: --no-ui --reason <why>"
+        )
+      }
+      // The reviewer reads copies, written before S6 completes, and review.sh checks they still have the hashes
+      // recorded here, so neither a later commit nor a later capture changes what it reviews
+      try? FileManager.default.removeItem(atPath: dir)
+      try FileManager.default.createDirectory(atPath: "\(dir)/evidence", withIntermediateDirectories: true)
+      let diff = ctx.capture(["git", "diff", base, commit], errorOutput: .discard).stdout
+      try diff.write(toFile: "\(dir)/changes.diff", atomically: true, encoding: .utf8)
+      let diffSha = Shell.sha256(of: "\(dir)/changes.diff") ?? "missing"
+      let copied = try captures.map { capture -> JSON in
+        let file = capture["file"].string ?? ""
+        let copy = "\(dir)/evidence/\(file)"
+        try FileManager.default.copyItem(atPath: "\(evidenceDir)/\(file)", toPath: copy)
+        var capture = capture
+        capture.merge(["copy": .string(copy), "sha": .string(Shell.sha256(of: copy) ?? "missing")])
+        return capture
+      }
+      try state.recordCandidate(
+        id: id, commit: commit, base: base, tree: tree, diff: "\(dir)/changes.diff", diffSha: diffSha, captures: copied,
+        noUI: noUI, reason: reason,
+      )
+      try task.save(state)
+      task.show(state)
+
+    case "reviewed":
+      // Internal, for the review command
+      var state = try task.load()
+      guard positional.count >= 3, let reviewID = Int(positional[0]), let run = Int(positional[1]),
+        FileManager.default.fileExists(atPath: positional[2])
+      else {
+        throw Failure("Give the review, its run, and its answer: reviewed <review id> <run> <file>")
+      }
+
+      let answer = try JSON.read(file: URL(fileURLWithPath: positional[2]))
+      try state.reviewed(reviewID: reviewID, run: run, answer: answer)
+      try task.save(state)
+      task.show(state)
+
+    case "published":
+      // Internal, for the publish command
+      var state = try task.load()
+      let completeness = positional.count > 2 ? positional[2] : "complete"
+      guard positional.count >= 2, let number = Int(positional[0]), positional[1].isEmpty == false,
+        ["complete", "partial"].contains(completeness)
+      else {
+        throw Failure("Give the PR, its URL, and whether it's complete: published <number> <url> [complete|partial]")
+      }
+
+      try state.published(number: number, url: positional[1], complete: completeness == "complete")
+      try task.save(state)
+      task.show(state)
+
+    case "decide":
+      var state = try task.load()
+      let id = positional.first ?? ""
+      let decision = id == "round" ? "round" : (positional.count > 1 ? positional[1] : "")
+      let isFinding =
+        id.range(of: #"^F[0-9]+$"#, options: .regularExpression) != nil
+        && ["accept", "reject", "extend"].contains(decision)
+      guard isFinding || id == "round", reason.isEmpty == false else {
+        throw Failure(
+          "Record what Javier decided: decide <id> <accept|reject|extend> --reason <what Javier decided>, or decide round --reason <what Javier decided>"
+        )
+      }
+
+      try state.decide(id, kind: decision, reason: reason)
+      try task.save(state)
+      task.show(state)
+
+    case "rootcause":
+      var state = try task.load()
+      guard let id = positional.first, id.range(of: #"^F[0-9]+$"#, options: .regularExpression) != nil,
+        reason.isEmpty == false
+      else {
+        throw Failure(
+          "Give the finding and what investigating its root cause found: rootcause <id> --reason <what you found>"
+        )
+      }
+
+      try state.rootCause(id, reason: reason)
+      try task.save(state)
+      task.show(state)
+
+    case "switch":
+      var state = try task.load()
+      if model.isEmpty || reason.isEmpty {
+        throw Failure(
+          "Give the new settings and what Javier asked, or that the session read its effort: switch --model <id> [--effort <level>] --reason <why>"
+        )
+      }
+      try state.switchSettings(model: model, effort: effort, reason: reason)
+      try task.save(state)
+      task.show(state)
+
+    case "next":
+      // Internal, for the flow command. next covered: the session decided what a recheck covers.
+      let state = try task.load()
+      let next = try task.next(state, coverageGiven: positional.first == "covered")
+      Log.write(compact(next))
+
+    case "path":
+      _ = try task.load()
+      Log.write(task.statePath)
+
+    case "reviewer":
+      let state = try task.load()
+      try Log.write(compact(state.savedReviewer()))
+
+    case "timings":
+      let state = try task.load()
+      Log.write(state.timingsText(end: Date().timeIntervalSince1970, summary: summary))
+
+    default:
+      throw Failure("Unknown command: \(command). See: task.sh --help")
+    }
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: task.sh <command> [--release <version>] [options]
+
+    Commands:
+      start --model <id> [--effort <level>]    Save the session's settings, the reviewer's, and the checklist.
+                                               The effort is left out when the session has no way to read it
+      status                                   Show the checklist
+      classify <routine|design> [--risk <kind>]... [--logic-unchanged <kind>]... --reason <why>
+                                               Complete S1: a design task goes through S2–S3, a routine one skips them.
+                                               A task with any of the risks below needs a design. --logic-unchanged
+                                               names a risk whose paths the changes touch without changing their
+                                               logic, such as a formatter's pass, for the reviewer to check
+      classify --amend --reason <why>          Correct the classification's reason while S4 is active, keeping the
+                                               one it replaces. Changing the kind or the risks goes back to S1
+      design <file>                            Record the next version of the design, while S2 is active
+      approve <risk> --reason <what Javier approved, and where>
+                                               Record Javier's approval of the current design, as its risk needs
+      stage <id> <active|completed|skipped|blocked> [--reason <why>] [--candidate <commit>]
+                                               Set a stage's status; skipped and blocked need a reason
+      back <id> --reason <why> [--fix <id>]... Return to an earlier stage, invalidating the later results. A fix
+                                               addresses every finding that needs action, and the Low ones named
+      back <S4|S5|S6> --by javier --reason <what Javier asked>
+                                               Return for a change Javier asked for on the PR, exactly as asked,
+                                               whose candidate passes S7 without the independent review
+      check [<name>]...                        Run the checks on this commit, each or the ones named, and record
+                                               whether they passed, for S5
+      candidate [--no-ui --reason <why>]       Complete S6: record this commit as the review candidate, with its
+                                               diff, its checks, and the UI captures that show it
+      decide <id> <accept|reject|extend> --reason <what Javier decided>
+                                               Record Javier's decision on a finding: accept a Medium one's risk, reject
+                                               one as wrong, or extend the ticket to fix it. Only Javier decides.
+      decide round --reason <what Javier decided>
+                                               Record Javier granting a round of fixes past the two allowed
+      rootcause <id> --reason <what you found> Record the root cause of a finding that survived two fixes
+      wait start --reason <what's asked>       Record asking Javier in the chat, until his answer: wait end. The
+      wait end                                 timings count it as waiting on him
+      switch --model <id> [--effort <level>] --reason <why>
+                                               Change the session's settings, only when Javier asks, or record
+                                               the effort once the session reads it
+      timings [--summary]                      Where the task's time went: each stage, the reviews, the checks, and
+                                               waiting on Javier, replayed from its events. --summary is one line
+      path                                     Print where the task's state is saved
+      reviewer                                 Print the reviewer the saved settings choose, for review.sh
+
+    The task is this worktree's branch, or with --release <version>, that release's S11–S12 checklist.
+    Its state is saved in .dev/tasks/ of this worktree, which git ignores.
+
+    Options:
+      -h, --help    Show this help message
+    """
+
+  static func compact(_ json: JSON) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    return String(decoding: (try? encoder.encode(json)) ?? Data("null".utf8), as: UTF8.self)
+  }
+}
+
+extension Task {
+  /// What the task needs next, and who does it, for the flow: the files a fix changed since the last candidate
+  /// reviewed decide what its recheck covers
+  public func next(_ state: TaskState, coverageGiven: Bool) throws -> JSON {
+    var changed: [String] = []
+    let candidates = state.json["candidates"].elements
+    if let lastReviewed = state.json["reviewed"].elements.last?.int,
+      let reviewedCommit = candidates.first(where: { $0["id"].int == lastReviewed })?["commit"].string,
+      let nextCommit = candidates.last?["commit"].string, reviewedCommit != nextCommit
+    {
+      changed = (ctx.git(["diff", "--name-only", reviewedCommit, nextCommit]) ?? "")
+        .split(separator: "\n")
+        .map(String.init)
+    }
+    return try state.next(
+      designSha: designSha(state), head: headCommit(), coverageGiven: coverageGiven, changed: changed,
+    )
+  }
+}

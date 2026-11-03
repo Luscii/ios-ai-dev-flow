@@ -1,0 +1,163 @@
+import DevFlow
+import Foundation
+
+/// simulators.sh: this checkout's simulators, the iPhone it runs on and takes screenshots with, and its Watch
+/// pair, each created on first use and deleted with the worktree. Tests: Scripts/tests/test-simulators.sh
+public enum SimulatorsCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    guard let command = arguments.first, Usage.asked(arguments) == false else {
+      throw Usage.show(usage)
+    }
+
+    var rest = arguments.dropFirst()[...]
+    var wantsUDID = false
+    if rest.first == "--udid" {
+      wantsUDID = true
+      rest.removeFirst()
+    }
+    if let extra = rest.first {
+      throw Failure("Unknown option: \(extra)")
+    }
+
+    switch command {
+    case "phone":
+      guard let name = Simulators.resolveDefault(ctx) else {
+        throw Exit(1)
+      }
+
+      if wantsUDID {
+        guard let udid = Simulators.udid(of: name, ctx) else {
+          throw Exit(1)
+        }
+
+        Log.write(udid)
+      } else {
+        Log.write(name)
+      }
+
+    case "watch":
+      guard let phone = Simulators.resolveDefault(ctx) else {
+        throw Exit(1)
+      }
+
+      let name = "\(phone) Watch"
+      if Simulators.exists(name, ctx) == false {
+        guard let (type, runtime) = watchDeviceType(ctx) else {
+          throw Failure(
+            "No watchOS runtime with an Apple Watch Series simulator. Install one in Xcode → Settings → Components."
+          )
+        }
+
+        let model =
+          type.components(separatedBy: "SimDeviceType.").last?.replacing("-", with: " ") ?? type
+        Log.step("Creating the \(name) simulator, an \(model)...", to: .stderr)
+        guard ctx.capture(["xcrun", "simctl", "create", name, type, runtime], errorOutput: .terminal).succeeded else {
+          throw Exit(1)
+        }
+      }
+      guard let watchUDID = Simulators.udid(of: name, ctx), let phoneUDID = Simulators.udid(of: phone, ctx) else {
+        throw Exit(1)
+      }
+
+      // Paired once: simctl refuses to pair a watch twice
+      if isPaired(watch: watchUDID, phone: phoneUDID, ctx) == false {
+        Log.step("Pairing \(name) with \(phone)...", to: .stderr)
+        guard ctx.capture(["xcrun", "simctl", "pair", watchUDID, phoneUDID], errorOutput: .terminal).succeeded else {
+          throw Exit(1)
+        }
+      }
+      Log.write(wantsUDID ? watchUDID : name)
+
+    case "delete":
+      // Only the main checkout's Git directory is the one its worktrees share
+      guard ctx.isLinkedWorktree else {
+        throw Failure(
+          "This is the main checkout, whose simulators stay. Run this in the worktree you're about to remove."
+        )
+      }
+
+      let name = Simulators.checkoutName(ctx)
+      var deleted = 0
+      for simulator in ["\(name) Watch", name] where Simulators.exists(simulator, ctx) {
+        guard let udid = Simulators.udid(of: simulator, ctx) else {
+          throw Exit(1)
+        }
+
+        _ = ctx.capture(["xcrun", "simctl", "shutdown", udid], errorOutput: .discard)
+        guard ctx.run(["xcrun", "simctl", "delete", udid]) == 0 else {
+          throw Exit(1)
+        }
+
+        Log.success("Deleted the \(simulator) simulator")
+        deleted += 1
+      }
+      if deleted == 0 {
+        Log.success("This worktree has no simulators to delete")
+      }
+
+    default:
+      throw Failure("Unknown command: \(command). See: simulators.sh --help")
+    }
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: simulators.sh phone [--udid]
+           simulators.sh watch [--udid]
+           simulators.sh delete
+
+    phone prints this checkout's iPhone simulator, "<name>" in the main checkout and "<name> <worktree>"
+    in a worktree, created on first use with the device type and runtime of "<name>". watch prints its
+    Watch simulator, "<phone> Watch", created on first use with the newest Apple Watch Series the newest
+    watchOS runtime supports, and paired with the phone. --udid prints the UDID instead of the name, for
+    simctl. delete removes this worktree's two simulators, and refuses to run in the main checkout.
+
+    Options:
+      -h, --help    Show this help message
+    """
+
+  /// The newest Apple Watch Series the newest watchOS runtime supports, and that runtime
+  static func watchDeviceType(_ ctx: Context) -> (type: String, runtime: String)? {
+    let json = ctx.capture(["xcrun", "simctl", "list", "runtimes", "--json"], errorOutput: .terminal).stdout
+    guard let data = json.data(using: .utf8),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let runtimes = root["runtimes"] as? [[String: Any]]
+    else {
+      return nil
+    }
+
+    func version(_ runtime: [String: Any]) -> [Int] {
+      (runtime["version"] as? String ?? "").split(separator: ".").map { Int($0) ?? 0 }
+    }
+    let watchOS =
+      runtimes
+      .filter { $0["platform"] as? String == "watchOS" && $0["isAvailable"] as? Bool == true }
+      .sorted { version($0).lexicographicallyPrecedes(version($1)) }
+    guard let newest = watchOS.last, let identifier = newest["identifier"] as? String,
+      let types = newest["supportedDeviceTypes"] as? [[String: Any]],
+      let series = types.compactMap({ $0["identifier"] as? String }).filter({ $0.contains("Apple-Watch-Series") }).last
+    else {
+      return nil
+    }
+
+    return (series, identifier)
+  }
+
+  static func isPaired(watch: String, phone: String, _ ctx: Context) -> Bool {
+    let json = ctx.capture(["xcrun", "simctl", "list", "pairs", "--json"], errorOutput: .terminal).stdout
+    guard let data = json.data(using: .utf8),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let pairs = root["pairs"] as? [String: [String: Any]]
+    else {
+      return false
+    }
+
+    return pairs.values.contains { pair in
+      (pair["watch"] as? [String: Any])?["udid"] as? String == watch
+        && (pair["phone"] as? [String: Any])?["udid"] as? String == phone
+    }
+  }
+}

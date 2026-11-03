@@ -1,0 +1,419 @@
+import Foundation
+
+// MARK: - TaskError
+
+/// What a command refuses, printed to the session as the reason
+public struct TaskError: Error, CustomStringConvertible, Equatable {
+  // MARK: Lifecycle
+
+  public init(_ message: String) {
+    self.message = message
+  }
+
+  // MARK: Public
+
+  public let message: String
+
+  public var description: String {
+    message
+  }
+}
+
+extension JSON {
+  /// Reads or sets a key, as jq's `.key` and `.key = value`; setting on anything but an object makes one
+  public subscript(key: String) -> JSON {
+    get { object?[key] ?? .null }
+    set {
+      var fields = object ?? [:]
+      fields[key] = newValue
+      self = .object(fields)
+    }
+  }
+
+  /// Reads or sets an element, as jq's `.[i]`; setting past the end is refused
+  public subscript(index: Int) -> JSON {
+    get {
+      guard let array, array.indices.contains(index) else {
+        return .null
+      }
+
+      return array[index]
+    }
+    set {
+      var elements = array ?? []
+      precondition(elements.indices.contains(index), "No element \(index)")
+      elements[index] = newValue
+      self = .array(elements)
+    }
+  }
+
+  /// The elements, or none for anything but an array, as jq's `(. // [])[]`
+  public var elements: [JSON] {
+    array ?? []
+  }
+
+  /// Adds an element, to an array or in place of null, as jq's `.x = (.x // []) + [value]`
+  public mutating func append(_ value: JSON) {
+    self = .array(elements + [value])
+  }
+
+  /// Merges fields into an object, as jq's `. + {...}`
+  public mutating func merge(_ fields: [String: JSON]) {
+    var merged = object ?? [:]
+    for (key, value) in fields {
+      merged[key] = value
+    }
+    self = .object(merged)
+  }
+
+  /// The object's fields, or none
+  public var fields: [String: JSON] {
+    object ?? [:]
+  }
+
+  /// The value, or null when it is missing, as jq's `.x // null`
+  public var orNull: JSON {
+    self
+  }
+
+  /// Whether the value is one of these strings, as jq's `IN`
+  public func isIn(_ values: String...) -> Bool {
+    guard let string else {
+      return false
+    }
+
+    return values.contains(string)
+  }
+}
+
+// MARK: - Settings
+
+/// The settings a session or reviewer works at
+public struct Settings: Equatable {
+  // MARK: Lifecycle
+
+  public init?(_ json: JSON) {
+    guard let family = json["family"].string, let model = json["model"].string else {
+      return nil
+    }
+
+    self.family = family
+    self.model = model
+    effort = json["effort"].string
+  }
+
+  public init(family: String, model: String, effort: String?) {
+    self.family = family
+    self.model = model
+    self.effort = effort
+  }
+
+  // MARK: Public
+
+  public var family: String
+  public var model: String
+  public var effort: String?
+
+  public var json: JSON {
+    ["family": .string(family), "model": .string(model), "effort": effort.map { .string($0) } ?? .null]
+  }
+
+  /// The model with its effort, as the checklist shows them
+  public var at: String {
+    if let effort {
+      return "\(model) at \(effort)"
+    }
+    return "\(model), effort unknown"
+  }
+}
+
+// MARK: - TaskState
+
+/// The task's saved state, as task.sh keeps it in .task/<task>.json, with the reading the commands share
+public struct TaskState {
+  // MARK: Lifecycle
+
+  public init(json: JSON, now: String) {
+    self.json = json
+    self.now = now
+  }
+
+  // MARK: Public
+
+  public var json: JSON
+  /// When this command runs, as every record it writes is stamped
+  public let now: String
+
+  public var kind: String {
+    json["kind"].string ?? "ticket"
+  }
+
+  public var isTicket: Bool {
+    kind == "ticket"
+  }
+
+  public var config: JSON {
+    json["config"]
+  }
+
+  public var stages: [JSON] {
+    json["stages"].elements
+  }
+
+  public var isDesignTask: Bool {
+    json["classification"]["design"].bool == true
+  }
+
+  public var classifiedRisks: [String] {
+    json["classification"]["risks"].elements.compactMap(\.string)
+  }
+
+  // MARK: Designs
+
+  /// The design S2 recorded last
+  public var design: JSON {
+    json["designs"].elements.last ?? .null
+  }
+
+  // MARK: Findings
+
+  public var openFindings: [JSON] {
+    json["findings"].elements.filter { $0["status"].string == "open" }
+  }
+
+  /// The open findings that need a fix or Javier: a Low one waits as deferred, Javier accepts the risk of a
+  /// Medium one, and Javier rejects any one as wrong
+  public var needsAction: [JSON] {
+    openFindings.filter { $0["severity"].string != "Low" && $0["decision"]["kind"].isIn("accept", "reject") == false }
+  }
+
+  /// The findings that block the candidate
+  public var blocking: [JSON] {
+    needsAction.filter { $0["severity"].isIn("Critical", "High") }
+  }
+
+  /// Each candidate reviewed after the first is a round of fixes
+  public var rounds: Int {
+    max(json["reviewed"].elements.count - 1, 0)
+  }
+
+  public var allowedRounds: Int {
+    2 + json["grants"].elements.count
+  }
+
+  public var capped: Bool {
+    needsAction.isEmpty == false && rounds >= allowedRounds
+  }
+
+  /// The last candidate, or null
+  public var lastCandidate: JSON {
+    json["candidates"].elements.last ?? .null
+  }
+
+  // MARK: Settings
+
+  /// The family a model belongs to, by its prefix
+  public static func family(of model: String, in config: JSON) -> String? {
+    config["families"]
+      .fields
+      .sorted { $0.key < $1.key }
+      .first { model.hasPrefix($0.value["modelPrefix"].string ?? "\u{0}") }?
+      .key
+  }
+
+  /// A model with its effort, checked against the families. The effort is null for a session with no way to
+  /// read it; the reviewer always has one, from the configuration.
+  public static func settings(model: String?, effort: String?, who: String, in config: JSON) throws -> Settings {
+    guard let model, model.isEmpty == false else {
+      throw TaskError("\(who) model is missing in .dev/config.json")
+    }
+    guard let family = family(of: model, in: config) else {
+      throw TaskError("\(who) model \(model) is in no family of .dev/config.json")
+    }
+
+    let efforts = config["families"][family]["efforts"].elements.compactMap(\.string)
+    if let effort, efforts.contains(effort) == false {
+      throw TaskError("\(family) models have no \(effort) effort. Use one of: \(efforts.joined(separator: ", "))")
+    }
+    return Settings(family: family, model: model, effort: effort)
+  }
+
+  /// The session's settings and its reviewer's, from the other family
+  public static func resolve(model: String?, effort: String?, in config: JSON) throws -> (
+    session: Settings, reviewer: Settings,
+  ) {
+    let session = try settings(
+      model: model, effort: (effort ?? "").isEmpty ? nil : effort, who: "The session's", in: config,
+    )
+    let configured = config["families"][session.family]["reviewer"]
+    guard configured != .null else {
+      throw TaskError(".dev/config.json has no reviewer for \(session.family) sessions")
+    }
+    guard let reviewerModel = configured["model"].string, reviewerModel.isEmpty == false,
+      let reviewerEffort = configured["effort"].string, reviewerEffort.isEmpty == false
+    else {
+      throw TaskError("The reviewer's model or effort is missing in .dev/config.json")
+    }
+
+    let reviewer = try settings(model: reviewerModel, effort: reviewerEffort, who: "The reviewer's", in: config)
+    if reviewer.family == session.family {
+      throw TaskError("A \(session.family) session needs a reviewer from the other family")
+    }
+    return (session, reviewer)
+  }
+
+  public static func ids(_ findings: [JSON]) -> String {
+    findings.compactMap { $0["id"].string }.joined(separator: ", ")
+  }
+
+  /// Who works a stage: the session or the reviewer, with the settings the task saved, or Javier
+  public func by(stage: JSON) -> JSON {
+    switch stage["owner"].string {
+    case "session":
+      json["session"]
+    case "reviewer":
+      json["reviewer"]
+    default:
+      ["who": "Javier"]
+    }
+  }
+
+  // MARK: Stages
+
+  public func position(_ id: String) throws -> Int {
+    guard let index = stages.firstIndex(where: { $0["id"].string == id }) else {
+      throw TaskError("This checklist has no stage \(id)")
+    }
+
+    return index
+  }
+
+  public func stage(_ id: String) throws -> JSON {
+    try stages[position(id)]
+  }
+
+  public func stageStatus(_ id: String) -> String {
+    (try? stage(id))?["status"].string ?? ""
+  }
+
+  /// Moves a stage's result into its history, marked invalidated, and leaves the stage pending
+  public func invalidated(_ stage: JSON, why: String) -> JSON {
+    if stage["status"].string == "pending" {
+      return stage
+    }
+    var result: [String: JSON] = [:]
+    for key in ["status", "reason", "by", "candidate", "review", "directed", "at"] {
+      result[key] = stage[key]
+    }
+    result["invalidated"] = .string(why)
+    result["invalidatedAt"] = .string(now)
+    var history = stage["history"]
+    history.append(.object(result))
+    return [
+      "id": stage["id"], "title": stage["title"], "owner": stage["owner"], "status": "pending", "history": history,
+    ]
+  }
+
+  public func titles(of risks: [String]) -> String {
+    risks.lazy.map { config["risks"][$0]["title"].string ?? $0 }.joined(separator: ", ")
+  }
+
+  /// The design, as long as its file still says what was recorded
+  public func currentDesign(sha: String) throws {
+    if design == .null {
+      throw TaskError("No design is recorded. Write it, then: design <file>")
+    }
+    if design["sha"].string != sha {
+      throw TaskError(
+        "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded, so no review covers it. Record it again from S2: design <file>"
+      )
+    }
+  }
+
+  // MARK: Checks
+
+  /// The last run of each check on a commit, by name
+  public func checks(on commit: String) -> [JSON] {
+    let runs = json["checks"].elements.filter { $0["commit"].string == commit }
+    let names = Set(runs.compactMap { $0["name"].string }).sorted()
+    return names.compactMap { name in runs.last { $0["name"].string == name } }
+  }
+
+  /// The checks of the configuration that didn't pass on a commit
+  public func unchecked(_ commit: String) throws -> [String] {
+    let configured = config["checks"]
+    guard configured != .null else {
+      throw TaskError("This task's configuration has no checks")
+    }
+
+    let passed = checks(on: commit).filter { $0["status"].string == "passed" }.compactMap { $0["name"].string }
+    return configured.elements.compactMap { $0["name"].string }.filter { passed.contains($0) == false }
+  }
+
+  /// The findings a fix addresses: each one that needs action, and the open ones the session names
+  public func addressed(named: [String]) throws -> [JSON] {
+    let open = openFindings
+    let unknown = named.filter { name in open.contains { $0["id"].string == name } == false }
+    if unknown.isEmpty == false {
+      throw TaskError("No finding \(unknown.joined(separator: ", ")) is open")
+    }
+    let chosen = needsAction + open.filter { named.contains($0["id"].string ?? "") }
+    var seen = Set<String>()
+    return chosen.sorted { ($0["id"].string ?? "") < ($1["id"].string ?? "") }.filter {
+      seen.insert($0["id"].string ?? "").inserted
+    }
+  }
+
+  /// Whether returning to stage i, at S6 or before, to fix findings is allowed: past the rounds Javier
+  /// allows, a design finding after the design, a fix beyond the ticket without Javier, or a third fix of a
+  /// finding before its root cause is investigated, are refused
+  public func route(to i: Int, named: [String]) throws {
+    let todo = try addressed(named: named)
+    let designStage = isDesignTask ? "S2" : "S1"
+    let s6 = try position("S6")
+    if todo.isEmpty || i > s6 {
+      return
+    }
+    if capped {
+      throw TaskError(
+        "\(Self.ids(todo)) still need action after \(rounds) rounds of fixes, the most without Javier. Ask Javier for another round (decide round --reason <what Javier decided>), or to decide each finding (decide <id> <accept|reject|extend> --reason <what Javier decided>)"
+      )
+    }
+    let designFindings = todo.filter { $0["route"].string == "design" }
+    let designPosition = try position(designStage)
+    if i > designPosition, designFindings.isEmpty == false {
+      throw TaskError(
+        "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): back \(designStage) --reason <why>\(designStage == "S1" ? ", then classify design" : "")"
+      )
+    }
+    let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
+    if beyond.isEmpty == false {
+      throw TaskError(
+        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask Javier: decide <id> <extend|accept|reject> --reason <what Javier decided>"
+      )
+    }
+    let unexplained = todo.filter { finding in
+      let attempts = finding["attempts"].int ?? 0
+      return attempts >= 2 && finding["rootCauses"].elements.last?["attempts"].int != attempts
+    }
+    if unexplained.isEmpty == false {
+      throw TaskError(
+        "\(Self.ids(unexplained)) survived two fixes. Investigate the root cause before another: rootcause <id> --reason <what you found>"
+      )
+    }
+  }
+
+  // MARK: Writing
+
+  public mutating func record(event: [String: JSON]) {
+    var entry = event
+    entry["at"] = .string(now)
+    json["events"].append(.object(entry))
+  }
+
+  public mutating func update(stage index: Int, _ change: (inout JSON) -> Void) {
+    var stage = stages[index]
+    change(&stage)
+    json["stages"][index] = stage
+  }
+}
