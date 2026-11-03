@@ -21,7 +21,7 @@ FW="$TMP/dev-flow"
 mkdir -p "$FW/Skills/process/opening-pr" "$FW/Skills/apple/bump-version" "$FW/Docs" "$FW/Templates" "$FW/Scripts/hooks"
 cp "$SCRIPTS/dev" "$FW/Scripts/"
 cp "$SCRIPTS/hooks/pre-push" "$FW/Scripts/hooks/"
-cp "$SCRIPTS/../Templates/AGENTS.md" "$SCRIPTS/../Templates/mcp.json" "$SCRIPTS/../Templates/codex-config.toml" \
+cp "$SCRIPTS/../Templates/AGENTS.md" "$SCRIPTS/../Templates/AGENTS-apple.md" "$SCRIPTS/../Templates/mcp.json" "$SCRIPTS/../Templates/codex-config.toml" \
   "$SCRIPTS/../Templates/pull_request_template.md" "$FW/Templates/"
 echo "# Opening a PR" > "$FW/Skills/process/opening-pr/SKILL.md"
 echo "# Bumping the version" > "$FW/Skills/apple/bump-version/SKILL.md"
@@ -60,6 +60,7 @@ cat > "$TMP/bin/swift" <<EOF
 #!/bin/bash
 [ "\$1 \$2" = "package resolve" ] || exit 1
 mkdir -p "\$4/.build/checkouts"
+rm -rf "\$4/.build/checkouts/dev-flow"
 cp -R "$FW" "\$4/.build/checkouts/dev-flow"
 EOF
 chmod +x "$TMP/bin/swift"
@@ -117,6 +118,10 @@ expect "AGENTS.md keeps the project's lines and gets the version's block with th
   -a "$(grep -c '^<!-- /dev-flow -->$' "$PROJECT/AGENTS.md")" = 1 \
   && grep -q '^./Scripts/publish.sh *# Open or update the PR' "$PROJECT/AGENTS.md" \
   && grep -q '^## Development Process$' "$PROJECT/AGENTS.md"
+expect "The block has the Apple rules, since the tool has the Apple commands, and the project's own checks" \
+  grep -q 'goes behind a `DevelopmentFlag`' "$PROJECT/AGENTS.md" \
+  && grep -q 'gate (S5) runs on the commit: `./Scripts/check.sh`, `./Scripts/build.sh`, `./Scripts/test.sh`.' "$PROJECT/AGENTS.md" \
+  && ! grep -q '{{' "$PROJECT/AGENTS.md"
 expect "The runtime state and the framework link are ignored" test "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf 'tasks/\nreview/\nframework')"
 
 # A second run changes nothing
@@ -154,9 +159,20 @@ expect "doctor names a dangling link, a missing shim, a drifted template, the ho
   && grep -q "Scripts/flow.sh is missing" <<< "$output" \
   && grep -q ".mcp.json differs from version 1.2.0's" <<< "$output" \
   && grep -q "core.hooksPath isn't Scripts/hooks" <<< "$output" \
-  && grep -q ".dev/config.json lacks checks" <<< "$output" \
+  && grep -q ".dev/config.json lacks checks, each with its name and command" <<< "$output" \
   && grep -q "5 problem(s)" <<< "$output"
 git -C "$PROJECT" checkout --quiet .
+chmod -x "$PROJECT/Scripts/task.sh" "$PROJECT/Scripts/hooks/pre-push"
+jq '.families = {} | .checklists.ticket = [{id: "S1"}]' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor names a shim and a hook that can't run, and a config of the wrong shape" test "$status" -eq 1 \
+  && grep -q "Scripts/task.sh isn't executable" <<< "$output" && grep -q "Scripts/hooks/pre-push isn't executable" <<< "$output" \
+  && grep -q "lacks families, each with its modelPrefix and reviewer.model" <<< "$output" \
+  && grep -q "lacks checklists.ticket, its stages each with id, title and owner" <<< "$output" \
+  && grep -q "4 problem(s)" <<< "$output"
+git -C "$PROJECT" checkout --quiet .
+chmod +x "$PROJECT/Scripts/task.sh" "$PROJECT/Scripts/hooks/pre-push"
 rm -rf "$PROJECT/Docs/development-process.md"
 ln -s ../.dev/framework/Docs/development-process.md "$PROJECT/Docs/development-process.md"
 rm "$FW/Docs/development-process.md"
@@ -186,6 +202,13 @@ output="$(dev_pinned doctor)"
 status=$?
 expect "doctor on the pinned framework reports no override" test "$status" -eq 0 \
   && ! grep -q "override" <<< "$output" && grep -q "dev-flow 1.2.0" <<< "$output"
+# A bump that runs a binary another checkout built leaves this checkout's checkout behind: install resolves it
+printf '# Changelog\n\n## 1.1.0\n' > "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow/CHANGELOG.md"
+output="$(dev_pinned install)"
+status=$?
+expect "install resolves the pin every time, so a checkout left behind is the pin's version again" test "$status" -eq 0 \
+  -a "$(grep -c '^<!-- dev-flow 1.2.0 -->$' "$PROJECT/AGENTS.md")" = 1 \
+  && grep -q "nothing to change" <<< "$output"
 
 # config <key>: a project key, a list one value per line, a path into the file, and a key the file lacks
 expect "config prints a project key" test "$(dev config name)" = "Tepuy"

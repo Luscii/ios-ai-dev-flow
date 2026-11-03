@@ -1,0 +1,29 @@
+- Every time you create a worktree, run the `sync-worktrees` skill before anything
+  else, or the worktree won't build. Then, for every ticket, connect to Xcode's
+  MCP server and open the worktree's workspace (`validate-ui` skill, Previews
+  first). Xcode serves a workspace only from a folder the user permitted, and
+  `sudo xcrun mcp-server allow-folder <main checkout> --always` permits the
+  repository once, every worktree under it included. When Xcode asks anyway, as
+  on a new Mac or after its permissions are reset, push a notification, ask the
+  user to run that command, and wait for it before `flow.sh start` or anything
+  else.
+- User-facing work that spans more than one PR, or shouldn't ship in the next
+  release, goes behind a `DevelopmentFlag` (`adding-feature-flag` skill). Launching
+  a feature deletes its flag.
+- A SwiftData schema change gets its own PR, and only after the user approves the
+  model design.
+- Check a UI change in its previews first, rendered through Xcode's MCP server from
+  the worktree's workspace, and go to the simulator only for what previews can't
+  show (`validate-ui` skill). If previews are unavailable, say so and which
+  simulator check stood in. A change is visual when anything a screen shows
+  changes; when unsure, treat it as visual. Check its screenshots against the
+  `ux-design` skill's audit checklist, keep them as the candidate's captures
+  (`evidence.sh`), and once the PR is open, present them to the user in an Artifact
+  that never goes on the PR.
+- A simulator check's test data comes from a dataset (`validate-ui` skill). When a
+  check needs rows no recipe has, the same PR adds or extends a recipe and lists it
+  in `.dev/datasets.md`. Leave no hand-made rows.
+- Before removing a merged PR's worktree, close its workspace in Xcode
+  (`XcodeCloseWorkspace`) and run `./Scripts/clean-derived.sh` in it, which deletes
+  its DerivedData and simulators.
+- Never build for or deploy to a real device unless the user explicitly asks.

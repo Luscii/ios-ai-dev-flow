@@ -13,15 +13,6 @@ The hard rules:
   `origin/main`, in your own worktree under `.worktrees/`, and land it through a PR.
   A subagent works in the worktree of the agent that started it. Don't stack
   branches: the next slice starts from `main` after the previous PR merges.
-- Every time you create a worktree, run the `sync-worktrees` skill before anything
-  else, or the worktree won't build. Then, for every ticket, connect to Xcode's
-  MCP server and open the worktree's workspace (`validate-ui` skill, Previews
-  first). Xcode serves a workspace only from a folder the user permitted, and
-  `sudo xcrun mcp-server allow-folder <main checkout> --always` permits the
-  repository once, every worktree under it included. When Xcode asks anyway, as
-  on a new Mac or after its permissions are reset, push a notification, ask the
-  user to run that command, and wait for it before `flow.sh start` or anything
-  else.
 - Agents only run locally, on the user's Mac. Never use cloud agents: no cloud
   sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
 - Every ticket works through the stages in `.dev/config.json` (S1–S10) with
@@ -48,28 +39,13 @@ The hard rules:
   to 500, the hard limit. Over 300 before any code, or heading past 500, stop and
   propose a split. Don't squeeze code to fit a number, and never set
   `PR_SIZE_OVERRIDE` without the user's explicit approval in chat.
-- User-facing work that spans more than one PR, or shouldn't ship in the next
-  release, goes behind a `DevelopmentFlag` (`adding-feature-flag` skill). Launching
-  a feature deletes its flag.
-- A SwiftData schema change gets its own PR, and only after the user approves the
-  model design.
+{{apple}}
 - Before the PR, the other family reviews the work locally: `flow.sh` hands a risky
   task's design to it at S3, and the committed candidate, with its checks and
   captures, at S7. Ask the user any open question first. When the final gate (S8)
   passes, open the PR without waiting to be asked, with `./Scripts/publish.sh`
   (`opening-pr` skill), which every later push goes through too. Then stop: the
   user reviews the PR (S9), and only the user merges.
-- Check a UI change in its previews first, rendered through Xcode's MCP server from
-  the worktree's workspace, and go to the simulator only for what previews can't
-  show (`validate-ui` skill). If previews are unavailable, say so and which
-  simulator check stood in. A change is visual when anything a screen shows
-  changes; when unsure, treat it as visual. Check its screenshots against the
-  `ux-design` skill's audit checklist, keep them as the candidate's captures
-  (`evidence.sh`), and once the PR is open, present them to the user in an Artifact
-  that never goes on the PR.
-- A simulator check's test data comes from a dataset (`validate-ui` skill). When a
-  check needs rows no recipe has, the same PR adds or extends a recipe and lists it
-  in `.dev/datasets.md`. Leave no hand-made rows.
 - When you're asked to review a PR, work in the PR's own worktree, read its
   `.dev/review/<PR number>/` first, check the diff against the project's vision and
   a visual change against the Human Interface Guidelines, change nothing, push
@@ -94,16 +70,14 @@ The hard rules:
   <what's asked>` before asking, and `task.sh wait end` once they answer, so the
   timings count it as waiting on them.
 - When the user says a PR merged, record it (`task.sh stage S10 completed`), mark
-  its ticket done in the vault (`writing-tickets` skill), close the worktree's
-  workspace in Xcode (`XcodeCloseWorkspace`), run `./Scripts/clean-derived.sh` in
-  its worktree, which deletes its DerivedData and simulators, remove the worktree
-  and local branch, and end your reply by asking the user to run `/compact`. A release's
+  its ticket done in the vault (`writing-tickets` skill), remove the worktree and
+  local branch, and end your reply by asking the user to run `/compact`. A release's
   validation and monitoring (S11–S12) have their own checklist (`task.sh --release`).
 
 ## Commands
 
-Always use the project scripts instead of ad hoc build/test/format commands — they
-invoke the pinned toolchain correctly. Each script runs one command of `Scripts/Tool`,
+Always use the project scripts instead of ad hoc build, test or format commands:
+they invoke the pinned toolchain correctly. Each script runs one command of `Scripts/Tool`,
 the project's thin package on dev-flow, which the script builds on first use:
 `./Scripts/dev --help` lists the commands, and `./Scripts/dev doctor` checks this
 checkout's setup against the framework version it pins.
@@ -113,6 +87,5 @@ checkout's setup against the framework version it pins.
 ```
 
 - Prefix any script with `DEBUG=1` for verbose output.
-- Run `./Scripts/check.sh` before pushing: it is the local quality gate. Run every
-  test before each push.
-- Never build for or deploy to a real device unless the user explicitly asks.
+- Before pushing, run the checks `.dev/config.json` names, which the candidate's
+  gate (S5) runs on the commit: {{checks}}.

@@ -92,7 +92,14 @@ struct Setup {
     let table = commands.map {
       "./Scripts/\($0.name).sh".padding(toLength: width + 13, withPad: " ", startingAt: 0) + "# \($0.summary)"
     }
-    let rules = try read("Templates/AGENTS.md").replacing("{{commands}}", with: table.joined(separator: "\n"))
+    // The Apple rules go to a project with the Apple commands; the checks are the project's own
+    let apple = commands.contains { $0.name == "build" } ? try read("Templates/AGENTS-apple.md") : ""
+    let config = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))) ?? .null
+    let checks = (config["checks"].array ?? []).compactMap { $0["command"].string }.map { "`\($0)`" }
+    let rules = try read("Templates/AGENTS.md")
+      .replacing("{{commands}}", with: table.joined(separator: "\n"))
+      .replacing("{{apple}}\n", with: apple)
+      .replacing("{{checks}}", with: checks.joined(separator: ", "))
     block = "\(Self.opening) \(version) -->\n\(rules)\(Self.closing)"
   }
 
@@ -159,12 +166,17 @@ struct Setup {
   func problem(with item: Item) -> String? {
     let path = "\(ctx.root)/\(item.path)"
     switch item {
-    case .file(_, let content, _):
+    case .file(_, let content, let executable):
       guard let existing = try? String(contentsOfFile: path, encoding: .utf8) else {
         return "\(item.path) is missing"
       }
 
-      return existing == content ? nil : "\(item.path) differs from version \(version)'s"
+      if existing != content {
+        return "\(item.path) differs from version \(version)'s"
+      }
+      // Git skips a hook it can't run, and a shim that can't run stops a script
+      return executable && FileManager.default.isExecutableFile(atPath: path) == false
+        ? "\(item.path) isn't executable" : nil
 
     case .link(_, let target):
       guard let existing = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else {
@@ -276,7 +288,7 @@ public enum InstallCommand {
     """
 
   /// The framework's files to set the project up on: the override, this checkout when it's the framework, or
-  /// the pinned checkout, resolved when it's missing
+  /// the pinned checkout, resolved so it's the pin's version
   static func framework(_ ctx: Context) throws -> String {
     if let framework = ctx.frameworkOverride ?? (ctx.isFramework ? ctx.root : nil) {
       return framework
@@ -286,14 +298,15 @@ public enum InstallCommand {
       throw Failure("No Scripts/Tool package pins the framework, and DEV_FLOW_PATH names no folder of it")
     }
 
-    if ctx.directoryExists(ctx.frameworkCheckout) == false {
-      Log.step("Resolving the pinned framework...")
-      guard ctx.run(["swift", "package", "resolve", "--package-path", package]) == 0,
-        ctx.directoryExists(ctx.frameworkCheckout)
-      else {
-        throw Failure("The pinned framework didn't resolve into \(ctx.relative(ctx.frameworkCheckout))")
-      }
+    // Every time: a bump can run a binary another checkout built while this checkout's checkout is still the
+    // version before
+    Log.step("Resolving the pinned framework...")
+    guard ctx.run(["swift", "package", "resolve", "--package-path", package]) == 0,
+      ctx.directoryExists(ctx.frameworkCheckout)
+    else {
+      throw Failure("The pinned framework didn't resolve into \(ctx.relative(ctx.frameworkCheckout))")
     }
+
     return ctx.frameworkCheckout
   }
 }
@@ -365,11 +378,28 @@ public enum DoctorCommand {
     } catch {
       return ["\(Project.configFile) can't be read: \(error)"]
     }
-    let required: [(String, JSON)] = [
-      ("project.name", json["project"]["name"]), ("project.skills", json["project"]["skills"]),
-      ("families", json["families"]), ("checks", json["checks"]), ("checklists.ticket", json["checklists"]["ticket"]),
+    let families = json["families"].object ?? [:]
+    let checks = json["checks"].array ?? []
+    let stages = json["checklists"]["ticket"].array ?? []
+    let required: [(String, Bool)] = [
+      ("project.name, a name", json["project"]["name"].string.map { $0.isEmpty == false } ?? false),
+      ("project.skills, a list of skill sets", json["project"]["skills"].array != nil),
+      (
+        "families, each with its modelPrefix and reviewer.model",
+        families.isEmpty == false
+          && families.values.allSatisfy { $0["modelPrefix"].string != nil && $0["reviewer"]["model"].string != nil },
+      ),
+      (
+        "checks, each with its name and command",
+        checks.isEmpty == false && checks.allSatisfy { $0["name"].string != nil && $0["command"].string != nil },
+      ),
+      (
+        "checklists.ticket, its stages each with id, title and owner",
+        stages.isEmpty == false
+          && stages.allSatisfy { $0["id"].string != nil && $0["title"].string != nil && $0["owner"].string != nil },
+      ),
     ]
-    return required.filter { $0.1 == .null }.map { "\(Project.configFile) lacks \($0.0)" }
+    return required.filter { $0.1 == false }.map { "\(Project.configFile) lacks \($0.0)" }
   }
 }
 
