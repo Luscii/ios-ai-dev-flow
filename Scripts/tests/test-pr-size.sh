@@ -84,7 +84,7 @@ lines 30 > ModelKit/Sources/ModelKit/Models/Schema/Schema_1_4_0.swift
 check "tests, demo fixtures, generated files, snapshots, localizations, docs, and assets are skipped" 0 30 ./Scripts/pr-size.sh
 
 new_repo
-mkdir -p App Kit/Sources/Kit/Resources Docs .agents/skills/new-skill .claude/skills .github
+mkdir -p App Kit/Sources/Kit/Resources Docs .agents/skills/new-skill .claude/skills .github Skills/process/new-skill
 lines 10 > Scripts/new.sh
 lines 5 > Scripts/hooks/pre-commit
 lines 1 > Scripts/kit-dependencies.txt
@@ -97,8 +97,9 @@ lines 8 > Docs/development-process.md
 lines 9 > .agents/skills/new-skill/SKILL.md
 ln -s ../../.agents/skills/new-skill .claude/skills/new-skill
 lines 2 > .github/pull_request_template.md
+lines 11 > Skills/process/new-skill/SKILL.md
 lines 900 > Docs/CloudKitSync.md
-check "scripts, build and tool config, prompts, and the development process count" 0 58 ./Scripts/pr-size.sh
+check "scripts, build and tool config, prompts, and the development process, the framework's skills included, count" 0 69 ./Scripts/pr-size.sh
 
 new_repo
 git rm -q Kit/Sources/Kit/Big.swift

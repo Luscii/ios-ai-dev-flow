@@ -272,6 +272,7 @@ expect "and doctor passes it again" '[ "$status" -eq 0 ]'
 expect "config prints a project key" '[ "$(dev config name)" = "Tepuy" ]'
 expect "config prints a list one value per line" '[ "$(dev config platforms)" = "$(printf "ios\nwatchos")" ]'
 expect "config prints a path into the file" '[ "$(dev config size.target)" = "300" ]'
+expect "config prints a path that starts with ~ from the home folder" '[ "$(dev config vault)" = "$HOME/Vaults/Brain/javier/personal/product/tepuy" ]'
 output="$(dev config nothing)"
 status=$?
 expect "config exits 1 for a key the file lacks" '[ "$status" -eq 1 ] && grep -q "has no nothing" <<< "$output"'
