@@ -641,7 +641,7 @@ struct Review {
       }
       arguments += [
         "--json", "-o", resultPath, "-m", model, "-c", "model_reasoning_effort=\"\(effort)\"", "-c",
-        "sandbox_mode=\"read-only\"", "-c", "mcp_servers.xcode.enabled=false", "--output-schema", schema,
+        "sandbox_mode=\"read-only\"", "-c", "mcp_servers={}", "--output-schema", schema,
       ]
       if run != 1 {
         arguments.append(sessionRef)

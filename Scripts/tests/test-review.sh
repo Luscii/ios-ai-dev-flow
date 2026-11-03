@@ -220,7 +220,7 @@ expect "A Claude session's review goes to GPT-6.1 Sol High through codex" test "
   -a "$(head -1 "$TMP/calls.log")" = "codex | dir=$REPO | CLAUDECODE=unset" \
   -a "$(sed -n 2p "$TMP/calls.log")" = "exec"
 [ "$(grep -A1 -xF -- "-m" "$TMP/calls.log" | tail -1)" = "gpt-6.1-sol" ] && called 'model_reasoning_effort="high"' && called 'sandbox_mode="read-only"' && called "--json" \
-  && called 'mcp_servers.xcode.enabled=false' && ! grep -qE "claude-opus|xhigh|danger" "$TMP/calls.log"
+  && called 'mcp_servers={}' && ! grep -qE "claude-opus|xhigh|danger" "$TMP/calls.log"
 expect "Codex gets GPT-6.1 Sol at high, read-only, without Xcode, with none of the session's settings" test $? -eq 0
 expect "The answer comes back with how the run ended" grep -q "The struct is empty" <<< "$output"
 grep -q "Review 1 (code, run 1, by gpt-6.1-sol at high): answered. Candidate 1: code accepted, UI/UX not-applicable." <<< "$output" \
