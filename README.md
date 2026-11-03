@@ -9,11 +9,11 @@ The shared development flow behind the `dev` command: a ticket's stages (require
 - `Sources/DevFlowApple`: the Apple platform's commands: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources, the shims (`./Scripts/<command>.sh`), the git hooks, and the bash suites in `tests/`.
-- `Templates/`: a project's starting `.dev/config.json`, the review schemas as documents, and the PR template.
+- `Templates/`: a project's starting `.dev/config.json` and thin `Tool/` package, the review schemas as documents, the PR template, the agents' MCP configs, and the dev-flow block of `AGENTS.md`.
 
 ## A project
 
-A project depends on the package by exact tag through a thin `Scripts/Tool` package whose `dev` executable registers `Tool.commands + Apple.commands` and its own, and keeps its config in `.dev/config.json`: its name, bundle ids, platforms, size rules, sync allowlist, Kit layer rules, vault folder and skill sets, beside the review settings, checks, risks and checklists the flow reads. The task's state is saved in `.dev/tasks/`, and a PR's review material in `.dev/review/`, both ignored by git.
+A project depends on the package by exact tag through a thin `Scripts/Tool` package (`Templates/Tool/`) whose `dev` executable registers `Tool.commands + Apple.commands` and its own, and keeps its config in `.dev/config.json`: its name, bundle ids, platforms, size rules, sync allowlist, Kit layer rules, vault folder and skill sets, beside the review settings, checks, risks and checklists the flow reads. `dev install` sets the checkout up on the pinned version (shims, hooks, skills, the process doc, the templates and the `AGENTS.md` block), `dev doctor` checks it, and `dev config <key>` gives the skills the project's values. The task's state is saved in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`, all ignored by git. `DEV_FLOW_PATH=<folder>` builds the thin package against a folder of this repository instead of the tag, to try a change before it's tagged.
 
 ## Tests
 

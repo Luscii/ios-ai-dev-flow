@@ -35,6 +35,39 @@ public struct Context: Sendable {
     environment["DEBUG"] == "1"
   }
 
+  /// DEV_FLOW_PATH: a folder of the framework's sources a project's bootstrap builds its thin package against
+  /// instead of the pinned tag, to try a change before it's tagged. Nothing about it is committed.
+  public var frameworkOverride: String? {
+    environment["DEV_FLOW_PATH"].flatMap { $0.isEmpty ? nil : absolute($0) }
+  }
+
+  /// The link `dev install` writes to the framework's files this checkout runs on, which git ignores
+  public var frameworkLink: String {
+    "\(root)/\(Project.folder)/framework"
+  }
+
+  /// The pinned framework's checkout, which resolving the thin package makes
+  public var frameworkCheckout: String {
+    "\(root)/Scripts/Tool/.build/checkouts/dev-flow"
+  }
+
+  /// Whether this checkout is the framework's own repository, whose merges tag versions
+  public var isFramework: Bool {
+    fileExists("\(root)/Sources/DevFlow/Tool.swift")
+  }
+
+  /// The framework's files this checkout runs on: the override, this checkout when it's the framework, or
+  /// what the link points at. Nil before `dev install`.
+  public var framework: String? {
+    if let frameworkOverride {
+      return frameworkOverride
+    }
+    if isFramework {
+      return root
+    }
+    return try? FileManager.default.destinationOfSymbolicLink(atPath: frameworkLink)
+  }
+
   /// The Scripts folder the bootstrap named in DEV_FLOW_SCRIPTS, or Scripts under the current folder, and the root
   /// PROJECT_ROOT names when it's set, or the Scripts folder's parent, as common.sh resolved them
   public static func fromEnvironment(_ environment: [String: String] = ProcessInfo.processInfo.environment)

@@ -1,0 +1,513 @@
+import Foundation
+import TaskEngine
+
+// MARK: - Framework
+
+/// The framework a checkout runs on: its version and its tags
+enum Framework {
+  /// The version the framework's changelog names first: the one its checkout is, and the one a merge tags
+  static func version(at root: String) throws -> String {
+    let changelog = (try? String(contentsOfFile: "\(root)/CHANGELOG.md", encoding: .utf8)) ?? ""
+    for line in changelog.split(separator: "\n") {
+      if let match = line.firstMatch(of: /^## ([0-9]+\.[0-9]+\.[0-9]+)/) {
+        return String(match.1)
+      }
+    }
+    throw Failure(
+      "The framework at \(root) names no version in its CHANGELOG.md (a \"## <major>.<minor>.<patch>\" heading)"
+    )
+  }
+
+  /// The thin package's pin of the framework, as the last resolve wrote it: its location, version and revision
+  static func pin(_ ctx: Context) -> JSON? {
+    let resolved = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/Scripts/Tool/Package.resolved"))) ?? .null
+    return resolved["pins"].array?.first { $0["identity"].string == "dev-flow" }
+  }
+
+  /// What's wrong with the pinned checkout against the pin: a bump can run a binary another checkout built
+  /// while this checkout's is the version before, until install resolves it
+  static func staleCheckout(_ ctx: Context) -> String? {
+    guard let pin = pin(ctx), let revision = pin["state"]["revision"].string else {
+      return nil
+    }
+
+    // The pin is the exact version the manifest gives dev-flow, as SwiftPM evaluates it, whatever else it
+    // depends on: the resolve that wrote Package.resolved may be of the version before
+    let dump = ctx.with(["DEV_FLOW_PATH": nil]).capture(
+      ["swift", "package", "dump-package", "--package-path", "\(ctx.root)/Scripts/Tool"]
+    )
+    guard dump.succeeded, let manifest = try? JSONDecoder().decode(JSON.self, from: Data(dump.stdout.utf8)) else {
+      return
+        "Scripts/Tool/Package.swift doesn't evaluate: \(dump.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    let version = pin["state"]["version"].string
+    let devFlow = manifest["dependencies"]
+      .elements
+      .lazy
+      .map { $0["sourceControl"][0] }
+      .first { $0["identity"].string == "dev-flow" }
+    if let pinned = devFlow?["requirement"]["exact"][0].string, pinned != version {
+      return
+        "Scripts/Tool/Package.swift pins dev-flow \(pinned), but the last resolve was of \(version ?? "another version"): run ./Scripts/dev install"
+    }
+    guard let checkout = ctx.git(["rev-parse", "HEAD"], in: ctx.frameworkCheckout), checkout != revision else {
+      return nil
+    }
+
+    return
+      "\(ctx.relative(ctx.frameworkCheckout)) is at \(checkout.prefix(7)), not the pin's \(revision.prefix(7))\(version.map { " (\($0))" } ?? ""): run ./Scripts/dev install"
+  }
+
+  /// The latest version tagged where the framework comes from: the thin package's pin, or the checkout's origin
+  static func latestTag(of framework: String, _ ctx: Context) -> String? {
+    guard let url = pin(ctx)?["location"].string ?? ctx.git(["remote", "get-url", "origin"], in: framework) else {
+      return nil
+    }
+
+    let tags = ctx.capture(["git", "ls-remote", "--tags", "--refs", url], errorOutput: .discard)
+      .lines
+      .compactMap { $0.split(separator: "refs/tags/").last.map(String.init) }
+      .compactMap { tag in tag.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/).map { _ in tag } }
+    return tags.max { $0.compare($1, options: .numeric) == .orderedAscending }
+  }
+}
+
+// MARK: - Setup
+
+/// What `dev install` writes into a project and `dev doctor` checks, from the framework's files the checkout
+/// runs on: the link to them, the bootstrap, the shims and the hook as copies, the skills and the process doc as
+/// links through that link, the PR template and the agents' MCP configs as copies, and the block of AGENTS.md
+struct Setup {
+  // MARK: Lifecycle
+
+  init(_ ctx: Context, framework: String) throws {
+    self.ctx = ctx
+    self.framework = framework
+    version = try Framework.version(at: framework)
+    let read = { (file: String) throws -> String in
+      guard let content = try? String(contentsOfFile: "\(framework)/\(file)", encoding: .utf8) else {
+        throw Failure("The framework at \(framework) has no \(file)")
+      }
+
+      return content
+    }
+    let commands = Tool.registered.filter { $0.name != "pre-push" }
+    var items: [Item] = try [
+      .link(".dev/framework", target: framework),
+      .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n"),
+      .file("Scripts/dev", content: read("Scripts/dev"), executable: true),
+      .file("Scripts/hooks/pre-push", content: read("Scripts/hooks/pre-push"), executable: true),
+    ]
+    for command in commands {
+      let shim = """
+        #!/bin/bash
+        # \(command.summary): `dev \(command.name)`, in Scripts/Tool. -h shows its options, and DEBUG=1 gives verbose output.
+        exec "$(dirname "$0")/dev" \(command.name) "$@"
+
+        """
+      items.append(.file("Scripts/\(command.name).sh", content: shim, executable: true))
+    }
+    for set in ctx.project.skills {
+      let folder = "\(framework)/Skills/\(set)"
+      guard let skills = try? FileManager.default.contentsOfDirectory(atPath: folder) else {
+        throw Failure("The framework at \(framework) has no skill set \(set) (Skills/\(set)/)")
+      }
+
+      for skill in skills.sorted() where ctx.directoryExists("\(folder)/\(skill)") {
+        for home in [".agents/skills", ".claude/skills"] {
+          items.append(.link("\(home)/\(skill)", target: "../../.dev/framework/Skills/\(set)/\(skill)"))
+        }
+      }
+    }
+    try items += [
+      .link("Docs/development-process.md", target: "../.dev/framework/Docs/development-process.md"),
+      .file(".github/pull_request_template.md", content: read("Templates/pull_request_template.md")),
+      .file(".mcp.json", content: read("Templates/mcp.json")),
+      .file(".codex/config.toml", content: read("Templates/codex-config.toml")),
+    ]
+    self.items = items
+    let width = commands.map(\.name.count).max() ?? 0
+    let table = commands.map {
+      "./Scripts/\($0.name).sh".padding(toLength: width + 13, withPad: " ", startingAt: 0) + "# \($0.summary)"
+    }
+    // The Apple rules go to a project with the Apple commands; the checks are the project's own
+    let apple = commands.contains { $0.name == "build" } ? try read("Templates/AGENTS-apple.md") : ""
+    let config = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))) ?? .null
+    let checks = (config["checks"].array ?? []).compactMap { $0["command"].string }.map { "`\($0)`" }
+    let rules = try read("Templates/AGENTS.md")
+      .replacing("{{commands}}", with: table.joined(separator: "\n"))
+      .replacing("{{apple}}\n", with: apple)
+      .replacing("{{checks}}", with: checks.joined(separator: ", "))
+    block = "\(Self.opening) \(version) -->\n\(rules)\(Self.closing)"
+  }
+
+  // MARK: Internal
+
+  enum Item {
+    case file(String, content: String, executable: Bool = false)
+    case link(String, target: String)
+
+    // MARK: Internal
+
+    var path: String {
+      switch self {
+      case .file(let path, _, _),
+        .link(let path, _):
+        path
+      }
+    }
+  }
+
+  static let opening = "<!-- dev-flow"
+  static let closing = "<!-- /dev-flow -->"
+
+  let ctx: Context
+  let framework: String
+  let version: String
+  let items: [Item]
+  /// The block of AGENTS.md, markers included: the hard rules and the commands table of this version
+  let block: String
+
+  /// Writes an item when what's there differs, and says so. A project's own file where a link goes is reported.
+  func write(_ item: Item) throws -> String? {
+    let path = "\(ctx.root)/\(item.path)"
+    try FileManager.default.createDirectory(
+      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    switch item {
+    case .file(_, let content, let executable):
+      let permissions = executable ? 0o755 : 0o644
+      let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+      if (try? String(contentsOfFile: path, encoding: .utf8)) == content,
+        (attributes?[.posixPermissions] as? Int ?? 0) & 0o777 == permissions
+      {
+        return nil
+      }
+      try content.write(toFile: path, atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path)
+
+    case .link(_, let target):
+      if let existing = try? FileManager.default.destinationOfSymbolicLink(atPath: path) {
+        if existing == target {
+          return nil
+        }
+        try FileManager.default.removeItem(atPath: path)
+      } else if FileManager.default.fileExists(atPath: path) {
+        throw Failure("\(item.path) is the project's own, where the framework's link goes. Move it, then install again")
+      }
+      try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)
+    }
+    return item.path
+  }
+
+  /// What's wrong with an item as the project has it, or nil
+  func problem(with item: Item) -> String? {
+    let path = "\(ctx.root)/\(item.path)"
+    switch item {
+    case .file(_, let content, let executable):
+      guard let existing = try? String(contentsOfFile: path, encoding: .utf8) else {
+        return "\(item.path) is missing"
+      }
+
+      if existing != content {
+        return "\(item.path) differs from version \(version)'s"
+      }
+      // Git skips a hook it can't run, and a shim that can't run stops a script
+      return executable && FileManager.default.isExecutableFile(atPath: path) == false
+        ? "\(item.path) isn't executable" : nil
+
+    case .link(_, let target):
+      guard let existing = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else {
+        return "\(item.path) isn't a link to the framework's"
+      }
+
+      if existing != target {
+        return "\(item.path) links to \(existing), not \(target)"
+      }
+      return FileManager.default.fileExists(atPath: path) ? nil : "\(item.path) is a dangling link to \(target)"
+    }
+  }
+
+  /// AGENTS.md with its block replaced, or added at the end, and whether that changed it
+  func agents() -> (text: String, changed: Bool) {
+    let existing = (try? String(contentsOfFile: "\(ctx.root)/AGENTS.md", encoding: .utf8)) ?? ""
+    guard let range = blockRange(in: existing) else {
+      let separator = existing.isEmpty || existing.hasSuffix("\n\n") ? "" : (existing.hasSuffix("\n") ? "\n" : "\n\n")
+      return (existing + separator + block + "\n", true)
+    }
+
+    return (existing.replacingCharacters(in: range, with: block), existing[range] != block)
+  }
+
+  /// What's wrong with the project's block, or nil
+  func blockProblem() -> String? {
+    let existing = (try? String(contentsOfFile: "\(ctx.root)/AGENTS.md", encoding: .utf8)) ?? ""
+    guard let range = blockRange(in: existing) else {
+      return "AGENTS.md has no dev-flow block (\(Self.opening) \(version) --> … \(Self.closing))"
+    }
+
+    let found = existing[range]
+    if found == block {
+      return nil
+    }
+    let marker = found.split(separator: "\n").first.map(String.init) ?? ""
+    let other = marker.replacing("\(Self.opening) ", with: "").replacing(" -->", with: "")
+    return other == version
+      ? "AGENTS.md's dev-flow block differs from version \(version)'s"
+      : "AGENTS.md's dev-flow block is version \(other), not \(version)"
+  }
+
+  // MARK: Private
+
+  private func blockRange(in text: String) -> Range<String.Index>? {
+    guard let start = text.range(of: Self.opening),
+      let end = text.range(of: Self.closing, range: start.upperBound..<text.endIndex)
+    else {
+      return nil
+    }
+
+    return start.lowerBound..<end.upperBound
+  }
+}
+
+// MARK: - InstallCommand
+
+/// install.sh: sets a project up on the framework it runs on, and again after a version bump: the link to the
+/// framework, the bootstrap and the shims, the hooks, the skills and the process doc, the PR template, the
+/// agents' MCP configs and the block of AGENTS.md. Everything outside the block is the project's. A second run
+/// changes nothing.
+public enum InstallCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    let setup = try Setup(ctx, framework: framework(ctx))
+    var written: [String] = []
+    for item in setup.items {
+      if let path = try setup.write(item) {
+        written.append(path)
+      }
+    }
+    let hooks = "Scripts/hooks"
+    if ctx.git(["config", "core.hooksPath"]) != hooks {
+      guard ctx.gitOutput(["config", "core.hooksPath", hooks], errorOutput: .terminal).succeeded else {
+        throw Failure("Couldn't set core.hooksPath to \(hooks)")
+      }
+
+      written.append("core.hooksPath = \(hooks)")
+    }
+    let agents = setup.agents()
+    if agents.changed {
+      try agents.text.write(toFile: "\(ctx.root)/AGENTS.md", atomically: true, encoding: .utf8)
+      written.append("AGENTS.md (the dev-flow \(setup.version) block)")
+    }
+    if written.isEmpty {
+      Log.success("The project is set up for dev-flow \(setup.version); nothing to change")
+    } else {
+      for path in written {
+        Log.write("  \(path)")
+      }
+      Log.success("Set up for dev-flow \(setup.version): \(written.count) changed")
+    }
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: install.sh
+
+    Sets the project up on the framework its thin package pins, or on the folder DEV_FLOW_PATH names: the
+    link .dev/framework to the framework's files, the bootstrap and the shims in Scripts/, the git hooks, the
+    skills of the configured sets into .agents/skills and .claude/skills, Docs/development-process.md, the
+    PR template, .mcp.json, .codex/config.toml, and the dev-flow block of AGENTS.md between its markers.
+    Everything outside the markers is the project's. Running it again changes nothing.
+    """
+
+  /// The framework's files to set the project up on: the override, this checkout when it's the framework, or
+  /// the pinned checkout, resolved so it's the pin's version
+  static func framework(_ ctx: Context) throws -> String {
+    if let framework = ctx.frameworkOverride ?? (ctx.isFramework ? ctx.root : nil) {
+      return framework
+    }
+    let package = "\(ctx.root)/Scripts/Tool"
+    guard ctx.fileExists("\(package)/Package.swift") else {
+      throw Failure("No Scripts/Tool package pins the framework, and DEV_FLOW_PATH names no folder of it")
+    }
+
+    // Every time: a bump can run a binary another checkout built while this checkout's checkout is still the
+    // version before
+    Log.step("Resolving the pinned framework...")
+    guard ctx.run(["swift", "package", "resolve", "--package-path", package]) == 0,
+      ctx.directoryExists(ctx.frameworkCheckout)
+    else {
+      throw Failure("The pinned framework didn't resolve into \(ctx.relative(ctx.frameworkCheckout))")
+    }
+
+    return ctx.frameworkCheckout
+  }
+}
+
+// MARK: - DoctorCommand
+
+/// doctor.sh: checks a project's setup against the framework version it runs on, and names what's wrong
+public enum DoctorCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    guard let framework = ctx.framework else {
+      throw Failure(
+        "No framework is linked at \(ctx.relative(ctx.frameworkLink)). Set the project up: ./Scripts/dev install"
+      )
+    }
+
+    let setup = try Setup(ctx, framework: framework)
+    if let override = ctx.frameworkOverride {
+      Log.warning("A path override is in use, DEV_FLOW_PATH=\(override), not the pinned version")
+    } else if framework != ctx.frameworkCheckout, ctx.isFramework == false {
+      Log.warning(
+        "The framework link points at \(framework), an override an earlier install left, not the pinned checkout"
+      )
+    }
+    var problems: [String] = []
+    if framework == ctx.frameworkCheckout, let stale = Framework.staleCheckout(ctx) {
+      problems.append(stale)
+    }
+    problems += setup.items.compactMap(setup.problem)
+    if ctx.git(["config", "core.hooksPath"]) != "Scripts/hooks" {
+      problems.append("The git hooks aren't installed: core.hooksPath isn't Scripts/hooks")
+    }
+    problems += configProblems(ctx)
+    if let problem = setup.blockProblem() {
+      problems.append(problem)
+    }
+    if let latest = Framework.latestTag(of: framework, ctx) {
+      let note = latest == setup.version ? "the latest" : "the latest tag is \(latest)"
+      Log.info("dev-flow \(setup.version), \(note)")
+    } else {
+      Log.info("dev-flow \(setup.version); the latest tag couldn't be read")
+    }
+    guard problems.isEmpty else {
+      for problem in problems {
+        Log.error(problem)
+      }
+      throw Failure("\(problems.count) problem(s). Most are fixed by: ./Scripts/dev install")
+    }
+
+    Log.success("The project is set up for dev-flow \(setup.version)")
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: doctor.sh
+
+    Checks the project's setup against the framework version it runs on, and exits 1 naming each problem: a
+    missing shim, hooks not installed, an invalid or incomplete config, a missing or dangling skill or doc link,
+    an AGENTS.md block missing or of another version, a PR template or MCP config differing from the version's.
+    It reports the version against the latest tag, and a path override in use.
+    """
+
+  /// What .dev/config.json lacks for the flow to run
+  static func configProblems(_ ctx: Context) -> [String] {
+    let json: JSON
+    do {
+      json = try JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
+    } catch {
+      return ["\(Project.configFile) can't be read: \(error)"]
+    }
+    let families = json["families"].object ?? [:]
+    let checks = json["checks"].array ?? []
+    let stages = json["checklists"]["ticket"].array ?? []
+    let required: [(String, Bool)] = [
+      ("project.name, a name", json["project"]["name"].string.map { $0.isEmpty == false } ?? false),
+      ("project.skills, a list of skill sets", json["project"]["skills"].array != nil),
+      (
+        "families, each with its modelPrefix, its efforts, and its reviewer's model and effort",
+        families.isEmpty == false
+          && families.values.allSatisfy {
+            $0["modelPrefix"].string != nil && ($0["efforts"].array ?? []).isEmpty == false
+              && $0["reviewer"]["model"].string != nil && $0["reviewer"]["effort"].string != nil
+          },
+      ),
+      (
+        "checks, each with its name and command",
+        checks.isEmpty == false && checks.allSatisfy { $0["name"].string != nil && $0["command"].string != nil },
+      ),
+      (
+        "checklists.ticket, its stages each with id, title and an owner of session, reviewer or javier",
+        stages.isEmpty == false
+          && stages.allSatisfy {
+            $0["id"].string != nil && $0["title"].string != nil && $0["owner"].isIn("session", "reviewer", "javier")
+          },
+      ),
+    ]
+    var problems = required.filter { $0.1 == false }.map { "\(Project.configFile) lacks \($0.0)" }
+    // A reviewer is a model of another family, at an effort that family lists, as the engine resolves it when a
+    // task starts
+    for (name, family) in families.sorted(by: { $0.key < $1.key }) {
+      guard let model = family["reviewer"]["model"].string, let effort = family["reviewer"]["effort"].string else {
+        continue
+      }
+
+      let reviewer = "\(Project.configFile)'s \(name) reviewer \(model)"
+      guard let reviewers = families.first(where: { model.hasPrefix($0.value["modelPrefix"].string ?? "\u{0}") })
+      else {
+        problems.append("\(reviewer) is of no family: no modelPrefix starts it")
+        continue
+      }
+
+      if reviewers.key == name {
+        problems.append("\(reviewer) is of its own family; a review runs on the other one")
+      }
+      let efforts = reviewers.value["efforts"].array?.compactMap(\.string) ?? []
+      if efforts.contains(effort) == false {
+        problems.append("\(reviewer) at \(effort): \(reviewers.key) models have no \(effort) effort")
+      }
+    }
+    return problems
+  }
+}
+
+// MARK: - ConfigCommand
+
+/// config.sh: a value of .dev/config.json for the skills, which carry no project values of their own
+public enum ConfigCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    guard let key = arguments.first, Usage.asked(arguments) == false else {
+      throw Usage.show(usage)
+    }
+
+    let json = try JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
+    var value = json["project"][key]
+    if value == .null {
+      value = key.split(separator: ".").reduce(json) { $0[String($1)] }
+    }
+    switch value {
+    case .null:
+      throw Failure("\(Project.configFile) has no \(key)")
+    case .string(let string):
+      Log.write(string)
+    case .array(let elements):
+      try Log.write(elements.lazy.map { try $0.string ?? $0.text() }.joined(separator: "\n"))
+    default:
+      try Log.write(value.text())
+    }
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: config.sh <key>
+
+    Prints a value of .dev/config.json: a key of the project (name, bundleID, platforms, vault, skills...),
+    or a path into the file (size.target). A list prints one value per line. Exits 1 for a key the file lacks.
+    """
+}

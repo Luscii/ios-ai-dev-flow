@@ -28,21 +28,23 @@ git -C "$MAIN" add -A
 git -C "$MAIN" -c user.name=test -c user.email=test@example.com commit -q -m "base"
 git -C "$MAIN" worktree add --quiet -b chore/other "$WORKTREE"
 
-# A swift stand-in: `swift build ... --package-path <package>` logs the package it built and writes a tool
-# that prints its source's version and its arguments. A source saying "broken" fails the build
+# A swift stand-in: `swift build ... --package-path <package> --product <name>` logs the package it built and
+# writes a tool of that name that prints its source's version and its arguments. A source saying "broken"
+# fails the build
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/swift" <<EOF
 #!/bin/bash
 while [ "\$#" -gt 0 ] && [ "\$1" != "--package-path" ]; do shift; done
 echo "\$2" >> "$TMP/builds.log"
+echo "\${DEV_FLOW_PATH:-none}" >> "$TMP/overrides.log"
 version="\$(cat "\$2/Sources/main.swift")"
 if [ "\$version" = "broken" ]; then
   echo "error: broken"
   exit 1
 fi
 mkdir -p "\$2/.build/release"
-printf '#!/bin/bash\necho "%s \$*"\n' "\$version" > "\$2/.build/release/dev"
-chmod +x "\$2/.build/release/dev"
+printf '#!/bin/bash\necho "%s \$*"\n' "\$version" > "\$2/.build/release/\$4"
+chmod +x "\$2/.build/release/\$4"
 EOF
 chmod +x "$TMP/bin/swift"
 touch "$TMP/builds.log"
@@ -135,6 +137,25 @@ gone="$(for minute in 10 11 12 13; do [ -e "$BUILDS/old$minute" ] || echo "$minu
 
 dev "$MAIN" hello
 expect "the ones built last among them" $? 0 5 "v1 hello"
+
+# DEV_FLOW_PATH: the package builds against that folder of the framework's sources, which count in the hash,
+# and the tool gets the folder
+mkdir -p "$TMP/framework/Sources"
+echo "// the framework" > "$TMP/framework/Package.swift"
+echo "f1" > "$TMP/framework/Sources/Tool.swift"
+DEV_FLOW_PATH="$TMP/framework" dev "$MAIN" hello
+expect "an override builds the sources against the framework's folder" $? 0 6 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
+v1 hello"
+[ "$(tail -n 1 "$TMP/overrides.log")" = "$TMP/framework" ] && pass "which the build reads from DEV_FLOW_PATH" \
+  || fail "which the build reads from DEV_FLOW_PATH" "built with: $(tail -n 1 "$TMP/overrides.log")"
+echo "f2" > "$TMP/framework/Sources/Tool.swift"
+DEV_FLOW_PATH="$TMP/framework" dev "$MAIN" hello
+expect "a change in the framework's sources builds again" $? 0 7 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
+v1 hello"
+dev "$MAIN" hello
+expect "while the pinned build stays" $? 0 7 "v1 hello"
+DEV_FLOW_PATH="$TMP/nowhere" dev "$MAIN" hello
+expect "an override that names no folder is refused" $? 1 7 "❌ DEV_FLOW_PATH names no folder: $TMP/nowhere"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

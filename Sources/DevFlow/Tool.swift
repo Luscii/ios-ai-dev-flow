@@ -68,11 +68,24 @@ public enum Tool {
       name: "sync-worktrees", summary: "Copy the files git doesn't track into the worktrees (sync-worktrees skill)",
       run: SyncWorktreesCommand.run,
     ),
+    Command(
+      name: "install", summary: "Set a project up on the framework: shims, hooks, skills, doc, templates, AGENTS.md",
+      run: InstallCommand.run,
+    ),
+    Command(
+      name: "doctor", summary: "Check a project's setup against the framework version it runs on",
+      run: DoctorCommand.run,
+    ),
+    Command(name: "config", summary: "Print a value of .dev/config.json: config <key>", run: ConfigCommand.run),
   ]
+
+  /// The commands the running tool registered, which install writes a shim for
+  public nonisolated(unsafe) static var registered: [Command] = []
 
   /// Runs a command from the project root, as every script did, and returns the exit code
   public static func main(_ arguments: [String], commands: [Command]) -> Int32 {
     setvbuf(stdout, nil, _IONBF, 0)
+    registered = commands
     let ctx = Context.fromEnvironment()
     Log.debugging = ctx.debug
     Interrupts.shared.install()
