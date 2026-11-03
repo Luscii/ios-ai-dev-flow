@@ -42,6 +42,18 @@ printf '# Ticket\n' > "$TMP/ticket.md"
 mkdir -p "$TMP/bin" "$TMP/fake"
 cat > "$TMP/bin/codex" <<EOF
 #!/bin/bash
+# The MCP listing, with the plugins off: one server a config file defines, and one already disabled; a warning
+# on stderr beside the JSON, as a PATH alias draws, must not stop it
+if [[ " \$* " == *" mcp list "* ]]; then
+  # A listing the test fails or garbles, and one that names the owning session's server when its CODEX_HOME leaks
+  if [ "\$(cat "$TMP/fake/listing")" = "fail" ]; then echo "listing failed" >&2; exit 1; fi
+  if [ "\$(cat "$TMP/fake/listing")" = "warn" ]; then echo "warning: a PATH alias shadows codex" >&2
+  elif [ -s "$TMP/fake/listing" ]; then cat "$TMP/fake/listing"; exit 0; fi
+  if [ -n "\${CODEX_HOME:-}" ]; then echo '[{"name": "owner", "enabled": true}]'; exit 0; fi
+  if grep -q -- "mcp_servers.xcode.enabled=false" <<< "\$*"; then echo '[{"name": "xcode", "enabled": false}, {"name": "off", "enabled": false}]'
+  else echo '[{"name": "xcode", "enabled": true}, {"name": "off", "enabled": false}]'; fi
+  exit 0
+fi
 { echo "codex | dir=\$(pwd -P) | CLAUDECODE=\${CLAUDECODE:-unset}"; printf '%s\n' "\$@"; } > "$TMP/calls.log"
 while [ "\$#" -gt 0 ]; do
   [ "\$1" = "-o" ] && answer_file="\$2"
@@ -115,6 +127,7 @@ reset() {
   : > "$TMP/fake/edit"
   : > "$TMP/fake/wait"
   : > "$TMP/fake/delay"
+  : > "$TMP/fake/listing"
   fake error false
   fake reached true
   : > "$TMP/fake/served"
@@ -220,7 +233,8 @@ expect "A Claude session's review goes to GPT-6.1 Sol High through codex" test "
   -a "$(head -1 "$TMP/calls.log")" = "codex | dir=$REPO | CLAUDECODE=unset" \
   -a "$(sed -n 2p "$TMP/calls.log")" = "exec"
 [ "$(grep -A1 -xF -- "-m" "$TMP/calls.log" | tail -1)" = "gpt-6.1-sol" ] && called 'model_reasoning_effort="high"' && called 'sandbox_mode="read-only"' && called "--json" \
-  && called 'mcp_servers.xcode.enabled=false' && ! grep -qE "claude-opus|xhigh|danger" "$TMP/calls.log"
+  && called '--disable' && called 'plugins' && called 'mcp_servers.xcode.enabled=false' && ! called 'mcp_servers.off.enabled=false' \
+  && ! grep -qE "claude-opus|xhigh|danger" "$TMP/calls.log"
 expect "Codex gets GPT-6.1 Sol at high, read-only, without Xcode, with none of the session's settings" test $? -eq 0
 expect "The answer comes back with how the run ended" grep -q "The struct is empty" <<< "$output"
 grep -q "Review 1 (code, run 1, by gpt-6.1-sol at high): answered. Candidate 1: code accepted, UI/UX not-applicable." <<< "$output" \
@@ -501,6 +515,35 @@ fake edit Notes.swift
 output="$(review_from claude code --context "$TMP/ticket.md")"
 status=$?
 expect "A reviewer that adds a file fails the review" test "$status" -eq 1 -a "$(grep -c "It changed the worktree" <<< "$output")" = "1"
+
+# Codex starts only once its MCP servers are listed and each is disabled: a listing that fails, or answers
+# something else, stops the review before any reviewer runs, and the listing runs in the reviewer's own
+# environment, not the owning session's
+reset claude-opus-5-5 high
+at_s7
+fake listing fail
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A failed MCP listing stops the review before Codex starts" test "$status" -eq 1 \
+  -a -n "$(grep -F "Codex couldn't list its MCP servers" <<< "$output")" -a ! -e "$TMP/calls.log" \
+  -a "$(state '.reviews[0].runs | length')" = "0"
+fake listing "not json"
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A malformed MCP listing stops it too" test "$status" -eq 1 \
+  -a -n "$(grep -F "isn't the JSON array expected" <<< "$output")" -a ! -e "$TMP/calls.log"
+: > "$TMP/fake/listing"
+output="$(CODEX_HOME="$TMP/owner" review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "The listing runs in the reviewer's environment, not the owning session's" test "$status" -eq 0 \
+  -a "$(grep -c "mcp_servers.owner.enabled=false" "$TMP/calls.log")" = "0" && called 'mcp_servers.xcode.enabled=false'
+reset claude-opus-5-5 high
+at_s7
+fake listing warn
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A listing that warns on stderr beside its JSON still starts Codex" test "$status" -eq 0 \
+  -a -e "$TMP/calls.log" && called 'mcp_servers.xcode.enabled=false'
 
 # The reviewer fails: the session sees the end of its log, and the run stays failed
 reset claude-opus-5-5 high

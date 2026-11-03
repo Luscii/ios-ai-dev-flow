@@ -262,6 +262,18 @@ struct Review {
   let dirty: Bool
   var designCopy = ""
 
+  /// A fresh environment, as in a new terminal, so the reviewer never inherits the owning session's. The
+  /// listing of Codex's MCP servers runs in it too, so it sees the configuration the reviewer will
+  var launchEnvironment: [String: String] {
+    let user = ctx.environment["USER"] ?? ctx.capture(["id", "-un"]).text
+    return [
+      "HOME": ctx.home, "PATH": ctx.environment["PATH"] ?? "", "USER": user,
+      "LOGNAME": ctx.environment["LOGNAME"] ?? user,
+      "SHELL": ctx.environment["SHELL"] ?? "/bin/zsh", "TMPDIR": ctx.environment["TMPDIR"] ?? "/tmp",
+      "LANG": ctx.environment["LANG"] ?? "en_US.UTF-8",
+    ]
+  }
+
   /// The review, from the handoff to the reviewer's answer and what it decides; returns the exit code
   mutating func perform() throws -> Int32 {
     try FileManager.default.createDirectory(atPath: "\(directory)/context", withIntermediateDirectories: true)
@@ -302,16 +314,8 @@ struct Review {
     // The answer's shape, written beside the handoff for the reviewer's tool to read
     let schema = "\(directory)/\(type)-review.schema.json"
     try ReviewSchemas.text(for: type).write(toFile: schema, atomically: true, encoding: .utf8)
-    let arguments = try reviewerArguments(handoff: handoff, schema: schema)
-
-    // A fresh environment, as in a new terminal, so the reviewer never inherits the owning session's
-    let user = ctx.environment["USER"] ?? ctx.capture(["id", "-un"]).text
-    let cleanEnvironment: [String: String] = [
-      "HOME": ctx.home, "PATH": ctx.environment["PATH"] ?? "", "USER": user,
-      "LOGNAME": ctx.environment["LOGNAME"] ?? user,
-      "SHELL": ctx.environment["SHELL"] ?? "/bin/zsh", "TMPDIR": ctx.environment["TMPDIR"] ?? "/tmp",
-      "LANG": ctx.environment["LANG"] ?? "en_US.UTF-8",
-    ]
+    let cleanEnvironment = launchEnvironment
+    let arguments = try reviewerArguments(handoff: handoff, schema: schema, environment: cleanEnvironment)
 
     // A code review starts only from exactly the candidate: its commit, its tree, and the material S6 wrote,
     // so a change made while the handoff was written can't become the baseline the review is checked against
@@ -600,8 +604,11 @@ struct Review {
   }
 
   /// The reviewer's command line: each tool gets the reviewer's model and effort, read-only access, and no way
-  /// to ask for more. Neither reaches Xcode: the session captures the previews, and a reviewer judges them.
-  func reviewerArguments(handoff: String, schema: String) throws -> [String] {
+  /// to ask for more. Neither reaches Xcode or any other MCP server: the session captures the previews, and a
+  /// reviewer judges them. Codex keeps its plugins' servers through an empty `mcp_servers` override, and refuses
+  /// an override of a server no config file defines, so its plugins are switched off and each server its
+  /// config files still list is disabled by name, as its listing shows them.
+  func reviewerArguments(handoff: String, schema: String, environment: [String: String]) throws -> [String] {
     var prompt =
       if run == 1 {
         "You're the independent \(type) reviewer of a task in this project, running locally in its git worktree: \(ctx.root). Stay in it. Read \(ctx.relative(handoff)) first: the task, its checklist, and the context you're given. Follow AGENTS.md and Docs/development-process.md."
@@ -641,8 +648,17 @@ struct Review {
       }
       arguments += [
         "--json", "-o", resultPath, "-m", model, "-c", "model_reasoning_effort=\"\(effort)\"", "-c",
-        "sandbox_mode=\"read-only\"", "-c", "mcp_servers.xcode.enabled=false", "--output-schema", schema,
+        "sandbox_mode=\"read-only\"", "--output-schema", schema,
       ]
+      let isolation = try codexIsolation(environment: environment)
+      arguments += isolation
+      let left = try codexServers(enabled: true, overrides: isolation, environment: environment)
+      guard left.isEmpty else {
+        throw Failure(
+          "Codex still has MCP servers enabled with \(isolation.joined(separator: " ")): \(left.joined(separator: ", "))"
+        )
+      }
+
       if run != 1 {
         arguments.append(sessionRef)
       }
@@ -661,6 +677,38 @@ struct Review {
     // No shell at all: even git's reading commands can write files, as git diff --output does
     arguments += ["--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob", "--json-schema", schemaText]
     return arguments
+  }
+
+  /// The overrides that leave Codex no MCP server: its plugins off, and each server its config files list disabled
+  func codexIsolation(environment: [String: String]) throws -> [String] {
+    let plugins = ["--disable", "plugins"]
+    let servers = try codexServers(enabled: true, overrides: plugins, environment: environment)
+    return plugins + servers.flatMap { ["-c", "mcp_servers.\($0).enabled=false"] }
+  }
+
+  /// The servers `codex mcp list` shows with the overrides, enabled or not, by name. A listing that fails or
+  /// answers something else stops the review: no reviewer starts on servers nobody checked
+  func codexServers(enabled: Bool, overrides: [String], environment: [String: String]) throws -> [String] {
+    let command = ["codex"] + overrides + ["mcp", "list", "--json"]
+    let listing = Context(
+      root: ctx.root, scripts: ctx.scripts, callerDirectory: ctx.callerDirectory, environment: environment,
+    )
+    .capture(command, in: ctx.root, errorOutput: .capture)
+    guard listing.succeeded else {
+      let diagnostics = [listing.text, listing.stderr.trimmingCharacters(in: .newlines)].filter { !$0.isEmpty }
+      throw Failure(
+        "Codex couldn't list its MCP servers (\(command.joined(separator: " "))): \(diagnostics.joined(separator: "\n"))"
+      )
+    }
+    guard let data = listing.stdout.data(using: .utf8),
+      let servers = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+    else {
+      throw Failure(
+        "Codex's MCP listing isn't the JSON array expected (\(command.joined(separator: " "))): \(listing.stdout)"
+      )
+    }
+
+    return servers.filter { ($0["enabled"] as? Bool ?? false) == enabled }.compactMap { $0["name"] as? String }.sorted()
   }
 
   /// The hashes of the candidate's diff and captures as they are now

@@ -1,0 +1,129 @@
+# dev-flow Agent Guidance
+
+Behavioral guidelines for coding agents in dev-flow, the shared development flow behind the `dev` command, plus the scripts to use. The flow grew in Tepuy (`~/Code/tepuy-ios`) and this repository is its home now: a rule here is the rule every project on it follows, and a gate added here reaches every project on its next version bump.
+
+## How to Work
+
+These bias toward caution over speed. For trivial tasks, use judgment.
+
+**1. Think before coding.** Don't assume, don't hide confusion, surface tradeoffs.
+State assumptions explicitly and ask when uncertain. If multiple interpretations
+exist, present them — don't pick silently. If a simpler approach exists, say so.
+If something is unclear, stop and name what's confusing.
+
+**2. Simplicity first.** Minimum code that solves the problem, nothing speculative.
+No features beyond what was asked, no abstractions for single-use code, no
+unrequested flexibility, no error handling for impossible scenarios. If 200 lines
+could be 50, rewrite it.
+
+**3. Surgical changes.** Touch only what you must. Don't "improve" adjacent code,
+comments, or formatting; don't refactor what isn't broken; match existing style
+even if you'd do it differently. Remove only the imports/variables YOUR changes
+orphaned; leave pre-existing dead code (mention it, don't delete it). Every changed
+line should trace to the request.
+
+**4. Goal-driven execution.** Define success criteria, then loop until verified.
+"Fix the bug" → "write a test that reproduces it, then make it pass." For
+multi-step work, state a brief plan with a verify check per step. Strong criteria
+let you loop independently.
+
+## Vision
+
+The flow is as deterministic as possible: a rule a script can check is refused by
+a script, with a recorded `--reason` escape only where a legitimate exception
+exists, shown to the reviewer; an agent remembers only what no script can decide.
+The framework carries nothing of any one project: a project's values come from its
+`.dev/config.json`, and a skill that needs one reads it through the tool. The spec
+is in the vault (`~/Vaults/Brain/javier/personal/product/dev-flow/specs/`).
+
+## Development Process
+
+Trunk-based: `main` is always releasable, and every tag is a version a project
+pins. The full rules and their reasons are in Tepuy's
+`~/Code/tepuy-ios/Docs/development-process.md`, where the flow grew, until the
+generic doc lands here as `Docs/development-process.md`. The hard rules:
+
+- A new feature starts with the `grilling` skill, then a plan presented in the
+  chat (never enter plan mode), then a spec (`writing-spec` skill), then tickets
+  (`writing-tickets` skill), with the user approving the plan and the ticket
+  breakdown. Bug fixes and chores skip this.
+- Never commit to `main`. Work on a `<type>/<kebab-slug>` branch cut from
+  `origin/main`, in your own worktree under `.worktrees/`, and land it through a PR.
+  Don't stack branches: the next slice starts from `main` after the previous PR merges.
+  This repository has no files git doesn't track, so a new worktree needs no sync.
+- Agents only run locally, on the user's Mac. Never use cloud agents: no cloud
+  sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
+- Every ticket works through the stages in `.dev/config.json` (S1–S10) with
+  `./Scripts/flow.sh`. Start it once the worktree is ready: `flow.sh start --model
+  <id> [--effort <level>] --context <ticket note> --context <spec>`, with your
+  session's exact model and, when you can read it, its effort. A chore with no
+  ticket passes a short note of its why and what done looks like instead. Show
+  the user the checklist it prints at the start and whenever a stage changes, and
+  run `flow.sh` again once the step it stopped at is done.
+- Design, implementation, fixes and every subagent run on the session's own model
+  and effort. Only reviews run on the other family, with the reviewer
+  `.dev/config.json` sets.
+- A PR's size counts only added lines of logic and infrastructure: Swift, scripts,
+  tool config, and the development process. Tests, the templates, other docs, and
+  deleted lines don't count. One ticket is one PR, estimated at 150–300 counted
+  lines, up to 500, the hard limit. Over 300 before any code, or heading past 500,
+  stop and propose a split. Never set `PR_SIZE_OVERRIDE` without the user's
+  explicit approval in chat.
+- Nothing here is visual: a candidate is recorded with `task.sh candidate --no-ui
+  --reason <why>`, and the reviewer judges the code, the suites and the docs.
+- Before the PR, the other family reviews the work locally: `flow.sh` hands a risky
+  task's design to it at S3, and the committed candidate at S7. Ask the user any
+  open question first. When the final gate (S8) passes, open the PR without waiting
+  to be asked, with `./Scripts/publish.sh` (`opening-pr` skill), which every later
+  push goes through too. Then stop: the user reviews the PR (S9), and only the
+  user merges.
+- Fix the local review's findings without waiting to be asked: Critical and High
+  always, Medium unless the user accepts its risk. Low ones wait, listed in the
+  report. Ask the user before rejecting a finding, accepting a risk, or a fix
+  beyond the ticket, and record the answer (`task.sh decide`). A fix goes back
+  through S4–S7 (`task.sh back S4`). Run at most two rounds of fixes on your own.
+- A change the user asks for at S9 that is exactly what they asked goes back with
+  `task.sh back S4 --by javier --reason <what they asked>`; one that goes further
+  takes `task.sh back S4 --reason <why>` and a `targeted` recheck.
+- When a started task pauses for the user's answer in the chat, record it with
+  `task.sh wait start --reason <what's asked>` before asking, and `task.sh wait
+  end` once they answer. Push a notification to the user's phone when waiting on
+  them, if you have a push tool.
+- When the user says a PR merged, record it (`task.sh stage S10 completed`), tag
+  the squash commit on `main` with the changelog's version (`git tag <version>
+  <commit> && git push origin <version>`, until `dev` does it on the merge), mark
+  its ticket done in the vault (`writing-tickets` skill), remove the worktree and
+  local branch, and end your reply by asking the user to run `/compact`.
+- Every change that a project will see goes in `CHANGELOG.md` under Unreleased: a
+  stricter gate is a minor version, a change to the config's keys or the `.dev/`
+  layout a major one with a `dev migrate` step.
+
+## Commands
+
+Always use the scripts instead of ad hoc commands. Each runs one command of the
+`dev` tool, which `Scripts/dev` builds from this package on first use:
+`./Scripts/dev --help` lists the commands.
+
+```bash
+swift build                  # Build the package; the S5 check
+swift test                   # Run the Swift suites; the S5 check
+./Scripts/suites.sh          # Run the bash suites in Scripts/tests/ and the Swift suites; the S5 check
+./Scripts/format.sh          # SwiftFormat + Apple swift-format
+./Scripts/pr-size.sh         # Added lines of logic and infrastructure vs the 300-line target (fails above 500)
+./Scripts/flow.sh            # Advance this worktree's task through its stages, with the other family's reviews
+./Scripts/task.sh            # A task's checklist, checks, candidate, findings and decisions
+./Scripts/review.sh          # Have the other family review this task's design or candidate (flow.sh runs it)
+./Scripts/evidence.sh        # Keep a task's captures (unused here: nothing is visual)
+./Scripts/publish.sh         # Open or update the PR once the final local gate passes
+./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
+./Scripts/setup-hooks.sh     # Install the git hooks (pre-push: size limit, force-push guard)
+./Scripts/wt.sh              # Pick a worktree, name the session, and start Claude in it
+```
+
+- Prefix any script with `DEBUG=1` for verbose output.
+- The bash suites in `Scripts/tests/` are the acceptance tests: each runs a stand-in
+  checkout with copies of the shims against the tool `Scripts/dev engine` builds,
+  carrying Tepuy's config (`Scripts/tests/config.json`) so the expectations hold as
+  they did there. A new command gets a suite, or cases in the one that covers its area.
+- Formatting: `./Scripts/format.sh` runs the pair over every Swift file. There is no
+  lint config yet; the sources were never linted in Tepuy.

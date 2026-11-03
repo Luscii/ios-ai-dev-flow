@@ -42,6 +42,12 @@ printf '## Ticket\n\nThe race screen\n' > "$TMP/template.md"
 # in $TMP/fake hold what they do: the answer, the exit code, and how long to wait first.
 cat > "$TMP/bin/codex" <<EOF
 #!/bin/bash
+# The MCP listing, with the plugins off: one server a config file defines, and one already disabled
+if [[ " \$* " == *" mcp list "* ]]; then
+  if grep -q -- "mcp_servers.xcode.enabled=false" <<< "\$*"; then echo '[{"name": "xcode", "enabled": false}, {"name": "off", "enabled": false}]'
+  else echo '[{"name": "xcode", "enabled": true}, {"name": "off", "enabled": false}]'; fi
+  exit 0
+fi
 { echo "== codex"; printf '%s\n' "\$@"; } >> "$TMP/calls.log"
 while [ "\$#" -gt 0 ]; do
   [ "\$1" = "-o" ] && answer_file="\$2"
