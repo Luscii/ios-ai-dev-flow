@@ -16,7 +16,8 @@ public enum SuitesCommand {
 
   /// The bash suites in Scripts/tests, each in its own environment, and the tool's own Swift tests
   public static func runAll(_ ctx: Context) throws {
-    let log = NSTemporaryDirectory() + "dev-flow-suite-\(getpid()).log"
+    // One log per run, since the Swift tests run several at once
+    let log = NSTemporaryDirectory() + "dev-flow-suite-\(getpid())-\(UUID().uuidString).log"
     defer { try? FileManager.default.removeItem(atPath: log) }
     // The root and the Scripts folder of this checkout, which a suite's stand-in scripts would take for their
     // own, and a size override given to this gate, which is no part of what the size suite checks

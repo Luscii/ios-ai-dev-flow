@@ -42,6 +42,12 @@ printf '# Ticket\n' > "$TMP/ticket.md"
 mkdir -p "$TMP/bin" "$TMP/fake"
 cat > "$TMP/bin/codex" <<EOF
 #!/bin/bash
+# The MCP listing, with the plugins off: one server a config file defines, and one already disabled
+if [[ " \$* " == *" mcp list "* ]]; then
+  if grep -q -- "mcp_servers.xcode.enabled=false" <<< "\$*"; then echo '[{"name": "xcode", "enabled": false}, {"name": "off", "enabled": false}]'
+  else echo '[{"name": "xcode", "enabled": true}, {"name": "off", "enabled": false}]'; fi
+  exit 0
+fi
 { echo "codex | dir=\$(pwd -P) | CLAUDECODE=\${CLAUDECODE:-unset}"; printf '%s\n' "\$@"; } > "$TMP/calls.log"
 while [ "\$#" -gt 0 ]; do
   [ "\$1" = "-o" ] && answer_file="\$2"
@@ -220,7 +226,8 @@ expect "A Claude session's review goes to GPT-6.1 Sol High through codex" test "
   -a "$(head -1 "$TMP/calls.log")" = "codex | dir=$REPO | CLAUDECODE=unset" \
   -a "$(sed -n 2p "$TMP/calls.log")" = "exec"
 [ "$(grep -A1 -xF -- "-m" "$TMP/calls.log" | tail -1)" = "gpt-6.1-sol" ] && called 'model_reasoning_effort="high"' && called 'sandbox_mode="read-only"' && called "--json" \
-  && called 'mcp_servers={}' && ! grep -qE "claude-opus|xhigh|danger" "$TMP/calls.log"
+  && called '--disable' && called 'plugins' && called 'mcp_servers.xcode.enabled=false' && ! called 'mcp_servers.off.enabled=false' \
+  && ! grep -qE "claude-opus|xhigh|danger" "$TMP/calls.log"
 expect "Codex gets GPT-6.1 Sol at high, read-only, without Xcode, with none of the session's settings" test $? -eq 0
 expect "The answer comes back with how the run ended" grep -q "The struct is empty" <<< "$output"
 grep -q "Review 1 (code, run 1, by gpt-6.1-sol at high): answered. Candidate 1: code accepted, UI/UX not-applicable." <<< "$output" \

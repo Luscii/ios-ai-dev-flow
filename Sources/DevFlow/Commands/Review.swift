@@ -600,7 +600,10 @@ struct Review {
   }
 
   /// The reviewer's command line: each tool gets the reviewer's model and effort, read-only access, and no way
-  /// to ask for more. Neither reaches Xcode: the session captures the previews, and a reviewer judges them.
+  /// to ask for more. Neither reaches Xcode or any other MCP server: the session captures the previews, and a
+  /// reviewer judges them. Codex keeps its plugins' servers through an empty `mcp_servers` override, and refuses
+  /// an override of a server no config file defines, so its plugins are switched off and each server its
+  /// config files still list is disabled by name, as its listing shows them.
   func reviewerArguments(handoff: String, schema: String) throws -> [String] {
     var prompt =
       if run == 1 {
@@ -641,8 +644,17 @@ struct Review {
       }
       arguments += [
         "--json", "-o", resultPath, "-m", model, "-c", "model_reasoning_effort=\"\(effort)\"", "-c",
-        "sandbox_mode=\"read-only\"", "-c", "mcp_servers={}", "--output-schema", schema,
+        "sandbox_mode=\"read-only\"", "--output-schema", schema,
       ]
+      let isolation = codexIsolation()
+      arguments += isolation
+      let left = codexServers(enabled: true, overrides: isolation)
+      guard left.isEmpty else {
+        throw Failure(
+          "Codex still has MCP servers enabled with \(isolation.joined(separator: " ")): \(left.joined(separator: ", "))"
+        )
+      }
+
       if run != 1 {
         arguments.append(sessionRef)
       }
@@ -661,6 +673,25 @@ struct Review {
     // No shell at all: even git's reading commands can write files, as git diff --output does
     arguments += ["--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob", "--json-schema", schemaText]
     return arguments
+  }
+
+  /// The overrides that leave Codex no MCP server: its plugins off, and each server its config files list disabled
+  func codexIsolation() -> [String] {
+    let plugins = ["--disable", "plugins"]
+    return plugins
+      + codexServers(enabled: true, overrides: plugins).flatMap { ["-c", "mcp_servers.\($0).enabled=false"] }
+  }
+
+  /// The servers `codex mcp list` shows with the overrides, enabled or not, by name
+  func codexServers(enabled: Bool, overrides: [String]) -> [String] {
+    let listing = ctx.capture(["codex"] + overrides + ["mcp", "list", "--json"], in: ctx.root, errorOutput: .discard)
+    guard listing.succeeded, let data = listing.stdout.data(using: .utf8),
+      let servers = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+    else {
+      return []
+    }
+
+    return servers.filter { ($0["enabled"] as? Bool ?? false) == enabled }.compactMap { $0["name"] as? String }.sorted()
   }
 
   /// The hashes of the candidate's diff and captures as they are now
