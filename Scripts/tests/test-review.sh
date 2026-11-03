@@ -44,6 +44,10 @@ cat > "$TMP/bin/codex" <<EOF
 #!/bin/bash
 # The MCP listing, with the plugins off: one server a config file defines, and one already disabled
 if [[ " \$* " == *" mcp list "* ]]; then
+  # A listing the test fails or garbles, and one that names the owning session's server when its CODEX_HOME leaks
+  if [ "\$(cat "$TMP/fake/listing")" = "fail" ]; then echo "listing failed" >&2; exit 1; fi
+  if [ -s "$TMP/fake/listing" ]; then cat "$TMP/fake/listing"; exit 0; fi
+  if [ -n "\${CODEX_HOME:-}" ]; then echo '[{"name": "owner", "enabled": true}]'; exit 0; fi
   if grep -q -- "mcp_servers.xcode.enabled=false" <<< "\$*"; then echo '[{"name": "xcode", "enabled": false}, {"name": "off", "enabled": false}]'
   else echo '[{"name": "xcode", "enabled": true}, {"name": "off", "enabled": false}]'; fi
   exit 0
@@ -121,6 +125,7 @@ reset() {
   : > "$TMP/fake/edit"
   : > "$TMP/fake/wait"
   : > "$TMP/fake/delay"
+  : > "$TMP/fake/listing"
   fake error false
   fake reached true
   : > "$TMP/fake/served"
@@ -508,6 +513,28 @@ fake edit Notes.swift
 output="$(review_from claude code --context "$TMP/ticket.md")"
 status=$?
 expect "A reviewer that adds a file fails the review" test "$status" -eq 1 -a "$(grep -c "It changed the worktree" <<< "$output")" = "1"
+
+# Codex starts only once its MCP servers are listed and each is disabled: a listing that fails, or answers
+# something else, stops the review before any reviewer runs, and the listing runs in the reviewer's own
+# environment, not the owning session's
+reset claude-opus-5-5 high
+at_s7
+fake listing fail
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A failed MCP listing stops the review before Codex starts" test "$status" -eq 1 \
+  -a -n "$(grep -F "Codex couldn't list its MCP servers" <<< "$output")" -a ! -e "$TMP/calls.log" \
+  -a "$(state '.reviews[0].runs | length')" = "0"
+fake listing "not json"
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A malformed MCP listing stops it too" test "$status" -eq 1 \
+  -a -n "$(grep -F "isn't the JSON array expected" <<< "$output")" -a ! -e "$TMP/calls.log"
+: > "$TMP/fake/listing"
+output="$(CODEX_HOME="$TMP/owner" review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "The listing runs in the reviewer's environment, not the owning session's" test "$status" -eq 0 \
+  -a "$(grep -c "mcp_servers.owner.enabled=false" "$TMP/calls.log")" = "0" && called 'mcp_servers.xcode.enabled=false'
 
 # The reviewer fails: the session sees the end of its log, and the run stays failed
 reset claude-opus-5-5 high
