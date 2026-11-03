@@ -10,7 +10,9 @@
 #
 # DEV_FLOW_TOOL names a built tool, as the suites do for their stand-in copies of the scripts. The tool reads
 # this folder from DEV_FLOW_SCRIPTS, and the project root from PROJECT_ROOT when it's set, or this folder's
-# parent. See "Task progress" in Docs/development-process.md.
+# parent. DEV_FLOW_PATH names a folder of the framework's sources a project's package builds against instead
+# of the pinned tag, to try a change before it's tagged; nothing about it is committed. See "Task progress" in
+# Docs/development-process.md.
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -21,6 +23,10 @@ else
   if [ -f "$SCRIPT_DIR/Tool/Package.swift" ]; then
     PACKAGE="$SCRIPT_DIR/Tool"
     WHERE="Scripts/Tool"
+    if [ -n "${DEV_FLOW_PATH:-}" ]; then
+      FRAMEWORK="$(cd "$DEV_FLOW_PATH" 2> /dev/null && pwd -P)" || { echo "❌ DEV_FLOW_PATH names no folder: $DEV_FLOW_PATH" >&2; exit 1; }
+      WHERE="Scripts/Tool on $FRAMEWORK"
+    fi
   else
     PACKAGE="$(cd "$SCRIPT_DIR/.." && pwd)"
     WHERE="the package"
@@ -28,6 +34,10 @@ else
   # The build of these sources, under a hash of the files and their paths, so a new worktree, or a pull that
   # brings in a version another checkout built, runs that build. Times don't count: a pull stamps new ones
   SOURCES="$(cd "$PACKAGE" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)"
+  # The override's sources count too, so an edit there rebuilds
+  if [ -n "${FRAMEWORK:-}" ]; then
+    SOURCES="$(printf '%s\n' "$SOURCES" "$(cd "$FRAMEWORK" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)" | md5 -q)"
+  fi
   BUILDS="$(git -C "$SCRIPT_DIR" rev-parse --path-format=absolute --git-common-dir)/dev-flow-tool"
   TOOL="$BUILDS/$SOURCES/dev"
   if [ ! -x "$TOOL" ]; then
@@ -35,7 +45,7 @@ else
     echo "🔄 Building the tool, $WHERE..." >&2
     # A fresh environment: an Xcode build phase sets SDKROOT and the platform for the app's build, not the Mac's
     if ! env -i HOME="$HOME" PATH="$PATH:/usr/bin:/bin" TMPDIR="${TMPDIR:-/tmp}" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
-      swift build -c release --package-path "$PACKAGE" --product dev > "$PACKAGE/.build/build.log" 2>&1; then
+      ${FRAMEWORK:+DEV_FLOW_PATH="$FRAMEWORK"} swift build -c release --package-path "$PACKAGE" --product dev > "$PACKAGE/.build/build.log" 2>&1; then
       tail -n 20 "$PACKAGE/.build/build.log" >&2
       echo "❌ The tool didn't build. Its log: $WHERE/.build/build.log" >&2
       exit 1
@@ -54,4 +64,4 @@ if [ "${1:-}" = "engine" ]; then
   echo "$TOOL"
   exit 0
 fi
-exec env DEV_FLOW_SCRIPTS="$SCRIPT_DIR" "$TOOL" "$@"
+exec env DEV_FLOW_SCRIPTS="$SCRIPT_DIR" ${FRAMEWORK:+DEV_FLOW_PATH="$FRAMEWORK"} "$TOOL" "$@"

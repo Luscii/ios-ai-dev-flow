@@ -118,6 +118,9 @@ swift test                   # Run the Swift suites; the S5 check
 ./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
 ./Scripts/setup-hooks.sh     # Install the git hooks (pre-push: size limit, force-push guard)
 ./Scripts/wt.sh              # Pick a worktree, name the session, and start Claude in it
+./Scripts/install.sh         # Set a project up on the framework: shims, hooks, skills, doc, templates, AGENTS.md
+./Scripts/doctor.sh          # Check a project's setup against the framework version it runs on
+./Scripts/config.sh          # Print a value of .dev/config.json: config <key>
 ```
 
 - Prefix any script with `DEBUG=1` for verbose output.
