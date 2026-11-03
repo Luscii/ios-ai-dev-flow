@@ -1,8 +1,8 @@
 #!/bin/bash
 # The development flow's command-line tool, `dev`: a Swift package this script builds once for each version of
 # its sources, and keeps in the repository's shared git folder for every checkout, the main one and each
-# worktree. In a project, the package is Scripts/Tool, a thin package depending on dev-flow by tag; in the
-# dev-flow repository itself, it's the repository's own package. Every script in this folder runs one of its
+# worktree. In a project, the package is Scripts/Tool, a thin package depending on dev-flow by tag, whose
+# product is `tool`; in the dev-flow repository itself, it's the repository's own package, whose product is `dev`. Every script in this folder runs one of its
 # commands: ./Scripts/<name>.sh is `dev <name>`.
 #
 # Usage: ./Scripts/dev <command> [options]    (./Scripts/dev --help lists the commands)
@@ -22,6 +22,7 @@ if [ -n "${DEV_FLOW_TOOL:-}" ]; then
 else
   if [ -f "$SCRIPT_DIR/Tool/Package.swift" ]; then
     PACKAGE="$SCRIPT_DIR/Tool"
+    PRODUCT="tool"
     WHERE="Scripts/Tool"
     if [ -n "${DEV_FLOW_PATH:-}" ]; then
       FRAMEWORK="$(cd "$DEV_FLOW_PATH" 2> /dev/null && pwd -P)" || { echo "❌ DEV_FLOW_PATH names no folder: $DEV_FLOW_PATH" >&2; exit 1; }
@@ -29,6 +30,7 @@ else
     fi
   else
     PACKAGE="$(cd "$SCRIPT_DIR/.." && pwd)"
+    PRODUCT="dev"
     WHERE="the package"
   fi
   # The build of these sources, under a hash of the files and their paths, so a new worktree, or a pull that
@@ -45,7 +47,7 @@ else
     echo "🔄 Building the tool, $WHERE..." >&2
     # A fresh environment: an Xcode build phase sets SDKROOT and the platform for the app's build, not the Mac's
     if ! env -i HOME="$HOME" PATH="$PATH:/usr/bin:/bin" TMPDIR="${TMPDIR:-/tmp}" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
-      ${FRAMEWORK:+DEV_FLOW_PATH="$FRAMEWORK"} swift build -c release --package-path "$PACKAGE" --product dev > "$PACKAGE/.build/build.log" 2>&1; then
+      ${FRAMEWORK:+DEV_FLOW_PATH="$FRAMEWORK"} swift build -c release --package-path "$PACKAGE" --product "$PRODUCT" > "$PACKAGE/.build/build.log" 2>&1; then
       tail -n 20 "$PACKAGE/.build/build.log" >&2
       echo "❌ The tool didn't build. Its log: $WHERE/.build/build.log" >&2
       exit 1
@@ -54,7 +56,7 @@ else
     # folder, then copied in under another name and renamed, so a checkout running it never runs half a file.
     # Only the 20 versions built last are kept
     mkdir -p "$BUILDS/$SOURCES"
-    cp "$PACKAGE/.build/release/dev" "$TOOL.$$"
+    cp "$PACKAGE/.build/release/$PRODUCT" "$TOOL.$$"
     mv -f "$TOOL.$$" "$TOOL"
     (cd "$BUILDS" && ls -t | tail -n +21 | xargs rm -rf)
   fi

@@ -28,8 +28,9 @@ git -C "$MAIN" add -A
 git -C "$MAIN" -c user.name=test -c user.email=test@example.com commit -q -m "base"
 git -C "$MAIN" worktree add --quiet -b chore/other "$WORKTREE"
 
-# A swift stand-in: `swift build ... --package-path <package>` logs the package it built and writes a tool
-# that prints its source's version and its arguments. A source saying "broken" fails the build
+# A swift stand-in: `swift build ... --package-path <package> --product <name>` logs the package it built and
+# writes a tool of that name that prints its source's version and its arguments. A source saying "broken"
+# fails the build
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/swift" <<EOF
 #!/bin/bash
@@ -42,8 +43,8 @@ if [ "\$version" = "broken" ]; then
   exit 1
 fi
 mkdir -p "\$2/.build/release"
-printf '#!/bin/bash\necho "%s \$*"\n' "\$version" > "\$2/.build/release/dev"
-chmod +x "\$2/.build/release/dev"
+printf '#!/bin/bash\necho "%s \$*"\n' "\$version" > "\$2/.build/release/\$4"
+chmod +x "\$2/.build/release/\$4"
 EOF
 chmod +x "$TMP/bin/swift"
 touch "$TMP/builds.log"
