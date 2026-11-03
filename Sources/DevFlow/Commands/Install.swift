@@ -27,15 +27,25 @@ enum Framework {
   /// What's wrong with the pinned checkout against the pin: a bump can run a binary another checkout built
   /// while this checkout's is the version before, until install resolves it
   static func staleCheckout(_ ctx: Context) -> String? {
-    guard let pin = pin(ctx), let revision = pin["state"]["revision"].string,
-      let checkout = ctx.git(["rev-parse", "HEAD"], in: ctx.frameworkCheckout), checkout != revision
-    else {
+    guard let pin = pin(ctx), let revision = pin["state"]["revision"].string else {
       return nil
     }
 
-    let version = pin["state"]["version"].string.map { " (\($0))" } ?? ""
+    // The manifest's exact version is the pin; the resolve that wrote Package.resolved may be of the one before
+    let manifest = (try? String(contentsOfFile: "\(ctx.root)/Scripts/Tool/Package.swift", encoding: .utf8)) ?? ""
+    let version = pin["state"]["version"].string
+    if let pinned = manifest.firstMatch(of: /exact: "([0-9]+\.[0-9]+\.[0-9]+)"/).map({ String($0.1) }),
+      pinned != version
+    {
+      return
+        "Scripts/Tool/Package.swift pins \(pinned), but the last resolve was of \(version ?? "another version"): run ./Scripts/dev install"
+    }
+    guard let checkout = ctx.git(["rev-parse", "HEAD"], in: ctx.frameworkCheckout), checkout != revision else {
+      return nil
+    }
+
     return
-      "\(ctx.relative(ctx.frameworkCheckout)) is at \(checkout.prefix(7)), not the pin's \(revision.prefix(7))\(version): run ./Scripts/dev install"
+      "\(ctx.relative(ctx.frameworkCheckout)) is at \(checkout.prefix(7)), not the pin's \(revision.prefix(7))\(version.map { " (\($0))" } ?? ""): run ./Scripts/dev install"
   }
 
   /// The latest version tagged where the framework comes from: the thin package's pin, or the checkout's origin
@@ -427,19 +437,26 @@ public enum DoctorCommand {
       ),
     ]
     var problems = required.filter { $0.1 == false }.map { "\(Project.configFile) lacks \($0.0)" }
-    // A reviewer's effort is one its own family lists, as the engine resolves it when a task starts
+    // A reviewer is a model of another family, at an effort that family lists, as the engine resolves it when a
+    // task starts
     for (name, family) in families.sorted(by: { $0.key < $1.key }) {
-      guard let model = family["reviewer"]["model"].string, let effort = family["reviewer"]["effort"].string,
-        let reviewers = families.first(where: { model.hasPrefix($0.value["modelPrefix"].string ?? "\u{0}") })
-      else {
+      guard let model = family["reviewer"]["model"].string, let effort = family["reviewer"]["effort"].string else {
         continue
       }
 
+      let reviewer = "\(Project.configFile)'s \(name) reviewer \(model)"
+      guard let reviewers = families.first(where: { model.hasPrefix($0.value["modelPrefix"].string ?? "\u{0}") })
+      else {
+        problems.append("\(reviewer) is of no family: no modelPrefix starts it")
+        continue
+      }
+
+      if reviewers.key == name {
+        problems.append("\(reviewer) is of its own family; a review runs on the other one")
+      }
       let efforts = reviewers.value["efforts"].array?.compactMap(\.string) ?? []
       if efforts.contains(effort) == false {
-        problems.append(
-          "\(Project.configFile)'s \(name) reviewer \(model) at \(effort): \(reviewers.key) models have no \(effort) effort"
-        )
+        problems.append("\(reviewer) at \(effort): \(reviewers.key) models have no \(effort) effort")
       }
     }
     return problems

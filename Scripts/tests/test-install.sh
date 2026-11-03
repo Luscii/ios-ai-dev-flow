@@ -55,7 +55,7 @@ dev_pinned() {
 }
 
 mkdir -p "$TMP/bin" "$PROJECT/Scripts/Tool"
-echo "// the thin package" > "$PROJECT/Scripts/Tool/Package.swift"
+printf '// the thin package\n.package(url: "https://github.com/javier/dev-flow.git", exact: "1.3.0")\n' > "$PROJECT/Scripts/Tool/Package.swift"
 cat > "$TMP/bin/swift" <<EOF
 #!/bin/bash
 [ "\$1 \$2" = "package resolve" ] || exit 1
@@ -188,6 +188,15 @@ expect "doctor names a reviewer without an effort, and one at an effort its fami
   && grep -q ".dev/config.json'"'"'s gpt reviewer claude-opus-5-5 at minimal: claude models have no minimal effort" <<< "$output" \
   && grep -q "2 problem(s)" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .
+jq '.families.gpt.reviewer.model = "gemini-3" | .families.claude.reviewer.model = "claude-opus-5-5"' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+  && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor names a reviewer of no family, and one of its own" '[ "$status" -eq 1 ] \
+  && grep -q ".dev/config.json'"'"'s gpt reviewer gemini-3 is of no family: no modelPrefix starts it" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s claude reviewer claude-opus-5-5 is of its own family; a review runs on the other one" <<< "$output" \
+  && grep -q "2 problem(s)" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .
 rm -rf "$PROJECT/Docs/development-process.md"
 ln -s ../.dev/framework/Docs/development-process.md "$PROJECT/Docs/development-process.md"
 rm "$FW/Docs/development-process.md"
@@ -225,6 +234,15 @@ output="$(dev_pinned doctor)"
 status=$?
 expect "doctor names a checkout that isn't the pin's revision" '[ "$status" -eq 1 ] \
   && grep -q "Scripts/Tool/.build/checkouts/dev-flow is at $(git -C "$FW" rev-parse --short=7 HEAD), not the pin'"'"'s $(git -C "$FW" rev-parse --short=7 1.2.0) (1.3.0): run ./Scripts/dev install" <<< "$output"'
+# A bump of the manifest's exact version that reuses a cached binary leaves the resolve and the checkout at the
+# version before, both consistent: doctor reads the pin from the manifest
+"$TMP/bin/swift" package resolve --package-path "$PROJECT/Scripts/Tool"
+sed -i '' 's/exact: "1.3.0"/exact: "1.4.0"/' "$PROJECT/Scripts/Tool/Package.swift"
+output="$(dev_pinned doctor)"
+status=$?
+expect "doctor names a manifest pin the last resolve was not of" '[ "$status" -eq 1 ] \
+  && grep -q "Scripts/Tool/Package.swift pins 1.4.0, but the last resolve was of 1.3.0: run ./Scripts/dev install" <<< "$output"'
+sed -i '' 's/exact: "1.4.0"/exact: "1.3.0"/' "$PROJECT/Scripts/Tool/Package.swift"
 printf '# Changelog\n\n## 1.1.0\n' > "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow/CHANGELOG.md"
 output="$(dev_pinned install)"
 status=$?
