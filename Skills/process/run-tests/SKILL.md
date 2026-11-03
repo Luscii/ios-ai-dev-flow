@@ -1,7 +1,15 @@
 ---
 name: run-tests
-description: Run the project's test suite (an app's AllTests scheme), with recovery steps for stale workspace or mocks. Use when the user says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run ModelKit tests", or after changes that need test verification.
+description: Run the project's tests (an app's AllTests scheme, or the checks a package configures), with recovery steps for stale workspace or mocks. Use when the user says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run ModelKit tests", or after changes that need test verification.
 ---
+
+# Running the Tests
+
+The project's tests are among the checks `.dev/config.json` lists, which S5 runs on the candidate's commit: `./Scripts/config.sh checks` prints each one's `name` and `command`. Run the ones that test, as their `command` says: in an app, `./Scripts/test.sh`; in a package without the Apple commands, its own, such as `swift test` and a script of bash suites. The rest of this skill is for an app's `test.sh`, and the last section for any Swift Testing suite.
+
+When `.dev/skills/run-tests.md` exists, read it too: the project's own additions to this skill, such as a suite that needs a step of its own.
+
+## In an app
 
 ```bash
 ./Scripts/test.sh
@@ -17,15 +25,13 @@ Runs every test on its own "<name> Tests" simulator, which it creates on first u
 ./Scripts/test.sh --device 00001234-ABCDEF   # specific device by UUID
 ```
 
-When `.dev/skills/run-tests.md` exists, read it too: the project's own additions to this skill, such as a suite that needs a step of its own.
-
 `--kit` is for runs while iterating. It still builds every test target, and a change in one Kit can break another Kit's tests, so run the full suite before every push.
 
-## Test targets included
+### Test targets included
 
 The `AllTests` scheme is generated from `allTestTargets` in `Project.swift`. Treat that array as the source of truth; do not maintain a duplicate target list in this skill.
 
-## If tests fail to launch
+### If tests fail to launch
 
 The workspace may need regenerating:
 
@@ -34,7 +40,7 @@ The workspace may need regenerating:
 ./Scripts/test.sh
 ```
 
-## If a mock is stale or missing
+### If a mock is stale or missing
 
 Regenerate mocks first:
 
@@ -43,7 +49,7 @@ Regenerate mocks first:
 ./Scripts/test.sh
 ```
 
-## Clean-state verification
+### Clean-state verification
 
 An incremental test pass can hide stale generated files. Before declaring a broad test or refactor task complete, run the clean project gate:
 
@@ -53,7 +59,7 @@ An incremental test pass can hide stale generated files. Before declaring a broa
 
 It cleans, regenerates, checks, builds, and runs `AllTests` with the pinned toolchain.
 
-## If xcbeautify hides the compiler diagnostic
+### If xcbeautify hides the compiler diagnostic
 
 Filter a rerun to errors while preserving the test script's exit status:
 
