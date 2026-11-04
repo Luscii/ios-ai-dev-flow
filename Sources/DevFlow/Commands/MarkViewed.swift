@@ -23,9 +23,7 @@ public enum MarkViewedCommand {
     let interval = Double(ctx.environment["DEV_FLOW_POLL_INTERVAL"] ?? "") ?? 2
     var prHead = ""
     for _ in 1...15 {
-      let view = ctx.capture(
-        ["gh", "pr", "view", pr, "--json", "headRefOid", "--jq", ".headRefOid"], errorOutput: .terminal,
-      )
+      let view = github(["gh", "pr", "view", pr, "--json", "headRefOid", "--jq", ".headRefOid"], ctx, interval)
       guard view.succeeded else {
         throw Exit(view.status)
       }
@@ -43,12 +41,12 @@ public enum MarkViewedCommand {
     }
 
     // The PR's files, one "<PR id><TAB><viewed state><TAB><path>" line each
-    let files = ctx.capture(
+    let files = github(
       [
         "gh", "api", "graphql", "--paginate", "-F", "owner={owner}", "-F", "repo={repo}", "-F", "number=\(pr)", "-f",
         "query=\(filesQuery)", "--jq",
         ".data.repository.pullRequest | .id as $id | .files.nodes[] | [$id, .viewerViewedState, .path] | @tsv",
-      ], errorOutput: .terminal,
+      ], ctx, interval,
     )
     guard files.succeeded else {
       throw Exit(files.status)
@@ -68,9 +66,9 @@ public enum MarkViewedCommand {
       if CountedFiles.isCounted(path, project: project) {
         counted += 1
       } else if state != "VIEWED" {
-        let mark = ctx.capture(
-          ["gh", "api", "graphql", "-f", "query=\(markMutation)", "-f", "id=\(id)", "-f", "path=\(path)"],
-          errorOutput: .terminal,
+        let mark = github(
+          ["gh", "api", "graphql", "-f", "query=\(markMutation)", "-f", "id=\(id)", "-f", "path=\(path)"], ctx,
+          interval,
         )
         guard mark.succeeded else {
           throw Failure("Couldn't tick \(path) as viewed on PR #\(pr).")
@@ -94,7 +92,8 @@ public enum MarkViewedCommand {
     demo fixtures, generated files, localizations, other docs, assets, and other
     resources. Run it from the PR's worktree once the PR is open, and again after
     every push, since GitHub unticks a file whenever a push changes it. It waits
-    until GitHub has this worktree's last commit, and never unticks a file.
+    until GitHub has this worktree's last commit, and never unticks a file. A call
+    GitHub answers with a 502, 503 or 504 is tried again, up to three times in all.
 
     Options:
       -h, --help    Show this help message
@@ -122,4 +121,23 @@ public enum MarkViewedCommand {
       markFileAsViewed(input: {pullRequestId: $id, path: $path}) { clientMutationId }
     }
     """
+
+  /// A gh call, tried again, up to three times in all, after one of GitHub's passing 5xx answers, such as the
+  /// 502 a files query got once. Any other failure shows as gh printed it
+  static func github(_ arguments: [String], _ ctx: Context, _ interval: Double) -> Output {
+    var output = ctx.capture(arguments)
+    var tries = 1
+    while output.succeeded == false, tries < 3,
+      output.stderr.range(of: "HTTP 50[234]", options: .regularExpression) != nil
+    {
+      Log.warning("GitHub answered \(output.stderr.trimmingCharacters(in: .whitespacesAndNewlines)); trying again")
+      Thread.sleep(forTimeInterval: interval)
+      output = ctx.capture(arguments)
+      tries += 1
+    }
+    if output.succeeded == false {
+      Log.write(output.stderr.trimmingCharacters(in: .newlines), to: .stderr)
+    }
+    return output
+  }
 }

@@ -298,8 +298,47 @@ expect "The report says the candidate is Javier's change, not independently revi
   has "**Change requested by Javier** at S9, not independently reviewed, since it is exactly what he asked: Javier: rename the Splits section." "$TMP/fake/body.md"
 expect "The report names the last independent review and its candidate" \
   has "**Last independent review**, of candidate 2 (\`${NEXT:0:7}\`) by gpt-6.1-sol at high, review 1 run 1:" "$TMP/fake/body.md"
+
 expect "Its outcomes are reported for that candidate" has "- Code: accepted. The splits are sound." "$TMP/fake/body.md"
 expect "No round of fixes is added" has "after 1 round of fixes" "$TMP/fake/body.md"
+
+# main moved, and the candidate is rebased on it, as opening-pr does for a branch that conflicts: the push
+# replaces the PR's branch, since the branch is where this worktree last saw it
+MOVED="$(git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit-tree -p origin/main -m "Main moved" "origin/main^{tree}")"
+git -C "$REPO" push --quiet origin "$MOVED:refs/heads/main"
+git -C "$REPO" fetch --quiet origin main
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com rebase --quiet origin/main
+task stage S9 active > /dev/null
+task back S4 --by javier --reason "Javier: rebase on main" > /dev/null
+to_s7 --no-ui
+task stage S7 completed > /dev/null
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+REBASED="$(git -C "$REPO" rev-parse HEAD)"
+output="$(publish)"
+status=$?
+expect "A candidate rebased on main replaces the PR's branch" test "$status" -eq 0 \
+  -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$REBASED" \
+  -a "$(git -C "$TMP/origin.git" merge-base --is-ancestor "$MOVED" "$REBASED" && echo yes)" = "yes"
+
+# The PR's branch moved behind this worktree's back: the push is refused, and nothing is published
+OTHER="$(git -C "$TMP/origin.git" -c user.name=Other -c user.email=other@example.com commit-tree -p "$REBASED" -m "Someone else's" "$REBASED^{tree}")"
+git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$OTHER"
+EDITS="$(grep -c "^pr edit" "$TMP/calls.log")"
+task stage S9 active > /dev/null
+task back S4 --by javier --reason "Javier: one more line" > /dev/null
+to_s7 --no-ui
+task stage S7 completed > /dev/null
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+output="$(publish)"
+status=$?
+expect "A branch pushed to since this worktree saw it is refused, with nothing published" test "$status" -ne 0 \
+  -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$OTHER" \
+  -a "$(grep -c "^pr edit" "$TMP/calls.log")" = "$EDITS" \
+  -a -n "$(grep -F "stale info" <<< "$output")"
+# The branch where this worktree saw it, for what follows
+git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$REBASED"
 
 # A UI candidate needs its screenshots chosen from its own captures
 reset

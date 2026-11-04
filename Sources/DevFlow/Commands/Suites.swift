@@ -40,9 +40,14 @@ public enum SuitesCommand {
         failed.append(name)
       }
     }
-    // The tool's own tests, Swift Testing in the project's Scripts/Tool, or the framework's own package
-    let package = ctx.directoryExists("\(ctx.scripts)/Tool/Tests") ? "\(ctx.scripts)/Tool" : ctx.root
-    if logged(["swift", "test", "--package-path", package], ctx, to: log) == 0 {
+    // The tool's own tests, Swift Testing in the project's Scripts/Tool, or the framework's own package. A thin
+    // package with no tests, as the template starts, has nothing to run
+    let tool = "\(ctx.scripts)/Tool"
+    if ctx.fileExists("\(tool)/Package.swift"), ctx.directoryExists("\(tool)/Tests") == false {
+      Log.info("The tool has no tests of its own")
+    } else if logged(
+      ["swift", "test", "--package-path", ctx.directoryExists("\(tool)/Tests") ? tool : ctx.root], ctx, to: log,
+    ) == 0 {
       Log.success("The tool's tests passed")
     } else {
       let lines = ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n")
@@ -61,7 +66,8 @@ public enum SuitesCommand {
     Usage: suites.sh
 
     Run the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests:
-    Scripts/Tool's in a project, or this package's in the dev-flow repository.
+    Scripts/Tool's in a project, or this package's in the dev-flow repository. A Scripts/Tool with no
+    Tests has none to run.
 
     Options:
       -h, --help    Show this help message

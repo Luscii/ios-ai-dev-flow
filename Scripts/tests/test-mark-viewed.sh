@@ -31,6 +31,12 @@ mkdir -p "$TMP/bin" "$TMP/fake"
 cat > "$TMP/bin/gh" <<EOF
 #!/bin/bash
 echo "gh \$1 \$2" >> "$TMP/calls.log"
+# $TMP/fake/fails holds how many calls still answer a 502 first
+if [ -s "$TMP/fake/fails" ] && [ "\$(cat "$TMP/fake/fails")" -gt 0 ]; then
+  echo "\$(( \$(cat "$TMP/fake/fails") - 1 ))" > "$TMP/fake/fails"
+  echo "gh: Bad gateway (HTTP 502)" >&2
+  exit 1
+fi
 case "\$*" in
   "pr view"*)
     head -1 "$TMP/fake/pr-heads"
@@ -52,7 +58,7 @@ chmod +x "$TMP/bin/"*
 
 # reset_fakes: a PR at the stand-in's commit, whose files are one of each kind
 reset_fakes() {
-  rm -f "$TMP/calls.log" "$TMP/ticked.log" "$TMP/fake/tick-fails"
+  rm -f "$TMP/calls.log" "$TMP/ticked.log" "$TMP/fake/tick-fails" "$TMP/fake/fails"
   echo "$HEAD_SHA" > "$TMP/fake/pr-heads"
   cat > "$TMP/fake/files.json" <<'JSON'
 {"data": {"repository": {"pullRequest": {"id": "PR_kwDO", "files": {"nodes": [
@@ -151,6 +157,34 @@ if [ "$status" -eq 1 ] && grep -q "Couldn't tick WorkoutSessionKit/Tests/Workout
   pass "A tick GitHub refuses fails the script"
 else
   fail "A tick GitHub refuses fails the script" "exit $status
+$output"
+fi
+
+# GitHub answers a 502 once: the call is tried again, and the files are ticked
+reset_fakes
+echo 1 > "$TMP/fake/fails"
+output="$(mark_viewed 67)"
+status=$?
+ticked="$(cat "$TMP/ticked.log" 2>/dev/null)"
+if [ "$status" -eq 0 ] && [ "$ticked" = "$EXPECTED_TICKS" ] && [ "$(grep -c "^gh pr view" "$TMP/calls.log")" -eq 2 ] \
+  && grep -q "GitHub answered gh: Bad gateway (HTTP 502); trying again" <<< "$output"; then
+  pass "A call GitHub answers with a 502 is tried again"
+else
+  fail "A call GitHub answers with a 502 is tried again" "exit $status, ticked:
+$ticked
+$output"
+fi
+
+# GitHub answers a 502 three times: the script gives up, showing what gh said
+reset_fakes
+echo 3 > "$TMP/fake/fails"
+output="$(mark_viewed 67)"
+status=$?
+if [ "$status" -eq 1 ] && [ "$(grep -c "^gh pr view" "$TMP/calls.log")" -eq 3 ] && [ ! -e "$TMP/ticked.log" ] \
+  && grep -q "^gh: Bad gateway (HTTP 502)$" <<< "$output"; then
+  pass "A call GitHub answers with a 502 three times fails the script"
+else
+  fail "A call GitHub answers with a 502 three times fails the script" "exit $status
 $output"
 fi
 
