@@ -2,7 +2,7 @@
 
 Versions a project pins by tag. A stricter gate is a minor bump; a change to the config or the `.dev/` layout a major one, with a `dev migrate` step.
 
-## Unreleased
+## 1.0.0
 
 - The flow calls the project's own scripts as its steps, under `steps` in `.dev/config.json` or as `Scripts/<step>.sh` by convention: `check` (the list S5 and S8 run, which replaces `checks`), `verify-ui` (run by `task candidate` on a visual candidate with `DEV_FLOW_CANDIDATE` and `DEV_FLOW_CAPTURES`, whose images under `previews/` and `simulator/` become the candidate's captures once the worktree still holds exactly the commit), `after-merge` (run once `task stage S10 completed` records the merge, never un-recording it), `validate-release` (run before `task stage S11 completed --release` completes) and `deploy` (the new `dev deploy`, run only when Javier asks, with no shim over the project's `Scripts/deploy.sh`). A step is a command or `{"skip": "<why>"}`; a stage that needs one the project neither supplies nor skips refuses and names the fix, every skip's reason is recorded on the task and listed in the reviewer's handoff with the steps, and `dev doctor` checks each configured step can run and that a project with platforms has `verify-ui` or skips it. Migration: move `checks` under `steps.check`.
 - In the framework repository, recording a merge (`task stage S10 completed`) tags the PR's merge commit with the version the changelog names first and pushes the tag, once per version, with `gh` naming the commit, before `after-merge` runs: a tag that fails stops before the cleanup. A merge GitHub doesn't show yet is recorded untagged, and recording it again tags it.
