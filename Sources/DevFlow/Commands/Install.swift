@@ -524,7 +524,8 @@ public enum DoctorCommand {
 
   /// The program a command runs, as bash reads it: the first word past any leading NAME=value, quotes removed
   static func program(of command: String) -> String? {
-    let rest = command.replacing(/^(\s*[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, with: "")
+    // An assignment's value may be quoted, with spaces inside the quotes
+    let rest = command.replacing(/^(\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)*/, with: "")
     guard let match = rest.firstMatch(of: /^\s*(?:"([^"]*)"|'([^']*)'|(\S+))/) else {
       return nil
     }

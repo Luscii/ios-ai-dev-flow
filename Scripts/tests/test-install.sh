@@ -231,11 +231,11 @@ expect "doctor names a skip with no reason and commands that can't run, the chec
   && grep -q "7 problem(s)" <<< "$output"'
 chmod +x "$PROJECT/Scripts/test.sh"
 git -C "$PROJECT" checkout --quiet .
-jq '.steps["after-merge"] = "DEV_MODE=1 ./Scripts/clean-derived.sh --flag" | .steps["validate-release"] = "\"./Scripts/clean-derived.sh\" now"' \
+jq '.steps["after-merge"] = "DEV_MODE=1 NAME=\"a b\" ./Scripts/clean-derived.sh --flag" | .steps["validate-release"] = "\"./Scripts/clean-derived.sh\" now"' \
   "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev doctor)"
 status=$?
-expect "doctor reads a command as bash does, past a leading assignment and quotes" '[ "$status" -eq 0 ]'
+expect "doctor reads a command as bash does, past leading assignments, quoted values included, and quotes" '[ "$status" -eq 0 ]'
 git -C "$PROJECT" checkout --quiet .
 jq 'del(.steps["verify-ui"])' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev doctor)"
