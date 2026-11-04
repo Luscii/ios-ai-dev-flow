@@ -162,7 +162,8 @@ extension TaskState {
 
     case "S4":
       return turn(
-        "session", "S4", "Implement the ticket with its tests, commit it, and complete S4: task.sh stage S4 completed",
+        "session", "S4",
+        "Implement the ticket with its tests, commit it, and complete S4: task.sh stage S4 completed, or with --no-tests --reason <why> when the change needs no test",
       )
 
     case "S5":
@@ -188,7 +189,7 @@ extension TaskState {
       }
       return turn(
         "session", "S6",
-        "Record the candidate: task.sh candidate, which runs the project's verify-ui step and takes its captures in, with any kept with evidence.sh add <preview|simulator> <image>...; or task.sh candidate --no-ui --reason <why> when nothing a screen shows changed",
+        "Record the candidate: task.sh candidate, which runs the project's verify-ui step and takes its captures in, with any kept with evidence.sh add <preview|simulator> <image>...; or task.sh candidate --no-ui --reason <why> when nothing a screen shows changed, with --no-ui-reason <what keeps the screen the same> when the changes match ui.detect",
       )
 
     case "S7":

@@ -31,6 +31,13 @@ extension TaskState {
     if checklist.elements.contains(where: { $0["owner"].isIn("session", "reviewer", "javier") == false }) {
       throw TaskError("Every stage in .dev/config.json is owned by the session, the reviewer, or javier")
     }
+    // A pattern that doesn't compile would never match, and the candidate's UI gate would never refuse
+    let detect = config["ui"]["detect"]
+    if detect != .null, detect.string.flatMap({ try? NSRegularExpression(pattern: $0) }) == nil {
+      throw TaskError(
+        "ui.detect in .dev/config.json isn't a pattern the gate can match: \(detect.string ?? "not a string")"
+      )
+    }
     var stages = checklist.elements.map { stage -> JSON in
       var stage = stage
       stage.merge(["status": "pending", "history": []])
@@ -51,10 +58,11 @@ extension TaskState {
 
   // MARK: stage
 
-  /// Sets a stage's status, one active at a time, through its gate
+  /// Sets a stage's status, one active at a time, through its gate. S4's completion takes the Swift files outside
+  /// tests that changed with no test (`untested`), and the session's reason for no test (`noTests`), recorded on S4
   public mutating func setStage(
     _ id: String, _ status: String, reason: String, candidate: String, designSha: String, detected: [String],
-    head: String, material: [String],
+    head: String, material: [String], untested: [String] = [], noTests: String = "",
   ) throws {
     let stamp = JSON.string(now)
     let i = try position(id)
@@ -65,7 +73,10 @@ extension TaskState {
     if status == "active", let other {
       throw TaskError("\(other) is still active. Complete, skip, or block it first")
     }
-    try gate(id, status, reason: reason, designSha: designSha, detected: detected, head: head, material: material)
+    try gate(
+      id, status, reason: reason, designSha: designSha, detected: detected, head: head, material: material,
+      untested: untested, noTests: noTests,
+    )
     // Only Javier merges, so the merge completes his review if nothing recorded it
     if id == "S10", status == "completed",
       let review = stages.firstIndex(where: { $0["id"].string == "S9" && $0["status"].isIn("pending", "active") })
@@ -79,6 +90,9 @@ extension TaskState {
       stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
       if candidate.isEmpty == false {
         stage["candidate"] = .string(candidate)
+      }
+      if id == "S4", status == "completed", untested.isEmpty == false {
+        stage["tests"] = ["none": .string(noTests), "sources": .array(untested.map { .string($0) })]
       }
       // S7 completed on the change Javier asked for records that, with the candidate, in place of a review
       if id == "S7", status == "completed", last["directed"] != .null,
@@ -317,10 +331,14 @@ extension TaskState {
 
   // MARK: candidate
 
-  /// Completes S6: records this commit as the review candidate, with its diff, its checks, and the captures
+  /// Completes S6: records this commit as the review candidate, with its diff, its checks, and the captures. A
+  /// candidate without UI whose changes ui.detect matched (`detected`) needs what keeps the screen the same
+  /// (`override`); a visual one, a preview capture naming each changed file with previews (`previewed`) as its
+  /// source, or why none can (`noPreview`)
   public mutating func recordCandidate(
     id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
-    reason: String, step: JSON = .null,
+    reason: String, step: JSON = .null, detected: [String] = [], override: String = "", previewed: [String] = [],
+    noPreview: String = "",
   ) throws {
     let stamp = JSON.string(now)
     guard isTicket, stageStatus("S6") == "active" else {
@@ -331,10 +349,39 @@ extension TaskState {
     if missing.isEmpty == false {
       throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(commit.prefix(7)). Run: check")
     }
+    if noUI, detected.isEmpty == false, override.isEmpty {
+      throw TaskError(
+        "The changes match ui.detect, so a screen may show them: \(detected.prefix(5).joined(separator: "; ")). Take this commit's captures, or say what keeps every screen the same: --no-ui --no-ui-reason <what>"
+      )
+    }
+    let uncovered = previewed.filter { file in
+      captures.contains { capture in
+        capture["kind"].string == "preview"
+          && capture["sources"].elements.compactMap(\.string).contains { source in
+            let folder = Self.fromRoot(source)
+            return folder.isEmpty || file == folder || file.hasPrefix(folder + "/")
+          }
+      } == false
+    }
+    if noUI == false, uncovered.isEmpty == false, noPreview.isEmpty {
+      throw TaskError(
+        "\(uncovered.joined(separator: ", ")) changed and have previews, and no preview capture of this candidate names them as its source. Render each and keep it: evidence.sh add preview <image> --sources <file>. If its previews can't show the change: --no-preview --reason <why>"
+      )
+    }
     let i = try position("S6")
-    let ui: JSON =
+    var ui: JSON =
       noUI
       ? ["applies": false, "reason": .string(reason)] : ["applies": true, "captures": .array(captures), "step": step]
+    if noUI, detected.isEmpty == false {
+      ui["detected"] = .array(detected.map { .string($0) })
+      ui["override"] = .string(override)
+    }
+    if noUI == false, previewed.isEmpty == false {
+      ui["previews"] = [
+        "files": .array(previewed.map { .string($0) }), "uncovered": .array(uncovered.map { .string($0) }),
+        "reason": uncovered.isEmpty ? .null : .string(noPreview),
+      ]
+    }
     json["candidates"].append([
       "id": .int(id), "commit": .string(commit), "base": .string(base), "tree": .string(tree), "diff": .string(diff),
       "diffSha": .string(diffSha), "checks": .array(checks(on: commit)), "directed": json["directed"], "ui": ui,
@@ -349,6 +396,20 @@ extension TaskState {
       "directed": .bool(json["directed"] != .null),
     ])
     json["directed"] = .null
+  }
+
+  /// A capture's source as a path from the worktree's root, its . and .. resolved and with no trailing slash, as git
+  /// names a changed file: empty for the root itself
+  internal static func fromRoot(_ source: String) -> String {
+    var parts: [Substring] = []
+    for part in source.split(separator: "/") where part != "." {
+      if part == "..", parts.isEmpty == false, parts.last != ".." {
+        parts.removeLast()
+      } else {
+        parts.append(part)
+      }
+    }
+    return parts.joined(separator: "/")
   }
 
   // MARK: reviewed

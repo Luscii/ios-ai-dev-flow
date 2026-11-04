@@ -113,23 +113,7 @@ public struct Task {
   /// The risks of the task's configuration that its changes since origin/main show. Each risk's pattern reads
   /// the paths changed, and the lines changed in Swift sources outside tests.
   public func detectedRisks(_ state: TaskState) throws -> [String] {
-    guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
-      throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
-    }
-
-    let sources = ["*.swift", ":(exclude)*Tests/*"]
-    var changes = (ctx.git(["diff", "--name-only", base]) ?? "") + "\n"
-    changes += (ctx.git(["ls-files", "-o", "--exclude-standard"]) ?? "") + "\n"
-    let diff = ctx.git(["diff", base, "--"] + sources) ?? ""
-    changes +=
-      diff.split(separator: "\n").filter { $0.hasPrefix("+") || $0.hasPrefix("-") }.joined(separator: "\n") + "\n"
-    for untracked in (ctx.git(["ls-files", "-o", "--exclude-standard", "--"] + sources) ?? "").split(separator: "\n") {
-      if let content = try? String(contentsOfFile: "\(ctx.root)/\(untracked)", encoding: .utf8) {
-        changes +=
-          content.split(separator: "\n", omittingEmptySubsequences: false).lazy.map { "+" + $0 }.joined(separator: "\n")
-          + "\n"
-      }
-    }
+    let changes = try changes()
     return state.config["risks"].fields.keys.sorted().filter { risk in
       guard let pattern = state.config["risks"][risk]["detect"].string,
         let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
@@ -139,6 +123,46 @@ public struct Task {
 
       return regex.firstMatch(in: changes, range: NSRange(changes.startIndex..., in: changes)) != nil
     }
+  }
+
+  /// The lines of the changes that ui.detect matches, each once, or none when the task's configuration has no
+  /// ui.detect: what tells the gate a screen may show the changes
+  public func detectedUI(_ state: TaskState) throws -> [String] {
+    guard let pattern = state.config["ui"]["detect"].string, pattern.isEmpty == false,
+      let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
+    else {
+      return []
+    }
+
+    let changes = try changes() as NSString
+    var lines: [String] = []
+    for match in regex.matches(in: changes as String, range: NSRange(location: 0, length: changes.length)) {
+      let line = changes.substring(with: changes.lineRange(for: NSRange(location: match.range.location, length: 0)))
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if line.isEmpty == false, lines.contains(line) == false {
+        lines.append(line)
+      }
+    }
+    return lines
+  }
+
+  /// The Swift files outside tests that the changes since origin/main touch, deletions included, when no test was
+  /// added or changed with them, untracked files included: none once a test was. A deleted test covers nothing.
+  public func untestedSources() throws -> [String] {
+    guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
+      throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
+    }
+
+    // Each status, then its path
+    let statuses = ctx.paths(["diff", "--name-status", "--no-renames", "-z", base])
+    var changed = stride(from: 0, to: statuses.count - 1, by: 2).map {
+      (path: statuses[$0 + 1], deleted: statuses[$0] == "D")
+    }
+    changed += ctx.paths(["ls-files", "-z", "-o", "--exclude-standard"]).map { (path: $0, deleted: false) }
+    if changed.contains(where: { $0.deleted == false && CountedFiles.isTest($0.path) }) {
+      return []
+    }
+    return changed.filter { $0.path.hasSuffix(".swift") && CountedFiles.isTest($0.path) == false }.map(\.path)
   }
 
   /// The hashes of the last candidate's diff and captures as they are now, for S8 to compare with S6's
@@ -171,17 +195,22 @@ public struct Task {
   }
 
   /// Sets a stage's status, as `task.sh stage <id> <status>` does, from the flow and a review too. S4's
-  /// completion records the risks detected in the worktree, and S8's completion and PR's activation the
-  /// candidate's diff and captures as they are now, which the gate compares with what S6 recorded.
-  public func stage(_ id: String, _ status: String, reason: String = "", candidate: String = "") throws {
+  /// completion records the risks detected in the worktree, and the Swift changed with no test, which needs the
+  /// session's reason (`noTests`); S8's completion and PR's activation the candidate's diff and captures as they
+  /// are now, which the gate compares with what S6 recorded.
+  public func stage(
+    _ id: String, _ status: String, reason: String = "", candidate: String = "", noTests: String = "",
+  ) throws {
     try update { state in
-      let detected = state.isTicket && id == "S4" && status == "completed" ? try detectedRisks(state) : []
+      let completesS4 = state.isTicket && id == "S4" && status == "completed"
+      let detected = completesS4 ? try detectedRisks(state) : []
+      let untested = completesS4 ? try untestedSources() : []
       let hashes =
         state.isTicket && ((id == "S8" && status == "completed") || (id == "PR" && status == "active"))
         ? material(state) : []
       try state.setStage(
         id, status, reason: reason, candidate: candidate, designSha: designSha(state), detected: detected,
-        head: headCommit(), material: hashes,
+        head: headCommit(), material: hashes, untested: untested, noTests: noTests,
       )
     }
   }
@@ -284,6 +313,35 @@ public struct Task {
 
   // MARK: Internal
 
+  /// The changes since origin/main as a pattern of the configuration reads them: the paths changed, untracked ones
+  /// included, and the lines changed in Swift sources outside tests, each with its + or -
+  func changes() throws -> String {
+    guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
+      throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
+    }
+
+    let sources = ["*.swift", ":(exclude)*Tests/*"]
+    var changes = ctx.paths(["diff", "--name-only", "-z", base]).joined(separator: "\n") + "\n"
+    changes += ctx.paths(["ls-files", "-z", "-o", "--exclude-standard"]).joined(separator: "\n") + "\n"
+    let diff = ctx.git(["diff", base, "--"] + sources) ?? ""
+    // The changed lines, without the headers that name each file's two sides, quoted for a path git quotes
+    let headers = ["+++ b/", "--- a/", "+++ \"b/", "--- \"a/", "+++ /dev/null", "--- /dev/null"]
+    changes +=
+      diff.split(separator: "\n")
+      .filter { line in
+        (line.hasPrefix("+") || line.hasPrefix("-")) && headers.contains { line.hasPrefix($0) } == false
+      }
+      .joined(separator: "\n") + "\n"
+    for untracked in ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + sources) {
+      if let content = try? String(contentsOfFile: "\(ctx.root)/\(untracked)", encoding: .utf8) {
+        changes +=
+          content.split(separator: "\n", omittingEmptySubsequences: false).lazy.map { "+" + $0 }.joined(separator: "\n")
+          + "\n"
+      }
+    }
+    return changes
+  }
+
   /// The checklist's text with a stage's status set, for the commands that print it
   func show(_ state: TaskState) {
     Log.write(state.show())
@@ -316,7 +374,10 @@ public enum TaskCommand {
     var reason = ""
     var candidateOption = ""
     var by = ""
+    var noUIReason = ""
     var noUI = false
+    var noPreview = false
+    var noTests = false
     var amend = false
     var summary = false
     var positional: [String] = []
@@ -331,6 +392,7 @@ public enum TaskCommand {
         "--fix",
         "--logic-unchanged",
         "--model",
+        "--no-ui-reason",
         "--reason",
         "--release",
         "--risk":
@@ -355,12 +417,20 @@ public enum TaskCommand {
           unchanged.append(value)
         case "--fix":
           fixes.append(value)
+        case "--no-ui-reason":
+          noUIReason = value
         default:
           by = value
         }
 
       case "--no-ui":
         noUI = true
+
+      case "--no-preview":
+        noPreview = true
+
+      case "--no-tests":
+        noTests = true
 
       case "--amend":
         amend = true
@@ -395,16 +465,23 @@ public enum TaskCommand {
       if ["skipped", "blocked"].contains(status), reason.isEmpty {
         throw Failure("Say why \(id) is \(status): --reason <why>")
       }
+      if noTests, id != "S4" || status != "completed" || reason.isEmpty {
+        throw Failure(
+          "--no-tests completes S4, saying why the change needs no test: stage S4 completed --no-tests --reason <why>"
+        )
+      }
       // A release is validated before S11 completes; a merge is cleaned up after S10 is recorded, never
       // un-recorded by a cleanup that fails
       if id == "S11", status == "completed" {
         try task.step("validate-release", at: "S11")
       }
-      try task.stage(id, status, reason: reason, candidate: candidateOption)
+      try task.stage(id, status, reason: reason, candidate: candidateOption, noTests: noTests ? reason : "")
       // The framework's merge is a version a project pins: tagged once the merge is recorded, before its
       // cleanup, which a tag that fails stops
       if id == "S10", status == "completed" {
-        if ctx.isFramework { try Framework.tagMerge(task, ctx) }
+        if ctx.isFramework {
+          try Framework.tagMerge(task, ctx)
+        }
         try task.step("after-merge", at: "S10")
       }
       try task.show(task.load())
@@ -493,9 +570,21 @@ public enum TaskCommand {
       if task.headCommit() == "dirty" {
         throw Failure("Commit the changes first: the candidate is a commit")
       }
-      if noUI, reason.isEmpty {
+      if noUI, reason.isEmpty, noUIReason.isEmpty {
         throw Failure("Say why nothing a screen shows changed: --no-ui --reason <why>")
       }
+      if noUI == false, noUIReason.isEmpty == false {
+        throw Failure(
+          "--no-ui-reason says what keeps the screen the same for a candidate without UI: --no-ui --no-ui-reason <what>"
+        )
+      }
+      if noPreview, noUI || reason.isEmpty {
+        throw Failure(
+          "--no-preview is for a visual candidate, and says why its previews can't show the change: --no-preview --reason <why>"
+        )
+      }
+      // A candidate is of a branch that merges cleanly into origin/main as it is now
+      try ctx.requireMergeable()
       guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
         throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
       }
@@ -535,9 +624,14 @@ public enum TaskCommand {
         capture.merge(["copy": .string(copy), "sha": .string(Shell.sha256(of: copy) ?? "missing")])
         return capture
       }
+      // Each Swift file changed since the base, still there, whose previews could show the change
+      let previewed = ctx.paths(["diff", "--name-only", "-z", "--diff-filter=d", base, commit, "--", "*.swift"])
+        .filter { (try? String(contentsOfFile: "\(ctx.root)/\($0)", encoding: .utf8))?.contains("#Preview") == true }
       try state.recordCandidate(
         id: id, commit: commit, base: base, tree: tree, diff: "\(dir)/changes.diff", diffSha: diffSha, captures: copied,
-        noUI: noUI, reason: reason, step: step,
+        noUI: noUI, reason: reason.isEmpty ? noUIReason : reason, step: step,
+        detected: noUI ? task.detectedUI(state) : [], override: noUIReason, previewed: noUI ? [] : previewed,
+        noPreview: noPreview ? reason : "",
       )
       try task.save(state)
       task.show(state)
@@ -655,7 +749,9 @@ public enum TaskCommand {
       approve <risk> --reason <what Javier approved, and where>
                                                Record Javier's approval of the current design, as its risk needs
       stage <id> <active|completed|skipped|blocked> [--reason <why>] [--candidate <commit>]
-                                               Set a stage's status; skipped and blocked need a reason
+                                               Set a stage's status; skipped and blocked need a reason.
+                                               S4 completes with a test for a change to Swift outside tests,
+                                               or with --no-tests --reason <why the change needs none>
       back <id> --reason <why> [--fix <id>]... Return to an earlier stage, invalidating the later results. A fix
                                                addresses every finding that needs action, and the Low ones named
       back <S4|S5|S6> --by javier --reason <what Javier asked>
@@ -663,8 +759,13 @@ public enum TaskCommand {
                                                whose candidate passes S7 without the independent review
       check [<name>]...                        Run the checks on this commit, each or the ones named, and record
                                                whether they passed, for S5
-      candidate [--no-ui --reason <why>]       Complete S6: record this commit as the review candidate, with its
-                                               diff, its checks, and the UI captures that show it
+      candidate [--no-ui --reason <why>] [--no-ui-reason <what>] [--no-preview --reason <why>]
+                                               Complete S6: record this commit as the review candidate, with its
+                                               diff, its checks, and the UI captures that show it, once the branch
+                                               merges cleanly into origin/main, fetched. --no-ui-reason says what
+                                               keeps every screen the same when the changes match ui.detect. A
+                                               visual candidate has a preview capture naming each changed Swift
+                                               file with #Preview as a source, or --no-preview says why it can't
       decide <id> <accept|reject|extend> --reason <what Javier decided>
                                                Record Javier's decision on a finding: accept a Medium one's risk, reject
                                                one as wrong, or extend the ticket to fix it. Only Javier decides.

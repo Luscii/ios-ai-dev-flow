@@ -123,6 +123,10 @@ reset() {
   rm -rf "$REPO/.dev/tasks" "$TMP/calls.log" "$TMP/checks.log" "$TMP/gh.log" "$TMP/fake/fail-"* "$TMP/fake/wait-"*
   git -C "$REPO" checkout --quiet -B chore/race-screen origin/main
   git -C "$REPO" clean --quiet -fd -e Scripts
+  # The branch changes a test, so S4's tests gate passes, except where a case takes it out
+  mkdir -p "$REPO/SummitTests" && echo "// The race screen's tests" > "$REPO/SummitTests/RaceScreenTests.swift"
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Test the race screen"
   code_answer "[]"
   fake exit 0
   : > "$TMP/fake/wait"
@@ -435,6 +439,29 @@ expect "HEAD past the checked commit returns to S4, completes it, and checks the
 says "S4 Implementation and tests again, since HEAD moved to ${MOVED:0:7} after the checks passed on ${CHECKED:0:7}" \
   && says "task.sh candidate"
 expect "It says why it went back, and S6 is the session's turn again" test $? -eq 0
+
+# The session's reason for no test holds when the flow returns to S4 by itself, as long as the new commit touches
+# no other Swift outside tests; otherwise S4 is the session's to complete again
+reset
+git -C "$REPO" reset --quiet --hard origin/main
+flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+flow_from claude > /dev/null
+commit "// the splits"
+task stage S4 completed --no-tests --reason "A comment, with no behavior to test" > /dev/null
+flow_from claude > /dev/null
+commit "// a note for the skill"
+output="$(flow_from claude)"
+status=$?
+expect "The flow's own return to S4 keeps the reason for no test" test "$status" -eq 0 \
+  -a "$(state '.stages[3] | "\(.status) \(.tests.none) \(.history[0].tests.none)"')" \
+  = "completed A comment, with no behavior to test A comment, with no behavior to test"
+commit_file Store.swift "// a new store"
+output="$(flow_from claude)"
+status=$?
+expect "A new commit with other Swift outside tests leaves S4 to the session, with the reason why" test "$status" -eq 1 \
+  -a "$(state '.stages[3].status')" = "active" \
+  -a -n "$(grep -F "The changes touch Swift outside tests (RaceScreen.swift, Store.swift) and no test" <<< "$output")"
 
 # A review whose last two runs failed the same way starts afresh, with the task's saved context, instead of
 # resuming the reviewer that repeats its answer

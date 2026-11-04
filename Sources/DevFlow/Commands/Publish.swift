@@ -72,6 +72,8 @@ public enum PublishCommand {
     if body.isEmpty == false, ctx.fileExists(body) == false {
       throw Failure("No body file \(body)")
     }
+    // A branch that doesn't merge cleanly into origin/main is neither pushed nor published
+    try ctx.requireMergeable()
 
     // The screenshots: captures of this candidate only, each with alt text. An update of a PR that already shows
     // this candidate's screenshots keeps them unless new ones are named, rather than asking for them again

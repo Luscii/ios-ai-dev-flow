@@ -18,7 +18,11 @@ REPO="$TMP/worktree"
 git init --quiet -b chore/race-screen "$REPO"
 REPO="$(cd "$REPO" && pwd -P)"
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Start"
-git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+# Its origin, a bare repository whose main is that first commit, which the candidate fetches and merges with
+git init --quiet --bare "$TMP/origin.git"
+git -C "$REPO" remote add origin "$TMP/origin.git"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" fetch --quiet origin main
 mkdir -p "$REPO/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$REPO/Scripts/"
 # Written, not copied: a project's pinned checkout of the framework is read-only, and cp would keep its mode,
@@ -52,6 +56,9 @@ commit() {
   git -C "$REPO" add -A
   git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Change $1"
 }
+
+# The ticket's branch changes a test, so S4's tests gate passes the cases below; the gates' own cases are at the end
+mkdir -p "$REPO/SummitTests" && commit SummitTests/RaceScreenTests.swift "// The race screen's tests"
 
 # finding <severity> [id] [route] [in scope]: one finding of a code review's answer, new unless it has an id
 finding() {
@@ -920,10 +927,7 @@ rm "$REPO/Scripts/deploy.sh"
 # fails stops before the cleanup
 mkdir -p "$TMP/bin" "$REPO/Sources/DevFlow"
 touch "$REPO/Sources/DevFlow/Tool.swift"
-printf 'Sources/\nCHANGELOG.md\n' >> "$REPO/.git/info/exclude"
-git init --quiet --bare "$TMP/origin.git"
-git -C "$REPO" remote add origin "$TMP/origin.git"
-git -C "$REPO" push --quiet origin HEAD:main
+printf '/Sources/\n/CHANGELOG.md\n' >> "$REPO/.git/info/exclude"
 printf '#!/bin/bash\necho "MERGED $(git -C "%s" rev-parse HEAD)"\n' "$REPO" > "$TMP/bin/gh"
 chmod +x "$TMP/bin/gh"
 export PATH="$TMP/bin:$PATH"
@@ -1178,6 +1182,159 @@ output="$(task timings --summary)"
 status=$?
 expect "The summary is one line" test "$status" -eq 0 -a "$(wc -l <<< "$output" | tr -d ' ')" = "1" \
   -a -n "$(grep -F "S1 3m, S4 48m, S5 12m" <<< "$output")" -a -n "$(grep -F "3 check runs, 12m; 0s waiting on Javier" <<< "$output")"
+
+# The gates read the branch's changes since origin/main, so their cases run on a branch of their own, from a main
+# that has a view with previews, a source, and its test. gstate reads its task, and gates_task starts it again.
+git -C "$REPO" checkout --quiet -b gates-main origin/main
+mkdir -p "$REPO/SummitKit/Sources/SummitKit/Views" "$REPO/SummitKit/Sources/SummitKit/Models" "$REPO/SummitKit/Tests/SummitKitTests"
+printf 'struct RaceRow: View {\n  var body: some View { Text("Race") }\n}\n\n#Preview { RaceRow() }\n' \
+  > "$REPO/SummitKit/Sources/SummitKit/Views/RaceRow.swift"
+commit SummitKit/Sources/SummitKit/Models/Race.swift "struct Race {}"
+commit SummitKit/Tests/SummitKitTests/RaceTests.swift "// Race's tests"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" checkout --quiet -b chore/gates
+GATES="$REPO/.dev/tasks/chore-gates.json"
+gstate() {
+  jq -r "$1" "$GATES"
+}
+gates_task() {
+  rm -rf "$GATES" "$REPO/.dev/tasks/chore-gates"
+  task start --model claude-opus-5-5 --effort high > /dev/null
+  task classify routine --reason "A fix on an established pattern" > /dev/null
+  task stage S4 active > /dev/null
+}
+
+# A Swift file whose name git quotes, as one with an accent, counts like any other, committed or not
+gates_task
+echo "struct Café {}" > "$REPO/SummitKit/Sources/SummitKit/Models/Café.swift"
+output="$(task stage S4 completed)"
+git -C "$REPO" add -A
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "A café"
+output+="$(task stage S4 completed)"
+status=$?
+expect "A Swift file named with an accent needs a test too, untracked or committed" test "$status" -eq 1 \
+  -a "$(grep -o -F "Swift outside tests (SummitKit/Sources/SummitKit/Models/Café.swift) and no test" <<< "$output" | wc -l | tr -d ' ')" = "2"
+git -C "$REPO" reset --quiet --hard HEAD~1
+
+# S4 needs a test with a change to Swift outside tests, a deletion too, unless the session says why none
+gates_task
+git -C "$REPO" rm --quiet SummitKit/Sources/SummitKit/Models/Race.swift
+output="$(task stage S4 completed)"
+status=$?
+expect "A deletion of Swift outside tests needs a test too" test "$status" -eq 1 -a "$(gstate '.stages[3].status')" = "active" \
+  -a -n "$(grep -F "The changes touch Swift outside tests (SummitKit/Sources/SummitKit/Models/Race.swift) and no test" <<< "$output")" \
+  -a -n "$(grep -F "stage S4 completed --no-tests --reason <why>" <<< "$output")"
+output="$(task stage S4 completed --no-tests)$(task stage S5 active --no-tests --reason "Dead code")"
+status=$?
+expect "--no-tests completes S4 only, with its reason" test "$status" -eq 1 -a "$(gstate '.stages[3].status')" = "active" \
+  -a "$(grep -o -F "stage S4 completed --no-tests --reason <why>" <<< "$output" | wc -l | tr -d ' ')" = "2"
+output="$(task stage S4 completed --no-tests --reason "Dead code removed")"
+status=$?
+expect "--no-tests records why on S4, with the sources it covers" test "$status" -eq 0 \
+  -a "$(gstate '.stages[3].tests | "\(.none) \(.sources | join(","))"')" = "Dead code removed SummitKit/Sources/SummitKit/Models/Race.swift" \
+  -a -n "$(grep -F "[x] S4  Implementation and tests · session: claude-opus-5-5 at high · no tests: Dead code removed" <<< "$output")"
+task stage S5 active > /dev/null
+task back S4 --reason "Its tests go too" > /dev/null
+git -C "$REPO" rm --quiet SummitKit/Tests/SummitKitTests/RaceTests.swift
+output="$(task stage S4 completed)"
+status=$?
+expect "A deleted test doesn't count, and the return keeps the earlier reason in S4's history" test "$status" -eq 1 \
+  -a -n "$(grep -F "Swift outside tests (SummitKit/Sources/SummitKit/Models/Race.swift) and no test" <<< "$output")" \
+  -a "$(gstate '.stages[3].history[0].tests.none')" = "Dead code removed"
+mkdir -p "$REPO/SummitKit/Tests/SummitKitTests"
+echo "// The race's removal" > "$REPO/SummitKit/Tests/SummitKitTests/RaceRemovalTests.swift"
+output="$(task stage S4 completed)"
+status=$?
+expect "A test the change adds, uncommitted too, completes S4 with nothing to record" test "$status" -eq 0 \
+  -a "$(gstate '.stages[3].tests // "none"')" = "none" -a -z "$(grep -F "no tests:" <<< "$output")"
+git -C "$REPO" add -A
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Remove the race"
+
+# A candidate without UI whose changes ui.detect matches says what keeps every screen the same
+gates_task
+printf 'struct RaceRow: View {\n  var body: some View { Text("Races") }\n}\n\n#Preview { RaceRow() }\n' \
+  > "$REPO/SummitKit/Sources/SummitKit/Views/RaceRow.swift"
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Rename the row's title"
+for step in "stage S4 completed" "stage S5 active" "check" "stage S5 completed" "stage S6 active"; do
+  task $step > /dev/null
+done
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A change ui.detect matches refuses a candidate without UI, naming what matched" test "$status" -eq 1 \
+  -a "$(gstate '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "The changes match ui.detect, so a screen may show them: SummitKit/Sources/SummitKit/Views/RaceRow.swift; -  var body" <<< "$output")" \
+  -a -n "$(grep -F "; +  var body: some View { Text(\"Races\") }. Take this commit's captures" <<< "$output")" \
+  -a -n "$(grep -F -- "--no-ui --no-ui-reason <what>" <<< "$output")"
+output="$(task candidate --no-ui-reason "The title's wording only")"
+status=$?
+expect "--no-ui-reason is for a candidate without UI" test "$status" -eq 1 -a -n "$(grep -F -- "--no-ui-reason says what keeps the screen the same" <<< "$output")"
+output="$(task candidate --no-ui --no-ui-reason "A test target's row, which no screen shows")"
+status=$?
+expect "--no-ui-reason records the override with what matched, and stands for the reason" test "$status" -eq 0 \
+  -a "$(gstate '.candidates[0].ui | "\(.applies) \(.reason) | \(.override) | \(.detected[0])"')" \
+  = "false A test target's row, which no screen shows | A test target's row, which no screen shows | SummitKit/Sources/SummitKit/Views/RaceRow.swift"
+
+# A visual candidate has a preview capture naming each changed file with #Preview as its source, unless the
+# session says why its previews can't show the change
+task stage S6 active > /dev/null
+printf "shot" > "$TMP/row.png"
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/row.png" --caption "The races row" --sources SummitKit/Sources/SummitKit/Views/RaceRow.swift > /dev/null 2>&1
+output="$(task candidate)"
+status=$?
+expect "A changed file with previews and no preview capture naming it refuses the candidate" test "$status" -eq 1 \
+  -a "$(gstate '.candidates | length')" = "1" \
+  -a -n "$(grep -F "SummitKit/Sources/SummitKit/Views/RaceRow.swift changed and have previews, and no preview capture of this candidate names them as its source" <<< "$output")"
+output="$(task candidate --no-preview)$(task candidate --no-ui --no-preview --reason "No store")"
+status=$?
+expect "--no-preview is for a visual candidate, with its reason" test "$status" -eq 1 -a "$(gstate '.candidates | length')" = "1" \
+  -a "$(grep -o -F -- "--no-preview is for a visual candidate" <<< "$output" | wc -l | tr -d ' ')" = "2"
+output="$(task candidate --no-preview --reason "Its previews have no races to show")"
+status=$?
+expect "--no-preview records why, with the files no preview capture names" test "$status" -eq 0 \
+  -a "$(gstate '.candidates[1].ui.previews | "\(.files | join(",")) | \(.uncovered | join(",")) | \(.reason)"')" \
+  = "SummitKit/Sources/SummitKit/Views/RaceRow.swift | SummitKit/Sources/SummitKit/Views/RaceRow.swift | Its previews have no races to show"
+task stage S6 active > /dev/null
+"$REPO/Scripts/evidence.sh" add preview "$TMP/row.png" --caption "The row's preview" --sources SummitKit/Sources/SummitKit/Views > /dev/null 2>&1
+output="$(task candidate)"
+status=$?
+expect "A preview capture naming the file's folder covers it" test "$status" -eq 0 \
+  -a "$(gstate '.candidates[2].ui.previews | "\(.uncovered | length) \(.reason)"')" = "0 null"
+task back S4 --reason "A café row" > /dev/null
+printf 'struct CaféRow: View {\n  var body: some View { Text("Café") }\n}\n\n#Preview { CaféRow() }\n' \
+  > "$REPO/SummitKit/Sources/SummitKit/Views/CaféRow.swift"
+git -C "$REPO" add -A
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "A café row"
+for step in "stage S4 completed" "stage S5 active" "check" "stage S5 completed" "stage S6 active"; do
+  task $step > /dev/null
+done
+output="$(task candidate)"
+status=$?
+expect "A changed file with previews named with an accent needs its preview capture too" test "$status" -eq 1 \
+  -a "$(gstate '.candidates | length')" = "3" -a -n "$(grep -F "SummitKit/Sources/SummitKit/Views/CaféRow.swift" <<< "$output")"
+"$REPO/Scripts/evidence.sh" add preview "$TMP/row.png" --caption "The rows' previews" --sources ./SummitKit/Sources/SummitKit/Views/ > /dev/null 2>&1
+output="$(task candidate)"
+status=$?
+expect "A source given from ./ covers the files in it" test "$status" -eq 0 \
+  -a "$(gstate '.candidates[3].ui.previews | "\(.files | length) \(.uncovered | length)"')" = "2 0"
+
+# The candidate is of a branch that merges cleanly into origin/main as it is now, fetched
+task stage S6 active > /dev/null
+git -C "$REPO" checkout --quiet gates-main
+printf 'struct RaceRow: View {\n  var body: some View { Text("Race list") }\n}\n' > "$REPO/SummitKit/Sources/SummitKit/Views/RaceRow.swift"
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Rename the row on main"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" checkout --quiet chore/gates
+output="$(task candidate)"
+status=$?
+expect "A branch that conflicts with origin/main, as fetched, is refused its candidate, naming the files" test "$status" -eq 1 \
+  -a "$(gstate '.candidates | length')" = "4" \
+  -a -n "$(grep -F "This branch conflicts with origin/main in SummitKit/Sources/SummitKit/Views/RaceRow.swift" <<< "$output")"
+git -C "$REPO" remote set-url origin "$TMP/missing.git"
+output="$(task candidate)"
+status=$?
+expect "A fetch that fails refuses the candidate" test "$status" -eq 1 -a "$(gstate '.candidates | length')" = "4" \
+  -a -n "$(grep -F "Couldn't fetch origin main" <<< "$output")"
+git -C "$REPO" remote set-url origin "$TMP/origin.git"
 
 # A detached HEAD has no ticket
 git -C "$REPO" checkout --quiet --detach

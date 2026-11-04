@@ -548,6 +548,13 @@ struct Review {
         "\($0["name"].string ?? "") (\(ctx.relative($0["log"].string ?? "")))"
       }
       lines.append("- Its checks passed on that commit: \(checks.joined(separator: ", "))")
+      let tests = (try? state.stage("S4"))?["tests"] ?? .null
+      if let none = tests["none"].string {
+        let sources = tests["sources"].elements.compactMap(\.string).joined(separator: ", ")
+        lines.append(
+          "- S4 completed with no test added or changed, though the changes touch Swift outside tests (\(sources)). The session says why none is needed: \(none). Check that it holds, and report a finding for a test the change needs."
+        )
+      }
       lines.append(
         "- The project's steps, as this task's config has them and as they resolve in this worktree, then each run:"
       )
@@ -582,10 +589,29 @@ struct Review {
           }
           lines.append(line)
         }
+        let previews = candidateRecord["ui"]["previews"]
+        let uncovered = previews["uncovered"].elements.compactMap(\.string)
+        let covered = previews["files"].elements.compactMap(\.string).filter { uncovered.contains($0) == false }
+        if covered.isEmpty == false {
+          lines.append(
+            "- Changed files with previews, each named as the source of a preview capture above: \(covered.joined(separator: ", "))"
+          )
+        }
+        if uncovered.isEmpty == false {
+          lines.append(
+            "- Changed files with previews that no preview capture names: \(uncovered.joined(separator: ", ")). The session says why their previews can't show the change: \(previews["reason"].string ?? ""). Check that the captures above still show what they change."
+          )
+        }
       } else {
         lines.append(
           "- UI/UX doesn't apply, since nothing a screen shows changed: \(candidateRecord["ui"]["reason"].string ?? "")"
         )
+        let detected = candidateRecord["ui"]["detected"].elements.compactMap(\.string)
+        if detected.isEmpty == false {
+          lines.append(
+            "- The changes match the project's ui.detect, which names what a screen shows: \(detected.prefix(5).joined(separator: "; ")). The session says what keeps every screen the same: \(candidateRecord["ui"]["override"].string ?? ""). Check that it holds, and report as a code finding anything showing that a screen did change."
+          )
+        }
       }
     }
     if coverage.isEmpty == false {

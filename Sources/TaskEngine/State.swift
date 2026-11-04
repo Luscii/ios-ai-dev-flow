@@ -302,7 +302,7 @@ public struct TaskState {
       return stage
     }
     var result: [String: JSON] = [:]
-    for key in ["status", "reason", "by", "candidate", "review", "directed", "at"] {
+    for key in ["status", "reason", "by", "candidate", "review", "directed", "tests", "at"] {
       result[key] = stage[key]
     }
     result["invalidated"] = .string(why)
