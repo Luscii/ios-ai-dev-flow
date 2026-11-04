@@ -71,6 +71,37 @@ extension Context {
     return try work(variables)
   }
 
+  /// Refuses a branch that doesn't merge cleanly into origin/main as it is now: fetches it, then merges the two in
+  /// memory with git merge-tree, which changes neither the worktree nor a branch, and names the files that conflict
+  public func requireMergeable() throws {
+    guard gitOutput(["fetch", "--quiet", "origin", "main"], errorOutput: .terminal).succeeded else {
+      throw Failure(
+        "Couldn't fetch origin main, so whether this branch merges into it cleanly isn't known. Run this again once it fetches: git fetch origin main"
+      )
+    }
+
+    let merged = gitOutput(["merge-tree", "--write-tree", "--name-only", "--no-messages", "origin/main", "HEAD"])
+    // A conflict exits 1 with the merged tree's id first, then the files; an error exits 1 too, with no tree
+    let tree = merged.lines.first ?? ""
+    if merged.succeeded {
+      return
+    }
+    guard merged.status == 1, tree.range(of: #"^[0-9a-f]{40,64}$"#, options: .regularExpression) != nil else {
+      throw Failure(
+        "git merge-tree couldn't merge this branch with origin/main, which needs git 2.38 or later: \(merged.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+      )
+    }
+
+    let files = merged.lines.dropFirst().reduce(into: [String]()) {
+      if $0.contains($1) == false {
+        $0.append($1)
+      }
+    }
+    throw Failure(
+      "This branch conflicts with origin/main in \(files.joined(separator: ", ")). Merge origin/main into it or rebase it on origin/main, resolve them, commit, and check the new commit"
+    )
+  }
+
   /// The tree of the worktree as it is now, uncommitted and untracked files included
   public func snapshotTree() -> String? {
     let tree = withSnapshotIndex { variables in gitOutput(["write-tree"], variables: variables, errorOutput: .terminal)

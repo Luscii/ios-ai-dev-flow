@@ -12,8 +12,7 @@ public enum CountedFiles {
 
   public static func isCounted(_ path: String, project: Project) -> Bool {
     let name = (path as NSString).lastPathComponent
-    // Tests, and the helpers only tests use
-    if ("/" + path).range(of: testsFolder, options: .regularExpression) != nil || path.hasPrefix("TestSupportKit/") {
+    if isTest(path) {
       return false
     }
     // What the project leaves out, such as demo fixtures: the Dev datasets, the demo history, the previews'
@@ -51,6 +50,11 @@ public enum CountedFiles {
       return true
     }
     return false
+  }
+
+  /// Tests, and the helpers only tests use: what the size leaves out as tests, and what S4's gate takes for them
+  public static func isTest(_ path: String) -> Bool {
+    ("/" + path).range(of: testsFolder, options: .regularExpression) != nil || path.hasPrefix("TestSupportKit/")
   }
 
   // MARK: Internal

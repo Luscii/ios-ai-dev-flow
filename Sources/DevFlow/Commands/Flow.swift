@@ -212,8 +212,12 @@ public enum FlowCommand {
         // The task returns to the stage and completes it on the commit the worktree holds, so the checks run again
         do {
           let reason = next["reason"].string ?? ""
+          // The session's reason for no test still holds when the new commit touches no other Swift outside tests
+          let tests = try task.load().stage(stage)["tests"]
+          let sources = tests["sources"].elements.compactMap(\.string)
+          let noTests = try Set(task.untestedSources()).isSubset(of: sources) ? tests["none"].string ?? "" : ""
           try task.back(to: stage, reason: reason)
-          try task.stage(stage, "completed")
+          try task.stage(stage, "completed", noTests: noTests)
           Log.step(
             "\(title(stage, state)) again, since \(reason), and completed on the new commit: the checks run on it"
           )

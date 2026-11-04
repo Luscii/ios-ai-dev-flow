@@ -1,6 +1,15 @@
 # Changelog
 
-Versions a project pins by tag. A stricter gate is a minor bump; a change to the config or the `.dev/` layout a major one, with a `dev migrate` step.
+Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
+
+## 1.1.0
+
+- `task candidate` and `publish` fetch `origin/main` and merge it with the branch in memory (`git merge-tree`, git 2.38 or later), and refuse a branch that conflicts with it, naming the files, before anything is recorded or pushed. A fetch that fails refuses too. There is no escape: merge or rebase on `origin/main`.
+- `ui.detect` in `.dev/config.json`, optional: a pattern over the changed paths and the changed Swift lines outside tests, like a risk's `detect`. When it matches, `task candidate --no-ui` is refused unless `--no-ui-reason <what keeps every screen the same>`, which stands for the reason when `--reason` is absent. `task start` refuses a `ui.detect` that doesn't compile. The template carries an Apple app's pattern; a project without one keeps today's `--no-ui`. Migration: none; add `ui.detect` to have the gate, such as `/Views/|View\.swift$|\.strings$|\.xcstrings$|some View|#Preview|Text\(|Label\(` and the project's Watch, widget and design-system folders.
+- A visual candidate needs, for each Swift file changed since the base that has `#Preview`, a `preview` capture whose `--sources` names the file or its folder, or `--no-preview --reason <why>`. Captures a `verify-ui` command takes in name no sources yet, so such a project escapes with `--no-preview`.
+- `task stage S4 completed` refuses a change to Swift outside tests, deletions included, with no test added or changed (a deleted test doesn't count), unless `--no-tests --reason <why>`, recorded on S4 with the files it covers. A test is what the size count leaves out as one. `flow.sh`'s own return to S4 after a late commit keeps the reason while that commit touches no other Swift outside tests.
+- The reviewer's handoff shows each escape for the reviewer to check: the no-tests reason with its files, the UI override with what `ui.detect` matched, and the changed files with previews that the preview captures cover, or don't and why. The checklist shows S4's on its line.
+- Risk detection reads the changed Swift lines without the diff's `---`/`+++` file headers, which it used to read as changed lines.
 
 ## 1.0.1
 

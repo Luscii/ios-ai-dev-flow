@@ -214,6 +214,152 @@ struct GateTests {
   }
 }
 
+// MARK: - CandidateGateTests
+
+struct CandidateGateTests {
+  /// A routine task with its checks passed on abc1234def and S6 active
+  static func atS6() throws -> TaskState {
+    var state = try started()
+    try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
+    for (stage, status) in [("S4", "active"), ("S4", "completed"), ("S5", "active")] {
+      try state.setStage(
+        stage, status, reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      )
+    }
+    for name in ["check", "build", "test"] {
+      state.recordCheck(
+        name: name, command: "true", commit: "abc1234def", status: "passed", reason: nil, log: "/tmp/log",
+        started: state.now,
+      )
+    }
+    for (stage, status) in [("S5", "completed"), ("S6", "active")] {
+      try state.setStage(
+        stage, status, reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      )
+    }
+    return state
+  }
+
+  static func record(
+    _ state: inout TaskState, noUI: Bool, captures: [JSON] = [], detected: [String] = [], override: String = "",
+    previewed: [String] = [], noPreview: String = "",
+  ) throws {
+    try state.recordCandidate(
+      id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: captures,
+      noUI: noUI, reason: noUI ? "Only the store changed" : "", detected: detected, override: override,
+      previewed: previewed, noPreview: noPreview,
+    )
+  }
+
+  static func preview(_ sources: [String], kind: String = "preview") -> JSON {
+    ["id": 1, "kind": .string(kind), "file": "1.png", "sources": .array(sources.map { .string($0) })]
+  }
+
+  @Test func `a ui detect that is not a pattern refuses the start`() {
+    var invalid = config
+    invalid["ui"] = ["detect": "Text("]
+    #expect(throws: TaskError("ui.detect in .dev/config.json isn't a pattern the gate can match: Text(")) {
+      try TaskState.start(
+        task: "chore-race-screen", kind: "ticket", branch: "chore/race-screen", model: "claude-opus-5-5",
+        effort: "high", config: invalid, now: "2026-10-26T10:00:00Z",
+      )
+    }
+  }
+
+  @Test func `s 4 needs a test for a change to Swift outside tests`() throws {
+    var state = try started()
+    try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
+    try state.setStage(
+      "S4", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+    #expect(
+      throws: TaskError(
+        "The changes touch Swift outside tests (RaceKit/Sources/RaceKit/Race.swift) and no test. Add the tests the change needs, or say why it needs none: stage S4 completed --no-tests --reason <why>"
+      )
+    ) {
+      try state.setStage(
+        "S4", "completed", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def",
+        material: [], untested: ["RaceKit/Sources/RaceKit/Race.swift"],
+      )
+    }
+    try state.setStage(
+      "S4", "completed", reason: "Dead code removed", candidate: "", designSha: "missing", detected: [],
+      head: "abc1234def", material: [], untested: ["RaceKit/Sources/RaceKit/Race.swift"], noTests: "Dead code removed",
+    )
+    #expect(
+      try state.stage("S4")["tests"] == [
+        "none": "Dead code removed", "sources": ["RaceKit/Sources/RaceKit/Race.swift"],
+      ]
+    )
+    #expect(
+      state.show().contains(
+        "[x] S4  Implementation and tests · session: claude-opus-5-5 at high · no tests: Dead code removed"
+      )
+    )
+    // A return to S4 decides it again, keeping the earlier reason in its history
+    try state.setStage(
+      "S5", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+    try state.back(to: "S4", reason: "A fix", fixes: [], by: "")
+    #expect(try state.stage("S4")["tests"] == .null)
+    #expect(try state.stage("S4")["history"][0]["tests"]["none"].string == "Dead code removed")
+  }
+
+  @Test func `a candidate without UI whose changes ui detect matches says what keeps the screen the same`() throws {
+    var state = try Self.atS6()
+    #expect(
+      throws: TaskError(
+        "The changes match ui.detect, so a screen may show them: +    Text(race.name). Take this commit's captures, or say what keeps every screen the same: --no-ui --no-ui-reason <what>"
+      )
+    ) {
+      try Self.record(&state, noUI: true, detected: ["+    Text(race.name)"])
+    }
+    try Self.record(&state, noUI: true, detected: ["+    Text(race.name)"], override: "The view is only renamed")
+    let ui = state.lastCandidate["ui"]
+    #expect(ui["detected"] == ["+    Text(race.name)"])
+    #expect(ui["override"].string == "The view is only renamed")
+    #expect(state.stageStatus("S6") == "completed")
+  }
+
+  @Test func `a visual candidate has a preview capture naming each changed file with previews`() throws {
+    var state = try Self.atS6()
+    let file = "RaceKit/Sources/RaceKit/Views/RaceView.swift"
+    for captures in [
+      [Self.preview([])], [Self.preview([file], kind: "simulator")], [Self.preview(["RaceKit/Sources/RaceKit/Vie"])],
+    ] {
+      #expect(
+        throws: TaskError(
+          "\(file) changed and have previews, and no preview capture of this candidate names them as its source. Render each and keep it: evidence.sh add preview <image> --sources <file>. If its previews can't show the change: --no-preview --reason <why>"
+        )
+      ) {
+        try Self.record(&state, noUI: false, captures: captures, previewed: [file])
+      }
+    }
+    try Self.record(
+      &state, noUI: false, captures: [Self.preview(["RaceKit/Sources/RaceKit/Views/"])], previewed: [file],
+    )
+    #expect(state.lastCandidate["ui"]["previews"] == ["files": [.string(file)], "uncovered": [], "reason": .null])
+  }
+
+  @Test func `a preview capture of the file itself covers it, and the escape records why none does`() throws {
+    var covered = try Self.atS6()
+    try Self.record(&covered, noUI: false, captures: [Self.preview(["RaceView.swift"])], previewed: ["RaceView.swift"])
+    #expect(covered.lastCandidate["ui"]["previews"]["uncovered"] == [])
+    var escaped = try Self.atS6()
+    try Self.record(
+      &escaped, noUI: false, captures: [Self.preview([], kind: "simulator")], previewed: ["RaceView.swift"],
+      noPreview: "Its previews have no store to show the race",
+    )
+    #expect(
+      escaped.lastCandidate["ui"]["previews"]
+        == [
+          "files": ["RaceView.swift"], "uncovered": ["RaceView.swift"],
+          "reason": "Its previews have no store to show the race",
+        ]
+    )
+  }
+}
+
 // MARK: - CoverageTests
 
 struct CoverageTests {

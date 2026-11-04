@@ -22,11 +22,11 @@ git fetch origin
 git merge-tree --write-tree origin/main HEAD > /dev/null || git rebase origin/main
 ```
 
-Rebase only when `merge-tree` reports a conflict; squash merge doesn't need an up-to-date branch. Do it before the candidate (S6), since a rebase makes a new one, and its checks and review start over.
+Rebase only when `merge-tree` reports a conflict; squash merge doesn't need an up-to-date branch. Do it before the candidate (S6), since a rebase makes a new one, and its checks and review start over. `task.sh candidate` and `publish.sh` run the same check on a fresh fetch, and refuse a branch that conflicts, naming the files.
 
 ## 3. Pass the checks (S4–S5)
 
-Commit the implementation with its tests and complete S4 (`./Scripts/task.sh stage S4 completed`). `flow.sh` then runs the checks `.dev/config.json` lists (`./Scripts/config.sh checks`) on that commit, and reruns only the ones that haven't passed on it. An app's are:
+Commit the implementation with its tests and complete S4 (`./Scripts/task.sh stage S4 completed`). A change to Swift outside tests with no test added or changed is refused: add the tests it needs, or say why it needs none with `--no-tests --reason <why>`. `flow.sh` then runs the checks `.dev/config.json` lists (`./Scripts/config.sh checks`) on that commit, and reruns only the ones that haven't passed on it. An app's are:
 
 ```bash
 ./Scripts/check.sh    # SwiftGen, Sourcery, format, lint, Kit dependencies, the script tests when Scripts/ changed, and the PR size limit
@@ -50,7 +50,7 @@ For a visual change, take the screenshots of each changed screen and state once 
 ./Scripts/evidence.sh add preview <image>... --caption "<what it shows>"
 ```
 
-Then record the candidate: `./Scripts/task.sh candidate`, or `task.sh candidate --no-ui --reason <why>` when nothing a screen shows changed.
+Then record the candidate: `./Scripts/task.sh candidate`, or `task.sh candidate --no-ui --reason <why>` when nothing a screen shows changed. When the changes match the project's `ui.detect`, `--no-ui` also needs `--no-ui-reason <what keeps every screen the same>`. A visual candidate needs a preview capture naming each changed Swift file with `#Preview` as its source (`evidence.sh add preview <image> --sources <file>`), or `--no-preview --reason <why its previews can't show the change>`.
 
 ## 5. Fix what the review finds (S7–S8)
 

@@ -53,6 +53,9 @@ extension TaskState {
       if let candidate = stage["candidate"].string {
         line += " · \(candidate)"
       }
+      if let none = stage["tests"]["none"].string {
+        line += " · no tests: \(none)"
+      }
       let review = stage["review"]
       if review["design"] != .null {
         line +=

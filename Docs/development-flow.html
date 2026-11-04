@@ -203,8 +203,8 @@
         <div class="id">S4</div>
         <div class="body">
           <div class="title"><h3>Implementation and tests</h3><span class="pill">session</span></div>
-          <p>The ticket is implemented with its tests and committed, on the session's own model. A commit that lands after the checks passed returns the task here by itself, so the checks run on what will be reviewed.</p>
-          <dl><dt>Command</dt><dd><code>task.sh stage S4 completed</code></dd></dl>
+          <p>The ticket is implemented with its tests and committed, on the session's own model. A change to Swift outside tests with no test added or changed is refused, unless the session says why it needs none. A commit that lands after the checks passed returns the task here by itself, so the checks run on what will be reviewed.</p>
+          <dl><dt>Command</dt><dd><code>task.sh stage S4 completed</code>, or <code>task.sh stage S4 completed --no-tests --reason &lt;why&gt;</code></dd></dl>
         </div>
       </article>
       <article class="stage session" id="s5">
@@ -219,8 +219,8 @@
         <div class="id">S6</div>
         <div class="body">
           <div class="title"><h3>Review candidate snapshot</h3><span class="pill">session</span></div>
-          <p>The session decides whether the change is visual. On a visual candidate the project's <code>verify-ui</code> runs and its captures are taken in, with any the session kept itself; a candidate with no capture is refused. The commit, its diff, its checks and its captures are copied for the reviewer, so nothing after can change what's reviewed.</p>
-          <dl><dt>Project step</dt><dd class="plug"><code>verify-ui</code></dd><dt>Command</dt><dd><code>task.sh candidate</code>, or <code>task.sh candidate --no-ui --reason &lt;why&gt;</code></dd></dl>
+          <p>The session decides whether the change is visual. On a visual candidate the project's <code>verify-ui</code> runs and its captures are taken in, with any the session kept itself; a candidate with no capture is refused, and so is one whose changed files with previews no preview capture names, unless the session says why. A change the config's <code>ui.detect</code> matches goes without UI only with what keeps every screen the same. The branch has to merge cleanly into <code>origin/main</code>, fetched. The commit, its diff, its checks and its captures are copied for the reviewer, so nothing after can change what's reviewed.</p>
+          <dl><dt>Project step</dt><dd class="plug"><code>verify-ui</code></dd><dt>Command</dt><dd><code>task.sh candidate</code>, or <code>task.sh candidate --no-ui --reason &lt;why&gt;</code>, with <code>--no-ui-reason</code> or <code>--no-preview</code> where a gate needs one</dd></dl>
         </div>
       </article>
       <article class="stage reviewer" id="s7">
@@ -243,7 +243,7 @@
         <div class="id">PR</div>
         <div class="body">
           <div class="title"><h3>Open or update the PR</h3><span class="pill">session</span></div>
-          <p>The gate runs once more, then the branch is pushed and the PR opened with a report: the candidate, its checks, where the time went, the review's outcomes and each finding's fate. Every later push goes through it too. Then the session stops.</p>
+          <p>The gate runs once more, a branch that conflicts with <code>origin/main</code> is refused, then the branch is pushed and the PR opened with a report: the candidate, its checks, where the time went, the review's outcomes and each finding's fate. Every later push goes through it too. Then the session stops.</p>
           <dl><dt>Command</dt><dd><code>publish.sh --title &lt;title&gt; --body &lt;file&gt; [--screenshot &lt;capture&gt;]... --ticket &lt;note&gt;</code></dd></dl>
         </div>
       </article>
@@ -297,6 +297,8 @@
         <h3>What a gate refuses</h3>
         <ul>
           <li>A candidate whose checks didn't pass on its exact commit, or that has no capture when the change is visual.</li>
+          <li>A branch that conflicts with <code>origin/main</code>, at the candidate and at the PR.</li>
+          <li>A change to Swift with no test, a change <code>ui.detect</code> matches without its captures, or a changed file with previews and no preview capture of it, unless the session's reason is recorded for the reviewer.</li>
           <li>A review of a worktree with changes, or of another commit than the candidate's.</li>
           <li>A PR while a finding needs action, or a third round of fixes without the user.</li>
           <li>A stage that needs a step the project neither supplies nor skips.</li>

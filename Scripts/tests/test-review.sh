@@ -28,8 +28,13 @@ echo "struct RaceScreen {}" > "$REPO/RaceScreen.swift"
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Start"
 BASE="$(git -C "$REPO" rev-parse HEAD)"
-git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+# Its origin, a bare repository whose main is that first commit, which the candidate fetches and merges with
+git init --quiet --bare "$TMP/origin.git"
+git -C "$REPO" remote add origin "$TMP/origin.git"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" fetch --quiet origin main
 echo "struct RaceSplits {}" > "$REPO/RaceSplits.swift"
+mkdir -p "$REPO/SummitTests" && echo "// The splits' tests" > "$REPO/SummitTests/RaceSplitsTests.swift"
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Add the splits"
 CANDIDATE="$(git -C "$REPO" rev-parse HEAD)"
@@ -824,6 +829,32 @@ output="$(review_from other resume 1)"
 status=$?
 expect "A review by the old reviewer isn't resumed after a switch" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a "$(grep -c "reviewer changed since review 1" <<< "$output")" = "1"
+
+# The handoff shows each escape the session took, for the reviewer to check that it holds: no test with the
+# change, what keeps every screen the same though ui.detect matched, and the changed files with previews that no
+# preview capture names
+reset claude-opus-5-5 high
+at_s7
+jq '(.stages[] | select(.id == "S4")).tests = {none: "Only a comment changed", sources: ["RaceSplits.swift"]}
+  | .candidates[-1].ui += {detected: ["+  Text(\"Splits\")"], override: "The splits row of a test target"}' \
+  "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+code_result "[]"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
+grep -qxF -- "- S4 completed with no test added or changed, though the changes touch Swift outside tests (RaceSplits.swift). The session says why none is needed: Only a comment changed. Check that it holds, and report a finding for a test the change needs." "$HANDOFF" \
+  && grep -qxF -- "- The changes match the project's ui.detect, which names what a screen shows: +  Text(\"Splits\"). The session says what keeps every screen the same: The splits row of a test target. Check that it holds, and report as a code finding anything showing that a screen did change." "$HANDOFF" \
+  && grep -qF "· no tests: Only a comment changed" "$HANDOFF"
+expect "The handoff shows the no-tests reason and the UI override, for the reviewer to check" test $? -eq 0
+reset claude-opus-5-5 high
+printf "shot" > "$TMP/splits.png"
+at_s7 "$TMP/splits.png"
+jq '.candidates[-1].ui.previews = {files: ["RaceSplits.swift", "RaceRow.swift"], uncovered: ["RaceRow.swift"], reason: "Its previews have no splits"}' \
+  "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+code_result "[]"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+grep -qxF -- "- Changed files with previews, each named as the source of a preview capture above: RaceSplits.swift" "$HANDOFF" \
+  && grep -qxF -- "- Changed files with previews that no preview capture names: RaceRow.swift. The session says why their previews can't show the change: Its previews have no splits. Check that the captures above still show what they change." "$HANDOFF"
+expect "The handoff says which changed files with previews the preview captures cover, and why the rest have none" test $? -eq 0
 
 echo ""
 if [ "$failures" -eq 0 ]; then

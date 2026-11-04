@@ -101,8 +101,9 @@ hard rules:
   `.dev/platforms.md` and `.dev/skills/<skill>.md`, saying what to do when one is
   absent. `Scripts/tests/test-skills.sh` checks them.
 - Every change that a project will see goes in `CHANGELOG.md` under Unreleased: a
-  stricter gate is a minor version, a change to the config's keys or the `.dev/`
-  layout a major one with a `dev migrate` step.
+  stricter gate, or an optional config key whose absence keeps the old behavior, is
+  a minor version; a change a project must migrate (a renamed, removed or required
+  config key, or the `.dev/` layout) a major one with a `dev migrate` step.
 
 ## Commands
 

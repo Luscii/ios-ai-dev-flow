@@ -114,7 +114,7 @@ review() {
 # candidate gets a capture of its commit.
 to_s7() {
   commit "// change $RANDOM"
-  task stage S4 completed > /dev/null
+  task stage S4 completed --no-tests --reason "A stand-in's change, with no behavior to test" > /dev/null
   task stage S5 active > /dev/null
   task check > /dev/null
   task stage S5 completed > /dev/null
@@ -422,6 +422,23 @@ reset
 output="$(task stage PR completed)"
 status=$?
 expect "The PR stage completes only by publishing" test "$status" -eq 1 -a -n "$(grep -F "publish.sh" <<< "$output")"
+
+# A branch that conflicts with origin/main, as publish fetches it, is neither pushed nor published
+reset
+to_s8 "[]" "[]" --no-ui
+git -C "$REPO" checkout --quiet -b on-main origin/main
+echo "struct RaceScreen { let title = \"Main's\" }" > "$REPO/RaceScreen.swift"
+git -C "$REPO" add -A
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Main's race screen"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" checkout --quiet chore/race-screen
+PUSHED="$(git -C "$TMP/origin.git" rev-parse --verify --quiet chore/race-screen || echo none)"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A branch that conflicts with origin/main is neither pushed nor published" test "$status" -eq 1 \
+  -a -n "$(grep -F "This branch conflicts with origin/main in RaceScreen.swift" <<< "$output")" \
+  -a "$(git -C "$TMP/origin.git" rev-parse --verify --quiet chore/race-screen || echo none)" = "$PUSHED" \
+  -a "$(state '(.stages[] | select(.id == "PR")) | .status')" = "pending"
 
 echo ""
 if [ "$failures" -gt 0 ]; then
