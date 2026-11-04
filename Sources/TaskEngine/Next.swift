@@ -188,7 +188,7 @@ extension TaskState {
       }
       return turn(
         "session", "S6",
-        "Keep the previews and screenshots of this commit (evidence.sh add <preview|simulator> <image>...), and record it: task.sh candidate, or task.sh candidate --no-ui --reason <why> when nothing a screen shows changed",
+        "Record the candidate: task.sh candidate, which runs the project's verify-ui step and takes its captures in, with any kept with evidence.sh add <preview|simulator> <image>...; or task.sh candidate --no-ui --reason <why> when nothing a screen shows changed",
       )
 
     case "S7":

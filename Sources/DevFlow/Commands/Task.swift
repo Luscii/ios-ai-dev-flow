@@ -199,7 +199,7 @@ public struct Task {
       throw Failure("Commit the changes first: checks run on a commit, so the candidate is exactly what they checked")
     }
     let commit = ctx.headCommit ?? ""
-    let configured = state.config["checks"].elements
+    let configured = try Steps.checks(state.config)
     let names = names.isEmpty ? configured.compactMap { $0["name"].string } : names
     for name in names {
       guard let runCommand = configured.first(where: { $0["name"].string == name })?["command"].string else {
@@ -242,6 +242,44 @@ public struct Task {
       Log.success("\(name) passed on \(commit.prefix(7))")
     }
     return state
+  }
+
+  /// Runs the step a stage needs, as the project supplies it, and records it: a command's outcome and log, or a
+  /// skip and its reason. A step the project lacks is a refusal naming the fix.
+  public func step(_ name: String, at stage: String) throws {
+    var state = try load()
+    let resolution = Steps.resolve(name, config: state.config, ctx: ctx)
+    switch resolution {
+    case .skipped(let reason):
+      state.recordStep(
+        name: name, stage: stage, source: "skip", command: nil, reason: reason, status: "skipped", exit: nil, log: nil,
+        started: nil,
+      )
+      try save(state)
+      Log.info("\(name) skipped: \(reason)")
+
+    case .command(let command, let source):
+      let log = "\(directory)/steps/\(state.json["steps"].elements.count + 1)-\(name).log"
+      Log.step("\(name) at \(stage): \(command) (\(source)). The log is in \(ctx.relative(log)).")
+      let started = Shell.now()
+      let code = Steps.run(command, environment: ctx.environment, log: log, ctx: ctx)
+      state.recordStep(
+        name: name, stage: stage, source: source, command: command, reason: nil,
+        status: code == 0 ? "passed" : "failed",
+        exit: code, log: log, started: started,
+      )
+      try save(state)
+      guard code == 0 else {
+        Log.write(Steps.tail(log))
+        throw Failure("\(name) at \(stage) exited with \(code). Its log: \(ctx.relative(log))")
+      }
+
+      Log.success("\(name) passed")
+
+    case .malformed,
+      .missing:
+      throw Failure(Steps.fix(name, resolution))
+    }
   }
 
   // MARK: Internal
@@ -357,7 +395,15 @@ public enum TaskCommand {
       if ["skipped", "blocked"].contains(status), reason.isEmpty {
         throw Failure("Say why \(id) is \(status): --reason <why>")
       }
+      // A release is validated before S11 completes; a merge is cleaned up after S10 is recorded, never
+      // un-recorded by a cleanup that fails
+      if id == "S11", status == "completed" {
+        try task.step("validate-release", at: "S11")
+      }
       try task.stage(id, status, reason: reason, candidate: candidateOption)
+      if id == "S10", status == "completed" {
+        try task.step("after-merge", at: "S10")
+      }
       try task.show(task.load())
 
     case "classify" where amend:
@@ -456,6 +502,10 @@ public enum TaskCommand {
       let id = state.json["candidates"].elements.count + 1
       let dir = "\(task.directory)/candidates/\(id)"
       let evidenceDir = "\(task.directory)/evidence"
+      var step = JSON.null
+      if noUI == false {
+        step = try verifyUI(commit: commit, tree: tree, task: task, state: &state, ctx: ctx)
+      }
       // Only captures of this commit's source count, from evidence.sh: of exactly its tree, or of an earlier
       // one whose changes since touch none of the sources they name. Exploratory ones stay behind.
       var captures: [JSON] = []
@@ -484,7 +534,7 @@ public enum TaskCommand {
       }
       try state.recordCandidate(
         id: id, commit: commit, base: base, tree: tree, diff: "\(dir)/changes.diff", diffSha: diffSha, captures: copied,
-        noUI: noUI, reason: reason,
+        noUI: noUI, reason: reason, step: step,
       )
       try task.save(state)
       task.show(state)
@@ -634,6 +684,70 @@ public enum TaskCommand {
     Options:
       -h, --help    Show this help message
     """
+
+  /// The project's verify-ui step on a visual candidate: run with the commit and a folder for its captures, which
+  /// go into the evidence once the source is still exactly the commit's, since a script that moved HEAD or changed
+  /// the worktree captured something else. A skip leaves the agent's own captures as the candidate's.
+  static func verifyUI(commit: String, tree _: String, task: Task, state: inout TaskState, ctx: Context) throws -> JSON
+  {
+    let resolution = Steps.resolve("verify-ui", config: state.config, ctx: ctx)
+    switch resolution {
+    case .skipped(let reason):
+      state.recordStep(
+        name: "verify-ui", stage: "S6", source: "skip", command: nil, reason: reason, status: "skipped", exit: nil,
+        log: nil, started: nil,
+      )
+      try task.save(state)
+      Log.info("verify-ui skipped: \(reason). The candidate's captures are the ones kept with evidence.sh add")
+      return ["source": "skip", "reason": .string(reason), "status": "skipped"]
+
+    case .command(let command, let source):
+      let number = state.json["steps"].elements.count + 1
+      let captures = "\(task.directory)/evidence/verify-ui/\(number)"
+      let log = "\(task.directory)/steps/\(number)-verify-ui.log"
+      try? FileManager.default.removeItem(atPath: captures)
+      for kind in ["previews", "simulator"] {
+        try FileManager.default.createDirectory(atPath: "\(captures)/\(kind)", withIntermediateDirectories: true)
+      }
+      Log.step(
+        "verify-ui on \(commit.prefix(7)): \(command) (\(source)). Its captures go to \(ctx.relative(captures)), and the log is in \(ctx.relative(log))."
+      )
+      let started = Shell.now()
+      var environment = ctx.environment
+      environment["DEV_FLOW_CANDIDATE"] = commit
+      environment["DEV_FLOW_CAPTURES"] = captures
+      let code = Steps.run(command, environment: environment, log: log, ctx: ctx)
+      state.recordStep(
+        name: "verify-ui", stage: "S6", source: source, command: command, reason: nil,
+        status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
+      )
+      try task.save(state)
+      guard code == 0 else {
+        Log.write(Steps.tail(log))
+        throw Failure(
+          "verify-ui on \(commit.prefix(7)) exited with \(code), so no capture was taken in. Its log: \(ctx.relative(log))"
+        )
+      }
+      guard ctx.headCommit == commit else {
+        throw Failure(
+          "verify-ui moved HEAD from \(commit.prefix(7)) to \((ctx.headCommit ?? "nothing").prefix(7)), so its captures show another commit: none was taken in"
+        )
+      }
+      guard task.headCommit() != "dirty" else {
+        throw Failure(
+          "verify-ui changed the worktree, so its captures show another source than \(commit.prefix(7)): none was taken in. Revert its changes, or commit them and check the new commit"
+        )
+      }
+
+      let taken = try EvidenceCommand.take(from: captures, ctx: ctx)
+      Log.success("verify-ui passed on \(commit.prefix(7)): \(taken) capture(s) taken in")
+      return state.json["steps"].elements.last ?? .null
+
+    case .malformed,
+      .missing:
+      throw Failure(Steps.fix("verify-ui", resolution))
+    }
+  }
 
   static func compact(_ json: JSON) -> String {
     let encoder = JSONEncoder()

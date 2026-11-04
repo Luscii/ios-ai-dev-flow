@@ -31,7 +31,9 @@ mkdir -p "$TMP/checks"
 for name in check build test; do
   echo "true" > "$TMP/checks/$name"
 done
-jq --arg dir "$TMP/checks" '.checks |= map(.command = "bash \($dir)/\(.name)")' "$CONFIG" > "$TMP/workflow.json"
+jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name)")
+  | .steps["after-merge"] = {skip: "Nothing to clean in a stand-in"} | .steps["validate-release"] = {skip: "A stand-in has no release"}' \
+  "$CONFIG" > "$TMP/workflow.json"
 
 # reset: no saved tasks, the repository's configuration, and the stand-in on its ticket's branch, with no
 # changes
@@ -482,6 +484,32 @@ status=$?
 expect "A release returns to S11" test "$status" -eq 0 \
   -a "$(jq -r '[.stages[].status] | join(" ")' "$REPO/.dev/tasks/release-1.23.0.json")" = "active pending"
 
+# S11 completes only after the project's validate-release step: none is refused, a failure leaves S11 active,
+# a pass completes it, and the skip above was recorded with its reason
+expect "A skipped validate-release is recorded when S11 completes" \
+  test "$(jq -r '.steps[0] | "\(.name) \(.stage) \(.status) \(.reason)"' "$REPO/.dev/tasks/release-1.23.0.json")" = "validate-release S11 skipped A stand-in has no release"
+configure 'del(.steps["validate-release"])'
+task start --release 1.24.0 --model claude-opus-5-5 --effort high > /dev/null
+output="$(task stage S11 completed --release 1.24.0)"
+status=$?
+expect "S11 is refused without a validate-release step" test "$status" -eq 1 \
+  -a "$(jq -r '.stages[0].status' "$REPO/.dev/tasks/release-1.24.0.json")" = "active" \
+  -a -n "$(grep -F "This project has no validate-release step" <<< "$output")"
+configure '.steps["validate-release"] = "false"'
+task start --release 1.25.0 --model claude-opus-5-5 --effort high > /dev/null
+output="$(task stage S11 completed --release 1.25.0)"
+status=$?
+expect "A validate-release that fails leaves S11 active" test "$status" -eq 1 \
+  -a "$(jq -r '.stages[0].status' "$REPO/.dev/tasks/release-1.25.0.json")" = "active" \
+  -a "$(jq -r '.steps[-1].status' "$REPO/.dev/tasks/release-1.25.0.json")" = "failed"
+configure '.steps["validate-release"] = "true"'
+task start --release 1.26.0 --model claude-opus-5-5 --effort high > /dev/null
+output="$(task stage S11 completed --release 1.26.0)"
+status=$?
+expect "A validate-release that passes completes S11" test "$status" -eq 0 \
+  -a "$(jq -r '.stages[0].status' "$REPO/.dev/tasks/release-1.26.0.json")" = "completed" \
+  -a "$(jq -r '.steps[-1] | "\(.name) \(.stage) \(.status)"' "$REPO/.dev/tasks/release-1.26.0.json")" = "validate-release S11 passed"
+
 # Checks run on a commit, record each result with it, and S5 completes only when every one passed on it
 reset
 task start --model claude-opus-5-5 --effort high > /dev/null
@@ -568,6 +596,92 @@ expect "The candidate records the commit, its base, its checks, and its diff" te
   -a "$(state '.stages[5] | "\(.status) \(.candidate)"')" = "completed $CANDIDATE" \
   -a -n "$(grep -F "[x] S6  Review candidate snapshot · session: claude-opus-5-5 at high · $CANDIDATE" <<< "$output")" \
   -a -n "$(grep "^+struct RaceScreen {}" "$(state '.candidates[0].diff')")"
+
+# A visual candidate runs the project's verify-ui step with the commit and a folder for its captures, which go
+# into the evidence once the worktree still holds exactly the commit; a skip leaves the agent's own captures
+mkdir -p "$TMP/steps"
+cat > "$TMP/steps/verify-ui" <<EOF
+#!/bin/bash
+echo "\$DEV_FLOW_CANDIDATE" > "$TMP/steps/candidate"
+printf "shot" > "\$DEV_FLOW_CAPTURES/simulator/home.png"
+echo '{"home.png": "Home"}' > "\$DEV_FLOW_CAPTURES/captions.json"
+EOF
+# with_verify_ui <jq value>: a task at S6 whose config has that verify-ui step
+with_verify_ui() {
+  reset
+  configure ".steps[\"verify-ui\"] = $1"
+  at_s6
+}
+with_verify_ui "\"bash $TMP/steps/verify-ui\""
+output="$(task candidate)"
+status=$?
+expect "verify-ui runs on the candidate, and its captures become the candidate's, with their captions" test "$status" -eq 0 \
+  -a "$(cat "$TMP/steps/candidate")" = "$(git -C "$REPO" rev-parse HEAD)" \
+  -a "$(state '.candidates[0].ui | "\(.applies) \(.captures | length) \(.captures[0].kind) \(.captures[0].caption) \(.step.source) \(.step.status)"')" = "true 1 simulator Home config passed" \
+  -a "$(state '.steps[-1] | "\(.name) \(.stage) \(.status)"')" = "verify-ui S6 passed" \
+  -a -n "$(grep -F "1 capture(s) taken in" <<< "$output")"
+with_verify_ui '"false"'
+output="$(task candidate)"
+status=$?
+expect "A verify-ui that fails refuses the candidate, with nothing taken in" test "$status" -eq 1 \
+  -a -n "$(grep -F "exited with 1, so no capture was taken in" <<< "$output")" \
+  -a "$(state '.candidates // [] | length')" = "0" -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json" \
+  -a "$(state '.steps[-1].status')" = "failed"
+with_verify_ui '"true"'
+output="$(task candidate)"
+status=$?
+expect "A verify-ui that leaves no image is the refusal of a candidate with no capture" test "$status" -eq 1 \
+  -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
+with_verify_ui '"echo done > $DEV_FLOW_CAPTURES/simulator/output.txt"'
+output="$(task candidate)"
+status=$?
+expect "Only an image the step leaves is a capture" test "$status" -eq 1 \
+  -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
+with_verify_ui "\"git -C $REPO -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m Moved\""
+output="$(task candidate)"
+status=$?
+expect "A verify-ui that moves HEAD refuses the candidate, with nothing taken in" test "$status" -eq 1 \
+  -a -n "$(grep -F "verify-ui moved HEAD" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0" \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
+git -C "$REPO" reset --quiet --hard HEAD~1
+with_verify_ui "\"touch $REPO/Scratch.swift\""
+output="$(task candidate)"
+status=$?
+expect "A verify-ui that changes the worktree refuses the candidate, with nothing taken in" test "$status" -eq 1 \
+  -a -n "$(grep -F "verify-ui changed the worktree" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0" \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
+reset
+configure 'del(.steps["verify-ui"])'
+at_s6
+output="$(task candidate)"
+status=$?
+expect "A project with no verify-ui step is refused the candidate, with the fix named" test "$status" -eq 1 \
+  -a -n "$(grep -F "This project has no verify-ui step. Give steps.verify-ui in .dev/config.json" <<< "$output")"
+printf '#!/bin/bash\nprintf "shot" > "$DEV_FLOW_CAPTURES/previews/row.png"\n' > "$REPO/Scripts/verify-ui.sh"
+chmod +x "$REPO/Scripts/verify-ui.sh"
+output="$(task candidate)"
+status=$?
+expect "Scripts/verify-ui.sh supplies the step by convention" test "$status" -eq 0 \
+  -a "$(state '.candidates[0].ui | "\(.captures[0].kind) \(.step.source) \(.step.command)"')" = "preview convention ./Scripts/verify-ui.sh"
+rm "$REPO/Scripts/verify-ui.sh"
+with_verify_ui '5'
+output="$(task candidate)"
+status=$?
+expect "A verify-ui that's neither a command nor a skip is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "steps.verify-ui in .dev/config.json is neither a command nor" <<< "$output")"
+with_verify_ui '{skip: "The session verifies the UI itself"}'
+printf "shot" > "$TMP/shot.png"
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" > /dev/null 2>&1
+output="$(task candidate)"
+status=$?
+expect "A skipped verify-ui records its reason, and the agent's captures are the candidate's" test "$status" -eq 0 \
+  -a "$(state '.candidates[0].ui | "\(.captures | length) \(.step.source) \(.step.reason)"')" = "1 skip The session verifies the UI itself" \
+  -a "$(state '.steps[-1] | "\(.status) \(.reason)"')" = "skipped The session verifies the UI itself" \
+  -a -n "$(grep -F "verify-ui skipped: The session verifies the UI itself" <<< "$output")"
+# Back to the candidate the review cases below continue from
+reset
+at_s6
+task candidate --no-ui --reason "Only the store changed" > /dev/null
 
 # S7 completes on a review of that candidate, with no question or blocking finding, while the worktree holds it
 task stage S7 active > /dev/null
@@ -743,6 +857,60 @@ output="$(task stage S10 completed)"
 status=$?
 expect "The merge completes Javier's review" test "$status" -eq 0 -a "$(state '.stages[-2].status')" = "completed" \
   -a -n "$(grep -F "[x] S9  Javier's review" <<< "$output")" -a -n "$(grep -F "[x] S10 Merge" <<< "$output")"
+
+# The merge runs the project's after-merge step once it's recorded: a step that fails, or none, is reported
+# with the merge still recorded
+merged() {
+  reset
+  configure "$1"
+  at_s6
+  task candidate --no-ui --reason "Only the store changed" > /dev/null
+  task stage S7 active > /dev/null
+  answer > /dev/null
+  task stage S7 completed > /dev/null
+  task stage S8 active > /dev/null
+  task stage S8 completed > /dev/null
+  task stage PR active > /dev/null
+  task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
+  task stage S9 active > /dev/null
+  task stage S10 completed
+}
+output="$(merged ".steps[\"after-merge\"] = \"echo cleaned > $TMP/steps/cleaned\"")"
+status=$?
+expect "The merge runs after-merge once it's recorded" test "$status" -eq 0 -a "$(cat "$TMP/steps/cleaned")" = "cleaned" \
+  -a "$(state '.steps[-1] | "\(.name) \(.stage) \(.status) \(.source)"')" = "after-merge S10 passed config" \
+  -a -n "$(grep -F "after-merge passed" <<< "$output")"
+output="$(merged '.steps["after-merge"] = "false"')"
+status=$?
+expect "An after-merge that fails is reported, with the merge still recorded" test "$status" -eq 1 \
+  -a "$(state '.stages[-1].status')" = "completed" -a "$(state '.steps[-1].status')" = "failed" \
+  -a -n "$(grep -F "after-merge at S10 exited with 1" <<< "$output")"
+output="$(merged 'del(.steps["after-merge"])')"
+status=$?
+expect "A merge with no after-merge step is refused the step, and still recorded" test "$status" -eq 1 \
+  -a "$(state '.stages[-1].status')" = "completed" -a -n "$(grep -F "This project has no after-merge step" <<< "$output")"
+
+# dev deploy runs the project's deploy step, and only when asked: a skip or none is refused
+deploy() {
+  (cd "$REPO" && DEV_FLOW_SCRIPTS="$REPO/Scripts" "$DEV_FLOW_TOOL" deploy 2>&1)
+}
+configure '.steps.deploy = {skip: "Nothing ships from here"}'
+output="$(deploy)"
+status=$?
+expect "A skipped deploy is refused with its reason" test "$status" -eq 1 \
+  -a -n "$(grep -F "This project skips deploy: Nothing ships from here" <<< "$output")"
+configure 'del(.steps.deploy)'
+output="$(deploy)"
+status=$?
+expect "A project with no deploy step is refused the deploy" test "$status" -eq 1 \
+  -a -n "$(grep -F "This project has no deploy step" <<< "$output")"
+printf '#!/bin/bash\necho "shipped from $(pwd)"\n' > "$REPO/Scripts/deploy.sh"
+chmod +x "$REPO/Scripts/deploy.sh"
+output="$(deploy)"
+status=$?
+expect "Scripts/deploy.sh deploys by convention, from the worktree's root" test "$status" -eq 0 \
+  -a -n "$(grep -F "deploy: ./Scripts/deploy.sh (convention)" <<< "$output")" -a -n "$(grep -F "shipped from $REPO" <<< "$output")"
+rm "$REPO/Scripts/deploy.sh"
 
 # A fix returns by its finding's route: a design finding to S1 or S2, and a fix beyond the ticket only once
 # Javier extends it

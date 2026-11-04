@@ -53,20 +53,26 @@
       }
     }
   },
-  "checks": [
-    {
-      "name": "build",
-      "command": "swift build"
-    },
-    {
-      "name": "test",
-      "command": "swift test"
-    },
-    {
-      "name": "suites",
-      "command": "./Scripts/suites.sh"
-    }
-  ],
+  "steps": {
+    "check": [
+      {
+        "name": "build",
+        "command": "swift build"
+      },
+      {
+        "name": "test",
+        "command": "swift test"
+      },
+      {
+        "name": "suites",
+        "command": "./Scripts/suites.sh"
+      }
+    ],
+    "verify-ui": { "skip": "Nothing here is visual: a command-line tool" },
+    "after-merge": { "skip": "Nothing to clean: no DerivedData, no simulators" },
+    "validate-release": { "skip": "A version is its tag, made on the merge" },
+    "deploy": { "skip": "A version is its tag, made on the merge" }
+  },
   "risks": {
     "config": {
       "title": "a change to the config's keys or the .dev/ layout, which every project migrates",

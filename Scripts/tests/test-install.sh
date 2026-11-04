@@ -170,7 +170,7 @@ ln -sfn ../../nowhere "$PROJECT/.agents/skills/opening-pr"
 rm "$PROJECT/Scripts/flow.sh"
 echo "edited" >> "$PROJECT/.mcp.json"
 git -C "$PROJECT" config --unset core.hooksPath
-jq 'del(.checks)' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+jq 'del(.steps.check)' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev doctor)"
 status=$?
 expect "doctor names a dangling link, a missing shim, a drifted template, the hooks and the config" '[ "$status" -eq 1 ] \
@@ -178,7 +178,7 @@ expect "doctor names a dangling link, a missing shim, a drifted template, the ho
   && grep -q "Scripts/flow.sh is missing" <<< "$output" \
   && grep -q ".mcp.json differs from version 1.2.0'"'"'s" <<< "$output" \
   && grep -q "core.hooksPath isn'"'"'t Scripts/hooks" <<< "$output" \
-  && grep -q ".dev/config.json lacks checks, each with its name and command" <<< "$output" \
+  && grep -q ".dev/config.json lacks steps.check, a list of checks each with its name and command" <<< "$output" \
   && grep -q "AGENTS.md'"'"'s dev-flow block differs from version 1.2.0'"'"'s" <<< "$output" \
   && grep -q "6 problem(s)" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .
@@ -213,6 +213,47 @@ expect "doctor names a reviewer of no family, and one of its own" '[ "$status" -
   && grep -q ".dev/config.json'"'"'s claude reviewer claude-opus-5-5 is of its own family; a review runs on the other one" <<< "$output" \
   && grep -q "2 problem(s)" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .
+
+# The steps: a skip needs its reason, a configured command has to run, and a project with platforms has
+# verify-ui or skips it, by config or by an executable Scripts/verify-ui.sh
+jq '.steps["verify-ui"] = {skip: ""} | .steps["after-merge"] = "./Scripts/nowhere.sh" | .steps["validate-release"] = "nosuchprogram --flag"
+  | .steps.check[0].command = "./Scripts/gone.sh"' \
+  "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+chmod -x "$PROJECT/Scripts/test.sh"
+output="$(dev doctor)"
+status=$?
+expect "doctor names a skip with no reason and commands that can't run, the checks' included" '[ "$status" -eq 1 ] \
+  && grep -q ".dev/config.json'"'"'s steps.verify-ui is a skip with no reason" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s steps.after-merge runs ./Scripts/nowhere.sh, which is missing" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s steps.validate-release runs nosuchprogram, which isn'"'"'t on PATH" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s steps.check check runs ./Scripts/gone.sh, which is missing" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s steps.check test runs ./Scripts/test.sh, which isn'"'"'t executable" <<< "$output" \
+  && grep -q "7 problem(s)" <<< "$output"'
+chmod +x "$PROJECT/Scripts/test.sh"
+git -C "$PROJECT" checkout --quiet .
+jq '.steps["after-merge"] = "DEV_MODE=1 NAME=\"a b\" ./Scripts/clean-derived.sh --flag" | .steps["validate-release"] = "\"./Scripts/clean-derived.sh\" now"' \
+  "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor reads a command as bash does, past leading assignments, quoted values included, and quotes" '[ "$status" -eq 0 ]'
+git -C "$PROJECT" checkout --quiet .
+jq 'del(.steps["verify-ui"])' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor names a project with platforms and no verify-ui step" '[ "$status" -eq 1 ] \
+  && grep -q ".dev/config.json lists platforms but no verify-ui step" <<< "$output" && grep -q "1 problem(s)" <<< "$output"'
+printf '#!/bin/bash\n' > "$PROJECT/Scripts/verify-ui.sh" && chmod +x "$PROJECT/Scripts/verify-ui.sh"
+output="$(dev doctor)"
+status=$?
+expect "and accepts Scripts/verify-ui.sh by convention, saying so" \
+  '[ "$status" -eq 0 ] && grep -q "verify-ui: ./Scripts/verify-ui.sh (convention)" <<< "$output"'
+rm "$PROJECT/Scripts/verify-ui.sh"
+git -C "$PROJECT" checkout --quiet .
+# No shim over Scripts/deploy.sh: it's the project's own step
+printf '#!/bin/bash\necho shipped\n' > "$PROJECT/Scripts/deploy.sh" && chmod +x "$PROJECT/Scripts/deploy.sh"
+dev install > /dev/null
+expect "install leaves the project's Scripts/deploy.sh as it is" '[ "$(sed -n 2p "$PROJECT/Scripts/deploy.sh")" = "echo shipped" ]'
+rm "$PROJECT/Scripts/deploy.sh"
 rm -rf "$PROJECT/Docs/development-process.md"
 ln -s ../.dev/framework/Docs/development-process.md "$PROJECT/Docs/development-process.md"
 rm "$FW/Docs/development-process.md"

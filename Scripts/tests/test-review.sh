@@ -22,7 +22,7 @@ cp "$SCRIPTS/dev" "$SCRIPTS/review.sh" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh"
   "$REPO/Scripts/"
 # Checks that pass at once, instead of the project's build and tests
 mkdir -p "$REPO/.dev"
-jq '.checks |= map(.command = "true")' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
+jq '.steps.check |= map(.command = "true")' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
 echo ".dev/tasks/" > "$REPO/.gitignore"
 echo "struct RaceScreen {}" > "$REPO/RaceScreen.swift"
 git -C "$REPO" add -A
