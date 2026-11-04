@@ -90,11 +90,11 @@ hard rules:
   `task.sh wait start --reason <what's asked>` before asking, and `task.sh wait
   end` once they answer. Push a notification to the user's phone when waiting on
   them, if you have a push tool.
-- When the user says a PR merged, record it (`task.sh stage S10 completed`), tag
-  the squash commit on `main` with the changelog's version (`git tag <version>
-  <commit> && git push origin <version>`, until `dev` does it on the merge), mark
-  its ticket done in the vault (`writing-tickets` skill), remove the worktree and
-  local branch, and end your reply by asking the user to run `/compact`.
+- When the user says a PR merged, record it (`task.sh stage S10 completed`), which
+  tags the merge commit with the version `CHANGELOG.md` names first and pushes the
+  tag, once per version: a PR that releases renames Unreleased to its version. Then
+  mark its ticket done in the vault (`writing-tickets` skill), remove the worktree
+  and local branch, and end your reply by asking the user to run `/compact`.
 - The generic skills (`Skills/process/`, `Skills/apple/`) and the process doc carry
   no project's values: a skill reads them through `./Scripts/config.sh <key>` and
   `./Scripts/simulators.sh`, and a project's specifics from its `.dev/datasets.md`,

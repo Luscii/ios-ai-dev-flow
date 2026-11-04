@@ -401,7 +401,10 @@ public enum TaskCommand {
         try task.step("validate-release", at: "S11")
       }
       try task.stage(id, status, reason: reason, candidate: candidateOption)
+      // The framework's merge is a version a project pins: tagged once the merge is recorded, before its
+      // cleanup, which a tag that fails stops
       if id == "S10", status == "completed" {
+        if ctx.isFramework { try Framework.tagMerge(task, ctx) }
         try task.step("after-merge", at: "S10")
       }
       try task.show(task.load())

@@ -3,7 +3,7 @@ import TaskEngine
 
 // MARK: - Framework
 
-/// The framework a checkout runs on: its version and its tags
+/// The framework a checkout runs on: its version, its tags, and the tag its own merges make
 enum Framework {
   /// The version the framework's changelog names first: the one its checkout is, and the one a merge tags
   static func version(at root: String) throws -> String {
@@ -70,6 +70,43 @@ enum Framework {
       .compactMap { $0.split(separator: "refs/tags/").last.map(String.init) }
       .compactMap { tag in tag.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/).map { _ in tag } }
     return tags.max { $0.compare($1, options: .numeric) == .orderedAscending }
+  }
+
+  /// Tags the merged PR's commit with the changelog's version and pushes the tag, once per version: the
+  /// framework's merge step, since only Javier merges and publish can't tag
+  static func tagMerge(_ task: Task, _ ctx: Context) throws {
+    let version = try version(at: ctx.root)
+    guard let number = try task.load().json["pr"]["number"].int else {
+      throw Failure("This task has no PR, so there's no merge to tag")
+    }
+
+    if ctx.capture(["git", "ls-remote", "--tags", "origin", "refs/tags/\(version)"]).text.isEmpty == false {
+      Log.info("\(version) is tagged already; the changelog names no new version")
+      return
+    }
+    let view = ctx.capture(
+      ["gh", "pr", "view", "\(number)", "--json", "state,mergeCommit", "--jq", ".state + \" \" + .mergeCommit.oid"],
+      errorOutput: .merge,
+    )
+    let answer = view.text.trimmingCharacters(in: .whitespaces)
+    let parts = answer.split(separator: " ").map(String.init)
+    guard view.succeeded, parts.count == 2, parts[0] == "MERGED" else {
+      throw Failure(
+        "PR #\(number) isn't merged on GitHub (\(answer)), so \(version) wasn't tagged: once it is, record the merge again: task.sh stage S10 completed"
+      )
+    }
+
+    let commit = parts[1]
+    guard ctx.gitOutput(["fetch", "--quiet", "origin", "main"], errorOutput: .terminal).succeeded,
+      ctx.gitOutput(["tag", version, commit], errorOutput: .terminal).succeeded
+    else {
+      throw Failure("Couldn't tag \(commit) as \(version)")
+    }
+    guard ctx.gitOutput(["push", "--quiet", "origin", version], errorOutput: .terminal).succeeded else {
+      throw Failure("\(version) is tagged locally but not pushed. Push it: git push origin \(version)")
+    }
+
+    Log.success("Tagged PR #\(number)'s merge \(commit.prefix(7)) as \(version) and pushed it")
   }
 }
 
