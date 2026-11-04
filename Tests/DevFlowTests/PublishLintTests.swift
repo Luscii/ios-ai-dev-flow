@@ -211,6 +211,19 @@ struct FlagCasesTests {
     #expect(PublishLint.flagCases(in: source) == ["dummy", "raceForm", "splits", "relay", "teams", "later"])
   }
 
+  @Test func `a quote inside a string's interpolation doesn't end it, and a raw string's interpolation is skipped too`()
+  {
+    let interpolated = """
+      enum DevelopmentFlag {
+        case dummy
+        var note: String { "Note \\(String("}")) and \\("{")" }
+        var raw: String { #"Raw \\#(String(#"}"#))"# }
+        case later
+      }
+      """
+    #expect(PublishLint.flagCases(in: interpolated) == ["dummy", "later"])
+  }
+
   @Test func `a file without the enum has none`() {
     #expect(PublishLint.flagCases(in: "enum Other {\n  case unrelated\n}\n") == [])
   }
@@ -292,6 +305,44 @@ private func expectChanges(_ fixture: Fixture, _ cases: Bool, _ gating: Bool) th
   let changes = try PublishCommand.flagChanges(fixture.context)
   #expect(changes.cases == cases)
   #expect(changes.gating == gating)
+}
+
+// MARK: - FlagChangesTests
+
+struct FlagChangesTests {
+  // MARK: Internal
+
+  @Test func `an enum that only moved keeps its cases, and one that moved with a new case doesn't`() throws {
+    let fixture = Fixture()
+    fixture.write("FeatureFlagKit/Sources/DevelopmentFlag.swift", flags)
+    fixture.repository()
+    fixture.git([
+      "mv", "FeatureFlagKit/Sources/DevelopmentFlag.swift", "FeatureFlagKit/Sources/Flags/DevelopmentFlag.swift",
+    ])
+    fixture.commitAll("Move the flags")
+    try expectChanges(fixture, false, false)
+
+    fixture.write(
+      "FeatureFlagKit/Sources/Flags/DevelopmentFlag.swift", flags.replacing("raceForm", with: "raceForm, splits"),
+    )
+    fixture.commitAll("Flag the splits")
+    try expectChanges(fixture, true, false)
+  }
+
+  @Test func `a flag in tests or in TestSupportKit is neither a case nor gating`() throws {
+    let fixture = Fixture()
+    fixture.write("README.md", "")
+    fixture.repository()
+    fixture.write("RaceKit/tests/Flags.swift", flags)
+    fixture.write("TestSupportKit/Sources/Stub.swift", "let shown = flags.isEnabled(.raceForm)\n")
+    fixture.write("RaceKit/RaceKitTests/RaceTests.swift", "let shown = flags.isEnabled(.raceForm)\n")
+    fixture.commitAll("Tests that read a flag")
+    try expectChanges(fixture, false, false)
+  }
+
+  // MARK: Private
+
+  private let flags = "public enum DevelopmentFlag: String {\n  case raceForm\n}\n"
 }
 
 // MARK: - NoteStatusTests

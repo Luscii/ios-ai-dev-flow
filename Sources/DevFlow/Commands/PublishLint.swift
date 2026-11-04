@@ -233,7 +233,51 @@ enum PublishLint {
       }
     }
 
+    func matches(_ text: String, _ index: Int) -> Bool {
+      text.enumerated().allSatisfy { at(index + $0.offset) == $0.element }
+    }
+    func opensString(_ index: Int) -> Bool {
+      var index = index
+      while at(index) == "#" {
+        index += 1
+      }
+      return at(index) == "\""
+    }
+
     var code = ""
+    // The index past the string that opens at the index: its #s and a quote, or three, up to the same quotes and
+    // #s, with each interpolation skipped to its closing parenthesis, past the strings inside it
+    func skipString(_ start: Int) -> Int {
+      var hashes = 0
+      while at(start + hashes) == "#" {
+        hashes += 1
+      }
+      let quotes = matches("\"\"\"", start + hashes) ? "\"\"\"" : "\""
+      let close = quotes + String(repeating: "#", count: hashes)
+      let escape = "\\" + String(repeating: "#", count: hashes)
+      var index = start + hashes + quotes.count
+      while index < characters.count, matches(close, index) == false {
+        if matches(escape + "(", index) {
+          index += escape.count
+          var depth = 0
+          repeat {
+            if opensString(index) {
+              index = skipString(index)
+              continue
+            }
+            depth += characters[index] == "(" ? 1 : characters[index] == ")" ? -1 : 0
+            index += 1
+          } while depth > 0 && index < characters.count
+          continue
+        }
+        if characters[index] == "\n" || (matches(escape + "\n", index) && quotes.count == 3) {
+          code.append("\n")
+        }
+        index += matches(escape, index) ? escape.count + 1 : 1
+      }
+      return index + close.count
+    }
+
     var index = 0
     while index < characters.count {
       let character = characters[index]
@@ -261,36 +305,10 @@ enum PublishLint {
         } while depth > 0 && index < characters.count
         continue
       }
-
-      // A string opens with its #s and a quote, or three; a # that opens none, such as #Preview's, is code
-      var hashes = 0
-      while at(index + hashes) == "#" {
-        hashes += 1
-      }
-      guard at(index + hashes) == "\"" else {
+      if opensString(index) {
+        index = skipString(index)
+      } else {
         code.append(character)
-        index += 1
-        continue
-      }
-
-      let quotes = at(index + hashes + 1) == "\"" && at(index + hashes + 2) == "\"" ? 3 : 1
-      let close = Array(String(repeating: "\"", count: quotes) + String(repeating: "#", count: hashes))
-      index += hashes + quotes
-      while index < characters.count {
-        if hashes == 0, characters[index] == "\\" {
-          if at(index + 1) == "\n" {
-            code.append("\n")
-          }
-          index += 2
-          continue
-        }
-        if Array(characters[index..<min(index + close.count, characters.count)]) == close {
-          index += close.count
-          break
-        }
-        if characters[index] == "\n" {
-          code.append("\n")
-        }
         index += 1
       }
     }
@@ -323,21 +341,25 @@ extension PublishCommand {
     )
   }
 
-  /// What the commit does to DevelopmentFlag since origin/main, in Swift outside tests: whether its cases differ
+  /// What the commit does to DevelopmentFlag since origin/main, in Swift outside tests as the size counts them:
+  /// whether its cases differ
   /// between the base and the commit, over the files that changed, and whether a changed line calls isEnabled(
   static func flagChanges(_ ctx: Context, commit: String = "HEAD") throws -> (cases: Bool, gating: Bool) {
     guard let base = ctx.git(["merge-base", "origin/main", commit]) else {
       throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
     }
 
-    let sources = ["*.swift", ":(exclude)*Tests/*"]
+    // A move as the path it left and the one it took, so an enum that only moved keeps its cases
+    let paths = ctx.paths(["diff", "--name-only", "--no-renames", "-z", base, commit, "--", "*.swift"]).filter {
+      CountedFiles.isTest($0) == false
+    }
     var before = Set<String>()
     var after = Set<String>()
-    for path in ctx.paths(["diff", "--name-only", "-z", base, commit, "--"] + sources) {
+    for path in paths {
       before.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(base):\(path)"]) ?? ""))
       after.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(commit):\(path)"]) ?? ""))
     }
-    let diff = ctx.git(["diff", base, commit, "--"] + sources) ?? ""
+    let diff = paths.isEmpty ? "" : ctx.git(["diff", "--no-renames", base, commit, "--"] + paths) ?? ""
     let gating = diff.split(separator: "\n").contains {
       ($0.hasPrefix("+") || $0.hasPrefix("-")) && $0.contains("isEnabled(")
     }
