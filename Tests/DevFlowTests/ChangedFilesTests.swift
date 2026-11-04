@@ -19,7 +19,7 @@ struct ChangedFilesTests {
     fixture.write("mise.toml", "[tools]\n")
     fixture.write(".swiftformat", "--indent 2\n")
     fixture.write("swift-format.json", "{}\n")
-    fixture.write("README.md", "# Tepuy\n")
+    fixture.write("README.md", "# Summit\n")
     fixture.repository()
     return fixture
   }
@@ -126,7 +126,7 @@ struct ChangedFilesTests {
     fixture.write(config, "# changed\n")
     #expect(try Self.changes(fixture).toolsChanged() == true)
     let other = Self.repository()
-    other.write("README.md", "# Tepuy app\n")
+    other.write("README.md", "# Summit app\n")
     #expect(try Self.changes(other).toolsChanged() == false)
   }
 

@@ -43,7 +43,7 @@ new_repo() {
   echo "[tools]" > mise.toml
   echo "--indent 2" > .swiftformat
   echo "{}" > swift-format.json
-  echo "# Tepuy" > README.md
+  echo "# Summit" > README.md
   commit_all "base"
   git update-ref refs/remotes/origin/main HEAD
   git checkout -q -b feat/test

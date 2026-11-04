@@ -172,7 +172,7 @@ for stage in S7 S8; do
   task stage "$stage" completed > /dev/null
 done
 task stage PR active > /dev/null
-task published 151 https://github.com/javier/tepuy-ios/pull/151 > /dev/null
+task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
 session_stages="$(state '[.stages[] | select(.owner == "session") | "\(.by.model) \(.by.effort)"] | unique | join(",")')"
 reviewer_stages="$(state '[.stages[] | select(.owner == "reviewer") | "\(.by.model) \(.by.effort)"] | unique | join(",")')"
 expect "Non-review stages inherit the session's model and effort" test "$session_stages" = "claude-opus-5-5 high"
@@ -811,7 +811,7 @@ status=$?
 expect "A change Javier asks for comes from the PR, which this task has none of" test "$status" -eq 1 \
   -a -n "$(grep -F "this task has no PR yet" <<< "$output")" -a "$(state '.stages[3].status')" = "completed"
 task stage PR active > /dev/null
-task published 151 https://github.com/javier/tepuy-ios/pull/151 > /dev/null
+task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
 task stage S9 active > /dev/null
 output="$(task back S4 --by codex --reason "Codex asked")"
 status=$?
@@ -851,7 +851,7 @@ expect "S8 passes it on its checks" test "$status" -eq 0 -a -n "$(grep -F "[x] S
 
 # Only Javier merges, so the merge completes his review
 task stage PR active > /dev/null
-task published 151 https://github.com/javier/tepuy-ios/pull/151 > /dev/null
+task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
 task stage S9 active > /dev/null
 output="$(task stage S10 completed)"
 status=$?
@@ -862,7 +862,7 @@ expect "The merge completes Javier's review" test "$status" -eq 0 -a "$(state '.
 # with the merge still recorded
 merged() {
   reset
-  configure "$1"
+  [ -z "${1:-}" ] || configure "$1"
   at_s6
   task candidate --no-ui --reason "Only the store changed" > /dev/null
   task stage S7 active > /dev/null
@@ -875,7 +875,8 @@ merged() {
   task stage S9 active > /dev/null
   task stage S10 completed
 }
-output="$(merged ".steps[\"after-merge\"] = \"echo cleaned > $TMP/steps/cleaned\"")"
+cleans=".steps[\"after-merge\"] = \"echo cleaned > $TMP/steps/cleaned\""
+output="$(merged "$cleans")"
 status=$?
 expect "The merge runs after-merge once it's recorded" test "$status" -eq 0 -a "$(cat "$TMP/steps/cleaned")" = "cleaned" \
   -a "$(state '.steps[-1] | "\(.name) \(.stage) \(.status) \(.source)"')" = "after-merge S10 passed config" \
@@ -911,6 +912,48 @@ status=$?
 expect "Scripts/deploy.sh deploys by convention, from the worktree's root" test "$status" -eq 0 \
   -a -n "$(grep -F "deploy: ./Scripts/deploy.sh (convention)" <<< "$output")" -a -n "$(grep -F "shipped from $REPO" <<< "$output")"
 rm "$REPO/Scripts/deploy.sh"
+
+# In the framework's own repository, the merge tags the PR's merge commit with the changelog's version and
+# pushes the tag, once per version, with gh saying which commit merged, before after-merge runs: a tag that
+# fails stops before the cleanup
+mkdir -p "$TMP/bin" "$REPO/Sources/DevFlow"
+touch "$REPO/Sources/DevFlow/Tool.swift"
+printf 'Sources/\nCHANGELOG.md\n' >> "$REPO/.git/info/exclude"
+git init --quiet --bare "$TMP/origin.git"
+git -C "$REPO" remote add origin "$TMP/origin.git"
+git -C "$REPO" push --quiet origin HEAD:main
+printf '#!/bin/bash\necho "MERGED $(git -C "%s" rev-parse HEAD)"\n' "$REPO" > "$TMP/bin/gh"
+chmod +x "$TMP/bin/gh"
+export PATH="$TMP/bin:$PATH"
+printf '# Changelog\n\n## 1.2.0\n\n- First\n' > "$REPO/CHANGELOG.md"
+rm -f "$TMP/steps/cleaned"
+output="$(merged "$cleans")"
+status=$?
+expect "The framework's merge tags the merged commit with the changelog's version and pushes it, then cleans up" \
+  test "$status" -eq 0 -a "$(git -C "$TMP/origin.git" rev-parse 1.2.0)" = "$(git -C "$REPO" rev-parse HEAD)" \
+  -a -n "$(grep -F "Tagged PR #151's merge" <<< "$output")" -a -n "$(grep -F "as 1.2.0 and pushed it" <<< "$output")" \
+  -a "$(grep -o -F -e "Tagged PR" -e "after-merge passed" <<< "$output" | tr '\n' ' ')" = "Tagged PR after-merge passed " \
+  -a "$(cat "$TMP/steps/cleaned")" = "cleaned"
+output="$(merged)"
+status=$?
+expect "A version tagged already isn't tagged again" test "$status" -eq 0 -a -n "$(grep -F "1.2.0 is tagged already" <<< "$output")"
+printf '# Changelog\n\n## 1.3.0\n\n- Next\n' > "$REPO/CHANGELOG.md"
+printf '#!/bin/bash\necho "OPEN "\n' > "$TMP/bin/gh"
+rm -f "$TMP/steps/cleaned"
+output="$(merged "$cleans")"
+status=$?
+expect "A PR GitHub doesn't show merged isn't tagged, with the merge recorded and no cleanup run" test "$status" -eq 1 \
+  -a -z "$(git -C "$TMP/origin.git" tag -l 1.3.0)" -a "$(state '.stages[-1].status')" = "completed" \
+  -a ! -e "$TMP/steps/cleaned" -a "$(state '[(.steps // [])[] | select(.name == "after-merge")] | length')" = "0" \
+  -a -n "$(grep -F "PR #151 isn't merged on GitHub (OPEN), so 1.3.0 wasn't tagged" <<< "$output")" \
+  -a -n "$(grep -F "record the merge again: task.sh stage S10 completed" <<< "$output")"
+printf '#!/bin/bash\necho "MERGED $(git -C "%s" rev-parse HEAD)"\n' "$REPO" > "$TMP/bin/gh"
+output="$(task stage S10 completed)"
+status=$?
+expect "Recording the merge again once GitHub shows it tags it, and then cleans up" test "$status" -eq 0 \
+  -a "$(git -C "$TMP/origin.git" rev-parse 1.3.0)" = "$(git -C "$REPO" rev-parse HEAD)" \
+  -a -n "$(grep -F "as 1.3.0 and pushed it" <<< "$output")" -a "$(cat "$TMP/steps/cleaned")" = "cleaned"
+rm -rf "$REPO/Sources" "$REPO/CHANGELOG.md"
 
 # A fix returns by its finding's route: a design finding to S1 or S2, and a fix beyond the ticket only once
 # Javier extends it

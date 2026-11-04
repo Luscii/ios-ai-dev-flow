@@ -16,7 +16,7 @@ unset DEV_FLOW_TOOL
 
 # A stand-in main checkout with a copy of the script and a tool whose one source names its version, and a
 # worktree, which gets both from the commit
-MAIN="$TMP/tepuy-ios"
+MAIN="$TMP/summit-ios"
 WORKTREE="$MAIN/.worktrees/other"
 BUILDS="$MAIN/.git/dev-flow-tool"
 git init --quiet -b main "$MAIN"

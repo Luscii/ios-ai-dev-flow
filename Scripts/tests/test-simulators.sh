@@ -16,7 +16,7 @@ export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 
 # A stand-in main checkout with its own copy of the scripts, since the tool runs every script from the
 # root of its own checkout, and a worktree, which gets them from the commit
-MAIN="$TMP/tepuy-ios"
+MAIN="$TMP/summit-ios"
 git init --quiet -b main "$MAIN"
 mkdir -p "$MAIN/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/simulators.sh" "$MAIN/Scripts/"
@@ -71,11 +71,11 @@ chmod +x "$TMP/bin/xcrun"
 
 PHONE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"
 IOS="com.apple.CoreSimulator.SimRuntime.iOS-27-0"
-TEPUY_UDID="B81C59EE-A8F0-44F0-B1CC-1023FEAC68C6"
+SUMMIT_UDID="B81C59EE-A8F0-44F0-B1CC-1023FEAC68C6"
 
-# reset: the Mac has the Tepuy simulator, no pairs, and iOS, watchOS 26 and watchOS 27 runtimes
+# reset: the Mac has the Summit simulator, no pairs, and iOS, watchOS 26 and watchOS 27 runtimes
 reset() {
-  echo "Tepuy|$TEPUY_UDID|$PHONE_TYPE|$IOS" > "$TMP/devices"
+  echo "Summit|$SUMMIT_UDID|$PHONE_TYPE|$IOS" > "$TMP/devices"
   : > "$TMP/pairs"
   : > "$TMP/calls.log"
   cat > "$TMP/runtimes" <<EOF
@@ -138,27 +138,27 @@ $(cat "$TMP/devices")"
 reset
 output="$(simulators "$MAIN" phone)"
 status=$?
-expect "The main checkout runs on Tepuy, which exists" test "$status" -eq 0 -a "$output" = "Tepuy" -a "$(calls create)" = "0"
+expect "The main checkout runs on Summit, which exists" test "$status" -eq 0 -a "$output" = "Summit" -a "$(calls create)" = "0"
 output="$(simulators "$MAIN" phone --udid)"
 status=$?
-expect "--udid prints the simulator's UDID" test "$status" -eq 0 -a "$output" = "$TEPUY_UDID"
+expect "--udid prints the simulator's UDID" test "$status" -eq 0 -a "$output" = "$SUMMIT_UDID"
 
 output="$(simulators "$WORKTREE" phone)"
 status=$?
-expect "A worktree gets its own simulator, created with Tepuy's device type and runtime" test "$status" -eq 0 \
-  -a "$(tail -1 <<< "$output")" = "Tepuy race" \
-  -a -n "$(grep -xF "xcrun simctl create Tepuy race $PHONE_TYPE $IOS" "$TMP/calls.log")"
+expect "A worktree gets its own simulator, created with Summit's device type and runtime" test "$status" -eq 0 \
+  -a "$(tail -1 <<< "$output")" = "Summit race" \
+  -a -n "$(grep -xF "xcrun simctl create Summit race $PHONE_TYPE $IOS" "$TMP/calls.log")"
 output="$(simulators "$WORKTREE" phone)"
 status=$?
-expect "The next run finds it" test "$status" -eq 0 -a "$output" = "Tepuy race" -a "$(calls create)" = "1"
+expect "The next run finds it" test "$status" -eq 0 -a "$output" = "Summit race" -a "$(calls create)" = "1"
 
 output="$(simulators "$WORKTREE" watch)"
 status=$?
-W="$(udid_of "Tepuy race Watch")"
-P="$(udid_of "Tepuy race")"
+W="$(udid_of "Summit race Watch")"
+P="$(udid_of "Summit race")"
 expect "The worktree's Watch is created with the newest Series of the newest watchOS runtime, and paired with its phone" \
-  test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "Tepuy race Watch" \
-  -a -n "$(grep -xF "xcrun simctl create Tepuy race Watch com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm com.apple.CoreSimulator.SimRuntime.watchOS-27-0" "$TMP/calls.log")" \
+  test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "Summit race Watch" \
+  -a -n "$(grep -xF "xcrun simctl create Summit race Watch com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm com.apple.CoreSimulator.SimRuntime.watchOS-27-0" "$TMP/calls.log")" \
   -a -n "$(grep -xF "xcrun simctl pair $W $P" "$TMP/calls.log")"
 output="$(simulators "$WORKTREE" watch --udid)"
 status=$?
@@ -172,8 +172,8 @@ expect "The main checkout's simulators are never deleted" test "$status" -eq 1 -
 output="$(simulators "$WORKTREE" delete)"
 status=$?
 expect "A worktree's two simulators are deleted, the Watch first" test "$status" -eq 0 -a "$(calls delete)" = "2" \
-  -a "$(cut -d '|' -f 1 "$TMP/devices")" = "Tepuy" -a -z "$(cat "$TMP/pairs")" \
-  -a "$(grep -F "Deleted the" <<< "$output" | paste -sd ' ' -)" = "✅ Deleted the Tepuy race Watch simulator ✅ Deleted the Tepuy race simulator"
+  -a "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" -a -z "$(cat "$TMP/pairs")" \
+  -a "$(grep -F "Deleted the" <<< "$output" | paste -sd ' ' -)" = "✅ Deleted the Summit race Watch simulator ✅ Deleted the Summit race simulator"
 output="$(simulators "$WORKTREE" delete)"
 status=$?
 expect "A worktree without simulators deletes nothing" test "$status" -eq 0 -a "$(calls delete)" = "2" \

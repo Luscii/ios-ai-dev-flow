@@ -19,7 +19,7 @@ struct SimulatorCheckTests {
       case "$*" in
         "simctl list devices"*)
           echo "-- iOS 26.0 --"
-          echo "    Tepuy (5C3A1F0E-0000-4000-8000-000000000001) (Booted)"
+          echo "    Summit (5C3A1F0E-0000-4000-8000-000000000001) (Booted)"
           for i in $(seq 3000); do echo "    iPhone $i (5C3A1F0E-0000-4000-8000-$(printf '%012d' "$i")) (Shutdown)"; done
           ;;
         "xctrace list devices")
@@ -35,9 +35,9 @@ struct SimulatorCheckTests {
     fixture.fakeTool(
       "xcodebuild",
       """
-      echo "Information about workspace \\"Tepuy\\":"
+      echo "Information about workspace \\"Summit\\":"
       echo "    Schemes:"
-      echo "        Tepuy Dev"
+      echo "        Summit Dev"
       for i in $(seq 3000); do echo "        Scheme $i"; done
       """,
     )
@@ -46,14 +46,14 @@ struct SimulatorCheckTests {
 
   @Test func `a simulator listed early in a long list exists, and reads as booted`() {
     let (_, ctx) = Self.context()
-    #expect(Simulators.check("Tepuy", ctx))
-    #expect(Simulators.waitForBoot("Tepuy", maxWait: 1, ctx))
-    #expect(Simulators.udid(of: "Tepuy", ctx) == "5C3A1F0E-0000-4000-8000-000000000001")
+    #expect(Simulators.check("Summit", ctx))
+    #expect(Simulators.waitForBoot("Summit", maxWait: 1, ctx))
+    #expect(Simulators.udid(of: "Summit", ctx) == "5C3A1F0E-0000-4000-8000-000000000001")
   }
 
-  @Test func `the Tepuy simulator is preferred when listed early`() {
+  @Test func `the Summit simulator is preferred when listed early`() {
     let (_, ctx) = Self.context()
-    #expect(Simulators.resolveDefault(ctx) == "Tepuy")
+    #expect(Simulators.resolveDefault(ctx) == "Summit")
   }
 
   @Test func `a device listed early is connected, and the first of many is detected`() {
@@ -64,7 +64,7 @@ struct SimulatorCheckTests {
 
   @Test func `a scheme listed early is found`() {
     let (_, ctx) = Self.context()
-    #expect(Xcode.checkScheme("Tepuy Dev", ctx))
+    #expect(Xcode.checkScheme("Summit Dev", ctx))
     #expect(Xcode.checkScheme("Missing", ctx) == false)
   }
 
@@ -73,7 +73,7 @@ struct SimulatorCheckTests {
     #expect(Simulators.check("Missing", ctx) == false)
   }
 
-  @Test func `without Tepuy the first iPhone of the newest iOS runtime is chosen`() {
+  @Test func `without Summit the first iPhone of the newest iOS runtime is chosen`() {
     let fixture = Fixture()
     fixture.fakeTool(
       "xcrun",
@@ -106,38 +106,38 @@ struct DerivedDataTests {
   }
 
   static func builtApp(_ fixture: Fixture, _ name: String, _ products: String) {
-    let app = "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/\(name)/Build/Products/\(products)/Tepuy.app"
+    let app = "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/\(name)/Build/Products/\(products)/Summit.app"
     try? FileManager.default.createDirectory(atPath: app, withIntermediateDirectories: true)
   }
 
   @Test func `another worktree's build is never used, nor one for another configuration`() {
     let fixture = Fixture()
     let other = "\(fixture.root)/other-worktree"
-    Self.derivedDataFolder(fixture, "Tepuy-other", workspace: "\(other)/Tepuy.xcworkspace")
-    Self.builtApp(fixture, "Tepuy-other", "Dev-Debug-iphonesimulator")
+    Self.derivedDataFolder(fixture, "Summit-other", workspace: "\(other)/Summit.xcworkspace")
+    Self.builtApp(fixture, "Summit-other", "Dev-Debug-iphonesimulator")
     let ctx = fixture.context
     let messages = Log.Capture()
     Log.$capture.withValue(messages) {
       #expect(Xcode.derivedDataDirectory(ctx, quiet: false) == nil)
-      #expect(Xcode.app(named: "Tepuy", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx) == nil)
+      #expect(Xcode.app(named: "Summit", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx) == nil)
     }
-    #expect(messages.contains("No DerivedData folder for \(fixture.root)/Tepuy.xcworkspace"))
+    #expect(messages.contains("No DerivedData folder for \(fixture.root)/Summit.xcworkspace"))
 
-    Self.derivedDataFolder(fixture, "Tepuy-mine", workspace: "\(fixture.root)/Tepuy.xcworkspace")
-    Self.builtApp(fixture, "Tepuy-mine", "Dev-Debug-iphoneos")
+    Self.derivedDataFolder(fixture, "Summit-mine", workspace: "\(fixture.root)/Summit.xcworkspace")
+    Self.builtApp(fixture, "Summit-mine", "Dev-Debug-iphoneos")
     Log.$capture.withValue(messages) {
-      #expect(Xcode.app(named: "Tepuy", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx) == nil)
+      #expect(Xcode.app(named: "Summit", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx) == nil)
     }
     #expect(
       messages.contains(
-        "App 'Tepuy.app' not found in \(fixture.root)/home/Library/Developer/Xcode/DerivedData/Tepuy-mine"
+        "App 'Summit.app' not found in \(fixture.root)/home/Library/Developer/Xcode/DerivedData/Summit-mine"
       )
     )
 
-    Self.builtApp(fixture, "Tepuy-mine", "Dev-Debug-iphonesimulator")
+    Self.builtApp(fixture, "Summit-mine", "Dev-Debug-iphonesimulator")
     #expect(
-      Xcode.app(named: "Tepuy", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx)
-        == "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/Tepuy-mine/Build/Products/Dev-Debug-iphonesimulator/Tepuy.app"
+      Xcode.app(named: "Summit", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx)
+        == "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/Summit-mine/Build/Products/Dev-Debug-iphonesimulator/Summit.app"
     )
   }
 }
@@ -156,11 +156,11 @@ struct PRSizeTests {
     ".dev/config.json", ".dev/kit-dependencies.txt",
   ])
   func `logic, infrastructure, prompts, and the development process count`(path: String) {
-    #expect(CountedFiles.isCounted(path, project: tepuy))
+    #expect(CountedFiles.isCounted(path, project: summit))
   }
 
   @Test(arguments: [
-    "Kit/Tests/KitTests/RaceTests.swift", "TepuyWatch/Tests/WatchTests.swift",
+    "Kit/Tests/KitTests/RaceTests.swift", "SummitWatch/Tests/WatchTests.swift",
     "TestSupportKit/Sources/TestSupportKit/TestModelContainer.swift", "Scripts/tests/test-new.sh",
     "DataKit/Sources/DataKit/Services/DebugSeed/DebugNewRecipe.swift",
     "ModelPreviewKit/Sources/ModelPreviewKit/SampleData.swift",
@@ -172,7 +172,7 @@ struct PRSizeTests {
     "Docs/CloudKitSync.md",
   ])
   func `s, demo fixtures, generated files, snapshots, localizations, docs, and assets don't count`(path: String) {
-    #expect(CountedFiles.isCounted(path, project: tepuy) == false)
+    #expect(CountedFiles.isCounted(path, project: summit) == false)
   }
 
   @Test func `a rename counts only its changed lines, and a binary file none`() {
@@ -183,8 +183,8 @@ struct PRSizeTests {
 
   // MARK: Private
 
-  /// Tepuy's project, from the suites' config
-  private let tepuy: Project = .init(
+  /// Summit's project, from the suites' config
+  private let summit: Project = .init(
     json: (try? JSON.read(file: URL(fileURLWithPath: Fixture().root + "/" + Project.configFile))) ?? .null
   )
 }
@@ -230,7 +230,7 @@ struct BuildWarningsTests {
     fixture.fakeTool("xcodebuild", "exit 0")
     fixture.fakeTool("xcrun", xcrun)
     #expect(throws: Exit.self) {
-      try Xcode.build(scheme: "Tepuy Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
+      try Xcode.build(scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
     }
   }
 
@@ -238,6 +238,6 @@ struct BuildWarningsTests {
     let fixture = Fixture()
     fixture.fakeTool("xcodebuild", "exit 0")
     fixture.fakeTool("xcrun", #"echo '{"warnings": []}'"#)
-    try Xcode.build(scheme: "Tepuy Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
+    try Xcode.build(scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
   }
 }

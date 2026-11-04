@@ -89,7 +89,7 @@ case "\$*" in
   "api graphql"*) ;;
   "pr create"* | "pr edit"*)
     echo "\$*" >> "$TMP/gh.log"
-    echo "https://github.com/javier/tepuy-ios/pull/151"
+    echo "https://github.com/javier/summit-ios/pull/151"
     ;;
   *) echo "unexpected gh \$*" >&2; exit 1 ;;
 esac

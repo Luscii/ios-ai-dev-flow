@@ -1,6 +1,6 @@
 # dev-flow Agent Guidance
 
-Behavioral guidelines for coding agents in dev-flow, the shared development flow behind the `dev` command, plus the scripts to use. The flow grew in Tepuy (`~/Code/tepuy-ios`) and this repository is its home now: a rule here is the rule every project on it follows, and a gate added here reaches every project on its next version bump.
+Behavioral guidelines for coding agents in dev-flow, the shared development flow behind the `dev` command, plus the scripts to use. This repository is the flow's home: a rule here is the rule every project on it follows, and a gate added here reaches every project on its next version bump.
 
 ## How to Work
 
@@ -90,11 +90,11 @@ hard rules:
   `task.sh wait start --reason <what's asked>` before asking, and `task.sh wait
   end` once they answer. Push a notification to the user's phone when waiting on
   them, if you have a push tool.
-- When the user says a PR merged, record it (`task.sh stage S10 completed`), tag
-  the squash commit on `main` with the changelog's version (`git tag <version>
-  <commit> && git push origin <version>`, until `dev` does it on the merge), mark
-  its ticket done in the vault (`writing-tickets` skill), remove the worktree and
-  local branch, and end your reply by asking the user to run `/compact`.
+- When the user says a PR merged, record it (`task.sh stage S10 completed`), which
+  tags the merge commit with the version `CHANGELOG.md` names first and pushes the
+  tag, once per version: a PR that releases renames Unreleased to its version. Then
+  mark its ticket done in the vault (`writing-tickets` skill), remove the worktree
+  and local branch, and end your reply by asking the user to run `/compact`.
 - The generic skills (`Skills/process/`, `Skills/apple/`) and the process doc carry
   no project's values: a skill reads them through `./Scripts/config.sh <key>` and
   `./Scripts/simulators.sh`, and a project's specifics from its `.dev/datasets.md`,
@@ -132,7 +132,8 @@ swift test                   # Run the Swift suites; the S5 check
 - Prefix any script with `DEBUG=1` for verbose output.
 - The bash suites in `Scripts/tests/` are the acceptance tests: each runs a stand-in
   checkout with copies of the shims against the tool `Scripts/dev engine` builds,
-  carrying Tepuy's config (`Scripts/tests/config.json`) so the expectations hold as
-  they did there. A new command gets a suite, or cases in the one that covers its area.
+  carrying a sample app's config (`Scripts/tests/config.json`), an iPhone app with a
+  Watch app and Kits, so every Apple command has something to run on. A new command
+  gets a suite, or cases in the one that covers its area.
 - Formatting: `./Scripts/format.sh` runs the pair over every Swift file. There is no
-  lint config yet; the sources were never linted in Tepuy.
+  lint config yet.

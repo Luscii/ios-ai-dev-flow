@@ -95,4 +95,4 @@ Whenever the task pauses for the user's answer in the chat, at any stage, record
 
 ## Notifications
 
-The user often follows the session from their phone. When you're waiting on them, for a decision `flow.sh` stopped on or a PR ready for review (step 8), push a notification if you have a push tool. In Claude that's `PushNotification`, one line that leads with what to act on, such as "PR #95 ready for review: local review clean after 1 fix". Codex has no push tool and skips this.
+The user often follows the session from their phone. When you're waiting on them, for a decision `flow.sh` stopped on or a PR ready for review (step 8), push a notification if you have a push tool. In Claude that's `PushNotification`, one line that leads with what to act on, such as "PR #<number> ready for review: local review clean after 1 fix". Codex has no push tool and skips this.

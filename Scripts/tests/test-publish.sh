@@ -63,7 +63,7 @@ case "\$*" in
       esac
       shift
     done
-    echo "https://github.com/javier/tepuy-ios/pull/151"
+    echo "https://github.com/javier/summit-ios/pull/151"
     [ ! -e "$TMP/fake/attach-fails" ]
     ;;
   *) echo "unexpected gh \$*" >&2; exit 1 ;;
@@ -241,7 +241,7 @@ status=$?
 expect "A current candidate opens its PR" test "$status" -eq 0 \
   -a "$(grep -c "^pr create --base main --head chore/race-screen --title Publish the review package" "$TMP/calls.log")" = "1"
 expect "The candidate is pushed" test "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$COMMIT"
-expect "The PR is saved and its stage completed" test "$(state '"\(.pr.number) \(.pr.url)"')" = "151 https://github.com/javier/tepuy-ios/pull/151" \
+expect "The PR is saved and its stage completed" test "$(state '"\(.pr.number) \(.pr.url)"')" = "151 https://github.com/javier/summit-ios/pull/151" \
   -a "$(state '(.stages[] | select(.id == "PR")) | "\(.status) \(.candidate)"')" = "completed $COMMIT"
 expect "The body keeps the template's sections" has "Javier reviews a finished candidate." "$TMP/fake/body.md"
 expect "The report names the candidate's commit" has "Candidate 1, \`${COMMIT:0:7}\`" "$TMP/fake/body.md"

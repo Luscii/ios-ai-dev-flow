@@ -16,7 +16,7 @@ export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 
 # A stand-in main checkout with its own copy of the scripts, since the tool runs every script from
 # the root of its own checkout, and two worktrees, which get the scripts from the commit
-MAIN="$TMP/tepuy-ios"
+MAIN="$TMP/summit-ios"
 git init --quiet -b main "$MAIN"
 mkdir -p "$MAIN/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/clean-derived.sh" "$SCRIPTS/simulators.sh" "$MAIN/Scripts/"
@@ -34,9 +34,9 @@ derived_data_folder() {
   /usr/libexec/PlistBuddy -c "Add :WorkspacePath string $2" "$DERIVED_DATA/$1/info.plist" > /dev/null
 }
 
-derived_data_folder Tepuy-merged "$MAIN/.worktrees/merged/Tepuy.xcworkspace"
-derived_data_folder Tepuy-other "$MAIN/.worktrees/other/Tepuy.xcworkspace"
-derived_data_folder Tepuy-main "$MAIN/Tepuy.xcworkspace"
+derived_data_folder Summit-merged "$MAIN/.worktrees/merged/Summit.xcworkspace"
+derived_data_folder Summit-other "$MAIN/.worktrees/other/Summit.xcworkspace"
+derived_data_folder Summit-main "$MAIN/Summit.xcworkspace"
 mkdir -p "$DERIVED_DATA/ModuleCache.noindex"
 
 # A simctl stand-in whose devices are name|udid lines in $TMP/devices: the merged worktree's phone and
@@ -56,8 +56,8 @@ case "\$2 \$3" in
 esac
 EOF
 chmod +x "$TMP/bin/xcrun"
-printf '%s\n' "Tepuy merged|00000001-0000-0000-0000-000000000000" "Tepuy merged Watch|00000002-0000-0000-0000-000000000000" \
-  "Tepuy|00000003-0000-0000-0000-000000000000" > "$TMP/devices"
+printf '%s\n' "Summit merged|00000001-0000-0000-0000-000000000000" "Summit merged Watch|00000002-0000-0000-0000-000000000000" \
+  "Summit|00000003-0000-0000-0000-000000000000" > "$TMP/devices"
 
 # clean <checkout>: run that checkout's copy of the script
 clean() {
@@ -88,9 +88,9 @@ expect() {
 
 clean "$MAIN/.worktrees/merged"
 expect "in a worktree, only its own folder goes" $? 0 \
-  "ModuleCache.noindex Tepuy-main Tepuy-other" "Deleted this worktree's DerivedData, Tepuy-merged"
-if grep -qF "Deleted the Tepuy merged Watch simulator" "$TMP/output" && grep -qF "Deleted the Tepuy merged simulator" "$TMP/output" \
-  && [ "$(cut -d '|' -f 1 "$TMP/devices")" = "Tepuy" ]; then
+  "ModuleCache.noindex Summit-main Summit-other" "Deleted this worktree's DerivedData, Summit-merged"
+if grep -qF "Deleted the Summit merged Watch simulator" "$TMP/output" && grep -qF "Deleted the Summit merged simulator" "$TMP/output" \
+  && [ "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" ]; then
   pass "and so do its two simulators"
 else
   fail "and so do its two simulators" "devices left: $(cut -d '|' -f 1 "$TMP/devices" | paste -sd ' ' -)"
@@ -98,13 +98,13 @@ fi
 
 clean "$MAIN/.worktrees/merged"
 expect "a worktree without a folder deletes nothing" $? 0 \
-  "ModuleCache.noindex Tepuy-main Tepuy-other" "This worktree has no DerivedData to delete"
+  "ModuleCache.noindex Summit-main Summit-other" "This worktree has no DerivedData to delete"
 grep -qF "no simulators to delete" "$TMP/output" && pass "nor simulators" || fail "nor simulators" ""
 
 clean "$MAIN"
 expect "the main checkout refuses, and keeps its folder" $? 1 \
-  "ModuleCache.noindex Tepuy-main Tepuy-other" "This is the main checkout"
-[ "$(cut -d '|' -f 1 "$TMP/devices")" = "Tepuy" ] && pass "and its simulator" || fail "and its simulator" ""
+  "ModuleCache.noindex Summit-main Summit-other" "This is the main checkout"
+[ "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" ] && pass "and its simulator" || fail "and its simulator" ""
 
 echo ""
 if [ "$failures" -eq 0 ]; then

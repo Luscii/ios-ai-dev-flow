@@ -10,14 +10,14 @@ struct GenerateTests {
     fixture.write(
       "Project.swift",
       """
-      sources: ["Tepuy/Sources/**"],
+      sources: ["Summit/Sources/**"],
       sources: ["RaceKit/Tests/RaceKitTests/**"],
       sources: ["Watch/Sources/**/*.swift"],
       """,
     )
-    fixture.write("Tepuy/Sources/App.swift", "")
-    fixture.write("Tepuy/Sources/Views/Race.swift", "")
-    fixture.write("Tepuy/Sources/Assets.xcassets/Contents.json", "{}")
+    fixture.write("Summit/Sources/App.swift", "")
+    fixture.write("Summit/Sources/Views/Race.swift", "")
+    fixture.write("Summit/Sources/Assets.xcassets/Contents.json", "{}")
     fixture.write("RaceKit/Tests/RaceKitTests/RaceTests.swift", "")
     fixture.write("RaceKit/Sources/RaceKit/Race.swift", "")
     fixture.write("Watch/Sources/WatchApp.swift", "")
@@ -27,8 +27,8 @@ struct GenerateTests {
       before
         == """
         RaceKit/Tests/RaceKitTests/RaceTests.swift
-        Tepuy/Sources/App.swift
-        Tepuy/Sources/Views/Race.swift
+        Summit/Sources/App.swift
+        Summit/Sources/Views/Race.swift
         Watch/Sources/WatchApp.swift
         """
     )
