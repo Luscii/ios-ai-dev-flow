@@ -203,7 +203,9 @@ public enum PublishCommand {
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
 
     Log.step("Pushing candidate \(candidateID) (\(commit.prefix(7)))")
-    let pushed = ctx.run(["git", "push", "-u", "origin", "HEAD"])
+    // With a lease: a candidate rebased on main replaces the PR's branch, as long as the branch is where this
+    // worktree last saw it
+    let pushed = ctx.run(["git", "push", "-u", "--force-with-lease", "origin", "HEAD"])
     if pushed != 0 {
       throw Exit(pushed)
     }

@@ -2,6 +2,13 @@
 
 Versions a project pins by tag. A stricter gate is a minor bump; a change to the config or the `.dev/` layout a major one, with a `dev migrate` step.
 
+## 1.0.1
+
+- `publish` pushes with `--force-with-lease`: a candidate rebased on `main`, as the `opening-pr` skill does before the PR when the branch conflicts, replaces the PR's branch on its own, as long as the branch is where the worktree last saw it; a branch someone pushed to since is refused, with nothing published. It used to push without a lease, so a rebased candidate was refused as non-fast-forward and needed a force push by hand first.
+- `mark-viewed` tries a `gh` call that GitHub answers with a 502, 503 or 504 again, up to three times in all, instead of giving up on the first, which left a PR's uncounted files unticked.
+- `dev suites` runs no `swift test` for a `Scripts/Tool` with no `Tests`, as the template starts, and says the tool has no tests; it used to run the project's root package then, as it does in the dev-flow repository.
+- `Scripts/tests/test-task.sh` passes from a project's pinned checkout, which SwiftPM keeps read-only: its stand-in's config is written instead of copied with the checkout's mode.
+
 ## 1.0.0
 
 - `Docs/development-flow.html` shows the flow on one page: the stages in order, who owns each, what each gate refuses, and where the project's own steps are called.

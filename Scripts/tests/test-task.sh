@@ -21,7 +21,9 @@ git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -
 git -C "$REPO" update-ref refs/remotes/origin/main HEAD
 mkdir -p "$REPO/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$REPO/Scripts/"
-mkdir -p "$REPO/.dev" && cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
+# Written, not copied: a project's pinned checkout of the framework is read-only, and cp would keep its mode,
+# so reset couldn't write the stand-in's config again
+mkdir -p "$REPO/.dev" && cat "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
 # Git sees neither the scripts nor the saved tasks, so the stand-in holds exactly its commits
 printf '.dev/\nScripts/\n' >> "$REPO/.git/info/exclude"
 CONFIG="$REPO/.dev/config.json"
