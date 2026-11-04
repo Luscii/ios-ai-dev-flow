@@ -187,8 +187,17 @@ public struct Task {
         "Give the session's exact model: --model <id>, and its effort with --effort <level> when the session can read it. Claude in the desktop app reads both from get_session self, and Codex from its config. Never guess them from a settings file."
       )
     }
+    // The session and the worktree are as a task needs them, every problem at once, before anything is saved
+    let config = try loadConfig()
+    let gates = StartGates.problems(model: model, branch: branch, config: config, ctx: ctx)
+    if gates.problems.isEmpty == false {
+      throw Failure(
+        "Nothing was started:\n" + gates.problems.lazy.map { "- \($0)" }.joined(separator: "\n"),
+        code: gates.javier ? 2 : 1,
+      )
+    }
     let state = try TaskState.start(
-      task: name, kind: kind, branch: branch, model: model, effort: effort, config: loadConfig(), now: Shell.now(),
+      task: name, kind: kind, branch: branch, model: model, effort: effort, config: config, now: Shell.now(),
     )
     try save(state)
     return state

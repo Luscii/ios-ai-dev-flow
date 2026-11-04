@@ -63,7 +63,8 @@ public enum Tool {
       run: SetupHooksCommand.run,
     ),
     Command(
-      name: "wt", summary: "Pick a worktree, name the session, and start Claude in it", run: WorktreeCommand.run,
+      name: "wt", summary: "Make a ticket's worktree from origin/main (new), or pick one and start Claude in it",
+      run: WorktreeCommand.run,
     ),
     Command(
       name: "sync-worktrees", summary: "Copy the files git doesn't track into the worktrees (sync-worktrees skill)",

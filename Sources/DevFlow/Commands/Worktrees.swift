@@ -19,13 +19,16 @@ public enum SetupHooksCommand {
 
 // MARK: - WorktreeCommand
 
-/// wt.sh: pick a worktree, name the session, and start Claude in it
+/// wt.sh: make a ticket's worktree (new), or pick one, name the session, and start Claude in it
 public enum WorktreeCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
+    }
+    if arguments.first == "new" {
+      return try create(Array(arguments.dropFirst()), ctx)
     }
     let worktrees = try "\(mainCheckout(ctx))/.worktrees"
     let names = ((try? FileManager.default.contentsOfDirectory(atPath: worktrees)) ?? [])
@@ -76,10 +79,69 @@ public enum WorktreeCommand {
 
   static let usage = """
     Usage: wt.sh [worktree]
+           wt.sh new <type>/<slug>
 
     Pick a worktree under .worktrees/, name the session, and run `claude --name <name>` in it. The name shows
     in the session picker and terminal title. Exit claude to return to where you were.
+
+    new makes a ticket's worktree, from any checkout: it fetches origin/main, adds .worktrees/<slug> on a new
+    branch <type>/<slug> from it, copies in the files the config's sync lists, runs the worktree's install.sh
+    in a project and its generate.sh --auto when it has them, and prints the worktree's path last. The type is
+    feat, fix, chore, refactor, docs or test, and the slug is kebab-case.
     """
+
+  /// wt.sh new <type>/<slug>: a ticket's worktree, fresh from origin/main, set up as its own checkout: the files
+  /// its config syncs, its framework installed on its own pin, and its workspace generated. What fails after the
+  /// worktree is added leaves it, with the step that finishes the setup.
+  static func create(_ arguments: [String], _ ctx: Context) throws {
+    guard arguments.count == 1, let name = StartGates.branchParts(arguments[0]) else {
+      throw Failure(
+        "Name the worktree's branch <type>/<kebab-slug>, with a type of \(StartGates.types.joined(separator: ", ")): wt.sh new feat/race-splits"
+      )
+    }
+
+    let branch = arguments[0]
+    let main = try mainCheckout(ctx)
+    let path = "\(main)/.worktrees/\(name.slug)"
+    guard FileManager.default.fileExists(atPath: path) == false else {
+      throw Failure("\(path) exists already: pick it with wt.sh \(name.slug), or name another slug")
+    }
+    guard ctx.gitOutput(["fetch", "--quiet", "origin", "main"], in: main, errorOutput: .terminal).succeeded else {
+      throw Failure("Couldn't fetch origin/main, so the worktree would start from an old main")
+    }
+    guard
+      ctx.gitOutput(
+        ["worktree", "add", "--quiet", "-b", branch, path, "origin/main"], in: main, errorOutput: .terminal,
+      )
+      .succeeded
+    else {
+      throw Failure("Couldn't add the worktree \(path) on \(branch)")
+    }
+
+    // Its own config, pin and root: the scripts' bootstrap sets the root from the worktree's own Scripts folder
+    let worktree = Context(root: path, scripts: "\(path)/Scripts", callerDirectory: path, environment: ctx.environment)
+      .with(["PROJECT_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
+    do {
+      try SyncWorktreesCommand.run([name.slug], ctx: worktree)
+    } catch {
+      throw Failure(
+        "The worktree is at \(path), but its files didn't sync. Once fixed: ./Scripts/sync-worktrees.sh \(name.slug)"
+      )
+    }
+    // The framework's own repository has no thin package to install
+    let steps = (worktree.isFramework ? [] : [("install", [String]())]) + [("generate", ["--auto"])]
+    for (step, options) in steps where FileManager.default.isExecutableFile(atPath: "\(path)/Scripts/\(step).sh") {
+      guard worktree.run(["\(path)/Scripts/\(step).sh"] + options, in: path) == 0 else {
+        throw Failure(
+          "The worktree is at \(path), but its \(step) failed. Once fixed, run it there: ./Scripts/\(step).sh"
+        )
+      }
+    }
+    Log.success(
+      "Worktree \(path) on \(branch), from origin/main at \(worktree.git(["rev-parse", "--short", "HEAD"]) ?? "")"
+    )
+    Log.write(path)
+  }
 
   /// The main checkout, the primary worktree, from the shared git directory, whichever worktree this runs in
   static func mainCheckout(_ ctx: Context) throws -> String {
@@ -138,6 +200,11 @@ public enum SyncWorktreesCommand {
         Log.write("  skip (not present in main): \(pattern)")
       }
       existing += matched
+    }
+    // rsync given only a destination lists it
+    if existing.isEmpty {
+      Log.write("Nothing to sync: the main checkout has none of the files the config's sync lists")
+      return
     }
 
     for name in targets {

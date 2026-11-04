@@ -12,7 +12,7 @@ When `.dev/skills/opening-pr.md` exists, read it too: the project's own addition
 ## 1. Check the branch
 
 - The branch is `<type>/<kebab-slug>` (`feat`, `fix`, `chore`, `refactor`, `docs`, `test`), cut from `origin/main`, and not stacked on another unmerged branch.
-- The worktree has its untracked files. If `sync-worktrees` wasn't run when the worktree was created, run it now: `./Scripts/sync-worktrees.sh <worktree-name>`.
+- The worktree has its untracked files, which `wt.sh new` copied in and `flow.sh start` checked. One that changed in the main checkout since is copied again with `./Scripts/sync-worktrees.sh <worktree-name>`.
 - It covers one ticket. If it grew past one ticket, stop and propose a split to the user before going further.
 
 ## 2. Resolve conflicts with main

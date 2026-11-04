@@ -22,7 +22,8 @@ When `.dev/skills/sync-worktrees.md` exists, read it too: the project's own addi
 
 ## When to use
 
-- Right after creating a worktree (`git worktree add .worktrees/<name> ...`).
+- On a worktree made another way than `./Scripts/wt.sh new <type>/<slug>`, which
+  runs it on the worktree it makes.
 - When a worktree can't build/run because a file the allowlist names is missing,
   such as an `.env` file or a Config plist.
 - After editing a secret, local config, or seed/media asset in main that the

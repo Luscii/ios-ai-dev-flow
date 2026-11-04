@@ -2,6 +2,13 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
 
+## 1.3.0
+
+- `wt new <type>/<slug>` makes a ticket's worktree, from any checkout: it fetches `origin/main`, adds `.worktrees/<slug>` on the new branch from it, copies in the files the worktree's own config syncs, runs the worktree's `install.sh` in a project, which links `.dev/framework` on the worktree's own pin so its skills and process doc resolve, and its `generate.sh --auto` when it has one, and prints the worktree's path last. It refuses a type outside `feat`, `fix`, `chore`, `refactor`, `docs`, `test`, a slug that isn't kebab-case, a folder that exists, and a fetch that fails. A step that fails after the worktree is added leaves it, naming the command that finishes the setup.
+- `task start`, and so `flow start`, refuses before saving anything, naming every problem at once: a Claude model when `CLAUDECODE` is unset, or another family's model when it's set; and for a ticket's task, a branch outside `<type>/<kebab-slug>`, a HEAD that isn't `origin/main`'s head after a fetch (or a fetch that fails), a linked worktree missing a path of the config's `sync` that the main checkout has, and, when `.mcp.json` or `.codex/config.toml` names `mcpbridge`, a main checkout that `xcrun mcp-server status` doesn't list as permitted, exit 2 with the `sudo xcrun mcp-server allow-folder` command. A status that can't be read is a warning. A release's start checks the family only.
+- `generate --auto` generates nothing in a project without `Project.swift`, such as a package, and `sync-worktrees` says there's nothing to sync instead of listing the worktree when no file of its list exists.
+- Migration: none. Make each ticket's worktree with `./Scripts/wt.sh new <type>/<slug>`, as `dev install` writes in `AGENTS.md`, and start its task before committing.
+
 ## 1.2.0
 
 - `flow start` takes the task's ticket: `--ticket <note>`, a note whose frontmatter says `status: ready-for-agent`, which the task records and keeps for every review, so it needs no `--context` of its own, or `--no-ticket` for a chore with none, which still gives its short note with `--context`. It refuses neither or both, and any other status, before saving anything; a later run refuses either. `publish --ticket` defaults to the recorded note and refuses another one. A task started before 1.2.0, or with `task.sh start`, records no ticket, and `publish` uses `--ticket` as given.
