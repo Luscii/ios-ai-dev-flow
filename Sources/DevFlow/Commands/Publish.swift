@@ -72,6 +72,38 @@ public enum PublishCommand {
     if body.isEmpty == false, ctx.fileExists(body) == false {
       throw Failure("No body file \(body)")
     }
+    // The ticket is the one the task started with. The title, the artifact and the ticket are checked before
+    // anything changes, an adopted PR's own title included.
+    let recorded = state.ticket
+    let resolved = { (path: String) in (path as NSString).resolvingSymlinksInPath }
+    if let recorded, ticket.isEmpty == false, resolved(ticket) != resolved(recorded) {
+      throw Failure(
+        recorded.isEmpty
+          ? "The task started with --no-ticket, so its PR names no ticket: leave --ticket out"
+          : "The task's ticket is \(recorded): leave --ticket out, and publish uses it"
+      )
+    }
+    if ticket.isEmpty, let recorded {
+      ticket = recorded
+    }
+    var problems = PublishLint.title(title)
+    if title.isEmpty, pr.isEmpty == false {
+      let current = ctx.capture(["gh", "pr", "view", pr, "--json", "title", "--jq", ".title"], errorOutput: .terminal)
+      guard current.succeeded else {
+        throw Failure("Couldn't read PR #\(pr)'s title from GitHub, so nothing was pushed or changed. Run this again.")
+      }
+
+      problems += PublishLint.title(current.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    if candidate["ui"]["applies"].bool == true, artifact.isEmpty {
+      problems.append(
+        "Candidate \(candidateID) changes what a screen shows: give the reviewer its Artifact, --artifact <folder>"
+      )
+    }
+    if artifact.isEmpty == false {
+      problems += PublishLint.artifact(artifact)
+    }
+    try refuse(problems)
     // A branch that doesn't merge cleanly into origin/main is neither pushed nor published
     try ctx.requireMergeable()
 
@@ -192,7 +224,8 @@ public enum PublishCommand {
         skipping = false
       }
     }
-    let report = try report(state, images: images)
+    // The report quotes the review's words, which mustn't break the body's rules either
+    let report = try report(state, images: images).map(PublishLint.neutralize)
     // The body's closing attribution stays its last line, after the report
     var sections = trim(kept)
     var attribution: [String] = []
@@ -202,6 +235,17 @@ public enum PublishCommand {
     }
     let text =
       (sections + [""] + [reportStart] + trim(report) + [reportEnd] + attribution).joined(separator: "\n") + "\n"
+    // The body as GitHub will get it: its sections against the template and the candidate, and all of it against
+    // what never goes on a PR
+    let flags = try flagChanges(ctx)
+    let facts = try PublishLint.Facts(
+      size: PRSizeCommand.count(ctx, commit: commit), ticket: state.ticket.map { $0.isEmpty ? "" : noteName($0) },
+      schema: state.classifiedRisks.contains("schema"), flagCases: flags.cases, gating: flags.gating,
+    )
+    try refuse(
+      PublishLint.body(sections.joined(separator: "\n"), template: template(ctx), facts: facts)
+        + PublishLint.forbidden(text)
+    )
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
 
     Log.step("Pushing candidate \(candidateID) (\(commit.prefix(7)))")
@@ -274,6 +318,15 @@ public enum PublishCommand {
     ones. An update once Javier's review started returns the task to the PR stage itself. Then it ticks
     the uncounted files as viewed, and copies the ticket and the artifact's folder for the reviewer to
     .dev/review/<PR number>/. The artifact never goes on the PR.
+
+    It refuses, before anything is pushed: a title with a type prefix (feat:) or a trailing period, the given
+    one or the PR's own; a body missing a heading of the PR template, keeping an HTML comment, linking an
+    Artifact, or mentioning @claude or @codex; a Size other than pr-size's count; a Ticket that doesn't name
+    the note the task started with, or isn't None for --no-ticket; a Schema change that isn't No or Yes as
+    the classification's schema risk says; a Flags that says None while the diff adds or removes a
+    DevelopmentFlag case, or names one while it neither does nor changes a line calling isEnabled(; and a
+    visual candidate without --artifact, whose index.html shows every image in its folder. --ticket defaults
+    to the task's ticket.
 
     Options:
       -h, --help    Show this help message

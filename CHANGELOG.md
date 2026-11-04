@@ -2,6 +2,14 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
 
+## 1.2.0
+
+- `flow start` takes the task's ticket: `--ticket <note>`, a note whose frontmatter says `status: ready-for-agent`, which the task records and keeps for every review, so it needs no `--context` of its own, or `--no-ticket` for a chore with none, which still gives its short note with `--context`. It refuses neither or both, and any other status, before saving anything; a later run refuses either. `publish --ticket` defaults to the recorded note and refuses another one. A task started before 1.2.0, or with `task.sh start`, records no ticket, and `publish` uses `--ticket` as given.
+- `publish` refuses, before anything is pushed and naming every problem at once: a title with a type prefix (`feat:`, `fix(scope):`, `chore:`, `refactor:`, `docs:`, `test:`) or a trailing period, the given one or, on an update without `--title`, the PR's own; a body missing a `## ` heading of the PR template (the project's `.github/pull_request_template.md`, or the framework's); an HTML comment left anywhere but the report's two markers; a Size whose first number isn't `pr-size`'s count of the candidate, so an update after the count changed passes a new `--body`; a Ticket that doesn't name the recorded note, or isn't None for `--no-ticket`; a Schema change that doesn't start with No or Yes, or says No while the classification has the `schema` risk and Yes while it hasn't; a Flags that says None while the diff adds or removes a `DevelopmentFlag` case, read from the enum's declaration at the base and the candidate, or names a flag while the diff neither does that nor changes a Swift line outside tests calling `isEnabled(`; and a `claude.ai/artifact` or `claude.ai/code/artifact` link or an `@claude` or `@codex` mention, in any case. The report's quotes of the review and the screenshots' alt text are neutralized, so a reviewer's words can't block a PR.
+- A visual candidate needs `--artifact <folder>` on every publish, with an `index.html` that references every image file in the folder by its path there.
+- `pr-size`'s count is `PRSizeCommand.count`, which `publish` shares.
+- Migration: none. Start a task with `--ticket <note>` or `--no-ticket`, as `dev install` writes in `AGENTS.md`, and pass the artifact for a visual candidate.
+
 ## 1.1.0
 
 - `task candidate` and `publish` fetch `origin/main` and merge it with the branch in memory (`git merge-tree`, git 2.38 or later), and refuse a branch that conflicts with it, naming the files, before anything is recorded or pushed. A fetch that fails refuses too. There is no escape: merge or rebase on `origin/main`.

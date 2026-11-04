@@ -22,17 +22,23 @@ public enum FlowCommand {
     var coverage = ""
     var why = ""
     var context: [String] = []
+    var ticket: String?
+    var noTicket = false
     while let argument = rest.popFirst() {
       switch argument {
       case "--help",
         "-h":
         throw Usage.show(usage)
 
+      case "--no-ticket":
+        noTicket = true
+
       case "--context",
         "--coverage",
         "--effort",
         "--model",
-        "--reason":
+        "--reason",
+        "--ticket":
         guard let value = rest.popFirst() else {
           throw Failure("\(argument) needs a value")
         }
@@ -46,6 +52,8 @@ public enum FlowCommand {
           coverage = value
         case "--reason":
           why = value
+        case "--ticket":
+          ticket = ctx.absolute(value)
         default:
           let file = ctx.absolute(value)
           guard ctx.fileExists(file) else {
@@ -85,12 +93,36 @@ public enum FlowCommand {
 
     let task = try Task.current(ctx)
     if starting {
-      if context.isEmpty {
+      // The ticket the task works, ready for an agent, or a chore's word that it has none, before anything is saved
+      guard (ticket != nil) != noTicket else {
+        throw Failure("Name the task's ticket: --ticket <note>, or --no-ticket for a chore that has none")
+      }
+
+      if let ticket {
+        guard let text = try? String(contentsOfFile: ticket, encoding: .utf8) else {
+          throw Failure("--ticket needs a note: \(ticket)")
+        }
+
+        let status = status(ofNote: text)
+        guard status == "ready-for-agent" else {
+          throw Failure(
+            "The ticket's status is \(status ?? "missing"), not ready-for-agent, so no agent starts it: \(ticket)"
+          )
+        }
+      } else if context.isEmpty {
         throw Failure(
-          "Give the reviewers the ticket, with its acceptance criteria, and the decisions so far, or for a chore with no ticket a short note with its why and what done looks like: --context <file>"
+          "Give the reviewers a chore's short note with its why and what done looks like: --context <file>"
         )
       }
       _ = try task.start(model: model, effort: effort)
+      try task.update { state in
+        state.recordTicket(ticket ?? "")
+        if let ticket {
+          state.addContext([ticket])
+        }
+      }
+    } else if ticket != nil || noTicket {
+      throw Failure("A task's ticket is the one it started with: --ticket and --no-ticket go with flow.sh start only")
     }
     var state = try task.load()
     let savedModel = state.json["session"]["model"].string ?? ""
@@ -285,11 +317,13 @@ public enum FlowCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: flow.sh start --model <id> [--effort <level>] --context <file>...
+    Usage: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket> [--context <file>]...
            flow.sh [--model <id>] [--effort <level>] [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
-    start saves the task with task.sh start, keeps the --context files (the ticket, the spec, decisions) for
-    every review, and checks the tools the stages need. Then, and on every later run, it takes each step
+    start saves the task with task.sh start, records its ticket, a note whose status is ready-for-agent, or
+    --no-ticket for a chore with none, whose short note of its why and what done looks like is a --context,
+    keeps the ticket and the --context files (the spec, decisions) for every review, and checks the tools the
+    stages need. Then, and on every later run, it takes each step
     that needs no one: it activates the next stage, runs the checks that haven't passed on this commit,
     completes a stage whose gate passes, and has the other family review the design at S3 and the
     candidate at S7, or continues a review that was interrupted. It stops at the session's turn, such as
@@ -324,6 +358,24 @@ public enum FlowCommand {
     default:
       Log.error("\(error)")
     }
+  }
+
+  /// The status: of a note's frontmatter, the lines between a first `---` and the next, or nil without one
+  static func status(ofNote text: String) -> String? {
+    let lines = text.components(separatedBy: "\n")
+    guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else {
+      return nil
+    }
+
+    for line in lines.dropFirst() {
+      if line.trimmingCharacters(in: .whitespaces) == "---" {
+        return nil
+      }
+      if line.hasPrefix("status:") {
+        return line.dropFirst("status:".count).trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'"))
+      }
+    }
+    return nil
   }
 
   /// Who that is, and for the session, the settings any work it delegates runs with

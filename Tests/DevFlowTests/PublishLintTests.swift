@@ -1,0 +1,309 @@
+@testable import DevFlow
+import Foundation
+import Testing
+
+/// The PR template's headings, as Templates/pull_request_template.md has them
+private let template = """
+  ## Ticket
+
+  <!-- The note -->
+
+  ## Why
+
+  ## What changed
+
+  ## Flags
+
+  ## Schema change
+
+  ## Size
+
+  ## How to verify
+  """
+
+/// A body that fills in every section for a ticketed candidate of 120 counted lines that changes no flag or schema
+private func body(
+  ticket: String = "gates-02-publish", flags: String = "None", schema: String = "No", size: String = "120",
+)
+  -> String
+{
+  """
+  ## Ticket
+
+  \(ticket)
+
+  ## Why
+
+  The rules were prose.
+
+  ## What changed
+
+  publish checks them.
+
+  ## Flags
+
+  \(flags)
+
+  ## Schema change
+
+  \(schema)
+
+  ## Size
+
+  \(size) / 300 added lines of logic and infrastructure
+
+  ## How to verify
+
+  The suites.
+  """
+}
+
+private let facts = PublishLint.Facts(
+  size: 120, ticket: "gates-02-publish", schema: false, flagCases: false, gating: false,
+)
+
+// MARK: - PublishLintTitleTests
+
+struct PublishLintTitleTests {
+  @Test(arguments: [
+    "feat: Add the lint", "fix(publish): Refuse a body", "Chore!: Bump", "docs: Say so", "test: Cover it",
+  ])
+  func `a type prefix is refused`(title: String) {
+    #expect(PublishLint.title(title).count == 1)
+  }
+
+  @Test func `a trailing period is refused`() {
+    #expect(PublishLint.title("Check the PR's title and body before publishing.").count == 1)
+  }
+
+  @Test func `a plain imperative sentence passes, and so does a word that only starts like a type`() {
+    #expect(PublishLint.title("Check the PR's title and body before publishing") == [])
+    #expect(PublishLint.title("Fixture the stand-in: a template") == [])
+  }
+}
+
+// MARK: - PublishLintBodyTests
+
+struct PublishLintBodyTests {
+  @Test func `a complete body consistent with the candidate passes`() {
+    #expect(PublishLint.body(body(), template: template, facts: facts) == [])
+  }
+
+  @Test func `a missing heading is refused, naming it`() {
+    let text = body().replacing("## How to verify", with: "## Verify")
+    #expect(
+      PublishLint.body(text, template: template, facts: facts) == ["The body misses the PR template's ## How to verify"]
+    )
+  }
+
+  @Test func `a size other than the count is refused, and so is none`() {
+    #expect(PublishLint.body(body(size: "119"), template: template, facts: facts).count == 1)
+    #expect(PublishLint.body(body(size: "About a hundred"), template: template, facts: facts).count == 1)
+  }
+
+  @Test func `the ticket must name the recorded note`() {
+    #expect(PublishLint.body(body(ticket: "gates-03-start-merged"), template: template, facts: facts).count == 1)
+    #expect(PublishLint.body(body(ticket: "[[gates-02-publish]]"), template: template, facts: facts) == [])
+  }
+
+  @Test func `a task with no ticket says None, and one that didn't say isn't checked`() {
+    var none = facts
+    none.ticket = ""
+    #expect(PublishLint.body(body(ticket: "None."), template: template, facts: none) == [])
+    #expect(PublishLint.body(body(ticket: "gates-02-publish"), template: template, facts: none).count == 1)
+    none.ticket = nil
+    #expect(PublishLint.body(body(ticket: "Anything"), template: template, facts: none) == [])
+  }
+
+  @Test func `schema change follows the classification`() {
+    var schema = facts
+    schema.schema = true
+    #expect(PublishLint.body(body(schema: "No"), template: template, facts: schema).count == 1)
+    #expect(
+      PublishLint.body(
+        body(schema: "Yes: Workout gains a field, as the spec approved"), template: template, facts: schema,
+      ) == []
+    )
+    #expect(PublishLint.body(body(schema: "Yes"), template: template, facts: facts).count == 1)
+    #expect(PublishLint.body(body(schema: "Not really"), template: template, facts: facts).count == 1)
+  }
+
+  @Test func `flags says None only while no case is added or removed`() {
+    var cases = facts
+    cases.flagCases = true
+    #expect(PublishLint.body(body(flags: "`None`"), template: template, facts: cases).count == 1)
+    #expect(
+      PublishLint.body(body(flags: "Adds `raceForm`, on in developer tools"), template: template, facts: cases) == []
+    )
+  }
+
+  @Test func `flags names a flag only when a case changes or a change gates on one`() {
+    let named = body(flags: "Gates the race form behind `raceForm`")
+    #expect(PublishLint.body(named, template: template, facts: facts).count == 1)
+    var gating = facts
+    gating.gating = true
+    #expect(PublishLint.body(named, template: template, facts: gating) == [])
+    #expect(PublishLint.body(body(flags: "None"), template: template, facts: gating) == [])
+  }
+}
+
+// MARK: - PublishLintForbiddenTests
+
+struct PublishLintForbiddenTests {
+  @Test func `an HTML comment is refused, but not the report's markers`() {
+    #expect(PublishLint.forbidden("## Ticket\n\n<!-- The note -->\n").count == 1)
+    let report = "\(PublishCommand.reportStart)\n## Local review\n\(PublishCommand.reportEnd)\n"
+    #expect(PublishLint.forbidden(report) == [])
+  }
+
+  @Test(arguments: [
+    "See https://claude.ai/artifact/123", "See https://CLAUDE.ai/code/artifact/abc", "Thanks @Claude", "cc @codex",
+  ])
+  func `an artifact link or an agent's mention is refused, in any case`(text: String) {
+    #expect(PublishLint.forbidden(text).count == 1)
+  }
+
+  @Test func `the report's quoted text is neutralized, so the whole body passes`() {
+    let quoted = "A finding: <!-- hidden --> asks @Claude and @codex, see https://claude.ai/code/artifact/abc."
+    let neutral = PublishLint.neutralize(quoted)
+    #expect(neutral == "A finding: &lt;!-- hidden --> asks Claude and codex, see (artifact link removed).")
+    #expect(PublishLint.forbidden(neutral) == [])
+  }
+}
+
+// MARK: - PublishLintArtifactTests
+
+struct PublishLintArtifactTests {
+  @Test func `every image in the folder is on the page, as is or percent-encoded`() {
+    let fixture = Fixture()
+    fixture.write("artifact/index.html", #"<img src="race.png"><img src="shots/dark%20mode.jpg">"#)
+    fixture.write("artifact/race.png", "")
+    fixture.write("artifact/shots/dark mode.jpg", "")
+    fixture.write("artifact/notes.txt", "")
+    #expect(PublishLint.artifact("\(fixture.root)/artifact") == [])
+  }
+
+  @Test func `an image the page doesn't show is refused, naming it`() {
+    let fixture = Fixture()
+    fixture.write("artifact/index.html", #"<img src="race.png">"#)
+    fixture.write("artifact/race.png", "")
+    fixture.write("artifact/light.PNG", "")
+    #expect(
+      PublishLint.artifact("\(fixture.root)/artifact") == [
+        "The artifact's index.html doesn't show light.PNG, which its folder holds"
+      ]
+    )
+  }
+
+  @Test func `a folder without index_html is refused`() {
+    let fixture = Fixture()
+    fixture.write("artifact/race.png", "")
+    #expect(PublishLint.artifact("\(fixture.root)/artifact").count == 1)
+  }
+}
+
+// MARK: - FlagCasesTests
+
+struct FlagCasesTests {
+  // MARK: Internal
+
+  @Test func `the cases are the declaration's own, with comments, strings and nested blocks left out`() {
+    #expect(PublishLint.flagCases(in: source) == ["dummy", "raceForm", "splits", "relay", "teams", "later"])
+  }
+
+  @Test func `a file without the enum has none`() {
+    #expect(PublishLint.flagCases(in: "enum Other {\n  case unrelated\n}\n") == [])
+  }
+
+  @Test
+  func `a case added to the enum is a flag change, one added to another enum isn't, and an isEnabled( line gates`()
+    throws
+  {
+    let fixture = Fixture()
+    fixture.write("FeatureFlagKit/Sources/DevelopmentFlag.swift", source)
+    fixture.write("RaceKit/Sources/RaceForm.swift", "struct RaceForm {}\n")
+    fixture.repository()
+    fixture.write(
+      "FeatureFlagKit/Sources/DevelopmentFlag.swift",
+      source.replacing("case unrelated", with: "case unrelated, another"),
+    )
+    fixture.commitAll("Another enum's case")
+    try expectChanges(fixture, false, false)
+
+    fixture.write(
+      "RaceKit/Sources/RaceForm.swift", "struct RaceForm {\n  var shown: Bool { flags.isEnabled(.raceForm) }\n}\n",
+    )
+    fixture.commitAll("Gate the form")
+    try expectChanges(fixture, false, true)
+
+    fixture.write(
+      "FeatureFlagKit/Sources/DevelopmentFlag.swift", source.replacing("  case later\n", with: ""),
+    )
+    fixture.commitAll("Remove a flag")
+    try expectChanges(fixture, true, true)
+  }
+
+  // MARK: Private
+
+  /// The shape the adding-feature-flag skill gives, with a second enum and a switch of its own in the file
+  private let source = """
+    /// Local flags. A doc comment's brace } and its word case dummyComment don't count.
+    public enum DevelopmentFlag: String, CaseIterable, Sendable {
+      /// Gates nothing }
+      case dummy
+      case raceForm, splits = "split-times"
+      case
+        relay,
+        teams
+      /* A block /* nested } */ case blocked */
+
+      var title: String {
+        switch self {
+        case .dummy: "Dummy {"
+        case .raceForm, .splits, .relay, .teams: #"Raw "} case raw"#
+        }
+      }
+
+      var note: String {
+        \"\"\"
+        A multiline } note
+        case multiline
+        \"\"\"
+      }
+
+      func matches(_ value: Int?) -> Bool {
+        switch value {
+        case let .some(number): number > 0
+        case .none: false
+        }
+      }
+
+      case later
+    }
+
+    enum Other {
+      case unrelated
+    }
+    """
+}
+
+/// What flagChanges reads in the fixture's checkout
+private func expectChanges(_ fixture: Fixture, _ cases: Bool, _ gating: Bool) throws {
+  let changes = try PublishCommand.flagChanges(fixture.context)
+  #expect(changes.cases == cases)
+  #expect(changes.gating == gating)
+}
+
+// MARK: - NoteStatusTests
+
+struct NoteStatusTests {
+  @Test func `the status comes from the frontmatter only`() {
+    #expect(
+      FlowCommand.status(ofNote: "---\ndate: 2026-11-03\nstatus: ready-for-agent\n---\n\n# Publish lint\n")
+        == "ready-for-agent"
+    )
+    #expect(FlowCommand.status(ofNote: "---\nstatus: \"done\"\n---\n") == "done")
+    #expect(FlowCommand.status(ofNote: "---\ndate: 2026-11-03\n---\nstatus: ready-for-agent\n") == nil)
+    #expect(FlowCommand.status(ofNote: "# A note\nstatus: ready-for-agent\n") == nil)
+  }
+}

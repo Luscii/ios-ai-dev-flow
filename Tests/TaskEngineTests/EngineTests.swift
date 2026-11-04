@@ -421,3 +421,16 @@ struct TimingsTests {
     )
   }
 }
+
+// MARK: - TicketTests
+
+struct TicketTests {
+  @Test func `a task records its ticket, a chore's none, and one started before 1_2_0 neither`() throws {
+    var state = try started()
+    #expect(state.ticket == nil)
+    state.recordTicket("")
+    #expect(state.ticket == "")
+    state.recordTicket("/vault/issues/gates-02-publish.md")
+    #expect(state.ticket == "/vault/issues/gates-02-publish.md")
+  }
+}

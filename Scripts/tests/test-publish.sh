@@ -24,8 +24,10 @@ git -C "$REPO" remote add origin "$TMP/origin.git"
 git -C "$REPO" push --quiet origin HEAD:main
 git -C "$REPO" fetch --quiet origin main
 mkdir -p "$REPO/Scripts"
-cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$REPO/Scripts/"
-printf '.dev/\nScripts/\n' >> "$REPO/.git/info/exclude"
+cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" "$REPO/Scripts/"
+printf '.dev/\nScripts/\n.github/\n' >> "$REPO/.git/info/exclude"
+mkdir -p "$REPO/.github"
+cp "$SCRIPTS/../Templates/pull_request_template.md" "$REPO/.github/"
 # Checks that pass at once
 mkdir -p "$TMP/checks" "$TMP/bin" "$TMP/fake"
 for name in check build test; do
@@ -38,7 +40,7 @@ jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name
 # body and whether each attachment is there for it to upload. For the mark-viewed step it answers the PR's
 # head and an empty file list, recording the PR asked about in viewed.log. $TMP/fake holds its switches:
 # no-attach for a gh too old to attach images, attach-fails for an upload that fails, and open-pr, the number
-# of the branch's open PR.
+# of the branch's open PR, and title, the PR's title.
 cat > "$TMP/bin/gh" <<EOF
 #!/bin/bash
 case "\$*" in
@@ -49,6 +51,7 @@ case "\$*" in
     for i in \$(seq 2000); do echo "      --option-\$i   Another option"; done
     ;;
   "pr view"*headRefOid*) git -C "$REPO" rev-parse HEAD ;;
+  "pr view"*title*) cat "$TMP/fake/title" 2> /dev/null || echo "Publish the review package" ;;
   "pr list"*) cat "$TMP/fake/open-pr" 2> /dev/null || echo null ;;
   "pr view"*) cat "$TMP/fake/body.md" ;;
   "api graphql"*)
@@ -71,14 +74,38 @@ esac
 EOF
 chmod +x "$TMP/bin/gh"
 
-printf '## Ticket\n\nlocal-ai-workflow-06\n\n## Why\n\nJavier reviews a finished candidate.\n' > "$TMP/template.md"
 printf 'not a screenshot\n' > "$TMP/after.png"
+# The Artifact a visual candidate gives the reviewer: a page showing every screenshot in its folder
+mkdir -p "$TMP/artifact"
+printf 'not a screenshot\n' > "$TMP/artifact/race.png"
+printf '<img src="race.png" alt="The race screen">\n' > "$TMP/artifact/index.html"
 
 task() {
   "$REPO/Scripts/task.sh" "$@" 2>&1
 }
 
+# size: pr-size's count of the worktree, as a body's Size gives it
+size() {
+  (cd "$REPO" && ./Scripts/pr-size.sh 2>&1) | grep -oE '[0-9]+ / [0-9]+' | head -n 1
+}
+
+# body <file> <why>: the PR template filled in, with the count as it is now. TICKET, FLAGS and SCHEMA give their
+# sections.
+body() {
+  printf '## Ticket\n\n%s\n\n## Why\n\n%s\n\n## What changed\n\nThe race screen shows the splits.\n\n## Flags\n\n%s\n\n## Schema change\n\n%s\n\n## Size\n\n%s added lines of logic and infrastructure\n\n## How to verify\n\nThe suites.\n' \
+    "${TICKET:-local-ai-workflow-06}" "$2" "${FLAGS:-None}" "${SCHEMA:-No}" "$(size)" > "$1"
+}
+
+# sized: the PR's body on GitHub with the count as it is now, as the body an update keeps has to say
+sized() {
+  sed -E "s|^[0-9]+ / [0-9]+ added lines|$(size) added lines|" "$TMP/fake/body.md" > "$TMP/sized.md"
+  mv "$TMP/sized.md" "$TMP/fake/body.md"
+}
+
+# publish: publish.sh, with the bodies the session would write for the candidate, template.md and rewritten.md
 publish() {
+  body "$TMP/template.md" "Javier reviews a finished candidate."
+  body "$TMP/rewritten.md" "The body, rewritten."
   (cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh "$@" 2>&1)
 }
 
@@ -236,7 +263,7 @@ reset
 to_s8 "[$(finding Low)]" "[]" --no-ui
 COMMIT="$(git -C "$REPO" rev-parse HEAD)"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" \
-  --ticket "$TMP/template.md" --artifact "$TMP/fake/../checks")"
+  --ticket "$TMP/template.md" --artifact "$TMP/fake/../artifact")"
 status=$?
 expect "A current candidate opens its PR" test "$status" -eq 0 \
   -a "$(grep -c "^pr create --base main --head chore/race-screen --title Publish the review package" "$TMP/calls.log")" = "1"
@@ -253,7 +280,7 @@ expect "UI/UX that doesn't apply says why" has "- UI/UX: not applicable. Only th
 expect "A deferred Low finding is reported" \
   has "- F1 Low, code, \`RaceScreen.swift:1\`: The splits re-sort on every render. Deferred: Sort them on load." "$TMP/fake/body.md"
 expect "The uncounted files are ticked as viewed" test "$(cat "$TMP/viewed.log")" = "151"
-expect "The ticket and artifact are left for the reviewer" test -f "$REPO/.dev/review/151/ticket.md" -a -f "$REPO/.dev/review/151/test"
+expect "The ticket and artifact are left for the reviewer" test -f "$REPO/.dev/review/151/ticket.md" -a -f "$REPO/.dev/review/151/index.html"
 expect "Nothing is attached for a candidate with no UI" test ! -e "$TMP/attached.log"
 
 expect "A body without an attribution ends with the report" test "$(tail -n 1 "$TMP/fake/body.md")" = "<!-- local-review:end -->"
@@ -265,6 +292,7 @@ task stage S9 active > /dev/null
 task back S4 --reason "Javier asked for the splits sorted" --fix F1 > /dev/null
 to_s8 "[]" "[{\"id\": \"F1\", \"status\": \"fixed\", \"note\": \"They sort on load.\"}]" --no-ui
 NEXT="$(git -C "$REPO" rev-parse HEAD)"
+sized
 output="$(publish)"
 status=$?
 expect "A later candidate updates the saved PR instead of opening another" test "$status" -eq 0 \
@@ -290,6 +318,7 @@ task stage S7 completed > /dev/null
 task stage S8 active > /dev/null
 task stage S8 completed > /dev/null
 LAST="$(git -C "$REPO" rev-parse HEAD)"
+sized
 output="$(publish)"
 status=$?
 expect "The change Javier asked for updates the PR" test "$status" -eq 0 \
@@ -315,6 +344,7 @@ task stage S7 completed > /dev/null
 task stage S8 active > /dev/null
 task stage S8 completed > /dev/null
 REBASED="$(git -C "$REPO" rev-parse HEAD)"
+sized
 output="$(publish)"
 status=$?
 expect "A candidate rebased on main replaces the PR's branch" test "$status" -eq 0 \
@@ -331,6 +361,7 @@ to_s7 --no-ui
 task stage S7 completed > /dev/null
 task stage S8 active > /dev/null
 task stage S8 completed > /dev/null
+sized
 output="$(publish)"
 status=$?
 expect "A branch pushed to since this worktree saw it is refused, with nothing published" test "$status" -ne 0 \
@@ -343,17 +374,17 @@ git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$REBASED"
 # A UI candidate needs its screenshots chosen from its own captures
 reset
 to_s8 "[]"
-output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --artifact "$TMP/artifact")"
 status=$?
 expect "A UI candidate without screenshots is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "Choose its screenshots: --screenshot <capture id>" <<< "$output")"
-output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot 7)"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot 7 --artifact "$TMP/artifact")"
 status=$?
 expect "A capture that isn't of the candidate is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "Capture 7 doesn't show candidate 1" <<< "$output")"
 touch "$TMP/fake/no-attach"
 CAPTURE="$(state '.candidates[0].ui.captures[0].id')"
-output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE" --artifact "$TMP/artifact")"
 status=$?
 expect "A gh that can't attach images is refused before anything is pushed" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "gh version 2.86.0 (2026-01-21) can't attach images" <<< "$output")" \
@@ -361,7 +392,7 @@ expect "A gh that can't attach images is refused before anything is pushed" test
 rm "$TMP/fake/no-attach"
 
 # Screenshots are uploaded with their captions as alt text, and the body refers to them by the same names
-output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE" --artifact "$TMP/artifact")"
 status=$?
 expect "A screenshot is attached with its caption as alt text" test "$status" -eq 0 \
   -a "$(cat "$TMP/attached.log")" = "screenshot-$CAPTURE.png#The race screen after, in dark mode"
@@ -371,8 +402,7 @@ expect "The UI/UX outcome is reported" has "- UI/UX: accepted. The race screen r
 # An update of the same candidate keeps the screenshots the PR shows, and once Javier's review started it
 # returns to the PR stage itself
 task stage S9 active > /dev/null
-printf '## Why\n\nThe body, rewritten.\n' > "$TMP/rewritten.md"
-output="$(publish --body "$TMP/rewritten.md")"
+output="$(publish --body "$TMP/rewritten.md" --artifact "$TMP/artifact")"
 status=$?
 expect "An update without --screenshot keeps the PR's screenshots of the candidate" test "$status" -eq 0 \
   -a "$(wc -l < "$TMP/attached.log" | tr -d ' ')" = "1" -a -n "$(grep -F "keeps the screenshots it shows of candidate 1" <<< "$output")"
@@ -381,7 +411,7 @@ expect "And the rewritten sections" has "The body, rewritten." "$TMP/fake/body.m
 expect "Javier's review is returned to the PR stage, which completes again" \
   test "$(state '[.stages[] | select(.id == "PR" or .id == "S9") | .status] | join(" ")')" = "completed pending" \
   -a "$(state '.stages[] | select(.id == "S9") | .history | length')" = "1"
-output="$(publish --screenshot "$CAPTURE#The race screen, again")"
+output="$(publish --screenshot "$CAPTURE#The race screen, again" --artifact "$TMP/artifact")"
 status=$?
 expect "A new --screenshot replaces them" test "$status" -eq 0 \
   -a "$(tail -1 "$TMP/attached.log")" = "screenshot-$CAPTURE.png#The race screen, again" \
@@ -392,7 +422,7 @@ reset
 to_s8 "[]"
 touch "$TMP/fake/attach-fails"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE#The race screen" \
-  --ticket "$TMP/template.md")"
+  --ticket "$TMP/template.md" --artifact "$TMP/artifact")"
 status=$?
 expect "A failed upload saves the PR and leaves its stage active" test "$status" -eq 1 \
   -a "$(state '"\(.pr.number) \(.stages[] | select(.id == "PR") | .status)"')" = "151 active" \
@@ -400,7 +430,7 @@ expect "A failed upload saves the PR and leaves its stage active" test "$status"
 expect "A failed upload still ticks the viewed files and leaves the review material" \
   test "$(cat "$TMP/viewed.log")" = "151" -a -f "$REPO/.dev/review/151/ticket.md"
 rm "$TMP/fake/attach-fails"
-output="$(publish --screenshot "$CAPTURE#The race screen")"
+output="$(publish --screenshot "$CAPTURE#The race screen" --artifact "$TMP/artifact")"
 status=$?
 expect "Running it again updates that PR" test "$status" -eq 0 \
   -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(grep -c "^pr edit 151" "$TMP/calls.log")" = "1" \
@@ -422,6 +452,126 @@ reset
 output="$(task stage PR completed)"
 status=$?
 expect "The PR stage completes only by publishing" test "$status" -eq 1 -a -n "$(grep -F "publish.sh" <<< "$output")"
+
+# refused <name> [publish's arguments]...: publish refuses, says why, and pushes and opens nothing
+refused() {
+  local name="$1" says="$2"
+  shift 2
+  rm -f "$TMP/calls.log"
+  PUSHED="$(git -C "$TMP/origin.git" rev-parse --verify --quiet chore/race-screen || echo none)"
+  output="$(publish "$@")"
+  status=$?
+  expect "$name" test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F -- "$says" <<< "$output")" \
+    -a "$(git -C "$TMP/origin.git" rev-parse --verify --quiet chore/race-screen || echo none)" = "$PUSHED"
+}
+
+# The title is a plain sentence: no type prefix, no trailing period, the PR's own on an update without one
+reset
+to_s8 "[]" "[]" --no-ui
+refused "A title with a type prefix is refused" "type prefix" --title "feat: Publish the review package" --body "$TMP/template.md"
+refused "A title with a trailing period is refused" "ends with a period" --title "Publish the review package." --body "$TMP/template.md"
+echo 151 > "$TMP/fake/open-pr"
+echo "fix: Publish the review package." > "$TMP/fake/title"
+refused "An adopted PR's own title is checked, for both its problems" "ends with a period" --body "$TMP/template.md"
+expect "Both are named at once" has "type prefix" <(echo "$output")
+rm "$TMP/fake/open-pr" "$TMP/fake/title"
+
+# The body follows the template, with nothing left of its comments, no artifact and no mention of an agent
+body "$TMP/bad.md" "Javier reviews a finished candidate."
+grep -v "^## How to verify" "$TMP/bad.md" > "$TMP/missing.md"
+refused "A body missing a heading of the template is refused, naming it" "misses the PR template's ## How to verify" \
+  --title "Publish the review package" --body "$TMP/missing.md"
+printf '<!-- The problem or goal -->\n' >> "$TMP/bad.md"
+refused "A body keeping an HTML comment is refused" "keeps an HTML comment" --title "Publish the review package" --body "$TMP/bad.md"
+body "$TMP/bad.md" "Javier shows it in https://claude.ai/code/artifact/abc to @Codex."
+refused "A body linking an Artifact is refused" "links an Artifact" --title "Publish the review package" --body "$TMP/bad.md"
+expect "And one mentioning an agent, in any case" has "mentions @codex" <(echo "$output")
+SCHEMA="Yes: the splits" body "$TMP/bad.md" "Javier reviews a finished candidate."
+refused "A schema change the classification doesn't have is refused" "Schema change says Yes" \
+  --title "Publish the review package" --body "$TMP/bad.md"
+FLAGS="Gates the splits behind \`raceSplits\`" body "$TMP/bad.md" "Javier reviews a finished candidate."
+refused "A flag named while the diff neither changes nor reads one is refused" "Flags names a flag" \
+  --title "Publish the review package" --body "$TMP/bad.md"
+body "$TMP/bad.md" "Javier reviews a finished candidate."
+sed -E 's|^[0-9]+ / ([0-9]+) added|999 / \1 added|' "$TMP/bad.md" > "$TMP/oversized.md"
+refused "A Size other than pr-size's count is refused, naming the count" "Size says 999, but pr-size counts $(size | cut -d' ' -f1)" \
+  --title "Publish the review package" --body "$TMP/oversized.md"
+
+# An update that keeps the PR's body after the count changed says the new Size
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+task stage S9 active > /dev/null
+task back S4 --by javier --reason "Javier: one more line" > /dev/null
+to_s7 --no-ui
+task stage S7 completed > /dev/null
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+refused "An update keeping a body whose Size is stale is refused" "but pr-size counts"
+sized
+output="$(publish)"
+expect "Once the body says the count, the update goes on" test $? -eq 0 -a "$(grep -c "^pr edit 151" "$TMP/calls.log")" = "1"
+
+# The report quotes the review's words, neutralized, so they can't break the body's rules
+reset
+to_s7 --no-ui
+jq -nc '{id: "", severity: "Low", location: "RaceScreen.swift:1", evidence: "Ask @Claude, as <!-- this --> says.",
+  expected: "None", remedy: "Leave it.", route: "implementation", inScope: true}' > "$TMP/quoted.json"
+review "[$(cat "$TMP/quoted.json")]"
+task stage S7 completed > /dev/null
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A report quoting a mention and a comment is published" test "$status" -eq 0 \
+  && has "Ask Claude, as &lt;!-- this --> says." "$TMP/fake/body.md"
+expect "With neither left in the body" test -z "$(grep -iF "@claude" "$TMP/fake/body.md")" \
+  -a "$(grep -c "<!--" "$TMP/fake/body.md")" = "2"
+
+# publish's ticket is the one the task started with
+reset
+to_s8 "[]" "[]" --no-ui
+printf -- '---\nstatus: ready-for-agent\n---\n\n# Race splits\n' > "$TMP/race-splits-01.md"
+jq --arg ticket "$TMP/race-splits-01.md" '.ticket = $ticket' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
+  && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+refused "A Ticket that doesn't name the task's note is refused" "doesn't name the task's ticket note, race-splits-01" \
+  --title "Publish the review package" --body "$TMP/template.md"
+refused "A --ticket other than the task's is refused" "The task's ticket is $TMP/race-splits-01.md" \
+  --title "Publish the review package" --body "$TMP/template.md" --ticket "$TMP/template.md"
+output="$(TICKET="[[race-splits-01]]" publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "Without --ticket, the task's ticket is the one copied for the reviewer" test "$status" -eq 0 \
+  -a "$(cat "$REPO/.dev/review/151/ticket.md" 2> /dev/null)" = "$(cat "$TMP/race-splits-01.md")"
+reset
+to_s8 "[]" "[]" --no-ui
+jq '.ticket = ""' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+refused "A task with no ticket names none" "write None" --title "Publish the review package" --body "$TMP/template.md"
+refused "And takes no --ticket" "started with --no-ticket" --title "Publish the review package" --body "$TMP/template.md" \
+  --ticket "$TMP/race-splits-01.md"
+
+# A visual candidate gives the reviewer its Artifact, whose page shows every screenshot in its folder
+reset
+to_s8 "[]"
+CAPTURE="$(state '.candidates[0].ui.captures[0].id')"
+refused "A visual candidate without --artifact is refused" "--artifact <folder>" --title "Publish the review package" \
+  --body "$TMP/template.md" --screenshot "$CAPTURE"
+cp -R "$TMP/artifact" "$TMP/partial"
+printf 'not a screenshot\n' > "$TMP/partial/light mode.png"
+refused "An artifact whose page leaves out a screenshot in its folder is refused, naming it" "doesn't show light mode.png" \
+  --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE" --artifact "$TMP/partial"
+
+# Flags names a DevelopmentFlag case the diff adds or removes
+reset
+BEFORE="$(git -C "$REPO" rev-parse HEAD)"
+mkdir -p "$REPO/FeatureFlagKit/Sources/FeatureFlagKit"
+printf 'public enum DevelopmentFlag: String, CaseIterable {\n  case raceSplits\n}\n' \
+  > "$REPO/FeatureFlagKit/Sources/FeatureFlagKit/DevelopmentFlag.swift"
+git -C "$REPO" add -A
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Flag the splits"
+to_s8 "[]" "[]" --no-ui
+refused "Flags saying None while the diff adds a DevelopmentFlag case is refused" "Flags says None" \
+  --title "Publish the review package" --body "$TMP/template.md"
+output="$(FLAGS="Adds \`raceSplits\`, on in developer tools" publish --title "Publish the review package" --body "$TMP/template.md")"
+expect "Flags naming it is published" test $? -eq 0
+git -C "$REPO" reset --quiet --hard "$BEFORE"
 
 # A branch that conflicts with origin/main, as publish fetches it, is neither pushed nor published
 reset

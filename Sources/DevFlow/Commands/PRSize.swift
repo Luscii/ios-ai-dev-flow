@@ -83,7 +83,29 @@ public enum PRSizeCommand {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
     }
-    let commit = arguments.first ?? ""
+    let total = try count(ctx, commit: arguments.first ?? "")
+    let project = ctx.project
+    let target = project.sizeTarget
+    let limit = project.sizeLimit
+    let summary = "\(total) / \(target) added lines of logic and infrastructure"
+    if total <= target {
+      Log.success("PR size: \(summary)")
+    } else if total <= limit {
+      Log.success("PR size: \(summary), over the target but within the \(limit)-line limit")
+    } else if let override = ctx.environment["PR_SIZE_OVERRIDE"], override.isEmpty == false {
+      Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(override)")
+    } else {
+      Log.error("PR size: \(summary), over the \(limit)-line limit")
+      Log.info("Split the work into more PRs. Going past the limit needs the user's explicit approval, then:")
+      Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" git push")
+      Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
+      throw Exit(1)
+    }
+  }
+
+  /// The added lines of logic and infrastructure since the branch left origin/main: of the commit, or of the
+  /// whole working tree when it's empty. publish checks the body's Size against it.
+  public static func count(_ ctx: Context, commit: String) throws -> Int {
     guard ctx.git(["rev-parse", "--verify", "--quiet", baseRef]) != nil else {
       throw Failure("\(baseRef) not found. Run 'git fetch origin' first.")
     }
@@ -111,27 +133,11 @@ public enum PRSizeCommand {
 
     var total = 0
     let project = ctx.project
-    let target = project.sizeTarget
-    let limit = project.sizeLimit
     for (added, path) in parse(numstat.stdout) where CountedFiles.isCounted(path, project: project) {
       Log.debug("\(added)\t\(path)")
       total += added
     }
-
-    let summary = "\(total) / \(target) added lines of logic and infrastructure"
-    if total <= target {
-      Log.success("PR size: \(summary)")
-    } else if total <= limit {
-      Log.success("PR size: \(summary), over the target but within the \(limit)-line limit")
-    } else if let override = ctx.environment["PR_SIZE_OVERRIDE"], override.isEmpty == false {
-      Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(override)")
-    } else {
-      Log.error("PR size: \(summary), over the \(limit)-line limit")
-      Log.info("Split the work into more PRs. Going past the limit needs the user's explicit approval, then:")
-      Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" git push")
-      Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
-      throw Exit(1)
-    }
+    return total
   }
 
   // MARK: Internal
