@@ -63,6 +63,7 @@ reset_fakes() {
   {"path": "LocalizationKit/Sources/LocalizationKit/Resources/de.lproj/Localizable.strings", "viewerViewedState": "VIEWED"},
   {"path": "Docs/CloudKitSync.md", "viewerViewedState": "UNVIEWED"},
   {"path": "Scripts/pr-size.sh", "viewerViewedState": "UNVIEWED"},
+  {"path": "Skills/process/opening-pr/SKILL.md", "viewerViewedState": "UNVIEWED"},
   {"path": "AGENTS.md", "viewerViewedState": "UNVIEWED"}
 ], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}}
 JSON
@@ -95,7 +96,7 @@ output="$(mark_viewed 67)"
 status=$?
 ticked="$(cat "$TMP/ticked.log" 2>/dev/null)"
 if [ "$status" -eq 0 ] && [ "$ticked" = "$EXPECTED_TICKS" ] \
-  && grep -q "ticked 4 files as viewed, leaving 3 of logic and infrastructure" <<< "$output"; then
+  && grep -q "ticked 4 files as viewed, leaving 4 of logic and infrastructure" <<< "$output"; then
   pass "It ticks the uncounted files that aren't ticked yet"
 else
   fail "It ticks the uncounted files that aren't ticked yet" "exit $status, ticked:

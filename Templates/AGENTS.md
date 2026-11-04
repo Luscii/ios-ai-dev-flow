@@ -39,6 +39,12 @@ The hard rules:
   to 500, the hard limit. Over 300 before any code, or heading past 500, stop and
   propose a split. Don't squeeze code to fit a number, and never set
   `PR_SIZE_OVERRIDE` without the user's explicit approval in chat.
+- The generic skills and `Docs/development-process.md` are dev-flow's, linked by
+  `dev install` through `.dev/framework`: never edit them here, since a change to
+  one is a dev-flow PR. This project's own specifics for a skill go in
+  `.dev/skills/<skill>.md`, which the skill reads with itself, and those several
+  skills share in `.dev/datasets.md` and `.dev/platforms.md`. A skill only this
+  project has stays a folder of its own in `.agents/skills`.
 {{apple}}
 - Before the PR, the other family reviews the work locally: `flow.sh` hands a risky
   task's design to it at S3, and the committed candidate, with its checks and

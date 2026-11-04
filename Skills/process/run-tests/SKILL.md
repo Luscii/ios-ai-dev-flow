@@ -1,0 +1,85 @@
+---
+name: run-tests
+description: Run the project's tests (an app's AllTests scheme, or the checks a package configures), with recovery steps for stale workspace or mocks. Use when the user says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run ModelKit tests", or after changes that need test verification.
+---
+
+# Running the Tests
+
+The project's tests are among the checks `.dev/config.json` lists, which S5 runs on the candidate's commit: `./Scripts/config.sh checks` prints each one's `name` and `command`. Run the ones that test, as their `command` says: in an app, `./Scripts/test.sh`; in a package without the Apple commands, its own, such as `swift test` and a script of bash suites. The rest of this skill is for an app's `test.sh`, and the last section for any Swift Testing suite.
+
+When `.dev/skills/run-tests.md` exists, read it too: the project's own additions to this skill, such as a suite that needs a step of its own.
+
+## In an app
+
+```bash
+./Scripts/test.sh
+```
+
+Runs every test on its own "<name> Tests" simulator, which it creates on first use with the device type and runtime of the "<name>" simulator, `<name>` being the app's (`./Scripts/config.sh name`). Tests never shut down "<name>", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
+
+```bash
+./Scripts/test.sh --kit ModelKit             # only ModelKit's tests; repeat --kit for more Kits
+./Scripts/test.sh --mac                      # on the Mac, with no simulator, when the app ships there
+./Scripts/test.sh --simulator "<simulator>"  # specific simulator
+./Scripts/test.sh --device                   # auto-detect connected device
+./Scripts/test.sh --device 00001234-ABCDEF   # specific device by UUID
+```
+
+`--kit` is for runs while iterating. It still builds every test target, and a change in one Kit can break another Kit's tests, so run the full suite before every push.
+
+### Test targets included
+
+The `AllTests` scheme is generated from `allTestTargets` in `Project.swift`. Treat that array as the source of truth; do not maintain a duplicate target list in this skill.
+
+### If tests fail to launch
+
+The workspace may need regenerating:
+
+```bash
+./Scripts/generate.sh
+./Scripts/test.sh
+```
+
+### If a mock is stale or missing
+
+Regenerate mocks first:
+
+```bash
+./Scripts/sourcery.sh
+./Scripts/test.sh
+```
+
+### Clean-state verification
+
+An incremental test pass can hide stale generated files. Before declaring a broad test or refactor task complete, run the clean project gate:
+
+```bash
+./Scripts/local-pipeline.sh
+```
+
+It cleans, regenerates, checks, builds, and runs `AllTests` with the pinned toolchain.
+
+### If xcbeautify hides the compiler diagnostic
+
+Filter a rerun to errors while preserving the test script's exit status:
+
+```bash
+set -o pipefail
+./Scripts/test.sh 2>&1 | rg -C 3 '(\[x\]|error:|Testing failed|failures\)|Tests failed)'
+```
+
+Use this only for diagnosis, then rerun `./Scripts/test.sh` normally for final evidence.
+
+## If a Swift Testing macro reports an unhandled throw
+
+Some toolchains diagnose a throwing or `rethrows` collection operation inside `#expect` as `call can throw, but it is not marked with 'try'`. Evaluate the operation before the macro and assert the result:
+
+```swift
+let allArchived = items.allSatisfy(\.isArchived)
+#expect(allArchived)
+
+let persisted = try modelContext.fetchAll(Item.self)
+#expect(persisted.count == 2)
+```
+
+Precomputing also prevents SwiftFormat from converting a closure back into a key-path expression inside `#expect`.

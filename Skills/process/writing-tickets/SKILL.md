@@ -1,0 +1,108 @@
+---
+name: writing-tickets
+description: Split a spec into tickets that each land as one PR — propose the breakdown, then after approval write ticket notes in the vault's issues/ folder and task lines in the project's backlog. Also covers combining written tickets into bigger ones, fetching a ticket, finding the next one, logging progress on it, and marking it done when its PR merges. Use when the user says "break this into tickets", "create the tickets", "split the spec", "combine the tickets", "re-slice the tickets", "what's the next ticket", "fetch the ticket", "work on <ticket>", "the PR is merged", or right after a spec note is written.
+---
+
+# Writing Tickets
+
+The project tracks work in the Obsidian vault, never on GitHub; never create GitHub issues. A ticket is a note in `issues/` plus a task line in the backlog that links to it. General backlog conventions (prefixes, priorities, release groups, the roadmap) are in the `roadmap` skill. This skill covers the ticket-specific parts.
+
+- **Product folder**: the vault folder `./Scripts/config.sh vault` prints. Its last component, `<folder>` below, names the project's notes.
+- **Specs**: `specs/`. Tickets link to their spec.
+- **Ticket notes**: `issues/`
+- **Backlog**: `<folder>-tasks.md`, section `## Tasks`. The `## Open` and `## Recently done` blocks are queries; never edit them.
+
+When `.dev/skills/writing-tickets.md` exists, read it too: the project's own additions to this skill, such as a prefix or a criterion its tickets always carry.
+
+## 1. Propose the breakdown
+
+Read the spec, then propose the tickets in chat, in dependency order (blockers first). For each ticket give:
+
+- title
+- prefix
+- one line on what it delivers
+- blockers
+- an estimate of counted lines
+
+Wait for the user to approve the breakdown before writing anything.
+
+Size and shape rules (from `Docs/development-process.md`):
+
+- **One ticket is one PR, at 150–300 lines**: estimate 150 to 300 added lines of logic and infrastructure: hand-written Swift, scripts, build and tool config, and the development process's files (AGENTS.md, `Docs/development-process.md`, the skills, and the PR template). Tests, demo fixtures (what the config's `size.uncounted` leaves out, such as datasets and the previews' sample data), generated files, localizations, other docs, and assets don't count. Split anything estimated over 300. Code moved into a new type or file counts every moved line as added, so estimate a refactor at the size of what it moves.
+ A PR may still come out bigger than its estimate, up to the 500-line limit. Below 150, combine the ticket with work in the same area (the same screens or Kits), since every PR carries about an hour of fixed cost whatever its size. A ticket under 150 is fine only when it must land alone: a schema change, an urgent fix, or nothing else nearby.
+- **Bugs**: bugs on the same screen or Kit share one ticket. When you write a bug ticket and an open one covers the same screen or Kit, add the new bug to it instead. An unrelated bug, or an urgent one, gets its own ticket.
+- **Slices are independently mergeable**: each one builds, passes tests, and leaves `main` releasable.
+- **Flags**: if the feature's user-facing work spans more than one ticket, the first ticket that needs it adds the feature's `DevelopmentFlag`, and its user-facing tickets work behind that flag. The last ticket is "Launch \<feature\>", which deletes the flag.
+- **Schema changes**: each SwiftData schema change gets its own ticket, which lands early and is final on merge.
+- **Test data**: when the project has datasets (`.dev/datasets.md` lists them), a simulator check's rows come from one. A ticket whose check needs rows no recipe has names the recipe it adds or extends. Recipes are demo fixtures, so they don't count toward its estimate.
+
+## 2. Write the ticket notes
+
+One file per ticket in `issues/`, named `<feature-slug>-NN-<slug>.md` and numbered from `01` in dependency order. Filenames must be unique across the vault, because wikilinks resolve by name.
+
+```markdown
+---
+date: YYYY-MM-DD
+tags: [<folder>, issue]
+type: task
+status: ready-for-agent
+source-project: <folder>
+spec: "[[<spec-note-name>]]"
+---
+
+# <Title>
+
+Spec: [[<spec-note-name>]]
+
+## What to build
+
+<One paragraph from the user's perspective.>
+
+## Blocked by
+
+- [[<blocking-ticket-note>]], or "None (can start immediately)"
+
+## Acceptance criteria
+
+- [ ] <Observable, testable outcome>
+
+## Comments
+```
+
+Mention the flag in "What to build" when the ticket works behind one.
+
+A visual ticket's criteria say how it's validated: the text sizes, devices and appearances to check, for each item. They always include the default text size for a layout change, since a layout fixed for large sizes can regress there. The `validate-ui` skill builds the simulator check's matrix from these criteria.
+
+**Findings from an audit**, such as a simulator pass over a screen, are triaged before they're written into a ticket:
+
+- Check each against the Human Interface Guidelines with the `ux-design` skill. Standard iOS behavior, such as a floating button over content at rest or the system navigation bar truncating its subtitle, isn't a finding. Leave it out, or name it as checked and left as it is.
+- Verify each on the simulator as the ticket will describe it, so the ticket names the screen, the state and what breaks, and a fix can start from the code.
+- Copy the screenshots a ticket cites into `issues/attachments/<ticket-note>/` in the vault, and link them from the note. A worktree's `.dev/review/` and `.dev/tasks/` are deleted with it.
+
+## 3. Append the task lines
+
+Append one line per ticket to `## Tasks` in `<folder>-tasks.md`, inside its release group (above the matching `Release: X.Y.Z` line), in the same order:
+
+```
+- [ ] <Prefix>: <title> [[<issue-note>]] <priority> 🆔 <id> ⛔ <blocker-id>, <blocker-id>
+```
+
+- `🆔` and `⛔` are the Tasks plugin's dependency fields. Ids are short kebab-case slugs, unique within the file. A line with no `⛔` can start immediately.
+- The plugin only reads its signifiers (priority, `🆔`, `⛔`, `✅`) from the end of the line, so the wikilink goes before them.
+- Keep the title identical in the task line and the note. The task line is the index; the note is the ticket.
+
+## Combining written tickets
+
+To bring written tickets up to the 150–300-line range, propose the combined breakdown in chat as in step 1, with the tickets each new one replaces, and wait for approval. Then:
+
+- Write one new note per combined ticket, carrying every acceptance criterion and comment of the notes it replaces, and give it its own task line and `🆔`.
+- Set each replaced note's `status:` to `superseded`, add `Superseded by [[<new-note>]].` under its title, and remove its task line.
+- Point every `⛔` that named a replaced id at the new id, including the release and launch lines.
+
+## Working from tickets
+
+- **Next ticket**: the frontier is the open task lines whose `⛔` ids are all checked. Work top to bottom within it.
+- **Fetching a ticket**: open the issue note (the task line links to it) and the spec it names. The user normally names the ticket or pastes its task line.
+- **Progress**: append decisions and findings under `## Comments` as `### YYYY-MM-DD — <topic>`.
+- **Too big**: if a ticket's estimate comes out over 300, or the work heads past 500, stop and propose a split before writing more code.
+- **Done**: when the user says the PR merged, mark its ticket done right away. Tick the task line and append `✅ YYYY-MM-DD` with the merge date, since the Tasks plugin only stamps boxes ticked inside Obsidian. Then set the note's `status:` to `done`. A PR without a ticket needs nothing. Never move done items to the archive yourself.

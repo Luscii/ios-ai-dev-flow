@@ -159,7 +159,7 @@ public enum SyncWorktreesCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: sync-ignored.sh [worktree...]
+    Usage: sync-worktrees.sh [worktree...]
 
     Copy the gitignored-but-needed files from the main checkout into every linked worktree under
     .worktrees/, or only the ones named. DRY_RUN=1 previews the copy without copying anything.

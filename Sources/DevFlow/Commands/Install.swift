@@ -490,13 +490,17 @@ public enum ConfigCommand {
     if value == .null {
       value = key.split(separator: ".").reduce(json) { $0[String($1)] }
     }
+    // A path the config starts with ~, such as the vault folder, prints whole, so a command can use it quoted
+    let expanded = { (string: String) in
+      string.hasPrefix("~/") ? NSString(string: string).expandingTildeInPath : string
+    }
     switch value {
     case .null:
       throw Failure("\(Project.configFile) has no \(key)")
     case .string(let string):
-      Log.write(string)
+      Log.write(expanded(string))
     case .array(let elements):
-      try Log.write(elements.lazy.map { try $0.string ?? $0.text() }.joined(separator: "\n"))
+      try Log.write(elements.lazy.map { try $0.string.map(expanded) ?? $0.text() }.joined(separator: "\n"))
     default:
       try Log.write(value.text())
     }
@@ -508,6 +512,7 @@ public enum ConfigCommand {
     Usage: config.sh <key>
 
     Prints a value of .dev/config.json: a key of the project (name, bundleID, platforms, vault, skills...),
-    or a path into the file (size.target). A list prints one value per line. Exits 1 for a key the file lacks.
+    or a path into the file (size.target). A list prints one value per line, and a path that starts with ~
+    prints with the home folder in its place. Exits 1 for a key the file lacks.
     """
 }

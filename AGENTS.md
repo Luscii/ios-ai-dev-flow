@@ -39,9 +39,9 @@ is in the vault (`~/Vaults/Brain/javier/personal/product/dev-flow/specs/`).
 ## Development Process
 
 Trunk-based: `main` is always releasable, and every tag is a version a project
-pins. The full rules and their reasons are in Tepuy's
-`~/Code/tepuy-ios/Docs/development-process.md`, where the flow grew, until the
-generic doc lands here as `Docs/development-process.md`. The hard rules:
+pins. The full rules and their reasons are in `Docs/development-process.md`, the
+doc every project links, with the dated decisions behind them in its History. The
+hard rules:
 
 - A new feature starts with the `grilling` skill, then a plan presented in the
   chat (never enter plan mode), then a spec (`writing-spec` skill), then tickets
@@ -64,7 +64,8 @@ generic doc lands here as `Docs/development-process.md`. The hard rules:
   and effort. Only reviews run on the other family, with the reviewer
   `.dev/config.json` sets.
 - A PR's size counts only added lines of logic and infrastructure: Swift, scripts,
-  tool config, and the development process. Tests, the templates, other docs, and
+  tool config, and the development process: `AGENTS.md`, `Docs/development-process.md`
+  and the generic skills in `Skills/`. Tests, the templates, other docs, and
   deleted lines don't count. One ticket is one PR, estimated at 150–300 counted
   lines, up to 500, the hard limit. Over 300 before any code, or heading past 500,
   stop and propose a split. Never set `PR_SIZE_OVERRIDE` without the user's
@@ -94,6 +95,11 @@ generic doc lands here as `Docs/development-process.md`. The hard rules:
   <commit> && git push origin <version>`, until `dev` does it on the merge), mark
   its ticket done in the vault (`writing-tickets` skill), remove the worktree and
   local branch, and end your reply by asking the user to run `/compact`.
+- The generic skills (`Skills/process/`, `Skills/apple/`) and the process doc carry
+  no project's values: a skill reads them through `./Scripts/config.sh <key>` and
+  `./Scripts/simulators.sh`, and a project's specifics from its `.dev/datasets.md`,
+  `.dev/platforms.md` and `.dev/skills/<skill>.md`, saying what to do when one is
+  absent. `Scripts/tests/test-skills.sh` checks them.
 - Every change that a project will see goes in `CHANGELOG.md` under Unreleased: a
   stricter gate is a minor version, a change to the config's keys or the `.dev/`
   layout a major one with a `dev migrate` step.
