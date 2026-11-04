@@ -1,0 +1,327 @@
+<title>Development Flow</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: a one-column explainer, with the pipeline as a horizontal rail that stacks on a phone, and the
+     stages as a list the rail points into. Three owner colors do the work: the session, the reviewer, the user. */
+  :root {
+    --bg: #f7f8f6;
+    --surface: #ffffff;
+    --fg: #1d2420;
+    --muted: #5f6b64;
+    --line: #d9ded9;
+    --session: #1f7a6d;
+    --session-soft: #d8efe9;
+    --reviewer: #a85d14;
+    --reviewer-soft: #f6e4d0;
+    --user: #5b4bb5;
+    --user-soft: #e3dff6;
+    --step: #b4301f;
+    --step-soft: #f8dcd7;
+    --code-bg: #eef1ee;
+    --font-body: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141816; --surface: #1c2220; --fg: #e8ece9; --muted: #9aa69f; --line: #2d3531;
+      --session: #5fc7b4; --session-soft: #173b35; --reviewer: #e9a05c; --reviewer-soft: #3f2a14;
+      --user: #a899f0; --user-soft: #2b2650; --step: #f08a7a; --step-soft: #4a221c; --code-bg: #0f1311;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141816; --surface: #1c2220; --fg: #e8ece9; --muted: #9aa69f; --line: #2d3531;
+    --session: #5fc7b4; --session-soft: #173b35; --reviewer: #e9a05c; --reviewer-soft: #3f2a14;
+    --user: #a899f0; --user-soft: #2b2650; --step: #f08a7a; --step-soft: #4a221c; --code-bg: #0f1311;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 16px; line-height: 1.55;
+    padding-block: 32px 64px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  main { max-width: 1040px; margin: 0 auto; display: grid; gap: 48px; }
+  h1, h2, h3 { text-wrap: balance; line-height: 1.15; margin: 0; }
+  h1 { font-size: clamp(2rem, 4vw, 3rem); font-weight: 700; letter-spacing: -0.02em; }
+  h2 { font-size: 1.5rem; font-weight: 600; }
+  h3 { font-size: 1.05rem; font-weight: 600; }
+  p { margin: 0; max-width: 68ch; }
+  .lede { font-size: 1.15rem; color: var(--muted); max-width: 60ch; }
+  header { display: grid; gap: 12px; }
+  .eyebrow { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); font-weight: 600; }
+  code, pre { font-family: var(--font-mono); font-size: 0.86em; }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.5; margin: 0; }
+  pre code { background: none; padding: 0; }
+  section { display: grid; gap: 18px; }
+
+  /* The legend */
+  .legend { display: flex; flex-wrap: wrap; gap: 10px 20px; font-size: 0.9rem; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  .dot.session { background: var(--session); } .dot.reviewer { background: var(--reviewer); } .dot.user { background: var(--user); }
+  .dot.step { background: var(--step); border-radius: 2px; }
+
+  /* The rail: the stages in order, each a node, with the project's step hanging under the stage that calls it */
+  .rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+  .node { display: grid; gap: 6px; text-decoration: none; color: inherit; border: 1px solid var(--line); border-top: 4px solid var(--owner); border-radius: 8px; padding: 10px 12px; background: var(--surface); min-width: 0; }
+  .node:hover, .node:focus-visible { outline: 2px solid var(--owner); outline-offset: 2px; }
+  .node .id { font-family: var(--font-mono); font-weight: 500; font-size: 0.85rem; color: var(--owner); }
+  .node .name { font-size: 0.92rem; font-weight: 600; line-height: 1.25; }
+  .node .who { font-size: 0.78rem; color: var(--muted); }
+  .node .hook { font-family: var(--font-mono); font-size: 0.75rem; color: var(--step); background: var(--step-soft); border-radius: 4px; padding: 2px 6px; justify-self: start; margin-top: 2px; }
+  .node.session { --owner: var(--session); } .node.reviewer { --owner: var(--reviewer); } .node.user { --owner: var(--user); }
+  .node.release { border-style: dashed; }
+
+  /* The stages in full */
+  .stages { display: grid; gap: 14px; }
+  .stage { display: grid; grid-template-columns: 64px 1fr; gap: 0 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 16px 18px; scroll-margin-top: 16px; }
+  .stage:target { outline: 2px solid var(--owner); }
+  .stage .id { font-family: var(--font-mono); font-weight: 500; color: var(--owner); font-size: 1.05rem; }
+  .stage .body { display: grid; gap: 8px; min-width: 0; }
+  .stage .title { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; }
+  .pill { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--owner-soft); color: var(--owner); }
+  .stage.session { --owner: var(--session); --owner-soft: var(--session-soft); }
+  .stage.reviewer { --owner: var(--reviewer); --owner-soft: var(--reviewer-soft); }
+  .stage.user { --owner: var(--user); --owner-soft: var(--user-soft); }
+  .stage dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 0.95rem; }
+  .stage dt { color: var(--muted); font-weight: 500; }
+  .stage dd { margin: 0; min-width: 0; }
+  .stage dd.plug { color: var(--step); }
+  .stage dd.plug code { background: var(--step-soft); color: var(--step); }
+
+  /* Two columns of plain cards where the content is a pair */
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .card { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; background: var(--surface); min-width: 0; }
+  .card ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
+  .table-wrap { overflow-x: auto; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+  td code { white-space: nowrap; }
+  footer { color: var(--muted); font-size: 0.9rem; }
+  @media (max-width: 520px) {
+    .stage { grid-template-columns: 1fr; gap: 6px; }
+    .stage dl { grid-template-columns: 1fr; gap: 2px; }
+    .stage dt { margin-top: 6px; }
+  }
+  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+
+<main>
+  <header>
+    <div class="eyebrow">dev-flow</div>
+    <h1>Development Flow</h1>
+    <p class="lede">One flow for every project: a ticket passes the same stages, gates and reviews everywhere. What differs from project to project, how it builds, tests, verifies its screens, cleans up and ships, the project supplies as its own scripts, and the flow calls them at the stage each belongs to.</p>
+    <div class="legend">
+      <span><i class="dot session"></i> the session, the agent working the ticket</span>
+      <span><i class="dot reviewer"></i> the reviewer, a model of the other family</span>
+      <span><i class="dot user"></i> the user</span>
+      <span><i class="dot step"></i> a step the project supplies</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>The stages</h2>
+    <p>Every stage has an owner and a gate <code>flow.sh</code> enforces. The flow runs what needs no one, stops at the session's turn or the user's, and says what's next. Select a stage to read it in full.</p>
+    <div class="rail" aria-label="The stages in order">
+      <a class="node session" href="#s1"><span class="id">S1</span><span class="name">Requirements and risk</span><span class="who">session</span></a>
+      <a class="node session" href="#s2"><span class="id">S2</span><span class="name">Technical design</span><span class="who">session, when risky</span></a>
+      <a class="node reviewer" href="#s3"><span class="id">S3</span><span class="name">Architecture review</span><span class="who">reviewer, when risky</span></a>
+      <a class="node session" href="#s4"><span class="id">S4</span><span class="name">Implementation and tests</span><span class="who">session</span></a>
+      <a class="node session" href="#s5"><span class="id">S5</span><span class="name">Local checks</span><span class="who">session</span><span class="hook">check</span></a>
+      <a class="node session" href="#s6"><span class="id">S6</span><span class="name">Review candidate</span><span class="who">session</span><span class="hook">verify-ui</span></a>
+      <a class="node reviewer" href="#s7"><span class="id">S7</span><span class="name">Local review</span><span class="who">reviewer</span></a>
+      <a class="node session" href="#s8"><span class="id">S8</span><span class="name">Final gate</span><span class="who">session</span><span class="hook">check</span></a>
+      <a class="node session" href="#pr"><span class="id">PR</span><span class="name">Open or update the PR</span><span class="who">session</span></a>
+      <a class="node user" href="#s9"><span class="id">S9</span><span class="name">The user's review</span><span class="who">user</span></a>
+      <a class="node user" href="#s10"><span class="id">S10</span><span class="name">Merge</span><span class="who">user</span><span class="hook">after-merge</span></a>
+      <a class="node session release" href="#s11"><span class="id">S11</span><span class="name">Release validation</span><span class="who">session, per release</span><span class="hook">validate-release</span></a>
+      <a class="node user release" href="#s12"><span class="id">S12</span><span class="name">Deploy and monitor</span><span class="who">user, per release</span><span class="hook">deploy</span></a>
+    </div>
+  </section>
+
+  <section>
+    <h2>What the project supplies</h2>
+    <p>The flow owns a closed list of five steps, so it knows when to call each and what its result means. A project maps each to a script under <code>steps</code> in <code>.dev/config.json</code>, or keeps the script at <code>Scripts/&lt;step&gt;.sh</code>, which the flow finds by convention. A step a project doesn't need is skipped with a reason, which the reviewer sees. A stage that needs a step the project neither supplies nor skips refuses and names the fix.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Step</th><th>Called at</th><th>What the flow does with it</th></tr></thead>
+        <tbody>
+          <tr><td><code>check</code></td><td>S5 and S8</td><td>A list of named commands, run on the exact commit. The first failure stops the stage. Build, tests, formatting, lint and any other pass/fail check go here. Always a list, never skipped.</td></tr>
+          <tr><td><code>verify-ui</code></td><td>S6, for a visual candidate</td><td>Run with the commit and a folder for its captures. The images it leaves there become the candidate's captures, once the worktree still holds exactly the commit. A step that fails, moves HEAD or changes the worktree refuses the candidate.</td></tr>
+          <tr><td><code>after-merge</code></td><td>S10, once the merge is recorded</td><td>Cleanup. An app deletes the worktree's build products and simulators. A failure is reported; the merge stays recorded.</td></tr>
+          <tr><td><code>validate-release</code></td><td>S11</td><td>Run before S11 completes, like a check.</td></tr>
+          <tr><td><code>deploy</code></td><td>S12, only when the user asks</td><td>Run by <code>dev deploy</code>. Neither <code>flow.sh</code> nor <code>task.sh</code> ever runs it.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <pre><code>"steps": {
+  "check": [
+    {"name": "check", "command": "./Scripts/check.sh"},
+    {"name": "build", "command": "./Scripts/build.sh"},
+    {"name": "test",  "command": "./Scripts/test.sh"}
+  ],
+  "verify-ui":        "./Scripts/verify-ui.sh",
+  "after-merge":      "./Scripts/clean-derived.sh",
+  "validate-release": {"skip": "A version is its tag, made on the merge"}
+}</code></pre>
+    <p>Beside the steps, the config carries what else is the project's: its reviewer per model family, the risks that make a task need a design (each with a pattern that detects it in the changes), the size rules, the files its worktrees need, and the skill sets it installs. The rest is the flow's.</p>
+  </section>
+
+  <section>
+    <h2>Each stage in full</h2>
+    <div class="stages">
+      <article class="stage session" id="s1">
+        <div class="id">S1</div>
+        <div class="body">
+          <div class="title"><h3>Requirements and risk assessment</h3><span class="pill">session</span></div>
+          <p>The session reads the ticket and classifies the task: routine, or a design task with the risks it carries. A risk the config can detect in the changes can't be left out, and S4 refuses to complete with one the classification missed.</p>
+          <dl><dt>Command</dt><dd><code>task.sh classify &lt;routine|design&gt; [--risk &lt;kind&gt;]... --reason &lt;why&gt;</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage session" id="s2">
+        <div class="id">S2</div>
+        <div class="body">
+          <div class="title"><h3>Technical design</h3><span class="pill">session</span></div>
+          <p>Only for a design task; a routine task skips S2 and S3, and the checklist says why. The design answers the checklist: isolation contracts, the lifetime of every piece of state, and whether each failure it injects matches the real one. It's recorded as a copy and a hash, so the reviewed version can't change under the review.</p>
+          <dl><dt>Command</dt><dd><code>task.sh design &lt;file&gt;</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage reviewer" id="s3">
+        <div class="id">S3</div>
+        <div class="body">
+          <div class="title"><h3>Independent architecture review</h3><span class="pill">reviewer</span></div>
+          <p>The other family reviews the design: findings with a severity, and questions only the user can answer, which block the stage until answered. A Critical or High finding sends the task back to S2, so S4 always follows a review of the design it implements.</p>
+          <dl><dt>Runs</dt><dd><code>flow.sh</code> hands the design over through <code>review.sh architecture</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage session" id="s4">
+        <div class="id">S4</div>
+        <div class="body">
+          <div class="title"><h3>Implementation and tests</h3><span class="pill">session</span></div>
+          <p>The ticket is implemented with its tests and committed, on the session's own model. A commit that lands after the checks passed returns the task here by itself, so the checks run on what will be reviewed.</p>
+          <dl><dt>Command</dt><dd><code>task.sh stage S4 completed</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage session" id="s5">
+        <div class="id">S5</div>
+        <div class="body">
+          <div class="title"><h3>Local automated checks</h3><span class="pill">session</span></div>
+          <p>The project's checks run on the exact commit, each recorded with its log. A check that changes the sources doesn't pass: its changes are committed if they're right, and the new commit is checked.</p>
+          <dl><dt>Project step</dt><dd class="plug"><code>check</code>, the list</dd><dt>Runs</dt><dd><code>flow.sh</code>, through <code>task.sh check</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage session" id="s6">
+        <div class="id">S6</div>
+        <div class="body">
+          <div class="title"><h3>Review candidate snapshot</h3><span class="pill">session</span></div>
+          <p>The session decides whether the change is visual. On a visual candidate the project's <code>verify-ui</code> runs and its captures are taken in, with any the session kept itself; a candidate with no capture is refused. The commit, its diff, its checks and its captures are copied for the reviewer, so nothing after can change what's reviewed.</p>
+          <dl><dt>Project step</dt><dd class="plug"><code>verify-ui</code></dd><dt>Command</dt><dd><code>task.sh candidate</code>, or <code>task.sh candidate --no-ui --reason &lt;why&gt;</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage reviewer" id="s7">
+        <div class="id">S7</div>
+        <div class="body">
+          <div class="title"><h3>Independent local review</h3><span class="pill">reviewer</span></div>
+          <p>The other family reviews the candidate's code and, when it applies, its captures. Findings keep their ids across rechecks. Critical and High are fixed; Medium unless the user accepts the risk; Low waits. A fix goes back to S4 as a new candidate the reviewer rechecks. Two rounds run without the user; a third needs their say.</p>
+          <dl><dt>Runs</dt><dd><code>flow.sh</code>, through <code>review.sh code</code> and <code>review.sh resume</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage session" id="s8">
+        <div class="id">S8</div>
+        <div class="body">
+          <div class="title"><h3>Final local gate</h3><span class="pill">session</span></div>
+          <p>Passes only when the review covered the last candidate, the worktree still holds exactly that commit, every check's last run on it passed, its diff and captures are what S6 recorded, and no finding needs action.</p>
+          <dl><dt>Project step</dt><dd class="plug"><code>check</code>, run again on the commit</dd></dl>
+        </div>
+      </article>
+      <article class="stage session" id="pr">
+        <div class="id">PR</div>
+        <div class="body">
+          <div class="title"><h3>Open or update the PR</h3><span class="pill">session</span></div>
+          <p>The gate runs once more, then the branch is pushed and the PR opened with a report: the candidate, its checks, where the time went, the review's outcomes and each finding's fate. Every later push goes through it too. Then the session stops.</p>
+          <dl><dt>Command</dt><dd><code>publish.sh --title &lt;title&gt; --body &lt;file&gt; [--screenshot &lt;capture&gt;]... --ticket &lt;note&gt;</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage user" id="s9">
+        <div class="id">S9</div>
+        <div class="body">
+          <div class="title"><h3>The user's review</h3><span class="pill">user</span></div>
+          <p>The user reviews the PR. A change they ask for, exactly as asked, goes back to S4 and passes S7 without a review, since they review it again on the same PR. One that goes further takes a targeted recheck.</p>
+          <dl><dt>Command</dt><dd><code>task.sh back S4 --by user --reason &lt;what they asked&gt;</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage user" id="s10">
+        <div class="id">S10</div>
+        <div class="body">
+          <div class="title"><h3>Merge</h3><span class="pill">user</span></div>
+          <p>Only the user merges. Recording the merge completes their review, runs the project's cleanup, and in the framework's own repository tags the merge with the version its changelog names. The ticket is then marked done.</p>
+          <dl><dt>Project step</dt><dd class="plug"><code>after-merge</code></dd><dt>Command</dt><dd><code>task.sh stage S10 completed</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage session" id="s11">
+        <div class="id">S11</div>
+        <div class="body">
+          <div class="title"><h3>Release validation</h3><span class="pill">session</span></div>
+          <p>A release has its own checklist, apart from any ticket's. S11 completes only after the project's release validation passes, or is skipped with a reason.</p>
+          <dl><dt>Project step</dt><dd class="plug"><code>validate-release</code></dd><dt>Command</dt><dd><code>task.sh stage S11 completed --release &lt;version&gt;</code></dd></dl>
+        </div>
+      </article>
+      <article class="stage user" id="s12">
+        <div class="id">S12</div>
+        <div class="body">
+          <div class="title"><h3>Deploy and monitor</h3><span class="pill">user</span></div>
+          <p>The user decides when it ships. The deploy step runs only on their word.</p>
+          <dl><dt>Project step</dt><dd class="plug"><code>deploy</code></dd><dt>Command</dt><dd><code>dev deploy</code></dd></dl>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <h2>The rules that hold it together</h2>
+    <div class="pair">
+      <div class="card">
+        <h3>Two model families</h3>
+        <ul>
+          <li>The session works every stage it owns on its own model and effort, saved when the task starts. A task keeps the settings it started with.</li>
+          <li>Only reviews run on the other family, with the reviewer the config names for the session's family.</li>
+          <li>The two families share no memory: the reviewer gets a handoff with everything it needs, the project's steps and skips included.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>What a gate refuses</h3>
+        <ul>
+          <li>A candidate whose checks didn't pass on its exact commit, or that has no capture when the change is visual.</li>
+          <li>A review of a worktree with changes, or of another commit than the candidate's.</li>
+          <li>A PR while a finding needs action, or a third round of fixes without the user.</li>
+          <li>A stage that needs a step the project neither supplies nor skips.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Going back</h3>
+        <ul>
+          <li>A fix returns to S4 and comes back through S5 and S6 as a new candidate the reviewer rechecks.</li>
+          <li>A fix that changes the design returns to S2, so its review comes before it's built.</li>
+          <li>A fix beyond the ticket waits for the user, and so does rejecting a finding or accepting a risk.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>One tool, every project</h3>
+        <ul>
+          <li>A project pins the framework by exact version tag through a thin package, and runs <code>dev install</code> to get the scripts, hooks, skills and docs.</li>
+          <li><code>dev doctor</code> names what's missing or behind: a shim, a hook, a dangling link, a config key, a step that can't run.</li>
+          <li>A rule or gate added to the framework reaches each project on its next version bump.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p>This page is <code>Docs/development-flow.html</code> in the dev-flow repository. The rules in full, with the dated decisions behind them, are in <code>Docs/development-process.md</code>.</p>
+  </footer>
+</main>
