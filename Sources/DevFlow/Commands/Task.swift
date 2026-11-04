@@ -717,10 +717,6 @@ public enum TaskCommand {
       environment["DEV_FLOW_CANDIDATE"] = commit
       environment["DEV_FLOW_CAPTURES"] = captures
       let code = Steps.run(command, environment: environment, log: log, ctx: ctx)
-      let record: JSON = [
-        "source": .string(source), "command": .string(command), "status": code == 0 ? "passed" : "failed",
-        "exit": .int(Int(code)), "log": .string(log), "started": .string(started),
-      ]
       state.recordStep(
         name: "verify-ui", stage: "S6", source: source, command: command, reason: nil,
         status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
@@ -745,7 +741,7 @@ public enum TaskCommand {
 
       let taken = try EvidenceCommand.take(from: captures, ctx: ctx)
       Log.success("verify-ui passed on \(commit.prefix(7)): \(taken) capture(s) taken in")
-      return record
+      return state.json["steps"].elements.last ?? .null
 
     case .malformed,
       .missing:

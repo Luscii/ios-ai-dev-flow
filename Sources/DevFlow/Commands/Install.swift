@@ -385,23 +385,9 @@ public enum DoctorCommand {
     }
     problems += configProblems(ctx)
     if let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)")) {
-      let steps = Steps.names.map { name -> String in
-        if name == "check" {
-          return
-            "check: \(((try? Steps.checks(config)) ?? []).compactMap { $0["name"].string }.joined(separator: ", "))"
-        }
-        switch Steps.resolve(name, config: config, ctx: ctx) {
-        case .command(let command, let source):
-          return "\(name): \(command) (\(source))"
-        case .skipped(let reason):
-          return "\(name): skipped, \(reason)"
-        case .missing:
-          return "\(name): none"
-        case .malformed(let what):
-          return "\(name): \(what)"
-        }
-      }
-      Log.info("Steps: \(steps.joined(separator: "; "))")
+      Log.info(
+        "Steps: \(Steps.names.lazy.map { Steps.describe($0, config: config, ctx: ctx) }.joined(separator: "; "))"
+      )
     }
     if let problem = setup.blockProblem() {
       problems.append(problem)
@@ -489,6 +475,11 @@ public enum DoctorCommand {
     // The other steps, as the stages resolve them: a command that can run, or a skip with its reason. A project
     // with platforms has screens, so it has verify-ui or skips it
     let platforms = json["project"]["platforms"].elements.isEmpty == false
+    for check in (try? Steps.checks(json)) ?? [] {
+      if let problem = commandProblem(check["command"].string ?? "", ctx) {
+        problems.append("\(Project.configFile)'s steps.check \(check["name"].string ?? "") runs \(problem)")
+      }
+    }
     for name in Steps.names where name != "check" {
       switch Steps.resolve(name, config: json, ctx: ctx) {
       case .malformed(let what):
@@ -513,7 +504,7 @@ public enum DoctorCommand {
 
   /// What keeps a step's command from running: its program, a path under the root or one on PATH
   static func commandProblem(_ command: String, _ ctx: Context) -> String? {
-    guard let program = command.split(separator: " ").first.map(String.init) else {
+    guard let program = program(of: command) else {
       return "nothing"
     }
 
@@ -529,6 +520,16 @@ public enum DoctorCommand {
       return nil
     }
     return ctx.capture(["which", program], errorOutput: .discard).succeeded ? nil : "\(program), which isn't on PATH"
+  }
+
+  /// The program a command runs, as bash reads it: the first word past any leading NAME=value, quotes removed
+  static func program(of command: String) -> String? {
+    let rest = command.replacing(/^(\s*[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, with: "")
+    guard let match = rest.firstMatch(of: /^\s*(?:"([^"]*)"|'([^']*)'|(\S+))/) else {
+      return nil
+    }
+
+    return (match.1 ?? match.2 ?? match.3).map(String.init)
   }
 }
 

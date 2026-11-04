@@ -37,7 +37,6 @@ public enum DeployCommand {
   static let usage = """
     Usage: deploy.sh
 
-    Runs the project's deploy step: steps.deploy in .dev/config.json, or Scripts/deploy.sh by convention. Only
-    Javier asks for a deploy: neither flow.sh nor task.sh runs it.
+    Runs the project's deploy step (steps.deploy, or Scripts/deploy.sh), only when Javier asks for a deploy.
     """
 }

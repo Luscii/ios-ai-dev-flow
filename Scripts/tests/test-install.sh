@@ -216,15 +216,26 @@ git -C "$PROJECT" checkout --quiet .
 
 # The steps: a skip needs its reason, a configured command has to run, and a project with platforms has
 # verify-ui or skips it, by config or by an executable Scripts/verify-ui.sh
-jq '.steps["verify-ui"] = {skip: ""} | .steps["after-merge"] = "./Scripts/nowhere.sh" | .steps["validate-release"] = "nosuchprogram --flag"' \
+jq '.steps["verify-ui"] = {skip: ""} | .steps["after-merge"] = "./Scripts/nowhere.sh" | .steps["validate-release"] = "nosuchprogram --flag"
+  | .steps.check[0].command = "./Scripts/gone.sh"' \
   "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+chmod -x "$PROJECT/Scripts/test.sh"
 output="$(dev doctor)"
 status=$?
-expect "doctor names a skip with no reason and commands that can't run" '[ "$status" -eq 1 ] \
+expect "doctor names a skip with no reason and commands that can't run, the checks' included" '[ "$status" -eq 1 ] \
   && grep -q ".dev/config.json'"'"'s steps.verify-ui is a skip with no reason" <<< "$output" \
   && grep -q ".dev/config.json'"'"'s steps.after-merge runs ./Scripts/nowhere.sh, which is missing" <<< "$output" \
   && grep -q ".dev/config.json'"'"'s steps.validate-release runs nosuchprogram, which isn'"'"'t on PATH" <<< "$output" \
-  && grep -q "3 problem(s)" <<< "$output"'
+  && grep -q ".dev/config.json'"'"'s steps.check check runs ./Scripts/gone.sh, which is missing" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s steps.check test runs ./Scripts/test.sh, which isn'"'"'t executable" <<< "$output" \
+  && grep -q "7 problem(s)" <<< "$output"'
+chmod +x "$PROJECT/Scripts/test.sh"
+git -C "$PROJECT" checkout --quiet .
+jq '.steps["after-merge"] = "DEV_MODE=1 ./Scripts/clean-derived.sh --flag" | .steps["validate-release"] = "\"./Scripts/clean-derived.sh\" now"' \
+  "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor reads a command as bash does, past a leading assignment and quotes" '[ "$status" -eq 0 ]'
 git -C "$PROJECT" checkout --quiet .
 jq 'del(.steps["verify-ui"])' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev doctor)"

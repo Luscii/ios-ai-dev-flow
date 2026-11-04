@@ -68,18 +68,10 @@
         "command": "./Scripts/suites.sh"
       }
     ],
-    "verify-ui": {
-      "skip": "Nothing here is visual: a command-line tool"
-    },
-    "after-merge": {
-      "skip": "Nothing to clean: no DerivedData, no simulators"
-    },
-    "validate-release": {
-      "skip": "A version is its tag, made on the merge"
-    },
-    "deploy": {
-      "skip": "A version is its tag, made on the merge"
-    }
+    "verify-ui": { "skip": "Nothing here is visual: a command-line tool" },
+    "after-merge": { "skip": "Nothing to clean: no DerivedData, no simulators" },
+    "validate-release": { "skip": "A version is its tag, made on the merge" },
+    "deploy": { "skip": "A version is its tag, made on the merge" }
   },
   "risks": {
     "config": {

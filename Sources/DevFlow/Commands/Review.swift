@@ -549,25 +549,10 @@ struct Review {
       }
       lines.append("- Its checks passed on that commit: \(checks.joined(separator: ", "))")
       lines.append(
-        "- The project's steps, as this task's config has them, and what each resolved to when a stage ran it:"
+        "- The project's steps, as this task's config has them and as they resolve in this worktree, then each run:"
       )
       for name in Steps.names {
-        let entry: String =
-          if name == "check" {
-            ((try? Steps.checks(state.config)) ?? []).compactMap { $0["name"].string }.joined(separator: ", ")
-          } else {
-            switch Steps.entry(name, in: state.config) {
-            case .command(let command):
-              "`\(command)`"
-            case .skipped(let reason):
-              "skipped: \(reason)"
-            case .absent:
-              "not configured: Scripts/\(name).sh by convention when it exists"
-            case .malformed(let what):
-              "malformed: \(what)"
-            }
-          }
-        lines.append("  - \(name): \(entry)")
+        lines.append("  - \(Steps.describe(name, config: state.config, ctx: ctx))")
       }
       for step in state.json["steps"].elements {
         var line =

@@ -632,6 +632,11 @@ output="$(task candidate)"
 status=$?
 expect "A verify-ui that leaves no image is the refusal of a candidate with no capture" test "$status" -eq 1 \
   -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
+with_verify_ui '"echo done > $DEV_FLOW_CAPTURES/simulator/output.txt"'
+output="$(task candidate)"
+status=$?
+expect "Only an image the step leaves is a capture" test "$status" -eq 1 \
+  -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
 with_verify_ui "\"git -C $REPO -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m Moved\""
 output="$(task candidate)"
 status=$?

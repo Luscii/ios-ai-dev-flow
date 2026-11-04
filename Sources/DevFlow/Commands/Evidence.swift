@@ -147,6 +147,8 @@ public enum EvidenceCommand {
       -h, --help    Show this help message
     """
 
+  static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff"]
+
   /// Whether a capture shows the source of a tree: the tree it was taken of, or a later one whose changes
   /// touch none of the sources it names
   /// Takes in what a verify-ui step left in its captures folder: each image under previews/ and simulator/, with
@@ -157,7 +159,8 @@ public enum EvidenceCommand {
     var images: [(String, String, String)] = []
     for (sub, kind) in [("previews", "preview"), ("simulator", "simulator")] {
       let files = ((try? FileManager.default.contentsOfDirectory(atPath: "\(folder)/\(sub)")) ?? []).sorted()
-      for file in files where file.hasPrefix(".") == false {
+      // Only an image is a capture: a log or a note the step leaves beside them isn't
+      for file in files where Self.imageExtensions.contains((file as NSString).pathExtension.lowercased()) {
         images.append(
           ("\(folder)/\(sub)/\(file)", kind, captions[file].string ?? captions["\(sub)/\(file)"].string ?? "")
         )

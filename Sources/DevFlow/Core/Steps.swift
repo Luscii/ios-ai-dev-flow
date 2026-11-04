@@ -38,6 +38,23 @@ extension Steps {
       "This project has no \(name) step. Give steps.\(name) in \(Project.configFile), its command or {\"skip\": \"<why>\"}, or an executable Scripts/\(name).sh"
   }
 
+  /// A step as it resolves in this checkout, for doctor and the reviewer's handoff
+  public static func describe(_ name: String, config: JSON, ctx: Context) -> String {
+    if name == "check" {
+      return "check: \(((try? checks(config)) ?? []).compactMap { $0["name"].string }.joined(separator: ", "))"
+    }
+    switch resolve(name, config: config, ctx: ctx) {
+    case .command(let command, let source):
+      return "\(name): \(command) (\(source))"
+    case .skipped(let reason):
+      return "\(name): skipped, \(reason)"
+    case .missing:
+      return "\(name): none; Scripts/\(name).sh by convention when it exists"
+    case .malformed(let what):
+      return "\(name): \(what)"
+    }
+  }
+
   /// Runs a step's command from the worktree's root with both outputs in the log, and returns its exit code
   public static func run(_ command: String, environment: [String: String], log: String, ctx: Context) -> Int32 {
     try? FileManager.default.createDirectory(
