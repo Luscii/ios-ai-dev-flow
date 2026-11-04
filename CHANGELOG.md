@@ -2,6 +2,31 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
 
+## 1.4.0
+
+- `merged`, with its shim `Scripts/merged.sh`, does in one run what follows Javier's merge of a task's PR, in its worktree. It first checks, changing nothing and naming every problem at once:
+  - `gh pr view` shows the PR merged, exit 2 otherwise;
+  - its merge commit is on `origin/main` after a fetch;
+  - the branch is exactly the PR's head, with nothing uncommitted;
+  - it runs in a linked worktree;
+  - the ticket's task line is in the backlog of the config's vault (`<vault>/<vault folder>-tasks.md`);
+  - when `.mcp.json` or `.codex/config.toml` names `mcpbridge`, `xcrun mcp-server status` lists no workspace open under the worktree, or it names `XcodeCloseWorkspace`. A status that can't be read, including an entry without the `path` of Xcode 27.2's `WorkspaceStatus`, is a warning.
+- Then `merged`:
+  - records S10, with what `task stage S10 completed` runs after it;
+  - ticks the ticket's task line with `✅ <merge date>`;
+  - sets the note's `status: done`;
+  - appends `### <merge date> — Merged` to the note's Comments, with the PR's counted size against the note's frontmatter `estimate:`, or the size alone without one;
+  - removes the worktree and the local branch from the main checkout;
+  - prints the reminder to run `/compact`.
+- A run after a failure redoes each step without doing it twice. One run at a time per repository: another waits for its lock, `dev-flow-merged.lock` in the shared git folder.
+- A ticket note's frontmatter gives `estimate: <counted lines>`, which the `writing-tickets` template now writes.
+- The framework's merge tag, from `task stage S10 completed` and `merged`, changes in three ways:
+  - origin's tags that can't be read are refused, rather than read as none;
+  - a tag left here by a failed push is pushed;
+  - a tag here on another commit is refused.
+- `PRSizeCommand.count` takes the base it counts from, `origin/main` by default.
+- Migration: none. Run `./Scripts/dev install` after the bump for the new shim and the AGENTS.md block, give new tickets `estimate:`, and finish a merged PR with `./Scripts/merged.sh`.
+
 ## 1.3.0
 
 - `wt new <type>/<slug>` makes a ticket's worktree, from any checkout: it fetches `origin/main`, adds `.worktrees/<slug>` on the new branch from it, copies in the files the worktree's own config syncs, runs the worktree's `install.sh` in a project, which links `.dev/framework` on the worktree's own pin so its skills and process doc resolve, and its `generate.sh --auto` when it has one, and prints the worktree's path last. It refuses a type outside `feat`, `fix`, `chore`, `refactor`, `docs`, `test`, a slug that isn't kebab-case, a folder that exists, and a fetch that fails. A step that fails after the worktree is added leaves it, naming the command that finishes the setup.

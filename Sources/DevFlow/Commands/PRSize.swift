@@ -103,17 +103,18 @@ public enum PRSizeCommand {
     }
   }
 
-  /// The added lines of logic and infrastructure since the branch left origin/main: of the commit, or of the
-  /// whole working tree when it's empty. publish checks the body's Size against it.
-  public static func count(_ ctx: Context, commit: String) throws -> Int {
-    guard ctx.git(["rev-parse", "--verify", "--quiet", baseRef]) != nil else {
-      throw Failure("\(baseRef) not found. Run 'git fetch origin' first.")
+  /// The added lines of logic and infrastructure since the branch left origin/main, or the base given: of the
+  /// commit, or of the whole working tree when it's empty. publish checks the body's Size against it, and merged
+  /// counts a merged PR from its merge's first parent.
+  public static func count(_ ctx: Context, commit: String, base: String = "origin/main") throws -> Int {
+    guard ctx.git(["rev-parse", "--verify", "--quiet", base]) != nil else {
+      throw Failure("\(base) not found. Run 'git fetch origin' first.")
     }
-    guard let base = ctx.git(["merge-base", baseRef, commit.isEmpty ? "HEAD" : commit]) else {
+    guard let base = ctx.git(["merge-base", base, commit.isEmpty ? "HEAD" : commit]) else {
       throw Failure(
         commit.isEmpty
-          ? "HEAD has no common commit with \(baseRef). Run 'git fetch origin' first."
-          : "'\(commit)' isn't a commit of this repository, or has no common commit with \(baseRef)."
+          ? "HEAD has no common commit with \(base). Run 'git fetch origin' first."
+          : "'\(commit)' isn't a commit of this repository, or has no common commit with \(base)."
       )
     }
 
@@ -162,8 +163,6 @@ public enum PRSizeCommand {
       PR_SIZE_OVERRIDE="<reason>"  Allow going over the limit (needs the user's approval)
       DEBUG=1                      List the count per file
     """
-
-  static let baseRef = "origin/main"
 
   /// Added lines per changed file, from git's -z numstat: a rename is "added<TAB>deleted<TAB>" followed by the
   /// old and new paths as separate fields, so moved files count only their changed lines. Binary files are

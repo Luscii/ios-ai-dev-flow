@@ -977,6 +977,37 @@ status=$?
 expect "Recording the merge again once GitHub shows it tags it, and then cleans up" test "$status" -eq 0 \
   -a "$(git -C "$TMP/origin.git" rev-parse 1.3.0)" = "$(git -C "$REPO" rev-parse HEAD)" \
   -a -n "$(grep -F "as 1.3.0 and pushed it" <<< "$output")" -a "$(cat "$TMP/steps/cleaned")" = "cleaned"
+# A tag whose push the origin rejects stays here, and recording the merge again pushes it rather than making it again
+printf '# Changelog\n\n## 1.4.0\n\n- Merged\n' > "$REPO/CHANGELOG.md"
+printf '#!/bin/bash\necho "pushes are closed" >&2\nexit 1\n' > "$TMP/origin.git/hooks/pre-receive"
+chmod +x "$TMP/origin.git/hooks/pre-receive"
+output="$(merged)"
+status=$?
+expect "A tag the origin rejects is left here, saying the next record of the merge pushes it" test "$status" -eq 1 \
+  -a "$(git -C "$REPO" rev-parse 1.4.0)" = "$(git -C "$REPO" rev-parse HEAD)" -a -z "$(git -C "$TMP/origin.git" tag -l 1.4.0)" \
+  -a -n "$(grep -F "1.4.0 is tagged here but not pushed: record the merge again, which pushes it" <<< "$output")"
+rm "$TMP/origin.git/hooks/pre-receive"
+output="$(task stage S10 completed)"
+status=$?
+expect "Recording the merge again pushes the tag left here" test "$status" -eq 0 \
+  -a "$(git -C "$TMP/origin.git" rev-parse 1.4.0)" = "$(git -C "$REPO" rev-parse HEAD)" \
+  -a -n "$(grep -F "as 1.4.0 and pushed it" <<< "$output")"
+# A tag here of another commit is refused, and so are origin's tags when they can't be read
+printf '# Changelog\n\n## 1.5.0\n\n- Later\n' > "$REPO/CHANGELOG.md"
+git -C "$REPO" tag 1.5.0 origin/main
+output="$(merged)"
+status=$?
+expect "A tag here of another commit is refused, naming the one to delete" test "$status" -eq 1 \
+  -a -z "$(git -C "$TMP/origin.git" tag -l 1.5.0)" -a -n "$(grep -F "1.5.0 is tagged here on" <<< "$output")" \
+  -a -n "$(grep -F "delete that tag (git tag -d 1.5.0), then record the merge again" <<< "$output")"
+git -C "$REPO" tag -d 1.5.0 > /dev/null
+git -C "$REPO" remote set-url origin "$TMP/nowhere.git"
+output="$(task stage S10 completed)"
+status=$?
+git -C "$REPO" remote set-url origin "$TMP/origin.git"
+expect "Origin's tags that can't be read are refused, rather than read as none" test "$status" -eq 1 \
+  -a -z "$(git -C "$TMP/origin.git" tag -l 1.5.0)" \
+  -a -n "$(grep -F "read origin's tags, so whether 1.5.0 is tagged" <<< "$output")"
 rm -rf "$REPO/Sources" "$REPO/CHANGELOG.md"
 
 # A fix returns by its finding's route: a design finding to S1 or S2, and a fix beyond the ticket only once

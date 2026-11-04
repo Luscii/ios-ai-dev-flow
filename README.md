@@ -5,7 +5,7 @@ The shared development flow behind the `dev` command: a ticket's stages (require
 ## Layout
 
 - `Sources/TaskEngine`: the task's state, stages, gates, findings and timings, the only writer of a task's state.
-- `Sources/DevFlow`: the engine's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `mark-viewed`, `pr-size`, `pre-push`, `setup-hooks`, `wt`, `sync-worktrees`.
+- `Sources/DevFlow`: the engine's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `mark-viewed`, `pr-size`, `pre-push`, `setup-hooks`, `wt`, `sync-worktrees`.
 - `Sources/DevFlowApple`: the Apple platform's commands: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources, the shims (`./Scripts/<command>.sh`), the git hooks, and the bash suites in `tests/`.

@@ -322,6 +322,15 @@ public struct Task {
 
   // MARK: Internal
 
+  /// What follows the merge once S10 records it. The framework's merge is a version a project pins: tagged before
+  /// the cleanup, which a tag that fails stops. Then the project's after-merge step.
+  func afterMerge() throws {
+    if ctx.isFramework {
+      try Framework.tagMerge(self, ctx)
+    }
+    try step("after-merge", at: "S10")
+  }
+
   /// The changes since origin/main as a pattern of the configuration reads them: the paths changed, untracked ones
   /// included, and the lines changed in Swift sources outside tests, each with its + or -
   func changes() throws -> String {
@@ -485,13 +494,8 @@ public enum TaskCommand {
         try task.step("validate-release", at: "S11")
       }
       try task.stage(id, status, reason: reason, candidate: candidateOption, noTests: noTests ? reason : "")
-      // The framework's merge is a version a project pins: tagged once the merge is recorded, before its
-      // cleanup, which a tag that fails stops
       if id == "S10", status == "completed" {
-        if ctx.isFramework {
-          try Framework.tagMerge(task, ctx)
-        }
-        try task.step("after-merge", at: "S10")
+        try task.afterMerge()
       }
       try task.show(task.load())
 

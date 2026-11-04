@@ -25,7 +25,8 @@
   same PR adds or extends a recipe and lists it there, and leaves no hand-made rows.
   Without datasets, a check types its rows in through the app on a fresh install,
   and leaves none behind in a store the user keeps.
-- Before removing a merged PR's worktree, close its workspace in Xcode
-  (`XcodeCloseWorkspace`) and run `./Scripts/clean-derived.sh` in it, which deletes
-  its DerivedData and simulators.
+- Before `merged.sh`, close the worktree's workspace in Xcode
+  (`XcodeCloseWorkspace`): it refuses while Xcode has it open, and its after-merge
+  step, `./Scripts/clean-derived.sh` in an app, deletes the worktree's DerivedData
+  and simulators.
 - Never build for or deploy to a real device unless the user explicitly asks.

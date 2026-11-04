@@ -76,10 +76,12 @@ The hard rules:
   for the user's answer in the chat, record it with `task.sh wait start --reason
   <what's asked>` before asking, and `task.sh wait end` once they answer, so the
   timings count it as waiting on them.
-- When the user says a PR merged, record it (`task.sh stage S10 completed`), mark
-  its ticket done in the vault (`writing-tickets` skill), remove the worktree and
-  local branch, and end your reply by asking the user to run `/compact`. A release's
-  validation and monitoring (S11–S12) have their own checklist (`task.sh --release`).
+- When the user says a PR merged, run `./Scripts/merged.sh` in its worktree. It
+  checks the merge on GitHub and `origin/main` first, then records S10 with the
+  after-merge step, marks the ticket done in the vault, with its counted size
+  against its estimate, and removes the worktree and local branch. End your reply
+  by asking the user to run `/compact`. A release's validation and monitoring
+  (S11–S12) have their own checklist (`task.sh --release`).
 
 ## Commands
 
