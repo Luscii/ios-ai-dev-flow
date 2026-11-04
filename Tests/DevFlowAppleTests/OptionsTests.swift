@@ -77,7 +77,7 @@ struct TestOptionsTests {
     ]
     """
 
-  static let tepuy = "8060F782-48FB-4E66-90DE-3367E7556669"
+  static let summit = "8060F782-48FB-4E66-90DE-3367E7556669"
   static let olderPhone = "11111111-1111-4111-8111-111111111111"
   static let newerPhone = "22222222-2222-4222-8222-222222222222"
 
@@ -109,7 +109,7 @@ struct TestOptionsTests {
           { "name": "iPhone 16", "udid": "\(olderPhone)", "deviceTypeIdentifier": "iPhone-16" }
         ],
         "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
-          { "name": "Tepuy", "udid": "\(tepuy)", "deviceTypeIdentifier": "iPhone-18-Pro-Max" },
+          { "name": "Summit", "udid": "\(summit)", "deviceTypeIdentifier": "iPhone-18-Pro-Max" },
           { "name": "iPhone 17 Pro", "udid": "\(newerPhone)", "deviceTypeIdentifier": "iPhone-17-Pro" }
         ]
       } }
@@ -158,47 +158,47 @@ struct TestOptionsTests {
     let (fixture, ctx) = Self.context()
     Self.devices(
       fixture,
-      "-- iOS 27.0 --\n    Tepuy (\(Self.tepuy)) (Booted)\n    Tepuy Tests (33333333-3333-4333-8333-333333333333) (Shutdown)",
+      "-- iOS 27.0 --\n    Summit (\(Self.summit)) (Booted)\n    Summit Tests (33333333-3333-4333-8333-333333333333) (Shutdown)",
     )
-    #expect(TestOptions.resolveTestSimulator(ctx) == "Tepuy Tests")
+    #expect(TestOptions.resolveTestSimulator(ctx) == "Summit Tests")
     #expect(fixture.calls.contains { $0.contains("simctl create") } == false)
   }
 
-  @Test func `the test simulator is created like Tepuy`() {
+  @Test func `the test simulator is created like Summit`() {
     let (fixture, ctx) = Self.context()
     Self.devices(
       fixture,
-      "-- iOS 27.0 --\n    Tepuy (\(Self.tepuy)) (Booted)\n    Tepuy Watch (44444444-4444-4444-8444-444444444444) (Booted)",
+      "-- iOS 27.0 --\n    Summit (\(Self.summit)) (Booted)\n    Summit Watch (44444444-4444-4444-8444-444444444444) (Booted)",
     )
-    #expect(TestOptions.resolveTestSimulator(ctx) == "Tepuy Tests")
+    #expect(TestOptions.resolveTestSimulator(ctx) == "Summit Tests")
     #expect(
       fixture.calls.filter { $0.contains("simctl create") }
-        == ["xcrun simctl create Tepuy Tests iPhone-18-Pro-Max com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
+        == ["xcrun simctl create Summit Tests iPhone-18-Pro-Max com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
     )
   }
 
-  @Test func `without Tepuy it's created like the newest iPhone`() {
+  @Test func `without Summit it's created like the newest iPhone`() {
     let (fixture, ctx) = Self.context()
     Self.devices(
       fixture,
       "-- iOS 26.0 --\n    iPhone 16 (\(Self.olderPhone)) (Shutdown)\n-- iOS 27.0 --\n    iPhone 17 Pro (\(Self.newerPhone)) (Shutdown)",
     )
-    #expect(TestOptions.resolveTestSimulator(ctx) == "Tepuy Tests")
+    #expect(TestOptions.resolveTestSimulator(ctx) == "Summit Tests")
     #expect(
       fixture.calls.contains(
-        "xcrun simctl create Tepuy Tests iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+        "xcrun simctl create Summit Tests iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0"
       )
     )
   }
 
   @Test func `a simulator missing from the JSON listing is reported, not guessed`() {
     let (fixture, ctx) = Self.context()
-    Self.devices(fixture, "-- iOS 27.0 --\n    Tepuy (55555555-5555-4555-8555-555555555555) (Booted)")
+    Self.devices(fixture, "-- iOS 27.0 --\n    Summit (55555555-5555-4555-8555-555555555555) (Booted)")
     let messages = Log.Capture()
     Log.$capture.withValue(messages) {
       #expect(TestOptions.resolveTestSimulator(ctx) == nil)
     }
-    #expect(messages.contains("Could not read the device type and runtime of simulator 'Tepuy'"))
+    #expect(messages.contains("Could not read the device type and runtime of simulator 'Summit'"))
     #expect(fixture.calls.contains { $0.contains("simctl create") } == false)
   }
 }

@@ -172,7 +172,7 @@ for stage in S7 S8; do
   task stage "$stage" completed > /dev/null
 done
 task stage PR active > /dev/null
-task published 151 https://github.com/javier/tepuy-ios/pull/151 > /dev/null
+task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
 session_stages="$(state '[.stages[] | select(.owner == "session") | "\(.by.model) \(.by.effort)"] | unique | join(",")')"
 reviewer_stages="$(state '[.stages[] | select(.owner == "reviewer") | "\(.by.model) \(.by.effort)"] | unique | join(",")')"
 expect "Non-review stages inherit the session's model and effort" test "$session_stages" = "claude-opus-5-5 high"
@@ -811,7 +811,7 @@ status=$?
 expect "A change Javier asks for comes from the PR, which this task has none of" test "$status" -eq 1 \
   -a -n "$(grep -F "this task has no PR yet" <<< "$output")" -a "$(state '.stages[3].status')" = "completed"
 task stage PR active > /dev/null
-task published 151 https://github.com/javier/tepuy-ios/pull/151 > /dev/null
+task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
 task stage S9 active > /dev/null
 output="$(task back S4 --by codex --reason "Codex asked")"
 status=$?
@@ -851,7 +851,7 @@ expect "S8 passes it on its checks" test "$status" -eq 0 -a -n "$(grep -F "[x] S
 
 # Only Javier merges, so the merge completes his review
 task stage PR active > /dev/null
-task published 151 https://github.com/javier/tepuy-ios/pull/151 > /dev/null
+task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
 task stage S9 active > /dev/null
 output="$(task stage S10 completed)"
 status=$?

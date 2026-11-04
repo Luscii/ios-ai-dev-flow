@@ -53,11 +53,11 @@ for skill in "$REPO"/Skills/*/*/; do
 done
 expect "each skill is named after its folder and reads its notes" '[ -z "$output" ]'
 
-# No project's values: its name, its bundle ids, its vault folder, its simulators. The doc's History records
-# where the rules were decided, so only the rules above it are searched
-output="$(grep -rn -i -E 'tepuy|hatilustudio|agenda|Vaults/|"iPhone [0-9]' "$REPO/Skills"; \
-  sed '/^## History/,$d' "$REPO/Docs/development-process.md" | grep -n -i -E 'tepuy|hatilustudio|Vaults/|"iPhone [0-9]')"
-expect "no skill, and no rule of the doc, names a project's values" '[ -z "$output" ]'
+# No project's values: its bundle ids, its vault folder, its checkout, its simulators, its PRs. The doc's
+# History included, since its decisions are told without the project they were made in
+output="$(grep -rn -i -E 'hatilustudio|Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]' \
+  "$REPO/Skills" "$REPO/Docs/development-process.md")"
+expect "no skill, and nothing in the doc, names a project's values" '[ -z "$output" ]'
 
 # A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a
 # project with its own vision and AGENTS.md, set up on it by install

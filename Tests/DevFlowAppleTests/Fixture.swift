@@ -20,7 +20,7 @@ final class Fixture: @unchecked Sendable {
 
   // MARK: Internal
 
-  /// The config the bash suites give their stand-ins, with Tepuy's values
+  /// The config the bash suites give their stand-ins, with a sample app's values
   static let config: String = {
     let tests = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()

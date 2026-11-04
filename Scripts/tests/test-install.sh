@@ -35,7 +35,7 @@ git -C "$FW" -c user.name=Test -c user.email=test@example.com commit --quiet --a
 git -C "$FW" tag 1.3.0
 git -C "$FW" remote add origin "$FW"
 
-# A stand-in project: an empty repository with its config, Tepuy's, and a copy of the bootstrap to run
+# A stand-in project: an empty repository with its config, a sample app's, and a copy of the bootstrap to run
 PROJECT="$TMP/app"
 git init --quiet -b main "$PROJECT"
 mkdir -p "$PROJECT/Scripts" "$PROJECT/.dev"
@@ -310,10 +310,10 @@ status=$?
 expect "and doctor passes it again" '[ "$status" -eq 0 ]'
 
 # config <key>: a project key, a list one value per line, a path into the file, and a key the file lacks
-expect "config prints a project key" '[ "$(dev config name)" = "Tepuy" ]'
+expect "config prints a project key" '[ "$(dev config name)" = "Summit" ]'
 expect "config prints a list one value per line" '[ "$(dev config platforms)" = "$(printf "ios\nwatchos")" ]'
 expect "config prints a path into the file" '[ "$(dev config size.target)" = "300" ]'
-expect "config prints a path that starts with ~ from the home folder" '[ "$(dev config vault)" = "$HOME/Vaults/Brain/javier/personal/product/tepuy" ]'
+expect "config prints a path that starts with ~ from the home folder" '[ "$(dev config vault)" = "$HOME/Vaults/Brain/javier/personal/product/summit" ]'
 output="$(dev config nothing)"
 status=$?
 expect "config exits 1 for a key the file lacks" '[ "$status" -eq 1 ] && grep -q "has no nothing" <<< "$output"'

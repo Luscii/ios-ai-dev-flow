@@ -1,6 +1,6 @@
 # dev-flow
 
-The shared development flow behind the `dev` command: a ticket's stages (requirements and risk, a design and its review when the task is risky, implementation, the local checks, the review candidate, the other model family's review, the final gate, the PR, Javier's review, the merge), the gates that make each step deterministic, and the generic skills and process doc the coding agents follow. It grew in Tepuy and was copied into five more projects; this repository ends the copies.
+The shared development flow behind the `dev` command: a ticket's stages (requirements and risk, a design and its review when the task is risky, implementation, the local checks, the review candidate, the other model family's review, the final gate, the PR, Javier's review, the merge), the gates that make each step deterministic, and the generic skills and process doc the coding agents follow. Every project on it pins a version, so a rule or a gate added here reaches each one on its next version bump.
 
 ## Layout
 

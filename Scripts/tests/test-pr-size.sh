@@ -64,11 +64,11 @@ lines 300 > Kit/Sources/Kit/New.swift
 check "untracked hand-written file counts" 0 300 ./Scripts/pr-size.sh
 
 new_repo
-mkdir -p Kit/Tests/KitTests TepuyWatch/Tests TestSupportKit/Sources/TestSupportKit Scripts/tests \
+mkdir -p Kit/Tests/KitTests SummitWatch/Tests TestSupportKit/Sources/TestSupportKit Scripts/tests \
   DataKit/Sources/DataKit/Services/DebugSeed ModelPreviewKit/Sources/ModelPreviewKit Kit/Sources/Kit/Resources/de.lproj \
   Kit/Sources/Kit/Resources/Colors.xcassets Docs/AppStore
 lines 1000 > Kit/Tests/KitTests/RaceTests.swift
-lines 1000 > TepuyWatch/Tests/WatchTests.swift
+lines 1000 > SummitWatch/Tests/WatchTests.swift
 lines 1000 > TestSupportKit/Sources/TestSupportKit/TestModelContainer.swift
 lines 1000 > Scripts/tests/test-new.sh
 lines 1000 > DataKit/Sources/DataKit/Services/DebugSeed/DebugNewRecipe.swift
