@@ -25,8 +25,10 @@ git -C "$REPO" push --quiet origin HEAD:main
 git -C "$REPO" fetch --quiet origin main
 mkdir -p "$REPO/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/flow.sh" "$SCRIPTS/task.sh" "$SCRIPTS/review.sh" "$SCRIPTS/evidence.sh" \
-  "$SCRIPTS/publish.sh" "$REPO/Scripts/"
-printf '.dev/\nScripts/\n' >> "$REPO/.git/info/exclude"
+  "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" "$REPO/Scripts/"
+printf '.dev/\nScripts/\n.github/\n' >> "$REPO/.git/info/exclude"
+mkdir -p "$REPO/.github"
+cp "$SCRIPTS/../Templates/pull_request_template.md" "$REPO/.github/"
 # Checks that log each run and pass, unless a test makes one fail
 mkdir -p "$TMP/checks" "$TMP/bin" "$TMP/fake"
 for name in check build test; do
@@ -36,7 +38,14 @@ done
 mkdir -p "$REPO/.dev"
 jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name)")' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
 printf '# Ticket\n\nThe race screen shows the splits.\n' > "$TMP/ticket.md"
-printf '## Ticket\n\nThe race screen\n' > "$TMP/template.md"
+
+# body: the PR template filled in for the candidate, a chore's, with pr-size's count
+body() {
+  local size
+  size="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1 | grep -oE '[0-9]+ / [0-9]+' | head -n 1)"
+  printf '## Ticket\n\nNone\n\n## Why\n\nThe race screen\n\n## What changed\n\nThe splits.\n\n## Flags\n\nNone\n\n## Schema change\n\nNo\n\n## Size\n\n%s added lines of logic and infrastructure\n\n## How to verify\n\nThe suites.\n' \
+    "$size" > "$TMP/template.md"
+}
 
 # Fake codex and claude reviewers, which append how they were called to calls.log, so no model runs. The files
 # in $TMP/fake hold what they do: the answer, the exit code, and how long to wait first.
@@ -208,7 +217,7 @@ to_s6() {
 
 # A Claude session, Opus 5.5 at high, from the start to Javier's review
 reset
-output="$(flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md")"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md")"
 status=$?
 expect "Start shows the checklist and stops at S1, the session's" test "$status" -eq 0
 says "[>] S1  Requirements and risk assessment · session: claude-opus-5-5 at high" \
@@ -255,6 +264,7 @@ expect "The handoff is shown, and the first PR is the session's to open" test $?
 expect "No stage the session owns changed its model or effort" \
   test "$(state '[.stages[] | select(.owner == "session" and .by) | "\(.by.model) \(.by.effort)"] | unique | join(",")')" = "claude-opus-5-5 high"
 
+body
 (cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh --title "Race screen" --body "$TMP/template.md" > /dev/null 2>&1)
 output="$(flow_from claude)"
 status=$?
@@ -284,7 +294,7 @@ expect "The change Javier asked for passes S7 without the reviewer, and the PR i
 # A GPT session, GPT-6.1 Sol at high, on a schema change: Opus 5.5 reviews the design, a rejected design goes
 # back to the session, and S4 waits for Javier's approval of the model design
 reset
-flow_from other start --model gpt-6.1-sol --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify design --risk schema --reason "A new race goal model" > /dev/null
 output="$(flow_from other)"
 status=$?
@@ -330,7 +340,7 @@ expect "No stage the GPT session owns changed its model or effort" \
 # A fix that changes the design goes back to the session at S2, and waits for the revised design rather than
 # handing the one S3 accepted to review again
 reset
-flow_from other start --model gpt-6.1-sol --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify design --risk contracts --reason "A new race goal service" > /dev/null
 printf '# Design\nA RaceGoal service.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
@@ -359,7 +369,7 @@ expect "The revised design is reviewed, and S4 is the session's again" test "$st
 
 # A fix: a High finding goes back to the session, its recheck says what it covers, and resumes the review
 reset
-flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 to_s6 claude
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 code_answer "[$(finding High)]"
@@ -425,7 +435,7 @@ expect "The full recheck passes the new candidate" test "$status" -eq 0 -a "$(st
 # A commit after the checks passed, as a note added at S6, returns the task to S4 by itself, completes it on
 # the new commit, and runs the checks again
 reset
-flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 to_s6 claude
 CHECKED="$(git -C "$REPO" rev-parse HEAD)"
 commit "// a note for the skill"
@@ -444,7 +454,7 @@ expect "It says why it went back, and S6 is the session's turn again" test $? -e
 # no other Swift outside tests; otherwise S4 is the session's to complete again
 reset
 git -C "$REPO" reset --quiet --hard origin/main
-flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
 flow_from claude > /dev/null
 commit "// the splits"
@@ -466,7 +476,7 @@ expect "A new commit with other Swift outside tests leaves S4 to the session, wi
 # A review whose last two runs failed the same way starts afresh, with the task's saved context, instead of
 # resuming the reviewer that repeats its answer
 reset
-flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 to_s6 claude
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake answer '{"summary": "Not the shape the schema asks for"}'
@@ -489,7 +499,7 @@ expect "It says why the review starts afresh, and the new review reads the saved
 # What only Javier decides stops the flow: a question, and a fix beyond the ticket
 
 reset
-flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 to_s6 claude
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 code_answer "[]" '["Should the splits show in miles?"]'
@@ -500,7 +510,7 @@ says "Should the splits show in miles?"
 expect "The question reaches the session to ask Javier" test $? -eq 0
 
 reset
-flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 to_s6 claude
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 code_answer "[$(finding High "" false)]"
@@ -510,7 +520,7 @@ expect "A fix beyond the ticket waits on Javier" test "$status" -eq 2 && says "g
 
 # An interrupted review: a second runner is refused meanwhile, and the next run resumes the review
 reset
-flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 to_s6 claude
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake wait 30
@@ -539,7 +549,7 @@ expect "It continues the same reviewer thread" test $? -eq 0
 
 # A failed check or review leaves an honest status, and the next run picks up from it
 reset
-flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
 flow_from claude > /dev/null
 commit "// the splits"
@@ -585,7 +595,7 @@ perl -MFcntl=:flock -e 'open(my $fh, ">>", $ARGV[0]) or die; flock($fh, LOCK_EX)
   "$REPO/.dev/tasks/flow.lock" &
 HOLDER=$!
 sleep 0.5
-output="$(flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md")"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md")"
 status=$?
 kill "$HOLDER"
 wait "$HOLDER" 2> /dev/null
@@ -594,7 +604,7 @@ expect "A start is refused while another runner holds the lock, and saves nothin
 
 # Only Javier changes the session's settings, never a stage
 reset
-flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md" > /dev/null
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 output="$(flow_from claude --model claude-sonnet-5-5 --effort medium)"
 status=$?
 expect "A session with other settings than the task saved waits on Javier, and nothing switches" test "$status" -eq 2 \
@@ -606,13 +616,43 @@ echo "99999" > "$REPO/.dev/tasks/flow.lock"
 output="$(flow_from claude)"
 status=$?
 expect "The lock of a runner that's gone is taken over" test "$status" -eq 0
-output="$(flow_from claude start --model claude-opus-5-5 --effort high)"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --no-ticket)"
 status=$?
-expect "Start needs the context the reviewers read" test "$status" -eq 1 && says "--context"
+expect "A chore's start needs the context the reviewers read" test "$status" -eq 1 && says "--context"
+
+# The ticket the task works is named at start, ready for an agent, or a chore says it has none
+reset
+printf -- '---\ndate: 2026-11-03\nstatus: ready-for-agent\n---\n\n# Race splits\n' > "$TMP/race-splits-01.md"
+printf -- '---\nstatus: done\n---\n\n# Race form\n' > "$TMP/race-form-01.md"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md")"
+status=$?
+expect "A start that names no ticket is refused, and saves nothing" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" && says "--ticket <note>, or --no-ticket"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-splits-01.md" --no-ticket)"
+status=$?
+expect "A start with a ticket and --no-ticket is refused" test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-form-01.md")"
+status=$?
+expect "A ticket that isn't ready for an agent is refused, naming its status" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" && says "status is done, not ready-for-agent"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/missing-01.md")"
+status=$?
+expect "A ticket that isn't a note is refused" test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-splits-01.md")"
+status=$?
+expect "A ticket ready for an agent is recorded, and every review gets it" test "$status" -eq 0 \
+  -a "$(state '.ticket')" = "$TMP/race-splits-01.md" -a "$(state '.context | join(" ")')" = "$TMP/race-splits-01.md"
+output="$(flow_from claude --ticket "$TMP/race-form-01.md")"
+status=$?
+expect "A later run can't change the ticket" test "$status" -eq 1 -a "$(state '.ticket')" = "$TMP/race-splits-01.md" \
+  && says "go with flow.sh start only"
+reset
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+expect "A chore with no ticket records none" test "$(state '.ticket')" = ""
 
 # A session with no way to read its effort starts without one, and a later run records the one it read
 reset
-output="$(flow_from claude start --model claude-opus-5-5 --context "$TMP/ticket.md")"
+output="$(flow_from claude start --model claude-opus-5-5 --no-ticket --context "$TMP/ticket.md")"
 status=$?
 expect "A task starts without an effort" test "$status" -eq 0 -a "$(state '.session.effort')" = "null" \
   && says "session: claude-opus-5-5, effort unknown"

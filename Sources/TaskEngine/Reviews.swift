@@ -61,6 +61,16 @@ extension TaskState {
     }
   }
 
+  /// The ticket note the task started with: its path, "" for a chore with none, or nil for a task started
+  /// without saying, before 1.2.0
+  public var ticket: String? {
+    json["ticket"].string
+  }
+
+  public mutating func recordTicket(_ path: String) {
+    json["ticket"] = .string(path)
+  }
+
   /// The context files kept with the task, which every review gets
   public mutating func addContext(_ files: [String]) {
     let all = Set(json["context"].elements.compactMap(\.string) + files).sorted()

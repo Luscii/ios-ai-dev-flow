@@ -5,7 +5,7 @@ description: The stages every change passes before it becomes a pull request —
 
 # Opening a PR
 
-The rules behind these steps are in `Docs/development-process.md` ("Task progress" has every stage's rules). Run every step from the branch's own worktree, never from the main checkout. The task was started with `./Scripts/flow.sh start` when the worktree was set up, with the ticket note as context, or for a chore with no ticket a short note of its why and what done looks like. After each step below, run `./Scripts/flow.sh` again and show the user the checklist it prints when a stage changed: it takes every step that needs no one, and says whose turn is next. When it exits 2, ask the user what it names, record the answer as it says, and run it again.
+The rules behind these steps are in `Docs/development-process.md` ("Task progress" has every stage's rules). Run every step from the branch's own worktree, never from the main checkout. The task was started with `./Scripts/flow.sh start` when the worktree was set up, with its ticket note (`--ticket`), or for a chore with no ticket `--no-ticket` and a short note of its why and what done looks like. After each step below, run `./Scripts/flow.sh` again and show the user the checklist it prints when a stage changed: it takes every step that needs no one, and says whose turn is next. When it exits 2, ask the user what it names, record the answer as it says, and run it again.
 
 When `.dev/skills/opening-pr.md` exists, read it too: the project's own additions to these steps, such as a check it runs by hand.
 
@@ -69,14 +69,13 @@ Settle any open question before the PR exists, such as a decision the ticket did
 
 ```bash
 ./Scripts/publish.sh --title "<Imperative sentence describing the outcome>" --body <filled-template> \
-  --ticket "$(./Scripts/config.sh vault)/issues/<ticket-note>.md" \
   [--screenshot <capture id>[#<alt text>]]... [--artifact <artifact-folder>]
 ```
 
-- **Title**: a plain imperative sentence, like the history on `main` ("Keep event names as typed in the race form"). No `feat:` prefix. It becomes the squash commit subject.
-- **Body**: copy `.github/pull_request_template.md`, fill in every section, and delete the HTML comments. It becomes the squash commit body. Paste the `pr-size.sh` count into Size, and name the ticket note under Ticket. When the PR lands several fixes, as a bundle of same-area bugs does, give each one its own section under What changed. Each should also be its own commit, so the reviewer can step through them. `publish.sh` adds the Local review section: the candidate, its checks, where the task's time went, the review's outcomes, and each finding fixed, decided, or deferred.
+- **Title**: a plain imperative sentence, like the history on `main` ("Keep event names as typed in the race form"). No `feat:` prefix and no trailing period, which `publish.sh` refuses. It becomes the squash commit subject.
+- **Body**: copy `.github/pull_request_template.md`, fill in every section, and delete the HTML comments. It becomes the squash commit body. Paste the `pr-size.sh` count into Size, and name the ticket note under Ticket. `publish.sh` refuses a body that misses a section or keeps a comment, whose Size isn't the count, whose Ticket isn't the task's note (None for a chore), whose Schema change or Flags disagree with the classification and the diff, or that links an Artifact or mentions an agent. After a fix changes the count, pass the body again with its new Size. When the PR lands several fixes, as a bundle of same-area bugs does, give each one its own section under What changed. Each should also be its own commit, so the reviewer can step through them. `publish.sh` adds the Local review section: the candidate, its checks, where the task's time went, the review's outcomes, and each finding fixed, decided, or deferred.
 - **Screenshots**: for a visual change, pick the captures that show it best (`evidence.sh list --candidate <commit>` lists their ids), with alt text. gh attaches them to the PR, and they're never committed.
-- **Artifact**: for a visual change, publish an Artifact with every screenshot, each labelled with what it shows, and in a PR with several fixes, which fix it shows. Keep the screenshots as separate image files with alt text, not embedded data, and pass its folder as `--artifact`. Never add the artifact to the PR: not in its body, its comments, or the repository.
+- **Artifact**: for a visual change, publish an Artifact with every screenshot, each labelled with what it shows, and in a PR with several fixes, which fix it shows. Keep the screenshots as separate image files with alt text, not embedded data, and pass its folder as `--artifact` on every publish of a visual candidate: `publish.sh` refuses one without it, or whose `index.html` leaves out an image in the folder. Never add the artifact to the PR: not in its body, its comments, or the repository.
 
 `publish.sh` runs the final gate again, pushes, opens the PR, copies the ticket and the artifact to `.dev/review/<PR number>/`, and ticks what the size doesn't count as viewed (`mark-viewed.sh`). Run it again for every later push: it updates the same PR, keeps the screenshots it shows of the same candidate unless `--screenshot` names new ones, and returns the task to the PR stage itself once the user's review had started.
 

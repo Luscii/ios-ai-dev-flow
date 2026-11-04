@@ -243,8 +243,8 @@
         <div class="id">PR</div>
         <div class="body">
           <div class="title"><h3>Open or update the PR</h3><span class="pill">session</span></div>
-          <p>The gate runs once more, a branch that conflicts with <code>origin/main</code> is refused, then the branch is pushed and the PR opened with a report: the candidate, its checks, where the time went, the review's outcomes and each finding's fate. Every later push goes through it too. Then the session stops.</p>
-          <dl><dt>Command</dt><dd><code>publish.sh --title &lt;title&gt; --body &lt;file&gt; [--screenshot &lt;capture&gt;]... --ticket &lt;note&gt;</code></dd></dl>
+          <p>The gate runs once more, a branch that conflicts with <code>origin/main</code> is refused, and so are a title and body that break the PR's rules: a type prefix, a missing section or a comment left in, a Size, Ticket, Schema change or Flags the candidate contradicts, an Artifact link or an agent's mention, and a visual candidate without its Artifact. Then the branch is pushed and the PR opened with a report: the candidate, its checks, where the time went, the review's outcomes and each finding's fate. Every later push goes through it too. Then the session stops.</p>
+          <dl><dt>Command</dt><dd><code>publish.sh --title &lt;title&gt; --body &lt;file&gt; [--screenshot &lt;capture&gt;]... [--artifact &lt;folder&gt;]</code></dd></dl>
         </div>
       </article>
       <article class="stage user" id="s9">

@@ -55,9 +55,10 @@ hard rules:
   sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
 - Every ticket works through the stages in `.dev/config.json` (S1–S10) with
   `./Scripts/flow.sh`. Start it once the worktree is ready: `flow.sh start --model
-  <id> [--effort <level>] --context <ticket note> --context <spec>`, with your
+  <id> [--effort <level>] --ticket <note> --context <spec>`, with your
   session's exact model and, when you can read it, its effort. A chore with no
-  ticket passes a short note of its why and what done looks like instead. Show
+  ticket passes `--no-ticket` and a short note of its why and what done looks like
+  as `--context` instead. Show
   the user the checklist it prints at the start and whenever a stage changes, and
   run `flow.sh` again once the step it stopped at is done.
 - Design, implementation, fixes and every subagent run on the session's own model

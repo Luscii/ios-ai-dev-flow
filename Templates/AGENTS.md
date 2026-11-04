@@ -17,12 +17,12 @@ The hard rules:
   sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
 - Every ticket works through the stages in `.dev/config.json` (S1–S10) with
   `./Scripts/flow.sh`. Start it once the worktree is ready: `flow.sh start --model
-  <id> [--effort <level>] --context <ticket note> --context <spec>`, with your
+  <id> [--effort <level>] --ticket <note> --context <spec>`, with your
   session's exact model and, when you can read it, its effort: Claude in the
   desktop app reads both from `get_session self`, Codex from its config, and
   neither from a settings file. With no way to read the effort, start without it
   and pass `--effort` to a later run once you know it. A chore with no ticket passes
-  a short note of its why and what done looks like instead. Show the user the checklist
+  `--no-ticket` and a short note of its why and what done looks like as `--context`. Show the user the checklist
   it prints at the start and whenever a stage changes, and run `flow.sh` again once
   the step it stopped at is done. A resumed session runs `flow.sh` in the worktree
   and goes on from its checklist.
