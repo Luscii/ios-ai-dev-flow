@@ -548,6 +548,38 @@ struct Review {
         "\($0["name"].string ?? "") (\(ctx.relative($0["log"].string ?? "")))"
       }
       lines.append("- Its checks passed on that commit: \(checks.joined(separator: ", "))")
+      lines.append(
+        "- The project's steps, as this task's config has them, and what each resolved to when a stage ran it:"
+      )
+      for name in Steps.names {
+        let entry: String =
+          if name == "check" {
+            ((try? Steps.checks(state.config)) ?? []).compactMap { $0["name"].string }.joined(separator: ", ")
+          } else {
+            switch Steps.entry(name, in: state.config) {
+            case .command(let command):
+              "`\(command)`"
+            case .skipped(let reason):
+              "skipped: \(reason)"
+            case .absent:
+              "not configured: Scripts/\(name).sh by convention when it exists"
+            case .malformed(let what):
+              "malformed: \(what)"
+            }
+          }
+        lines.append("  - \(name): \(entry)")
+      }
+      for step in state.json["steps"].elements {
+        var line =
+          "  - \(step["name"].string ?? "") at \(step["stage"].string ?? ""): \(step["status"].string ?? "") (\(step["source"].string ?? ""))"
+        if let reason = step["reason"].string {
+          line += ", \(reason)"
+        }
+        if let log = step["log"].string {
+          line += ", log \(ctx.relative(log))"
+        }
+        lines.append(line)
+      }
       if uiApplies {
         lines.append(
           "- UI/UX applies. The captures of the candidate, each of exactly its source unless it says it was taken earlier:"
@@ -695,7 +727,7 @@ struct Review {
     )
     .capture(command, in: ctx.root, errorOutput: .capture)
     guard listing.succeeded else {
-      let diagnostics = [listing.text, listing.stderr.trimmingCharacters(in: .newlines)].filter { !$0.isEmpty }
+      let diagnostics = [listing.text, listing.stderr.trimmingCharacters(in: .newlines)].filter { $0.isEmpty == false }
       throw Failure(
         "Codex couldn't list its MCP servers (\(command.joined(separator: " "))): \(diagnostics.joined(separator: "\n"))"
       )

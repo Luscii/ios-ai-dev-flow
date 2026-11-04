@@ -320,7 +320,7 @@ extension TaskState {
   /// Completes S6: records this commit as the review candidate, with its diff, its checks, and the captures
   public mutating func recordCandidate(
     id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
-    reason: String,
+    reason: String, step: JSON = .null,
   ) throws {
     let stamp = JSON.string(now)
     guard isTicket, stageStatus("S6") == "active" else {
@@ -333,7 +333,8 @@ extension TaskState {
     }
     let i = try position("S6")
     let ui: JSON =
-      noUI ? ["applies": false, "reason": .string(reason)] : ["applies": true, "captures": .array(captures)]
+      noUI
+      ? ["applies": false, "reason": .string(reason)] : ["applies": true, "captures": .array(captures), "step": step]
     json["candidates"].append([
       "id": .int(id), "commit": .string(commit), "base": .string(base), "tree": .string(tree), "diff": .string(diff),
       "diffSha": .string(diffSha), "checks": .array(checks(on: commit)), "directed": json["directed"], "ui": ui,

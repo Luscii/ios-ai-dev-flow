@@ -14,8 +14,10 @@ private let config: JSON = [
       "reviewer": ["model": "claude-opus-5-5", "effort": "high"],
     ],
   ],
-  "checks": [
-    ["name": "check", "command": "true"], ["name": "build", "command": "true"], ["name": "test", "command": "true"],
+  "steps": [
+    "check": [
+      ["name": "check", "command": "true"], ["name": "build", "command": "true"], ["name": "test", "command": "true"],
+    ]
   ],
   "risks": [
     "schema": [

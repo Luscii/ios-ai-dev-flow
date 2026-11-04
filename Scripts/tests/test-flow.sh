@@ -34,7 +34,7 @@ for name in check build test; do
     "$name" "$TMP" "$TMP" "$name" "$TMP" "$name" > "$TMP/checks/$name"
 done
 mkdir -p "$REPO/.dev"
-jq --arg dir "$TMP/checks" '.checks |= map(.command = "bash \($dir)/\(.name)")' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
+jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name)")' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
 printf '# Ticket\n\nThe race screen shows the splits.\n' > "$TMP/ticket.md"
 printf '## Ticket\n\nThe race screen\n' > "$TMP/template.md"
 

@@ -48,13 +48,7 @@ public enum EvidenceCommand {
       }
     }
 
-    guard let branch = ctx.currentBranch else {
-      throw Failure("This worktree is on a detached HEAD. A ticket's task is its branch.")
-    }
-
-    // Beside the task's state, in this worktree
-    let directory = "\(ctx.root)/\(Task.folder)/\(branch.replacing("/", with: "-"))/evidence"
-    let manifestPath = "\(directory)/evidence.json"
+    let (branch, directory, manifestPath) = try paths(ctx)
 
     switch command {
     case "add":
@@ -79,30 +73,7 @@ public enum EvidenceCommand {
 
         return String(path.dropFirst(ctx.root.count + 1))
       }
-      try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-      if ctx.fileExists(manifestPath) == false {
-        try "[]".write(toFile: manifestPath, atomically: true, encoding: .utf8)
-      }
-      // The tree of this worktree as it is now, uncommitted and untracked files included
-      guard let tree = ctx.snapshotTree() else {
-        throw Failure("Couldn't read the source this worktree shows, so no capture was kept")
-      }
-
-      let head = ctx.headCommit ?? ""
-      for image in images {
-        var manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
-        let id = manifest.elements.count + 1
-        let file = "\(id)-\((image as NSString).lastPathComponent)"
-        try? FileManager.default.removeItem(atPath: "\(directory)/\(file)")
-        try FileManager.default.copyItem(atPath: image, toPath: "\(directory)/\(file)")
-        manifest.append([
-          "id": .int(id), "kind": .string(kind), "file": .string(file), "caption": .string(caption),
-          "worktree": .string(ctx.root), "head": .string(head), "tree": .string(tree), "at": .string(Shell.now()),
-          "sources": .array(paths.map { .string($0) }),
-        ])
-        try manifest.text().write(toFile: manifestPath, atomically: true, encoding: .utf8)
-        Log.write("Kept \(directory)/\(file) (\(kind), source tree \(tree))")
-      }
+      try keep(images.map { ($0, kind, caption) }, sources: paths, ctx: ctx)
 
     case "list":
       guard ctx.fileExists(manifestPath) else {
@@ -178,6 +149,64 @@ public enum EvidenceCommand {
 
   /// Whether a capture shows the source of a tree: the tree it was taken of, or a later one whose changes
   /// touch none of the sources it names
+  /// Takes in what a verify-ui step left in its captures folder: each image under previews/ and simulator/, with
+  /// the caption captions.json ({"<file>": "<text>"}) gives it, as a capture of the worktree's source now. Returns
+  /// how many.
+  static func take(from folder: String, ctx: Context) throws -> Int {
+    let captions = (try? JSON.read(file: URL(fileURLWithPath: "\(folder)/captions.json"))) ?? .null
+    var images: [(String, String, String)] = []
+    for (sub, kind) in [("previews", "preview"), ("simulator", "simulator")] {
+      let files = ((try? FileManager.default.contentsOfDirectory(atPath: "\(folder)/\(sub)")) ?? []).sorted()
+      for file in files where file.hasPrefix(".") == false {
+        images.append(
+          ("\(folder)/\(sub)/\(file)", kind, captions[file].string ?? captions["\(sub)/\(file)"].string ?? "")
+        )
+      }
+    }
+    try keep(images, sources: [], ctx: ctx)
+    return images.count
+  }
+
+  /// Keeps each image in the task's evidence with its kind and caption, the worktree's source as it is now, and
+  /// the sources named
+  static func keep(_ images: [(path: String, kind: String, caption: String)], sources: [String], ctx: Context) throws {
+    let (_, directory, manifestPath) = try paths(ctx)
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    if ctx.fileExists(manifestPath) == false {
+      try "[]".write(toFile: manifestPath, atomically: true, encoding: .utf8)
+    }
+    // The tree of this worktree as it is now, uncommitted and untracked files included
+    guard let tree = ctx.snapshotTree() else {
+      throw Failure("Couldn't read the source this worktree shows, so no capture was kept")
+    }
+
+    let head = ctx.headCommit ?? ""
+    for image in images {
+      var manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
+      let id = manifest.elements.count + 1
+      let file = "\(id)-\((image.path as NSString).lastPathComponent)"
+      try? FileManager.default.removeItem(atPath: "\(directory)/\(file)")
+      try FileManager.default.copyItem(atPath: image.path, toPath: "\(directory)/\(file)")
+      manifest.append([
+        "id": .int(id), "kind": .string(image.kind), "file": .string(file), "caption": .string(image.caption),
+        "worktree": .string(ctx.root), "head": .string(head), "tree": .string(tree), "at": .string(Shell.now()),
+        "sources": .array(sources.map { .string($0) }),
+      ])
+      try manifest.text().write(toFile: manifestPath, atomically: true, encoding: .utf8)
+      Log.write("Kept \(directory)/\(file) (\(image.kind), source tree \(tree))")
+    }
+  }
+
+  /// The branch, and its evidence folder and manifest beside the task's state in this worktree
+  static func paths(_ ctx: Context) throws -> (String, String, String) {
+    guard let branch = ctx.currentBranch else {
+      throw Failure("This worktree is on a detached HEAD. A ticket's task is its branch.")
+    }
+
+    let directory = "\(ctx.root)/\(Task.folder)/\(branch.replacing("/", with: "-"))/evidence"
+    return (branch, directory, "\(directory)/evidence.json")
+  }
+
   static func shows(_ capture: JSON, tree: String, ctx: Context) -> Bool {
     guard let taken = capture["tree"].string else {
       return false

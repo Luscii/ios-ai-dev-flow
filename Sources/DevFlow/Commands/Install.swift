@@ -92,7 +92,8 @@ struct Setup {
 
       return content
     }
-    let commands = Tool.registered.filter { $0.name != "pre-push" }
+    // No shim for deploy: Scripts/deploy.sh is the project's own step, by convention
+    let commands = Tool.registered.filter { $0.name != "pre-push" && $0.name != "deploy" }
     var items: [Item] = try [
       .link(".dev/framework", target: framework),
       .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n"),
@@ -134,7 +135,7 @@ struct Setup {
     // The Apple rules go to a project with the Apple commands; the checks are the project's own
     let apple = commands.contains { $0.name == "build" } ? try read("Templates/AGENTS-apple.md") : ""
     let config = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))) ?? .null
-    let checks = (config["checks"].array ?? []).compactMap { $0["command"].string }.map { "`\($0)`" }
+    let checks = ((try? Steps.checks(config)) ?? []).compactMap { $0["command"].string }.map { "`\($0)`" }
     let rules = try read("Templates/AGENTS.md")
       .replacing("{{commands}}", with: table.joined(separator: "\n"))
       .replacing("{{apple}}\n", with: apple)
@@ -383,6 +384,25 @@ public enum DoctorCommand {
       problems.append("The git hooks aren't installed: core.hooksPath isn't Scripts/hooks")
     }
     problems += configProblems(ctx)
+    if let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)")) {
+      let steps = Steps.names.map { name -> String in
+        if name == "check" {
+          return
+            "check: \(((try? Steps.checks(config)) ?? []).compactMap { $0["name"].string }.joined(separator: ", "))"
+        }
+        switch Steps.resolve(name, config: config, ctx: ctx) {
+        case .command(let command, let source):
+          return "\(name): \(command) (\(source))"
+        case .skipped(let reason):
+          return "\(name): skipped, \(reason)"
+        case .missing:
+          return "\(name): none"
+        case .malformed(let what):
+          return "\(name): \(what)"
+        }
+      }
+      Log.info("Steps: \(steps.joined(separator: "; "))")
+    }
     if let problem = setup.blockProblem() {
       problems.append(problem)
     }
@@ -422,7 +442,6 @@ public enum DoctorCommand {
       return ["\(Project.configFile) can't be read: \(error)"]
     }
     let families = json["families"].object ?? [:]
-    let checks = json["checks"].array ?? []
     let stages = json["checklists"]["ticket"].array ?? []
     let required: [(String, Bool)] = [
       ("project.name, a name", json["project"]["name"].string.map { $0.isEmpty == false } ?? false),
@@ -435,10 +454,7 @@ public enum DoctorCommand {
               && $0["reviewer"]["model"].string != nil && $0["reviewer"]["effort"].string != nil
           },
       ),
-      (
-        "checks, each with its name and command",
-        checks.isEmpty == false && checks.allSatisfy { $0["name"].string != nil && $0["command"].string != nil },
-      ),
+      ("steps.check, a list of checks each with its name and command", (try? Steps.checks(json)) != nil),
       (
         "checklists.ticket, its stages each with id, title and an owner of session, reviewer or javier",
         stages.isEmpty == false
@@ -470,7 +486,49 @@ public enum DoctorCommand {
         problems.append("\(reviewer) at \(effort): \(reviewers.key) models have no \(effort) effort")
       }
     }
+    // The other steps, as the stages resolve them: a command that can run, or a skip with its reason. A project
+    // with platforms has screens, so it has verify-ui or skips it
+    let platforms = json["project"]["platforms"].elements.isEmpty == false
+    for name in Steps.names where name != "check" {
+      switch Steps.resolve(name, config: json, ctx: ctx) {
+      case .malformed(let what):
+        problems.append("\(Project.configFile)'s steps.\(name) is \(what)")
+
+      case .command(let command, let source) where source == "config":
+        if let problem = commandProblem(command, ctx) {
+          problems.append("\(Project.configFile)'s steps.\(name) runs \(problem)")
+        }
+
+      case .missing where name == "verify-ui" && platforms:
+        problems.append(
+          "\(Project.configFile) lists platforms but no verify-ui step: give steps.verify-ui, its command or {\"skip\": \"<why>\"}, or an executable Scripts/verify-ui.sh"
+        )
+
+      default:
+        break
+      }
+    }
     return problems
+  }
+
+  /// What keeps a step's command from running: its program, a path under the root or one on PATH
+  static func commandProblem(_ command: String, _ ctx: Context) -> String? {
+    guard let program = command.split(separator: " ").first.map(String.init) else {
+      return "nothing"
+    }
+
+    if program.hasPrefix("./") || program.hasPrefix("/") {
+      let path = program.hasPrefix("/") ? program : "\(ctx.root)/\(program.dropFirst(2))"
+      guard FileManager.default.fileExists(atPath: path) else {
+        return "\(program), which is missing"
+      }
+      guard FileManager.default.isExecutableFile(atPath: path) else {
+        return "\(program), which isn't executable"
+      }
+
+      return nil
+    }
+    return ctx.capture(["which", program], errorOutput: .discard).succeeded ? nil : "\(program), which isn't on PATH"
   }
 }
 

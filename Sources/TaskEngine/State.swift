@@ -341,13 +341,25 @@ public struct TaskState {
 
   /// The checks of the configuration that didn't pass on a commit
   public func unchecked(_ commit: String) throws -> [String] {
-    let configured = config["checks"]
-    guard configured != .null else {
-      throw TaskError("This task's configuration has no checks")
-    }
-
+    let configured = try Steps.checks(config)
     let passed = checks(on: commit).filter { $0["status"].string == "passed" }.compactMap { $0["name"].string }
-    return configured.elements.compactMap { $0["name"].string }.filter { passed.contains($0) == false }
+    return configured.compactMap { $0["name"].string }.filter { passed.contains($0) == false }
+  }
+
+  // MARK: Steps
+
+  /// Records a step a stage resolved: run, with its outcome and log, or skipped with its reason
+  public mutating func recordStep(
+    name: String, stage: String, source: String, command: String?, reason: String?, status: String, exit: Int32?,
+    log: String?, started: String?,
+  ) {
+    json["steps"].append([
+      "name": .string(name), "stage": .string(stage), "source": .string(source),
+      "command": command.map { .string($0) } ?? .null, "reason": reason.map { .string($0) } ?? .null,
+      "status": .string(status), "exit": exit.map { .int(Int($0)) } ?? .null, "log": log.map { .string($0) } ?? .null,
+      "started": started.map { .string($0) } ?? .null, "at": .string(now),
+    ])
+    record(event: ["event": "step", "name": .string(name), "stage": .string(stage), "status": .string(status)])
   }
 
   /// The findings a fix addresses: each one that needs action, and the open ones the session names

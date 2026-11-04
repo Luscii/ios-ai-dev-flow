@@ -57,20 +57,26 @@
       }
     }
   },
-  "checks": [
-    {
-      "name": "check",
-      "command": "./Scripts/check.sh"
+  "steps": {
+    "check": [
+      {
+        "name": "check",
+        "command": "./Scripts/check.sh"
+      },
+      {
+        "name": "build",
+        "command": "./Scripts/build.sh"
+      },
+      {
+        "name": "test",
+        "command": "./Scripts/test.sh"
+      }
+    ],
+    "verify-ui": {
+      "skip": "The session verifies the UI through the validate-ui skill and keeps its captures with evidence.sh; a verify-ui.sh that captures on its own replaces this"
     },
-    {
-      "name": "build",
-      "command": "./Scripts/build.sh"
-    },
-    {
-      "name": "test",
-      "command": "./Scripts/test.sh"
-    }
-  ],
+    "after-merge": "./Scripts/clean-derived.sh"
+  },
   "risks": {
     "schema": {
       "title": "a SwiftData schema or migration change",
