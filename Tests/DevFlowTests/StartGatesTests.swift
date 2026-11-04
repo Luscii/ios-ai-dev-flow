@@ -51,14 +51,15 @@ struct StartGatesTests {
   }
 
   @Test func `Xcode permits a folder it lists, or one under it by whole components`() {
-    let status = Self.status("/Users/summit/Code/summit-ios", "/Volumes/Work/")
-    #expect(StartGates.permits(status, "/Users/summit/Code/summit-ios"))
-    #expect(StartGates.permits(status, "/Users/summit/Code/summit-ios/.worktrees/race-splits"))
-    #expect(StartGates.permits(status, "/Volumes/Work"))
-    #expect(StartGates.permits(status, "/Volumes/Work/summit"))
-    #expect(StartGates.permits(status, "/Users/summit/Code/summit-ios-2") == false)
-    #expect(StartGates.permits(status, "/Users/summit/Code") == false)
-    #expect(StartGates.permits(Self.status("/"), "/Users/summit/Code/summit-ios"))
+    let folders = ["/Users/summit/Code/summit-ios", "/Volumes/Work/"]
+    #expect(StartGates.permits(folders, "/Users/summit/Code/summit-ios"))
+    #expect(StartGates.permits(folders, "/Users/summit/Code/summit-ios/.worktrees/race-splits"))
+    #expect(StartGates.permits(folders, "/Volumes/Work"))
+    #expect(StartGates.permits(folders, "/Volumes/Work/summit"))
+    #expect(StartGates.permits(folders, "/Users/summit/Code/summit-ios-2") == false)
+    #expect(StartGates.permits(folders, "/Users/summit/Code") == false)
+    #expect(StartGates.permits(["/"], "/Users/summit/Code/summit-ios"))
+    #expect(StartGates.permits([], "/Users/summit/Code/summit-ios") == false)
   }
 
   @Test func `Xcode's permission compares folders with their symlinks resolved`() {
@@ -67,13 +68,21 @@ struct StartGatesTests {
     try? FileManager.default.createSymbolicLink(
       atPath: "\(fixture.root)/link", withDestinationPath: "\(fixture.root)/real",
     )
-    #expect(StartGates.permits(Self.status("\(fixture.root)/real/summit-ios"), "\(fixture.root)/link/summit-ios"))
-    #expect(StartGates.permits(Self.status("\(fixture.root)/link"), "\(fixture.root)/real/summit-ios"))
+    #expect(StartGates.permits(["\(fixture.root)/real/summit-ios"], "\(fixture.root)/link/summit-ios"))
+    #expect(StartGates.permits(["\(fixture.root)/link"], "\(fixture.root)/real/summit-ios"))
   }
 
-  @Test func `a status without the permitted folders permits nothing`() {
-    #expect(StartGates.permits(.null, "/Users/summit/Code/summit-ios") == false)
-    #expect(StartGates.permits(.object(["permission": .object([:])]), "/Users/summit/Code/summit-ios") == false)
+  @Test func `the permitted folders are the status's, and a status of another shape isn't read as none`() {
+    #expect(
+      StartGates.permittedFolders(Self.status("/Users/summit/Code/summit-ios")) == ["/Users/summit/Code/summit-ios"]
+    )
+    #expect(StartGates.permittedFolders(Self.status()) == [])
+    #expect(StartGates.permittedFolders(.null) == nil)
+    #expect(StartGates.permittedFolders(.object(["permission": .object([:])])) == nil)
+    let renamed = JSON.object([
+      "permission": .object(["permittedFolders": .array([.object(["path": .string("/Users/summit/Code/summit-ios")])])])
+    ])
+    #expect(StartGates.permittedFolders(renamed) == nil)
   }
 
   // MARK: Private

@@ -54,11 +54,21 @@ enum StartGates {
     }
   }
 
-  /// Whether Xcode's MCP server status permits a folder: it, or a folder above it by whole path components, is
-  /// among the permitted ones
-  static func permits(_ status: JSON, _ folder: String) -> Bool {
+  /// The folders Xcode's MCP server status permits, or nil when it isn't the shape Xcode answered on 2026-11-04:
+  /// `permission.permittedFolders`, each entry with its `subtreeRoot`. An empty list permits nothing.
+  static func permittedFolders(_ status: JSON) -> [String]? {
+    guard let entries = status["permission"]["permittedFolders"].array else {
+      return nil
+    }
+
+    let folders = entries.compactMap { $0["subtreeRoot"].string }
+    return folders.count == entries.count ? folders : nil
+  }
+
+  /// Whether a folder is one of these, or under one of them by whole path components
+  static func permits(_ folders: [String], _ folder: String) -> Bool {
     let target = "\(WorktreeCommand.physical(folder))/"
-    return status["permission"]["permittedFolders"].elements.compactMap { $0["subtreeRoot"].string }.contains {
+    return folders.contains {
       let root = WorktreeCommand.physical($0)
       return target.hasPrefix(root.hasSuffix("/") ? root : "\(root)/")
     }
@@ -115,12 +125,12 @@ enum StartGates {
 
     let status = ctx.capture(["xcrun", "mcp-server", "status", "--format", "json"], errorOutput: .discard)
     guard status.succeeded, let json = try? JSONDecoder().decode(JSON.self, from: Data(status.stdout.utf8)),
-      json["permission"]["permittedFolders"].array != nil
+      let folders = permittedFolders(json)
     else {
       Log.warning("Xcode's MCP server status couldn't be read, so whether it permits \(main) wasn't checked. Say so.")
       return nil
     }
-    guard permits(json, main) == false else {
+    guard permits(folders, main) == false else {
       return nil
     }
 

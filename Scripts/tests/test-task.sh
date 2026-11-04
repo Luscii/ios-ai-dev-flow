@@ -1469,6 +1469,14 @@ output="$(start_from claude --model claude-opus-5-5 --effort high)"
 status=$?
 expect "A status Xcode can't give is a warning, and the task starts" test "$status" -eq 0 -a -e "$START" \
   -a -n "$(grep -F "couldn't be read, so whether it permits $REPO wasn't checked" <<< "$output")"
+rm -rf "$START" "$REPO/.dev/tasks/chore-start-gates"
+printf '{"permission": {"enabled": true, "permittedFolders": [{"id": "A", "path": "/Users/summit/Code/other-ios"}]}}\n' \
+  > "$TMP/fake/xcode"
+echo 0 > "$TMP/fake/xcode-exit"
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A status whose folders have another shape is a warning too, not a refusal" test "$status" -eq 0 -a -e "$START" \
+  -a -n "$(grep -F "couldn't be read" <<< "$output")"
 rm -rf "$START" "$REPO/.dev/tasks/chore-start-gates" "$REPO/.mcp.json"
 
 commit RaceScreen.swift "// started before its task"
