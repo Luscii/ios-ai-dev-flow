@@ -21,6 +21,12 @@ extension Context {
     )
   }
 
+  /// The paths a git command lists with -z, separated by NUL, as they are: a path git would quote, such as one
+  /// with an accent, unquoted
+  public func paths(_ arguments: [String]) -> [String] {
+    (git(arguments) ?? "").split(separator: "\0").map(String.init)
+  }
+
   /// The branch the worktree is on, or nil on a detached HEAD
   public var currentBranch: String? {
     guard let branch = git(["branch", "--show-current"]), branch.isEmpty == false else {

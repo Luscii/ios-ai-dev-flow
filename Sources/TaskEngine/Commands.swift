@@ -358,8 +358,8 @@ extension TaskState {
       captures.contains { capture in
         capture["kind"].string == "preview"
           && capture["sources"].elements.compactMap(\.string).contains { source in
-            let folder = source.hasSuffix("/") ? String(source.dropLast()) : source
-            return file == folder || file.hasPrefix(folder + "/")
+            let folder = Self.fromRoot(source)
+            return folder.isEmpty || file == folder || file.hasPrefix(folder + "/")
           }
       } == false
     }
@@ -396,6 +396,20 @@ extension TaskState {
       "directed": .bool(json["directed"] != .null),
     ])
     json["directed"] = .null
+  }
+
+  /// A capture's source as a path from the worktree's root, its . and .. resolved and with no trailing slash, as git
+  /// names a changed file: empty for the root itself
+  internal static func fromRoot(_ source: String) -> String {
+    var parts: [Substring] = []
+    for part in source.split(separator: "/") where part != "." {
+      if part == "..", parts.isEmpty == false, parts.last != ".." {
+        parts.removeLast()
+      } else {
+        parts.append(part)
+      }
+    }
+    return parts.joined(separator: "/")
   }
 
   // MARK: reviewed

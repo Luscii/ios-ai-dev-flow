@@ -153,16 +153,12 @@ public struct Task {
       throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
     }
 
-    var changed: [(path: String, deleted: Bool)] = []
-    for line in (ctx.git(["diff", "--name-status", "--no-renames", base]) ?? "").split(separator: "\n") {
-      let fields = line.split(separator: "\t", maxSplits: 1).map(String.init)
-      if fields.count == 2 {
-        changed.append((fields[1], fields[0] == "D"))
-      }
+    // Each status, then its path
+    let statuses = ctx.paths(["diff", "--name-status", "--no-renames", "-z", base])
+    var changed = stride(from: 0, to: statuses.count - 1, by: 2).map {
+      (path: statuses[$0 + 1], deleted: statuses[$0] == "D")
     }
-    for path in (ctx.git(["ls-files", "-o", "--exclude-standard"]) ?? "").split(separator: "\n") {
-      changed.append((String(path), false))
-    }
+    changed += ctx.paths(["ls-files", "-z", "-o", "--exclude-standard"]).map { (path: $0, deleted: false) }
     if changed.contains(where: { $0.deleted == false && CountedFiles.isTest($0.path) }) {
       return []
     }
@@ -325,18 +321,18 @@ public struct Task {
     }
 
     let sources = ["*.swift", ":(exclude)*Tests/*"]
-    var changes = (ctx.git(["diff", "--name-only", base]) ?? "") + "\n"
-    changes += (ctx.git(["ls-files", "-o", "--exclude-standard"]) ?? "") + "\n"
+    var changes = ctx.paths(["diff", "--name-only", "-z", base]).joined(separator: "\n") + "\n"
+    changes += ctx.paths(["ls-files", "-z", "-o", "--exclude-standard"]).joined(separator: "\n") + "\n"
     let diff = ctx.git(["diff", base, "--"] + sources) ?? ""
-    // The changed lines, without the headers that name each file's two sides
-    let headers = ["+++ b/", "--- a/", "+++ /dev/null", "--- /dev/null"]
+    // The changed lines, without the headers that name each file's two sides, quoted for a path git quotes
+    let headers = ["+++ b/", "--- a/", "+++ \"b/", "--- \"a/", "+++ /dev/null", "--- /dev/null"]
     changes +=
       diff.split(separator: "\n")
       .filter { line in
         (line.hasPrefix("+") || line.hasPrefix("-")) && headers.contains { line.hasPrefix($0) } == false
       }
       .joined(separator: "\n") + "\n"
-    for untracked in (ctx.git(["ls-files", "-o", "--exclude-standard", "--"] + sources) ?? "").split(separator: "\n") {
+    for untracked in ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + sources) {
       if let content = try? String(contentsOfFile: "\(ctx.root)/\(untracked)", encoding: .utf8) {
         changes +=
           content.split(separator: "\n", omittingEmptySubsequences: false).lazy.map { "+" + $0 }.joined(separator: "\n")
@@ -629,9 +625,7 @@ public enum TaskCommand {
         return capture
       }
       // Each Swift file changed since the base, still there, whose previews could show the change
-      let previewed = (ctx.git(["diff", "--name-only", "--diff-filter=d", base, commit, "--", "*.swift"]) ?? "")
-        .split(separator: "\n")
-        .map(String.init)
+      let previewed = ctx.paths(["diff", "--name-only", "-z", "--diff-filter=d", base, commit, "--", "*.swift"])
         .filter { (try? String(contentsOfFile: "\(ctx.root)/\($0)", encoding: .utf8))?.contains("#Preview") == true }
       try state.recordCandidate(
         id: id, commit: commit, base: base, tree: tree, diff: "\(dir)/changes.diff", diffSha: diffSha, captures: copied,

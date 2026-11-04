@@ -341,6 +341,16 @@ struct CandidateGateTests {
     #expect(state.lastCandidate["ui"]["previews"] == ["files": [.string(file)], "uncovered": [], "reason": .null])
   }
 
+  @Test func `a source covers its files however it was written, from the root`() throws {
+    let file = "RaceKit/Sources/RaceKit/Views/RaceView.swift"
+    for source in ["./RaceKit/Sources/RaceKit/Views", ".", "RaceKit/Sources/RaceKit/Kit/../Views/", "./\(file)"] {
+      var state = try Self.atS6()
+      try Self.record(&state, noUI: false, captures: [Self.preview([source])], previewed: [file])
+      #expect(state.lastCandidate["ui"]["previews"]["uncovered"] == [], "\(source)")
+    }
+    #expect(TaskState.fromRoot("../Views") == "../Views")
+  }
+
   @Test func `a preview capture of the file itself covers it, and the escape records why none does`() throws {
     var covered = try Self.atS6()
     try Self.record(&covered, noUI: false, captures: [Self.preview(["RaceView.swift"])], previewed: ["RaceView.swift"])

@@ -1204,6 +1204,18 @@ gates_task() {
   task stage S4 active > /dev/null
 }
 
+# A Swift file whose name git quotes, as one with an accent, counts like any other, committed or not
+gates_task
+echo "struct Café {}" > "$REPO/SummitKit/Sources/SummitKit/Models/Café.swift"
+output="$(task stage S4 completed)"
+git -C "$REPO" add -A
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "A café"
+output+="$(task stage S4 completed)"
+status=$?
+expect "A Swift file named with an accent needs a test too, untracked or committed" test "$status" -eq 1 \
+  -a "$(grep -o -F "Swift outside tests (SummitKit/Sources/SummitKit/Models/Café.swift) and no test" <<< "$output" | wc -l | tr -d ' ')" = "2"
+git -C "$REPO" reset --quiet --hard HEAD~1
+
 # S4 needs a test with a change to Swift outside tests, a deletion too, unless the session says why none
 gates_task
 git -C "$REPO" rm --quiet SummitKit/Sources/SummitKit/Models/Race.swift
@@ -1287,6 +1299,23 @@ output="$(task candidate)"
 status=$?
 expect "A preview capture naming the file's folder covers it" test "$status" -eq 0 \
   -a "$(gstate '.candidates[2].ui.previews | "\(.uncovered | length) \(.reason)"')" = "0 null"
+task back S4 --reason "A café row" > /dev/null
+printf 'struct CaféRow: View {\n  var body: some View { Text("Café") }\n}\n\n#Preview { CaféRow() }\n' \
+  > "$REPO/SummitKit/Sources/SummitKit/Views/CaféRow.swift"
+git -C "$REPO" add -A
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "A café row"
+for step in "stage S4 completed" "stage S5 active" "check" "stage S5 completed" "stage S6 active"; do
+  task $step > /dev/null
+done
+output="$(task candidate)"
+status=$?
+expect "A changed file with previews named with an accent needs its preview capture too" test "$status" -eq 1 \
+  -a "$(gstate '.candidates | length')" = "3" -a -n "$(grep -F "SummitKit/Sources/SummitKit/Views/CaféRow.swift" <<< "$output")"
+"$REPO/Scripts/evidence.sh" add preview "$TMP/row.png" --caption "The rows' previews" --sources ./SummitKit/Sources/SummitKit/Views/ > /dev/null 2>&1
+output="$(task candidate)"
+status=$?
+expect "A source given from ./ covers the files in it" test "$status" -eq 0 \
+  -a "$(gstate '.candidates[3].ui.previews | "\(.files | length) \(.uncovered | length)"')" = "2 0"
 
 # The candidate is of a branch that merges cleanly into origin/main as it is now, fetched
 task stage S6 active > /dev/null
@@ -1298,12 +1327,12 @@ git -C "$REPO" checkout --quiet chore/gates
 output="$(task candidate)"
 status=$?
 expect "A branch that conflicts with origin/main, as fetched, is refused its candidate, naming the files" test "$status" -eq 1 \
-  -a "$(gstate '.candidates | length')" = "3" \
+  -a "$(gstate '.candidates | length')" = "4" \
   -a -n "$(grep -F "This branch conflicts with origin/main in SummitKit/Sources/SummitKit/Views/RaceRow.swift" <<< "$output")"
 git -C "$REPO" remote set-url origin "$TMP/missing.git"
 output="$(task candidate)"
 status=$?
-expect "A fetch that fails refuses the candidate" test "$status" -eq 1 -a "$(gstate '.candidates | length')" = "3" \
+expect "A fetch that fails refuses the candidate" test "$status" -eq 1 -a "$(gstate '.candidates | length')" = "4" \
   -a -n "$(grep -F "Couldn't fetch origin main" <<< "$output")"
 git -C "$REPO" remote set-url origin "$TMP/origin.git"
 
