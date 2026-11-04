@@ -245,8 +245,40 @@ enum PublishLint {
     }
 
     var code = ""
+    // The index past the comment that opens at the index, a `//` one to its line's end or a `/* */` one with
+    // Swift's nesting, or nil when none does
+    func skipComment(_ start: Int) -> Int? {
+      var index = start
+      if matches("//", index) {
+        while index < characters.count, characters[index] != "\n" {
+          index += 1
+        }
+        return index
+      }
+      guard matches("/*", index) else {
+        return nil
+      }
+
+      var depth = 0
+      repeat {
+        if matches("/*", index) {
+          depth += 1
+          index += 2
+        } else if matches("*/", index) {
+          depth -= 1
+          index += 2
+        } else {
+          if characters[index] == "\n" {
+            code.append("\n")
+          }
+          index += 1
+        }
+      } while depth > 0 && index < characters.count
+      return index
+    }
+
     // The index past the string that opens at the index: its #s and a quote, or three, up to the same quotes and
-    // #s, with each interpolation skipped to its closing parenthesis, past the strings inside it
+    // #s, with each interpolation skipped to its closing parenthesis, past the comments and strings inside it
     func skipString(_ start: Int) -> Int {
       var hashes = 0
       while at(start + hashes) == "#" {
@@ -261,6 +293,10 @@ enum PublishLint {
           index += escape.count
           var depth = 0
           repeat {
+            if let next = skipComment(index) {
+              index = next
+              continue
+            }
             if opensString(index) {
               index = skipString(index)
               continue
@@ -280,35 +316,12 @@ enum PublishLint {
 
     var index = 0
     while index < characters.count {
-      let character = characters[index]
-      if character == "/", at(index + 1) == "/" {
-        while index < characters.count, characters[index] != "\n" {
-          index += 1
-        }
-        continue
-      }
-      if character == "/", at(index + 1) == "*" {
-        var depth = 0
-        repeat {
-          if characters[index] == "/", at(index + 1) == "*" {
-            depth += 1
-            index += 2
-          } else if characters[index] == "*", at(index + 1) == "/" {
-            depth -= 1
-            index += 2
-          } else {
-            if characters[index] == "\n" {
-              code.append("\n")
-            }
-            index += 1
-          }
-        } while depth > 0 && index < characters.count
-        continue
-      }
-      if opensString(index) {
+      if let next = skipComment(index) {
+        index = next
+      } else if opensString(index) {
         index = skipString(index)
       } else {
-        code.append(character)
+        code.append(characters[index])
         index += 1
       }
     }

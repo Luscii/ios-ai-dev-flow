@@ -211,13 +211,19 @@ struct FlagCasesTests {
     #expect(PublishLint.flagCases(in: source) == ["dummy", "raceForm", "splits", "relay", "teams", "later"])
   }
 
-  @Test func `a quote inside a string's interpolation doesn't end it, and a raw string's interpolation is skipped too`()
-  {
+  @Test func `a quote or a comment inside an interpolation doesn't end it, in any kind of string`() {
     let interpolated = """
       enum DevelopmentFlag {
         case dummy
         var note: String { "Note \\(String("}")) and \\("{")" }
         var raw: String { #"Raw \\#(String(#"}"#))"# }
+        var commented: String { "Note \\(/* ) */ String("}"))" }
+        var multiline: String {
+          \"\"\"
+          Note \\(String("}") // )
+          )
+          \"\"\"
+        }
         case later
       }
       """
@@ -316,10 +322,18 @@ struct FlagChangesTests {
     let fixture = Fixture()
     fixture.write("FeatureFlagKit/Sources/DevelopmentFlag.swift", flags)
     fixture.repository()
-    fixture.git([
-      "mv", "FeatureFlagKit/Sources/DevelopmentFlag.swift", "FeatureFlagKit/Sources/Flags/DevelopmentFlag.swift",
-    ])
+    try FileManager.default.createDirectory(
+      atPath: "\(fixture.root)/FeatureFlagKit/Sources/Flags", withIntermediateDirectories: true,
+    )
+    #expect(
+      fixture.git([
+        "mv", "FeatureFlagKit/Sources/DevelopmentFlag.swift", "FeatureFlagKit/Sources/Flags/DevelopmentFlag.swift",
+      ])
+      .succeeded
+    )
     fixture.commitAll("Move the flags")
+    #expect(fixture.git(["ls-files", "FeatureFlagKit"]).text == "FeatureFlagKit/Sources/Flags/DevelopmentFlag.swift")
+    #expect(fixture.git(["diff", "--name-status", "origin/main", "HEAD"]).text.hasPrefix("R100"))
     try expectChanges(fixture, false, false)
 
     fixture.write(
