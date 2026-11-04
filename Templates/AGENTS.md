@@ -9,9 +9,10 @@ The hard rules:
   (`writing-tickets` skill), with the user approving the plan and the ticket
   breakdown. Bug fixes and chores skip this. A plan that changes what a screen
   shows is designed with the `ux-design` skill.
-- Never commit to `main`. Work on a `<type>/<kebab-slug>` branch cut from
-  `origin/main`, in your own worktree under `.worktrees/`, and land it through a PR.
-  A subagent works in the worktree of the agent that started it. Don't stack
+- Never commit to `main`. Make each ticket's worktree with `./Scripts/wt.sh new
+  <type>/<kebab-slug>`, which cuts the branch from `origin/main` under `.worktrees/`
+  and sets the worktree up, and land it through a PR; `flow.sh start` refuses
+  another branch name or base. A subagent works in the worktree of the agent that started it. Don't stack
   branches: the next slice starts from `main` after the previous PR merges.
 - Agents only run locally, on the user's Mac. Never use cloud agents: no cloud
   sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.

@@ -120,8 +120,9 @@ code_result() {
     \"ui\": {\"summary\": \"The UI\", \"findings\": ${2:-[]}}, \"earlier\": ${4:-[]}, \"questions\": ${3:-[]}}"
 }
 
-# reset <model> <effort>: no saved task but one started by a session with these settings, a clean
-# worktree, and reviewers that answer a code review with one Low finding
+# reset <model> <effort>: no saved task but one started by a session with these settings, from its family's
+# shell and on the branch as wt new left it, at origin/main's head, with the branch's work back on it afterwards, a
+# clean worktree, and reviewers that answer a code review with one Low finding
 reset() {
   rm -rf "$REPO/.dev/tasks" "$TMP/calls.log"
   git -C "$REPO" checkout --quiet -- .
@@ -138,7 +139,15 @@ reset() {
   : > "$TMP/fake/served"
   fake denied "[]"
   if [ -n "${1:-}" ]; then
-    "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
+    local work
+    work="$(git -C "$REPO" rev-parse HEAD)"
+    git -C "$REPO" checkout --quiet -B chore/race-screen origin/main
+    if [[ "$1" == claude-* ]]; then
+      CLAUDECODE=1 "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
+    else
+      env -u CLAUDECODE "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
+    fi
+    git -C "$REPO" checkout --quiet -B chore/race-screen "$work"
   fi
 }
 

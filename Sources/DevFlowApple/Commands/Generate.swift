@@ -9,6 +9,11 @@ public enum GenerateCommand {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
     }
+    // A package, such as the framework's own repository, has no Tuist manifest and no workspace to generate
+    if arguments.first == "--auto", ctx.fileExists("\(ctx.root)/Project.swift") == false {
+      Log.info("No Project.swift here, so there's no workspace to generate")
+      return
+    }
     let workspace = "\(ctx.root)/\(Xcode.workspace(ctx))"
     let sources = globbedSources(ctx)
     if arguments.first == "--auto" {
@@ -58,7 +63,7 @@ public enum GenerateCommand {
 
     Options:
       -h, --help    Show this help message
-      --auto        Only generate if workspace is missing or stale
+      --auto        Only generate if workspace is missing or stale, and never without a Project.swift
 
     Environment:
       DEBUG=1       Enable verbose output

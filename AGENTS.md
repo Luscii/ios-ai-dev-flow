@@ -47,8 +47,9 @@ hard rules:
   chat (never enter plan mode), then a spec (`writing-spec` skill), then tickets
   (`writing-tickets` skill), with the user approving the plan and the ticket
   breakdown. Bug fixes and chores skip this.
-- Never commit to `main`. Work on a `<type>/<kebab-slug>` branch cut from
-  `origin/main`, in your own worktree under `.worktrees/`, and land it through a PR.
+- Never commit to `main`. Make each ticket's worktree with `./Scripts/wt.sh new
+  <type>/<kebab-slug>`, which cuts the branch from `origin/main` under `.worktrees/`,
+  and land it through a PR; `flow.sh start` refuses another branch name or base.
   Don't stack branches: the next slice starts from `main` after the previous PR merges.
   This repository has no files git doesn't track, so a new worktree needs no sync.
 - Agents only run locally, on the user's Mac. Never use cloud agents: no cloud
@@ -125,7 +126,7 @@ swift test                   # Run the Swift suites; the S5 check
 ./Scripts/publish.sh         # Open or update the PR once the final local gate passes
 ./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
 ./Scripts/setup-hooks.sh     # Install the git hooks (pre-push: size limit, force-push guard)
-./Scripts/wt.sh              # Pick a worktree, name the session, and start Claude in it
+./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start Claude in it
 ./Scripts/install.sh         # Set a project up on the framework: shims, hooks, skills, doc, templates, AGENTS.md
 ./Scripts/doctor.sh          # Check a project's setup against the framework version it runs on
 ./Scripts/config.sh          # Print a value of .dev/config.json: config <key>

@@ -1,12 +1,12 @@
-- Every time you create a worktree, run the `sync-worktrees` skill before anything
-  else, or the worktree won't build. Then, for every ticket, connect to Xcode's
+- `wt.sh new` syncs a new worktree's untracked files (`sync-worktrees` skill),
+  installs its framework and generates its workspace. Then, for every ticket, connect to Xcode's
   MCP server and open the worktree's workspace (`validate-ui` skill, Previews
   first). Xcode serves a workspace only from a folder the user permitted, and
   `sudo xcrun mcp-server allow-folder <main checkout> --always` permits the
   repository once, every worktree under it included. When Xcode asks anyway, as
-  on a new Mac or after its permissions are reset, push a notification, ask the
-  user to run that command, and wait for it before `flow.sh start` or anything
-  else.
+  on a new Mac or after its permissions are reset, or `flow.sh start` refuses with
+  exit 2 for it, push a notification, ask the user to run that command, and wait
+  for it before anything else.
 - User-facing work that spans more than one PR, or shouldn't ship in the next
   release, goes behind a `DevelopmentFlag` (`adding-feature-flag` skill). Launching
   a feature deletes its flag.

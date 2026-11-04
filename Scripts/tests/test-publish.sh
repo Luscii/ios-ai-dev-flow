@@ -164,10 +164,16 @@ to_s8() {
   task stage S8 completed > /dev/null
 }
 
-# reset: a new routine task at S4, with no PR and nothing published
+# reset: a new routine task at S4, with no PR and nothing published, started from Claude Code on the branch as
+# wt new left it, at origin/main's head, with the branch's work back on it afterwards
 reset() {
+  local branch work
   rm -rf "$REPO/.dev/tasks" "$REPO/.dev/review" "$TMP/fake/"* "$TMP/calls.log" "$TMP/attached.log" "$TMP/viewed.log"
-  task start --model claude-opus-5-5 --effort high > /dev/null
+  branch="$(git -C "$REPO" branch --show-current)"
+  work="$(git -C "$REPO" rev-parse HEAD)"
+  git -C "$REPO" checkout --quiet -B "$branch" origin/main
+  CLAUDECODE=1 task start --model claude-opus-5-5 --effort high > /dev/null
+  git -C "$REPO" checkout --quiet -B "$branch" "$work"
   task classify routine --reason "A fix on an established pattern" > /dev/null
   task stage S4 active > /dev/null
 }

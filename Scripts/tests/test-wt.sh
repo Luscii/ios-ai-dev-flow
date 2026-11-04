@@ -1,0 +1,180 @@
+#!/bin/bash
+# Regression tests for wt.sh new: a ticket's worktree, fresh from origin/main, set up as its own checkout
+#
+# Usage: ./Scripts/tests/test-wt.sh
+
+set -uo pipefail
+
+SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+TMP="$(cd "$TMP" && pwd -P)"
+failures=0
+# The tool the stand-ins' copies of the scripts run, built once here
+export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+mkdir -p "$TMP/fake"
+
+# A stand-in adopted project's main checkout: its scripts committed, a bare origin, a file git doesn't track that
+# its config syncs, and a skill and the process doc tracked as links through the git-ignored .dev/framework. Its
+# install.sh and generate.sh stand in for the framework's: each logs where it ran and fails when $TMP/fake says
+# so, and the install links .dev/framework to a framework's files, as the real one links the pinned checkout
+MAIN="$TMP/summit-ios"
+git init --quiet -b main "$MAIN"
+mkdir -p "$MAIN/Scripts" "$MAIN/.dev" "$MAIN/.agents/skills" "$MAIN/Docs" "$TMP/framework/Skills/process/opening-pr" \
+  "$TMP/framework/Docs"
+cp "$SCRIPTS/dev" "$SCRIPTS/wt.sh" "$MAIN/Scripts/"
+echo "# Opening a PR" > "$TMP/framework/Skills/process/opening-pr/SKILL.md"
+echo "# Development Process" > "$TMP/framework/Docs/development-process.md"
+ln -s ../../.dev/framework/Skills/process/opening-pr "$MAIN/.agents/skills/opening-pr"
+ln -s ../.dev/framework/Docs/development-process.md "$MAIN/Docs/development-process.md"
+printf 'framework\ntasks/\n' > "$MAIN/.dev/.gitignore"
+echo ".env.dev" > "$MAIN/.gitignore"
+jq '.sync = [".env.dev", ".netrc"]' "$SCRIPTS/tests/config.json" > "$MAIN/.dev/config.json"
+cat > "$MAIN/Scripts/install.sh" <<STUB
+#!/bin/bash
+echo "install in \$(pwd -P)" >> "$TMP/calls.log"
+[ ! -e "$TMP/fake/fail-install" ] || exit 1
+ln -sfn "$TMP/framework" .dev/framework
+STUB
+cat > "$MAIN/Scripts/generate.sh" <<STUB
+#!/bin/bash
+echo "generate \$* in \$(pwd -P), scripts \${DEV_FLOW_SCRIPTS:-unset}" >> "$TMP/calls.log"
+[ ! -e "$TMP/fake/fail-generate" ]
+STUB
+chmod +x "$MAIN/Scripts/install.sh" "$MAIN/Scripts/generate.sh"
+git -C "$MAIN" add -A
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Summit"
+git init --quiet --bare "$TMP/origin.git"
+git -C "$MAIN" remote add origin "$TMP/origin.git"
+git -C "$MAIN" push --quiet origin main
+git -C "$MAIN" fetch --quiet origin main
+echo "SUMMIT_API=dev" > "$MAIN/.env.dev"
+
+# wt <args...>: the stand-in's wt.sh, run from the main checkout, or from the checkout WT_FROM names
+wt() {
+  (cd "${WT_FROM:-$MAIN}" && ./Scripts/wt.sh "$@" 2>&1)
+}
+
+pass() {
+  echo "ok:   $1"
+}
+
+fail() {
+  echo "FAIL: $1"
+  echo "$2" | sed 's/^/    /'
+  failures=$((failures + 1))
+}
+
+# expect <name> <condition...>: passes when the condition holds, and shows the last output otherwise
+expect() {
+  local name="$1"
+  shift
+  if "$@"; then
+    pass "$name"
+  else
+    fail "$name" "exit $status
+$output"
+  fi
+}
+
+# A name outside <type>/<kebab-slug> makes no worktree
+for name in feature/race-splits feat/Race_Splits race-splits feat/race-splits/two; do
+  output="$(wt new "$name")"
+  status=$?
+  expect "wt new refuses $name, naming the rule" test "$status" -eq 1 -a ! -e "$MAIN/.worktrees" \
+    -a -n "$(grep -F "<type>/<kebab-slug>" <<< "$output")"
+done
+output="$(wt new)"
+status=$?
+expect "wt new refuses no name" test "$status" -eq 1 -a ! -e "$MAIN/.worktrees"
+
+# origin/main moves on after the main checkout's last fetch, so the worktree starts from origin's main as fetched
+git clone --quiet "$TMP/origin.git" "$TMP/elsewhere"
+echo "struct Race {}" > "$TMP/elsewhere/Race.swift"
+git -C "$TMP/elsewhere" add -A
+git -C "$TMP/elsewhere" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Race"
+git -C "$TMP/elsewhere" push --quiet origin main
+MOVED="$(git -C "$TMP/elsewhere" rev-parse HEAD)"
+output="$(wt new feat/race-splits)"
+status=$?
+NEW="$MAIN/.worktrees/race-splits"
+expect "wt new makes the worktree at .worktrees/<slug>, on the new branch, from origin/main as fetched" \
+  test "$status" -eq 0 -a "$(git -C "$NEW" branch --show-current 2> /dev/null)" = "feat/race-splits" \
+  -a "$(git -C "$NEW" rev-parse HEAD 2> /dev/null)" = "$MOVED"
+expect "It copies in the files the config syncs that the main checkout has" \
+  test "$(cat "$NEW/.env.dev" 2> /dev/null)" = "SUMMIT_API=dev" -a ! -e "$NEW/.netrc"
+expect "It installs, then generates, in the new worktree, which its scripts' bootstrap roots" \
+  test "$(cat "$TMP/calls.log" 2> /dev/null)" = "install in $NEW
+generate --auto in $NEW, scripts unset"
+expect "The worktree's skill and process doc resolve through its own framework link, with no tracked change" \
+  test -f "$NEW/.agents/skills/opening-pr/SKILL.md" -a -f "$NEW/Docs/development-process.md" \
+  -a -z "$(git -C "$NEW" status --porcelain 2> /dev/null)"
+expect "It prints the worktree's path last" test "$(tail -n 1 <<< "$output")" = "$NEW"
+
+output="$(wt new fix/race-splits)"
+status=$?
+expect "A slug whose folder exists is refused, and makes no branch" test "$status" -eq 1 \
+  -a -n "$(grep -F "exists already" <<< "$output")" -a -z "$(git -C "$MAIN" branch --list fix/race-splits)"
+
+# Run from inside another worktree, whose config syncs nothing: the new one is in the main checkout, and syncs
+# what its own config, origin/main's, lists
+jq '.sync = []' "$NEW/.dev/config.json" > "$TMP/config.json" && cp "$TMP/config.json" "$NEW/.dev/config.json"
+: > "$TMP/calls.log"
+output="$(WT_FROM="$NEW" wt new chore/race-form)"
+status=$?
+FORM="$MAIN/.worktrees/race-form"
+expect "From inside another worktree, it makes the worktree in the main checkout, with origin/main's sync list" \
+  test "$status" -eq 0 -a "$(git -C "$FORM" branch --show-current 2> /dev/null)" = "chore/race-form" \
+  -a "$(cat "$FORM/.env.dev" 2> /dev/null)" = "SUMMIT_API=dev"
+
+# What fails after the worktree is added leaves it, with the step that finishes its setup
+: > "$TMP/calls.log"
+touch "$TMP/fake/fail-generate"
+output="$(wt new fix/race-timer)"
+status=$?
+expect "A generate that fails leaves the worktree, naming the fix" test "$status" -eq 1 -a -d "$MAIN/.worktrees/race-timer" \
+  -a -n "$(grep -F "its generate failed. Once fixed, run it there: ./Scripts/generate.sh" <<< "$output")"
+rm "$TMP/fake/fail-generate"
+: > "$TMP/calls.log"
+touch "$TMP/fake/fail-install"
+output="$(wt new fix/race-pace)"
+status=$?
+expect "An install that fails leaves the worktree, naming the fix, and generates nothing" test "$status" -eq 1 \
+  -a -d "$MAIN/.worktrees/race-pace" -a -n "$(grep -F "its install failed" <<< "$output")" \
+  -a -z "$(grep -F generate "$TMP/calls.log")"
+rm "$TMP/fake/fail-install"
+git -C "$MAIN" remote set-url origin "$TMP/missing.git"
+output="$(wt new fix/race-laps)"
+status=$?
+expect "A fetch that fails is refused, and makes no worktree" test "$status" -eq 1 -a ! -e "$MAIN/.worktrees/race-laps" \
+  -a -n "$(grep -F "Couldn't fetch origin/main" <<< "$output")"
+git -C "$MAIN" remote set-url origin "$TMP/origin.git"
+
+# A stand-in of the framework's own repository, which has no thin package to install, and a config that syncs
+# nothing, where rsync given only a destination would list it
+FW="$TMP/dev-flow"
+git init --quiet -b main "$FW"
+mkdir -p "$FW/Scripts" "$FW/Sources/DevFlow" "$FW/.dev"
+cp "$SCRIPTS/dev" "$SCRIPTS/wt.sh" "$MAIN/Scripts/install.sh" "$MAIN/Scripts/generate.sh" \
+  "$FW/Scripts/"
+echo "// The tool" > "$FW/Sources/DevFlow/Tool.swift"
+jq '.sync = []' "$SCRIPTS/tests/config.json" > "$FW/.dev/config.json"
+git -C "$FW" add -A
+git -C "$FW" -c user.name=Test -c user.email=test@example.com commit --quiet -m "dev-flow"
+git init --quiet --bare "$TMP/dev-flow.git"
+git -C "$FW" remote add origin "$TMP/dev-flow.git"
+git -C "$FW" push --quiet origin main
+: > "$TMP/calls.log"
+output="$(WT_FROM="$FW" wt new feat/merged)"
+status=$?
+expect "In the framework's own repository it installs nothing, and generates" test "$status" -eq 0 \
+  -a "$(cat "$TMP/calls.log")" = "generate --auto in $FW/.worktrees/merged, scripts unset"
+expect "A config that syncs nothing says so, and lists no files" test -n "$(grep -F "Nothing to sync" <<< "$output")" \
+  -a -z "$(grep -F "Tool.swift" <<< "$output")"
+
+echo ""
+if [ "$failures" -gt 0 ]; then
+  echo "$failures test(s) failed"
+  exit 1
+fi
+echo "All wt.sh tests passed"

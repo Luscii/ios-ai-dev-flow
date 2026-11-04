@@ -35,4 +35,14 @@ struct GenerateTests {
     fixture.write("RaceKit/Tests/RaceKitTests/SplitsTests.swift", "")
     #expect(GenerateCommand.globbedSources(fixture.context) != before)
   }
+
+  @Test func `--auto generates nothing in a package, which has no Project.swift`() throws {
+    let fixture = Fixture()
+    for tool in ["tuist", "mise"] {
+      fixture.fakeTool(tool, "echo \"\(tool) $*\" >> \"\(fixture.root)/calls.log\"")
+    }
+    try GenerateCommand.run(["--auto"], ctx: fixture.context)
+
+    #expect(fixture.calls.isEmpty)
+  }
 }

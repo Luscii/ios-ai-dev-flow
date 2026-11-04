@@ -112,8 +112,26 @@ accept_design() {
     && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 }
 
+# task <args...>: the stand-in's task.sh. Its start runs as wt new leaves a worktree, with the branch at
+# origin/main's head and its work back on it afterwards, and from a session of the model's family: Claude Code's,
+# which sets CLAUDECODE, for a Claude model. The start's own refusals are at the end, through start_from.
 task() {
-  "$REPO/Scripts/task.sh" "$@" 2>&1
+  if [ "${1:-}" != "start" ]; then
+    "$REPO/Scripts/task.sh" "$@" 2>&1
+    return
+  fi
+  local branch work status
+  branch="$(git -C "$REPO" branch --show-current)"
+  work="$(git -C "$REPO" rev-parse HEAD)"
+  git -C "$REPO" checkout --quiet -B "$branch" origin/main
+  if [[ " $* " == *" --model claude-"* ]]; then
+    CLAUDECODE=1 "$REPO/Scripts/task.sh" "$@" 2>&1
+  else
+    env -u CLAUDECODE "$REPO/Scripts/task.sh" "$@" 2>&1
+  fi
+  status=$?
+  git -C "$REPO" checkout --quiet -B "$branch" "$work"
+  return "$status"
 }
 
 # state <jq filter>: reads the branch's saved task
@@ -1341,6 +1359,138 @@ git -C "$REPO" checkout --quiet --detach
 output="$(task status)"
 status=$?
 expect "A detached HEAD is refused" test "$status" -eq 1 -a -n "$(grep -F "detached HEAD" <<< "$output")"
+
+# The start refuses a session or a worktree that isn't as a task needs it, every problem at once, and saves
+# nothing. These cases run task.sh start as they are, from Claude Code (claude) or another shell, with the fakes
+# first on the PATH, on a branch fresh from origin/main
+git -C "$REPO" checkout --quiet -B chore/start-gates origin/main
+START="$REPO/.dev/tasks/chore-start-gates.json"
+start_from() {
+  local shell="$1"
+  shift
+  if [ "$shell" = "claude" ]; then
+    env CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start "$@" 2>&1
+  else
+    env -u CLAUDECODE PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start "$@" 2>&1
+  fi
+}
+# A fake xcrun: Xcode's MCP server status, what $TMP/fake/xcode holds, with the exit code $TMP/fake/xcode-exit gives
+mkdir -p "$TMP/bin" "$TMP/fake"
+cat > "$TMP/bin/xcrun" <<EOF
+#!/bin/bash
+if [ "\$*" = "mcp-server status --format json" ]; then
+  cat "$TMP/fake/xcode" 2> /dev/null
+  exit "\$(cat "$TMP/fake/xcode-exit" 2> /dev/null || echo 0)"
+fi
+EOF
+chmod +x "$TMP/bin/xcrun"
+# xcode_permits <folder>: the status as Xcode answered on 2026-11-04, permitting that folder
+xcode_permits() {
+  printf '{"openWorkspaces": [], "permission": {"enabled": true, "permittedFolders": [{"id": "A", "subtreeRoot": "%s"}]}, "running": true}\n' \
+    "$1" > "$TMP/fake/xcode"
+  echo 0 > "$TMP/fake/xcode-exit"
+}
+
+output="$(start_from claude --model gpt-6.1-sol --effort high)"
+status=$?
+expect "A start from Claude Code with another family's model is refused, and saves nothing" test "$status" -eq 1 \
+  -a ! -e "$START" -a -n "$(grep -F "CLAUDECODE is set, so Claude Code runs this session, but gpt-6.1-sol isn't a Claude model" <<< "$output")"
+output="$(start_from other --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A start from another shell with a Claude model is refused" test "$status" -eq 1 -a ! -e "$START" \
+  -a -n "$(grep -F "CLAUDECODE isn't set, so Claude Code doesn't run this session" <<< "$output")"
+
+git -C "$REPO" checkout --quiet -b start-gates origin/main
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A branch named outside <type>/<kebab-slug> is refused, naming wt new" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/start-gates.json" \
+  -a -n "$(grep -F "The branch start-gates isn't <type>/<kebab-slug>" <<< "$output")" -a -n "$(grep -F "wt.sh new" <<< "$output")"
+git -C "$REPO" checkout --quiet chore/start-gates
+git -C "$REPO" branch --quiet -D start-gates
+
+commit RaceScreen.swift "// started before its task"
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A branch with a commit before its task starts is refused" test "$status" -eq 1 -a ! -e "$START" \
+  -a -n "$(grep -F "not origin/main's head" <<< "$output")"
+# origin/main moves on after the worktree's last fetch, which the start's own fetch finds
+git -C "$REPO" checkout --quiet -B chore/start-gates origin/main
+commit RaceScreen.swift "// main moved on"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" checkout --quiet -B chore/start-gates HEAD~1
+git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A worktree behind origin/main as the start fetches it is refused, with the fast-forward" test "$status" -eq 1 \
+  -a ! -e "$START" -a -n "$(grep -F "git merge --ff-only origin/main" <<< "$output")"
+git -C "$REPO" merge --quiet --ff-only origin/main
+git -C "$REPO" remote set-url origin "$TMP/missing.git"
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A fetch that fails refuses the start" test "$status" -eq 1 -a ! -e "$START" \
+  -a -n "$(grep -F "Couldn't fetch origin/main, so the task's base can't be checked" <<< "$output")"
+git -C "$REPO" remote set-url origin "$TMP/origin.git"
+
+# A linked worktree misses a file the main checkout has and the config syncs
+LINKED="$TMP/linked"
+git -C "$REPO" worktree add --quiet -b chore/linked "$LINKED" origin/main
+cp -R "$REPO/Scripts" "$LINKED/"
+mkdir -p "$LINKED/.dev" && cp "$CONFIG" "$LINKED/.dev/config.json"
+echo "SUMMIT_API=dev" > "$REPO/.env.dev"
+output="$(cd "$LINKED" && env CLAUDECODE=1 ./Scripts/task.sh start --model claude-opus-5-5 --effort high 2>&1)"
+status=$?
+expect "A worktree missing a file the config syncs is refused, naming it and the sync" test "$status" -eq 1 \
+  -a ! -e "$LINKED/.dev/tasks/chore-linked.json" \
+  -a -n "$(grep -F "from the main checkout: .env.dev. Copy them in: ./Scripts/sync-worktrees.sh linked" <<< "$output")"
+cp "$REPO/.env.dev" "$LINKED/"
+output="$(cd "$LINKED" && env CLAUDECODE=1 ./Scripts/task.sh start --model claude-opus-5-5 --effort high 2>&1)"
+status=$?
+expect "Synced, it starts" test "$status" -eq 0 -a -e "$LINKED/.dev/tasks/chore-linked.json"
+git -C "$REPO" worktree remove --force "$LINKED"
+git -C "$REPO" branch --quiet -D chore/linked
+rm -f "$REPO/.env.dev"
+
+# Xcode's permission, when the project's agents use its MCP server
+printf '{"mcpServers": {"xcode": {"type": "stdio", "command": "xcrun", "args": ["mcpbridge"]}}}\n' > "$REPO/.mcp.json"
+xcode_permits "/Users/summit/Code/other-ios"
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A main checkout Xcode doesn't permit is Javier's to fix, exit 2, with the command he runs" test "$status" -eq 2 \
+  -a ! -e "$START" -a -n "$(grep -F "Ask Javier to run: sudo xcrun mcp-server allow-folder $REPO --always" <<< "$output")"
+xcode_permits "$TMP"
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A main checkout in a folder Xcode permits starts" test "$status" -eq 0 -a -e "$START"
+rm -rf "$START" "$REPO/.dev/tasks/chore-start-gates"
+: > "$TMP/fake/xcode"
+echo 72 > "$TMP/fake/xcode-exit"
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A status Xcode can't give is a warning, and the task starts" test "$status" -eq 0 -a -e "$START" \
+  -a -n "$(grep -F "couldn't be read, so whether it permits $REPO wasn't checked" <<< "$output")"
+rm -rf "$START" "$REPO/.dev/tasks/chore-start-gates"
+printf '{"permission": {"enabled": true, "permittedFolders": [{"id": "A", "path": "/Users/summit/Code/other-ios"}]}}\n' \
+  > "$TMP/fake/xcode"
+echo 0 > "$TMP/fake/xcode-exit"
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A status whose folders have another shape is a warning too, not a refusal" test "$status" -eq 0 -a -e "$START" \
+  -a -n "$(grep -F "couldn't be read" <<< "$output")"
+rm -rf "$START" "$REPO/.dev/tasks/chore-start-gates" "$REPO/.mcp.json"
+
+commit RaceScreen.swift "// started before its task"
+output="$(start_from claude --model gpt-6.1-sol --effort high)"
+status=$?
+expect "Every problem shows in one refusal" test "$status" -eq 1 -a ! -e "$START" \
+  -a -n "$(grep -F "Nothing was started:" <<< "$output")" -a "$(grep -c '^- ' <<< "$output")" = "2"
+output="$(start_from claude --release 1.24.0 --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A release, which has no branch of its own, starts on the family alone" test "$status" -eq 0 \
+  -a -e "$REPO/.dev/tasks/release-1.24.0.json"
+output="$(start_from claude --release 1.24.1 --model gpt-6.1-sol --effort high)"
+status=$?
+expect "A release's start still checks the family" test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/release-1.24.1.json"
 
 echo ""
 if [ "$failures" -gt 0 ]; then

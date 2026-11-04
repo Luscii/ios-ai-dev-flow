@@ -142,15 +142,26 @@ reset() {
 }
 
 # flow_from <claude|other> <args...>: runs the stand-in's flow.sh from Claude Code (which sets CLAUDECODE) or
-# from any other shell
+# from any other shell. A start runs as wt new leaves a worktree, with the branch at origin/main's head, and the
+# branch's work is back on it afterwards
 flow_from() {
-  local shell="$1"
+  local shell="$1" branch="" work status
   shift
+  if [ "${1:-}" = "start" ]; then
+    branch="$(git -C "$REPO" branch --show-current)"
+    work="$(git -C "$REPO" rev-parse HEAD)"
+    git -C "$REPO" checkout --quiet -B "$branch" origin/main
+  fi
   if [ "$shell" = "claude" ]; then
     (cd "$REPO" && env CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
   else
     (cd "$REPO" && env -u CLAUDECODE PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
   fi
+  status=$?
+  if [ -n "$branch" ]; then
+    git -C "$REPO" checkout --quiet -B "$branch" "$work"
+  fi
+  return "$status"
 }
 
 task() {
