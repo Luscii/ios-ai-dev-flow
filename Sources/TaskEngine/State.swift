@@ -302,7 +302,7 @@ public struct TaskState {
       return stage
     }
     var result: [String: JSON] = [:]
-    for key in ["status", "reason", "by", "candidate", "review", "directed", "tests", "at"] {
+    for key in ["status", "reason", "by", "candidate", "review", "directed", "tests", "sharedPR", "at"] {
       result[key] = stage[key]
     }
     result["invalidated"] = .string(why)
@@ -312,6 +312,19 @@ public struct TaskState {
     return [
       "id": stage["id"], "title": stage["title"], "owner": stage["owner"], "status": "pending", "history": history,
     ]
+  }
+
+  /// The changed paths outside those a detected risk's own PR may touch (its ownPR), with the risks that land
+  /// alone: none for a risk whose logic the changes keep. With two such risks, a path has to be under both lists.
+  public func strays(detected: [String], changed: [String]) -> (risks: [String], paths: [String]) {
+    let unchanged = json["classification"]["unchanged"].elements.compactMap(\.string)
+    let alone = detected.filter { config["risks"][$0]["ownPR"] != .null && unchanged.contains($0) == false }
+    let paths = changed.filter { path in
+      alone.contains { risk in
+        config["risks"][risk]["ownPR"].elements.compactMap(\.string).contains { path.hasPrefix($0) } == false
+      }
+    }
+    return (paths.isEmpty ? [] : alone, paths)
   }
 
   public func titles(of risks: [String]) -> String {

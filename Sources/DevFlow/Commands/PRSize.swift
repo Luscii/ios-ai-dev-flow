@@ -107,6 +107,15 @@ public enum PRSizeCommand {
   /// commit, or of the whole working tree when it's empty. publish checks the body's Size against it, and merged
   /// counts a merged PR from its merge's first parent.
   public static func count(_ ctx: Context, commit: String, base: String = "origin/main") throws -> Int {
+    try counted(ctx, commit: commit, base: base).reduce(0) { $0 + $1.added }
+  }
+
+  /// Each counted file the branch changed since it left the base, with its added lines, which count sums: of the
+  /// commit, or of the whole working tree when it's empty. The detector of a substantial change across Kits reads
+  /// them per Kit.
+  public static func counted(_ ctx: Context, commit: String, base: String = "origin/main") throws -> [(
+    added: Int, path: String,
+  )] {
     guard ctx.git(["rev-parse", "--verify", "--quiet", base]) != nil else {
       throw Failure("\(base) not found. Run 'git fetch origin' first.")
     }
@@ -132,13 +141,13 @@ public enum PRSizeCommand {
       throw Failure("git diff failed, so the PR size can't be counted.")
     }
 
-    var total = 0
+    var files: [(added: Int, path: String)] = []
     let project = ctx.project
     for (added, path) in parse(numstat.stdout) where CountedFiles.isCounted(path, project: project) {
       Log.debug("\(added)\t\(path)")
-      total += added
+      files.append((added, path))
     }
-    return total
+    return files
   }
 
   // MARK: Internal

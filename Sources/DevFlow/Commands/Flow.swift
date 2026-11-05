@@ -152,6 +152,13 @@ public enum FlowCommand {
     }
     state = try task.load()
     let contextFiles = state.json["context"].elements.compactMap(\.string)
+    // A PR opens within two days of the branch, so a task past them without one says so on every run
+    let age = Date().timeIntervalSince1970 - (Timings.seconds(state.json["created"].string ?? "") ?? .infinity)
+    if state.json["pr"] == .null, age > 2 * 24 * 3600 {
+      Log.warning(
+        "This task started \(Timings.minutes(age)) ago and has no PR. A PR opens within 2 days of the branch: land what's done behind a flag and go on in a new branch, or ask Javier"
+      )
+    }
 
     // What the stages need from this Mac, for either family. A missing reviewer stops the task. Previews or
     // screenshots that can't be attached are reported, so the session says which check stood in.
@@ -201,7 +208,19 @@ public enum FlowCommand {
         }
         if actor == "javier" {
           Log.write("\(next["say"].string ?? "").")
-          Log.warning("Waiting on Javier. Ask him in the chat, and let nothing that depends on his answer go ahead.")
+          var waiting = "Waiting on Javier. Ask him in the chat, and let nothing that depends on his answer go ahead."
+          // His answer is waited on from here, unless the timings count the stage as his already: blocked, or his
+          // own. A wait already open is kept.
+          let record = (try? state.stage(stage)) ?? .null
+          if record != .null, record["status"].string != "blocked", record["owner"].string != "javier" {
+            try task.update { saved in
+              if saved.json["waiting"] == .null {
+                try saved.wait("start", reason: next["say"].string ?? "")
+              }
+            }
+            waiting += " The wait on him is recorded, and the command that records his answer ends it."
+          }
+          Log.warning(waiting)
           throw Exit(2)
         }
         Log.write("\(next["say"].string ?? ""). Then run flow.sh again.")
@@ -245,11 +264,18 @@ public enum FlowCommand {
         do {
           let reason = next["reason"].string ?? ""
           // The session's reason for no test still holds when the new commit touches no other Swift outside tests
-          let tests = try task.load().stage(stage)["tests"]
+          let current = try task.load()
+          let tests = try current.stage(stage)["tests"]
           let sources = tests["sources"].elements.compactMap(\.string)
           let noTests = try Set(task.untestedSources()).isSubset(of: sources) ? tests["none"].string ?? "" : ""
+          // And its reason for paths beside a risk's own PR, while those are all the paths outside it
+          let shared = try current.stage(stage)["sharedPR"]
+          let strays = try current.strays(
+            detected: task.detectedRisks(current), changed: ChangedFiles(ctx)?.changedPaths() ?? [],
+          )
+          let covered = Set(strays.paths).isSubset(of: shared["paths"].elements.compactMap(\.string))
           try task.back(to: stage, reason: reason)
-          try task.stage(stage, "completed", noTests: noTests)
+          try task.stage(stage, "completed", noTests: noTests, sharedPR: covered ? shared["reason"].string ?? "" : "")
           Log.step(
             "\(title(stage, state)) again, since \(reason), and completed on the new commit: the checks run on it"
           )
@@ -333,7 +359,9 @@ public enum FlowCommand {
     later run records one the task started without. A fix's recheck covers what the fix changed: targeted
     when it changes only files the findings name, and full otherwise, unless --coverage says what it covers,
     as review.sh takes it. It never merges, and never publishes. The checklist is shown on start, and after
-    a run that advanced the task; otherwise only what's next.
+    a run that advanced the task; otherwise only what's next. A stop for Javier's answer records the wait on
+    him (task.sh wait), unless its stage is blocked or his own, S9 and S10, which the timings count already,
+    and the command that records his answer ends it. A task two days old without a PR is warned of.
 
     Exits 0 at the session's turn, 2 at Javier's, 130 when interrupted, and 1 on failure.
 

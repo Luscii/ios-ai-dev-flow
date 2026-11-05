@@ -72,10 +72,11 @@ The hard rules:
   `task.sh back S4 --reason <why>` and a `targeted` recheck.
 - When you're waiting on the user, for a decision `flow.sh` stopped on or a PR to
   review (S9), push a notification to their phone if you have a push tool (Claude's
-  `PushNotification`). Codex has none and skips this. When a started task pauses
-  for the user's answer in the chat, record it with `task.sh wait start --reason
-  <what's asked>` before asking, and `task.sh wait end` once they answer, so the
-  timings count it as waiting on them.
+  `PushNotification`). Codex has none and skips this. `flow.sh` records the wait
+  at a stop for the user's answer, and the command that records it ends the wait.
+  When a started task otherwise pauses for the user's answer in the chat, record it
+  with `task.sh wait start --reason <what's asked>` before asking, and `task.sh
+  wait end` once they answer, so the timings count it as waiting on them.
 - When the user says a PR merged, run `./Scripts/merged.sh` in its worktree. It
   checks the merge on GitHub and `origin/main` first, then records S10 with the
   after-merge step, marks the ticket done in the vault, with its counted size

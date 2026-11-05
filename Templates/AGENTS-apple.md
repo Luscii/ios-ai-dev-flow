@@ -11,7 +11,8 @@
   release, goes behind a `DevelopmentFlag` (`adding-feature-flag` skill). Launching
   a feature deletes its flag.
 - A SwiftData schema change gets its own PR, and only after the user approves the
-  model design.
+  model design. Where the config's `schema` risk lists its `ownPR`, S4 refuses a
+  change on other paths unless `--shared-pr <why>` says why it lands with it.
 - Check a UI change in its previews first, rendered through Xcode's MCP server from
   the worktree's workspace, and go to the simulator only for what previews can't
   show (`validate-ui` skill). If previews are unavailable, say so and which

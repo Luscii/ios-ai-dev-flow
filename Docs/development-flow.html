@@ -169,7 +169,7 @@
   "after-merge":      "./Scripts/clean-derived.sh",
   "validate-release": {"skip": "A version is its tag, made on the merge"}
 }</code></pre>
-    <p>Beside the steps, the config carries what else is the project's: its reviewer per model family, the risks that make a task need a design (each with a pattern that detects it in the changes), the size rules, the files its worktrees need, and the skill sets it installs. The rest is the flow's.</p>
+    <p>Beside the steps, the config carries what else is the project's: its reviewer per model family, the risks that make a task need a design (each with a pattern or a detector that finds it in the changes: lines across several Kits, a change inside a public protocol), the size rules, the files its worktrees need, and the skill sets it installs. The rest is the flow's.</p>
   </section>
 
   <section>
@@ -203,8 +203,8 @@
         <div class="id">S4</div>
         <div class="body">
           <div class="title"><h3>Implementation and tests</h3><span class="pill">session</span></div>
-          <p>The ticket is implemented with its tests and committed, on the session's own model. A change to Swift outside tests with no test added or changed is refused, unless the session says why it needs none. A commit that lands after the checks passed returns the task here by itself, so the checks run on what will be reviewed.</p>
-          <dl><dt>Command</dt><dd><code>task.sh stage S4 completed</code>, or <code>task.sh stage S4 completed --no-tests --reason &lt;why&gt;</code></dd></dl>
+          <p>The ticket is implemented with its tests and committed, on the session's own model. A change to Swift outside tests with no test added or changed is refused, unless the session says why it needs none, and so is a change outside the paths a risk lands with in its own PR, such as a schema change's, unless the session says why it shares the PR. A commit that lands after the checks passed returns the task here by itself, so the checks run on what will be reviewed.</p>
+          <dl><dt>Command</dt><dd><code>task.sh stage S4 completed</code>, with <code>--no-tests --reason &lt;why&gt;</code> or <code>--shared-pr &lt;why&gt;</code> where a gate needs one</dd></dl>
         </div>
       </article>
       <article class="stage session" id="s5">
@@ -298,7 +298,7 @@
         <ul>
           <li>A candidate whose checks didn't pass on its exact commit, or that has no capture when the change is visual.</li>
           <li>A branch that conflicts with <code>origin/main</code>, at the candidate and at the PR.</li>
-          <li>A change to Swift with no test, a change <code>ui.detect</code> matches without its captures, or a changed file with previews and no preview capture of it, unless the session's reason is recorded for the reviewer.</li>
+          <li>A change to Swift with no test, a change <code>ui.detect</code> matches without its captures, a changed file with previews and no preview capture of it, or a schema change's PR touching other paths, unless the session's reason is recorded for the reviewer.</li>
           <li>A review of a worktree with changes, or of another commit than the candidate's.</li>
           <li>A PR while a finding needs action, or a third round of fixes without the user.</li>
           <li>A stage that needs a step the project neither supplies nor skips.</li>
@@ -310,7 +310,8 @@
         <ul>
           <li>A fix returns to S4 and comes back through S5 and S6 as a new candidate the reviewer rechecks.</li>
           <li>A fix that changes the design returns to S2, so its review comes before it's built.</li>
-          <li>A fix beyond the ticket waits for the user, and so does rejecting a finding or accepting a risk.</li>
+          <li>A fix beyond the ticket waits for the user, and so does rejecting a finding or accepting a risk. <code>flow.sh</code> records each wait on the user, and the command that records their answer ends it.</li>
+          <li>A task two days old without a PR is warned of on every run.</li>
         </ul>
       </div>
       <div class="card">

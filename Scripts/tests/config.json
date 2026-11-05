@@ -93,7 +93,12 @@
     "schema": {
       "title": "a SwiftData schema or migration change",
       "detect": "^ModelKit/Sources/ModelKit/Models/|@Model|@Attribute|@Relationship|#Index|#Unique|VersionedSchema|SchemaMigrationPlan",
-      "approval": "Javier approves the model design"
+      "approval": "Javier approves the model design",
+      "ownPR": [
+        "ModelKit/Sources/",
+        "ModelKit/Tests/",
+        "DataKit/Sources/DataKit/Services/DebugSeed/"
+      ]
     },
     "sync": {
       "title": "a change to sync behavior",
@@ -104,10 +109,17 @@
       "detect": "^\\.dev/kit-dependencies\\.txt$"
     },
     "contracts": {
-      "title": "a change to a shared service contract"
+      "title": "a change to a shared service contract",
+      "detect": {
+        "publicProtocols": true
+      }
     },
     "kits": {
-      "title": "a substantial change across several Kits"
+      "title": "a substantial change across several Kits",
+      "detect": {
+        "kits": 3,
+        "lines": 40
+      }
     }
   },
   "checklists": {
