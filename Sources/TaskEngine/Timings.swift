@@ -34,8 +34,8 @@ public struct Timings {
 }
 
 extension TaskState {
-  /// Each event leaves a stage active, or none between stages, or "blocked" while a stage waits on Javier, and
-  /// the time until the next event goes to it, up to `end`. A wait on Javier's answer in the chat counts as
+  /// Each event leaves a stage active, or none between stages, or "blocked" while a stage waits on the developer, and
+  /// the time until the next event goes to it, up to `end`. A wait on the developer's answer in the chat counts as
   /// "waiting" while it lasts, whatever stage the events leave active meanwhile.
   public func timings(end: Double) -> Timings {
     var stage: String?
@@ -144,10 +144,10 @@ extension TaskState {
       return stageLines.map { "\($0.id) \(Timings.minutes($0.spent))" }.joined(separator: ", ")
         + "; \(timings.reviewRuns) review \(runs(timings.reviewRuns)), \(Timings.minutes(timings.reviewTime))"
         + "; \(timings.checkRuns) check \(runs(timings.checkRuns)), \(Timings.minutes(timings.checkTime))"
-        + "; \(Timings.minutes(timings.waiting)) waiting on Javier; \(Timings.minutes(timings.total)) since the start"
+        + "; \(Timings.minutes(timings.waiting)) waiting on the developer; \(Timings.minutes(timings.total)) since the start"
     }
     var lines = [
-      "\(json["task"].string ?? ""): \(Timings.minutes(timings.total)) since the start, \(Timings.minutes(timings.waiting)) waiting on Javier"
+      "\(json["task"].string ?? ""): \(Timings.minutes(timings.total)) since the start, \(Timings.minutes(timings.waiting)) waiting on the developer"
     ]
     for stage in stageLines {
       var line =
@@ -158,10 +158,10 @@ extension TaskState {
       lines.append(line)
     }
     if let blocked = timings.spent["blocked"] {
-      lines.append("  Blocked, waiting on Javier · \(Timings.minutes(blocked))")
+      lines.append("  Blocked, waiting on the developer · \(Timings.minutes(blocked))")
     }
     if let waiting = timings.spent["waiting"] {
-      lines.append("  Waiting on Javier's answer in the chat · \(Timings.minutes(waiting))")
+      lines.append("  Waiting on the developer's answer in the chat · \(Timings.minutes(waiting))")
     }
     lines.append(
       "  Reviews: \(timings.reviewRuns) \(runs(timings.reviewRuns)), \(Timings.minutes(timings.reviewTime)) · Checks: \(timings.checkRuns) \(runs(timings.checkRuns)), \(Timings.minutes(timings.checkTime))"

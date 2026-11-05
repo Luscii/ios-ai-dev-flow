@@ -1,6 +1,6 @@
 ---
 name: adding-view
-description: Project conventions for adding or modifying SwiftUI views — file placement, DesignKit components, button styles, animation tokens, empty states, localization, data access, and service boundaries. Use when the user says "add a screen/page/tab", "build the UI for X", "add a button/row/card/section/picker", "show X in the list", "tweak the layout", "redesign this screen", "add an empty state", or any request that ends in writing or editing SwiftUI in a *Kit package.
+description: Project conventions for adding or modifying SwiftUI views — file placement, DesignKit components, button styles, animation tokens, empty states, localization, data access, and service boundaries. Use when the developer says "add a screen/page/tab", "build the UI for X", "add a button/row/card/section/picker", "show X in the list", "tweak the layout", "redesign this screen", "add an empty state", or any request that ends in writing or editing SwiftUI in a *Kit package.
 ---
 
 # Adding or Modifying a View

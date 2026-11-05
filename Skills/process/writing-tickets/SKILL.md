@@ -1,6 +1,6 @@
 ---
 name: writing-tickets
-description: Split a spec into tickets that each land as one PR — propose the breakdown, then after approval write ticket notes in the vault's issues/ folder and task lines in the project's backlog. Also covers combining written tickets into bigger ones, fetching a ticket, finding the next one, logging progress on it, and marking it done when its PR merges. Use when the user says "break this into tickets", "create the tickets", "split the spec", "combine the tickets", "re-slice the tickets", "what's the next ticket", "fetch the ticket", "work on <ticket>", "the PR is merged", or right after a spec note is written.
+description: Split a spec into tickets that each land as one PR — propose the breakdown, then after approval write ticket notes in the vault's issues/ folder and task lines in the project's backlog. Also covers combining written tickets into bigger ones, fetching a ticket, finding the next one, logging progress on it, and marking it done when its PR merges. Use when the developer says "break this into tickets", "create the tickets", "split the spec", "combine the tickets", "re-slice the tickets", "what's the next ticket", "fetch the ticket", "work on <ticket>", "the PR is merged", or right after a spec note is written.
 ---
 
 # Writing Tickets
@@ -24,11 +24,11 @@ Read the spec, then propose the tickets in chat, in dependency order (blockers f
 - blockers
 - an estimate of counted lines
 
-Wait for the user to approve the breakdown before writing anything.
+Wait for the developer to approve the breakdown before writing anything.
 
 Size and shape rules (from `Docs/development-process.md`):
 
-- **One ticket is one PR, at 150–300 lines**: estimate 150 to 300 added lines of logic and infrastructure: hand-written Swift, scripts, build and tool config, and the development process's files (AGENTS.md, `Docs/development-process.md`, the skills, and the PR template). Tests, demo fixtures (what the config's `size.uncounted` leaves out, such as datasets and the previews' sample data), generated files, localizations, other docs, and assets don't count. Split anything estimated over 300. Code moved into a new type or file counts every moved line as added, so estimate a refactor at the size of what it moves.
+- **One ticket is one PR, at 150–300 lines**: estimate 150 to 300 added lines of logic and infrastructure: hand-written Swift, scripts, build and tool config, and the development process's files (AGENTS.md, `Docs/development-process.md`, the skills, and the PR template). Tests, demo fixtures (what the config's `size.uncounted` leaves out, such as datasets and the previews' sample data), generated files, localizations, other docs, and assets don't count. Split anything estimated over 300. Code moved into a new type or file counts every moved line as added, so estimate a refactor at the size of what it moves. Estimate from a measured draft rather than a guess: sketch the change, or measure what it touches, and count every added line, comments and blank lines included, as `pr-size.sh` does. A line that changes a word counts whole.
  A PR may still come out bigger than its estimate, up to the 500-line limit. Below 150, combine the ticket with work in the same area (the same screens or Kits), since every PR carries about an hour of fixed cost whatever its size. A ticket under 150 is fine only when it must land alone: a schema change, an urgent fix, or nothing else nearby.
 - **Bugs**: bugs on the same screen or Kit share one ticket. When you write a bug ticket and an open one covers the same screen or Kit, add the new bug to it instead. An unrelated bug, or an urgent one, gets its own ticket.
 - **Slices are independently mergeable**: each one builds, passes tests, and leaves `main` releasable.
@@ -70,7 +70,7 @@ Spec: [[<spec-note-name>]]
 ## Comments
 ```
 
-`estimate:` is the ticket's estimate in counted lines, a whole number, from the breakdown the user approved in step 1. `merged.sh` sets the PR's counted size against it when the PR merges.
+`estimate:` is the ticket's estimate in counted lines, a whole number, from the breakdown the developer approved in step 1. `merged.sh` sets the PR's counted size against it when the PR merges.
 
 Mention the flag in "What to build" when the ticket works behind one.
 
@@ -105,7 +105,7 @@ To bring written tickets up to the 150–300-line range, propose the combined br
 ## Working from tickets
 
 - **Next ticket**: the frontier is the open task lines whose `⛔` ids are all checked. Work top to bottom within it.
-- **Fetching a ticket**: open the issue note (the task line links to it) and the spec it names. The user normally names the ticket or pastes its task line.
+- **Fetching a ticket**: open the issue note (the task line links to it) and the spec it names. The developer normally names the ticket or pastes its task line.
 - **Progress**: append decisions and findings under `## Comments` as `### YYYY-MM-DD — <topic>`.
 - **Too big**: if a ticket's estimate comes out over 300, or the work heads past 500, stop and propose a split before writing more code.
-- **Done**: when the user says the PR merged, `./Scripts/merged.sh` in its worktree marks its ticket done right away. It ticks the task line and appends `✅ YYYY-MM-DD` with the merge date, since the Tasks plugin only stamps boxes ticked inside Obsidian. It sets the note's `status:` to `done`, and appends the PR's counted size against the note's `estimate:` to its Comments. A PR without a ticket needs nothing. Never move done items to the archive yourself.
+- **Done**: when the developer says the PR merged, `./Scripts/merged.sh` in its worktree marks its ticket done right away. It ticks the task line and appends `✅ YYYY-MM-DD` with the merge date, since the Tasks plugin only stamps boxes ticked inside Obsidian. It sets the note's `status:` to `done`, and appends the PR's counted size against the note's `estimate:` to its Comments. A PR without a ticket needs nothing. Never move done items to the archive yourself.

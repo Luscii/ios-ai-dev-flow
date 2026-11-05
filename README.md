@@ -1,6 +1,6 @@
 # dev-flow
 
-The shared development flow behind the `dev` command: a ticket's stages (requirements and risk, a design and its review when the task is risky, implementation, the local checks, the review candidate, the other model family's review, the final gate, the PR, Javier's review, the merge), the gates that make each step deterministic, and the generic skills and process doc the coding agents follow. Every project on it pins a version, so a rule or a gate added here reaches each one on its next version bump.
+The shared development flow behind the `dev` command: a ticket's stages (requirements and risk, a design and its review when the task is risky, implementation, the local checks, the review candidate, the other model family's review, the final gate, the PR, the developer's review, the merge), the gates that make each step deterministic, and the generic skills and process doc the coding agents follow. Every project on it pins a version, so a rule or a gate added here reaches each one on its next version bump.
 
 ## Layout
 
@@ -17,6 +17,17 @@ The shared development flow behind the `dev` command: a ticket's stages (require
 ## A project
 
 A project depends on the package by exact tag through a thin `Scripts/Tool` package (`Templates/Tool/`) whose `dev` executable registers `Tool.commands + Apple.commands` and its own, and keeps its config in `.dev/config.json`: its name, bundle ids, platforms, size rules, sync allowlist, Kit layer rules, vault folder and skill sets, beside the review settings, checks, risks and checklists the flow reads. `dev install` sets the checkout up on the pinned version (shims, hooks, skills, the process doc, the templates and the `AGENTS.md` block), `dev doctor` checks it, and `dev config <key>` gives the skills the project's values. The task's state is saved in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`, all ignored by git. `DEV_FLOW_PATH=<folder>` builds the thin package against a folder of this repository instead of the tag, to try a change before it's tagged.
+
+## A new computer
+
+What a developer needs before `dev install`, which `dev doctor` then checks where it can:
+
+- Xcode, for an Apple project, with its MCP server permitted to serve the main checkout: `sudo xcrun mcp-server allow-folder <main checkout> --always`.
+- `mise` (`brew install mise`), which installs the tools a project pins.
+- `gh`, signed in: `gh auth login`.
+- The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's.
+- The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
+- `DEV_FLOW_VAULT`, the folder this computer keeps its projects' notes under, such as `export DEV_FLOW_VAULT=~/Notes/projects`. Export it in `~/.zshenv`, the one file zsh reads for every shell, an agent's included. A project's `project.vault` names its own folder under it.
 
 ## Tests
 

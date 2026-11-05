@@ -7,7 +7,7 @@ extension TaskState {
   /// changes only on the paths a detected risk's own PR may touch, or the session's reason for the others.
   /// S5 needs every check passed on the commit the worktree holds (`head`, or "dirty" when it has changes), S6
   /// completes by recording the candidate, and S7 by a review of that candidate with nothing blocking, or
-  /// the change Javier asked for. S8, the final gate, needs that review, checks, and material to still cover
+  /// the change the developer asked for. S8, the final gate, needs that review, checks, and material to still cover
   /// the worktree, and no finding to need action. The PR opens or updates only while S8 still passes, and
   /// completes by publishing the candidate.
   public func gate(
@@ -52,7 +52,7 @@ extension TaskState {
         }
         if (review["medium"].int ?? 0) > 0, reason.isEmpty {
           throw TaskError(
-            "Review \(review["id"].int ?? 0) has Medium findings. Revise the design (back S2 --reason <why>), or give Javier's decision: --reason <what Javier decided>"
+            "Review \(review["id"].int ?? 0) has Medium findings. Revise the design (back S2 --reason <why>), or give the developer's decision: --reason <what the developer decided>"
           )
         }
       }
@@ -77,7 +77,7 @@ extension TaskState {
         if let first = missing.first {
           let approvals = missing.compactMap { config["risks"][$0]["approval"].string }.joined(separator: "; ")
           throw TaskError(
-            "An architecture review doesn't replace Javier's approval: \(approvals), for design v\(version.int ?? 0). Ask Javier, then: approve \(first) --reason <what Javier approved, and where>"
+            "An architecture review doesn't replace the developer's approval: \(approvals), for design v\(version.int ?? 0). Ask the developer, then: approve \(first) --reason <what the developer approved, and where>"
           )
         }
       }
@@ -123,7 +123,7 @@ extension TaskState {
       let review = try stage("S7")["review"]
       let candidate = lastCandidate
       let recorded = try stage("S6")["candidate"]
-      // The change Javier asked for on the PR, exactly as asked, passes without a review: Javier reviews it again at S9
+      // The change the developer asked for, exactly as asked, passes without a review: they review it again at S9
       if candidate["directed"] != .null, candidate["commit"] == recorded,
         review == .null || review["commit"] != candidate["commit"]
       {
@@ -134,7 +134,7 @@ extension TaskState {
         }
         if blocking.isEmpty == false {
           throw TaskError(
-            "\(Self.ids(blocking)) block the candidate. Fix them (back S4 --reason <why>), unless Javier rejects them: decide <id> reject --reason <what Javier decided>"
+            "\(Self.ids(blocking)) block the candidate. Fix them (back S4 --reason <why>), unless the developer rejects them: decide <id> reject --reason <what the developer decided>"
           )
         }
       } else if review == .null || review["commit"] != recorded {
@@ -145,11 +145,11 @@ extension TaskState {
         )
       } else if (review["questions"].int ?? 0) > 0 {
         throw TaskError(
-          "Review \(review["id"].int ?? 0) asks Javier questions. Once answered, have it rechecked: review.sh resume \(review["id"].int ?? 0)"
+          "Review \(review["id"].int ?? 0) asks the developer questions. Once answered, have it rechecked: review.sh resume \(review["id"].int ?? 0)"
         )
       } else if blocking.isEmpty == false {
         throw TaskError(
-          "\(Self.ids(blocking)) block the candidate. Fix them (back S4 --reason <why>), unless Javier rejects them: decide <id> reject --reason <what Javier decided>"
+          "\(Self.ids(blocking)) block the candidate. Fix them (back S4 --reason <why>), unless the developer rejects them: decide <id> reject --reason <what the developer decided>"
         )
       }
 
@@ -170,7 +170,7 @@ extension TaskState {
     }
   }
 
-  /// S8: the candidate S7 passed, or whose review Javier skipped with its reason recorded, with its checks, diff
+  /// S8: the candidate S7 passed, or whose review the developer skipped with its reason recorded, with its checks, diff
   /// and captures as recorded, the design as accepted, and no finding that needs action
   private func finalGate(designSha: String, head: String, material: [String]) throws {
     let s7 = try stage("S7")
@@ -180,7 +180,7 @@ extension TaskState {
     let reviewCovers = review["commit"] == commit
     let recorded = try stage("S6")["candidate"]
     let reviewed = s7["status"].string == "completed" && (reviewCovers || s7["directed"]["commit"] == commit)
-    // A skipped review is Javier's decision, recorded with its reason, on the candidate S6 recorded
+    // A skipped review is the developer's decision, recorded with its reason, on the candidate S6 recorded
     let skipped = s7["status"].string == "skipped"
     if (reviewed || skipped) == false || recorded != commit {
       throw TaskError("S8 passes the candidate S7 reviewed. Complete S7 first: stage S7 completed")
@@ -208,7 +208,7 @@ extension TaskState {
     }
     if needsAction.isEmpty == false {
       throw TaskError(
-        "\(Self.ids(needsAction)) still need action: a fix (back S4 --reason <why>), or Javier's decision: decide <id> <accept|reject> --reason <what Javier decided>"
+        "\(Self.ids(needsAction)) still need action: a fix (back S4 --reason <why>), or the developer's decision: decide <id> <accept|reject> --reason <what the developer decided>"
       )
     }
   }

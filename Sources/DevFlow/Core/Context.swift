@@ -30,6 +30,31 @@ public struct Context: Sendable {
     Project.load(root: root)
   }
 
+  /// The folder of the project's notes on this computer: project.vault under DEV_FLOW_VAULT, the folder each
+  /// computer keeps its projects' notes under, or read whole from / or ~/, as configs named it before 1.6.0. Nil
+  /// when the config names none, or names a folder under DEV_FLOW_VAULT while it isn't set
+  public var vault: String? {
+    guard let folder = project.vault, folder.isEmpty == false else {
+      return nil
+    }
+
+    let expanded = { (path: String) in path.hasPrefix("~/") ? "\(home)\(path.dropFirst())" : path }
+    if folder.hasPrefix("/") || folder.hasPrefix("~/") {
+      return expanded(folder)
+    }
+    return environment["DEV_FLOW_VAULT"].flatMap { $0.isEmpty ? nil : "\(expanded($0))/\(folder)" }
+  }
+
+  /// Why the vault isn't found on this computer: the config names a folder under DEV_FLOW_VAULT, which isn't set
+  public var vaultUnset: String? {
+    guard vault == nil, let folder = project.vault, folder.isEmpty == false else {
+      return nil
+    }
+
+    return
+      "\(Project.configFile)'s project.vault names \(folder), a folder under DEV_FLOW_VAULT, which this computer doesn't set: export DEV_FLOW_VAULT=<the folder your projects' notes are under> in ~/.zshenv"
+  }
+
   /// DEBUG=1: verbose output
   public var debug: Bool {
     environment["DEBUG"] == "1"

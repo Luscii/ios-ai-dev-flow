@@ -8,7 +8,7 @@
     ],
     "packageAtRoot": true,
     "environmentPrefix": "DEV_FLOW",
-    "vault": "~/Vaults/Brain/javier/personal/product/dev-flow",
+    "vault": "dev-flow",
     "skills": [
       "process"
     ]
@@ -134,13 +134,13 @@
       },
       {
         "id": "S9",
-        "title": "Javier's review",
-        "owner": "javier"
+        "title": "The developer's review",
+        "owner": "developer"
       },
       {
         "id": "S10",
         "title": "Merge",
-        "owner": "javier"
+        "owner": "developer"
       }
     ],
     "release": [
@@ -152,7 +152,7 @@
       {
         "id": "S12",
         "title": "Deploy and monitor",
-        "owner": "javier"
+        "owner": "developer"
       }
     ]
   }

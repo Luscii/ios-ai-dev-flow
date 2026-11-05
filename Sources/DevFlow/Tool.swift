@@ -61,7 +61,9 @@ public enum Tool {
       name: "suites", summary: "Run the process scripts' bash suites and the tool's Swift tests",
       run: SuitesCommand.run,
     ),
-    Command(name: "deploy", summary: "Run the project's deploy step, only when Javier asks", run: DeployCommand.run),
+    Command(
+      name: "deploy", summary: "Run the project's deploy step, only when the developer asks", run: DeployCommand.run,
+    ),
     Command(
       name: "setup-hooks", summary: "Install the git hooks (pre-push: size limit, force-push guard)",
       run: SetupHooksCommand.run,

@@ -29,14 +29,14 @@ extension TaskState {
       lines.append("Design: v\(design["version"].int ?? 0), from \(design["file"].string ?? "")")
     }
     if json["waiting"] != .null {
-      lines.append("Waiting on Javier in the chat: \(json["waiting"]["reason"].string ?? "")")
+      lines.append("Waiting on the developer in the chat: \(json["waiting"]["reason"].string ?? "")")
     }
     if json["pr"] != .null {
       lines.append("PR: #\(json["pr"]["number"].int ?? 0), \(json["pr"]["url"].string ?? "")")
     }
     if json["directed"] != .null {
       lines.append(
-        "Next candidate: the change Javier asked for, exactly as asked, which passes S7 without a review: \(json["directed"]["reason"].string ?? "")"
+        "Next candidate: the change the developer asked for, exactly as asked, which passes S7 without a review: \(json["directed"]["reason"].string ?? "")"
       )
     }
     let marks = ["completed": "[x]", "active": "[>]", "skipped": "[-]", "blocked": "[!]", "pending": "[ ]"]
@@ -68,7 +68,7 @@ extension TaskState {
           " · review \(review["id"].int ?? 0): code \(review["code"]["outcome"].string ?? ""), UI/UX \(review["ui"]["outcome"].string ?? "")"
       } else if stage["directed"] != .null {
         line +=
-          " · candidate \(stage["directed"]["candidate"].int ?? 0): the change Javier asked for, not independently reviewed"
+          " · candidate \(stage["directed"]["candidate"].int ?? 0): the change the developer asked for, not independently reviewed"
       }
       let history = stage["history"].elements.count
       if history > 0 {
@@ -86,7 +86,8 @@ extension TaskState {
       if finding["status"].string == "fixed" {
         line += "fixed"
       } else if finding["decision"] != .null {
-        line += "\(finding["decision"]["kind"].string ?? "") by Javier: \(finding["decision"]["reason"].string ?? "")"
+        line +=
+          "\(finding["decision"]["kind"].string ?? "") by the developer: \(finding["decision"]["reason"].string ?? "")"
       } else if finding["severity"].string == "Low" {
         line += "deferred"
       } else {
@@ -102,9 +103,6 @@ extension TaskState {
 
   /// Who works a stage, with the model and effort the task saved
   private func who(_ stage: JSON) -> String {
-    if stage["owner"].string == "javier" {
-      return "Javier"
-    }
     guard stage["by"] != .null, let by = Settings(stage["by"]) else {
       return stage["owner"].string ?? ""
     }

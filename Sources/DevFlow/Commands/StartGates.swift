@@ -12,9 +12,10 @@ enum StartGates {
   static let types = ["feat", "fix", "chore", "refactor", "docs", "test"]
 
   /// The problems with starting a task here, the ticket's on its branch or a release's with none, and whether one
-  /// of them needs Javier
-  static func problems(model: String, branch: String?, config: JSON, ctx: Context) -> (problems: [String], javier: Bool)
-  {
+  /// of them needs the developer
+  static func problems(model: String, branch: String?, config: JSON, ctx: Context) -> (
+    problems: [String], developer: Bool,
+  ) {
     let prefix = config["families"]["claude"]["modelPrefix"].string ?? "claude-"
     let claudeCode = ctx.environment["CLAUDECODE"].map { $0.isEmpty == false } ?? false
     var problems = [familyProblem(model: model, claudeCode: claudeCode, prefix: prefix)]
@@ -129,7 +130,7 @@ enum StartGates {
   }
 
   /// Xcode's MCP server doesn't permit the main checkout, when the project's agents use that server. A status
-  /// that can't be read is a warning, as Javier decided on 2026-11-04: refusing would stop every start whenever
+  /// that can't be read is a warning, as the developer decided on 2026-11-04: refusing would stop every start whenever
   /// Xcode changes its output.
   private static func xcodeProblem(_ ctx: Context) -> String? {
     guard usesXcode(ctx), let main = try? WorktreeCommand.mainCheckout(ctx) else {
@@ -144,6 +145,6 @@ enum StartGates {
     }
 
     return
-      "Xcode doesn't permit \(main), so its MCP server won't serve this worktree's workspace for the previews. Ask Javier to run: sudo xcrun mcp-server allow-folder \(main) --always"
+      "Xcode doesn't permit \(main), so its MCP server won't serve this worktree's workspace for the previews. Ask the developer to run: sudo xcrun mcp-server allow-folder \(main) --always"
   }
 }

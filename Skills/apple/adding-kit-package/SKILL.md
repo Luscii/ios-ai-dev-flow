@@ -1,6 +1,6 @@
 ---
 name: adding-kit-package
-description: Scaffold a new local Swift package (*Kit) with the exact conventions builds, mocks, and tests depend on. Use when the user says "create a new Kit/package/module", "this deserves its own package", "split X into its own Kit", or when a new feature area doesn't fit any existing package.
+description: Scaffold a new local Swift package (*Kit) with the exact conventions builds, mocks, and tests depend on. Use when the developer says "create a new Kit/package/module", "this deserves its own package", "split X into its own Kit", or when a new feature area doesn't fit any existing package.
 ---
 
 # Adding a Kit Package

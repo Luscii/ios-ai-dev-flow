@@ -74,6 +74,21 @@ struct MergedTests {
     )
   }
 
+  @Test func `a release's note goes after the title, before the link, unless the line has one`() throws {
+    let release = "released as 1.6.0 (tagged 2026-11-04 as `abc1234`, PR #151)"
+    let ticked = try #require(
+      Merged.tick(Self.backlog, note: "race-splits-02-export", date: "2026-11-04", release: release)
+    )
+    #expect(
+      ticked.contains(
+        "- [x] Feature: Splits export, \(release) [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01 ✅ 2026-11-04"
+      )
+    )
+    let noted = Self.backlog.replacing("Splits export [[", with: "Splits export, released as 1.5.0 [[")
+    let kept = try #require(Merged.tick(noted, note: "race-splits-02-export", date: "2026-11-04", release: release))
+    #expect(kept.contains("- [x] Feature: Splits export, released as 1.5.0 [[race-splits-02-export|Export]] 🔼"))
+  }
+
   @Test func `only the first task line that links the note changes, indent kept, and no other kind of line`() throws {
     let ticked = try #require(Merged.tick(Self.backlog, note: "race-splits-03-share", date: "2026-11-04"))
     let lines = ticked.components(separatedBy: "\n")

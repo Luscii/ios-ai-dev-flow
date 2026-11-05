@@ -198,7 +198,7 @@ public struct Task {
     if gates.problems.isEmpty == false {
       throw Failure(
         "Nothing was started:\n" + gates.problems.lazy.map { "- \($0)" }.joined(separator: "\n"),
-        code: gates.javier ? 2 : 1,
+        code: gates.developer ? 2 : 1,
       )
     }
     let state = try TaskState.start(
@@ -584,7 +584,7 @@ public enum TaskCommand {
     case "approve":
       var state = try task.load()
       guard let risk = positional.first, reason.isEmpty == false else {
-        throw Failure("Give the risk and what Javier approved, and where: approve <risk> --reason <why>")
+        throw Failure("Give the risk and what the developer approved, and where: approve <risk> --reason <why>")
       }
 
       try state.approve(risk: risk, reason: reason, designSha: task.designSha(state))
@@ -597,9 +597,10 @@ public enum TaskCommand {
         throw Failure("Give the stage and why: back <id> --reason <why>")
       }
 
-      if by.isEmpty == false, by != "javier" || fixes.isEmpty == false {
+      let by = TaskState.role(by) ?? ""
+      if by.isEmpty == false, by != "developer" || fixes.isEmpty == false {
         throw Failure(
-          "Only Javier directs a change, and it fixes no finding, since the reviewer rechecks a fix: back <id> --by javier --reason <what Javier asked>"
+          "Only the developer directs a change, and it fixes no finding, since the reviewer rechecks a fix: back <id> --by developer --reason <what the developer asked>"
         )
       }
       try state.back(to: id, reason: reason, fixes: fixes, by: by)
@@ -718,7 +719,7 @@ public enum TaskCommand {
         && ["accept", "reject", "extend"].contains(decision)
       guard isFinding || id == "round", reason.isEmpty == false else {
         throw Failure(
-          "Record what Javier decided: decide <id> <accept|reject|extend> --reason <what Javier decided>, or decide round --reason <what Javier decided>"
+          "Record what the developer decided: decide <id> <accept|reject|extend> --reason <what the developer decided>, or decide round --reason <what the developer decided>"
         )
       }
 
@@ -744,11 +745,11 @@ public enum TaskCommand {
       var state = try task.load()
       if model.isEmpty || reason.isEmpty {
         throw Failure(
-          "Give the new settings and what Javier asked, or that the session read its effort: switch --model <id> [--effort <level>] --reason <why>"
+          "Give the new settings and what the developer asked, or that the session read its effort: switch --model <id> [--effort <level>] --reason <why>"
         )
       }
       try state.switchSettings(model: model, effort: effort, reason: reason)
-      // Javier's answer, which flow.sh's own record of an effort the session read isn't
+      // The developer's answer, which flow.sh's own record of an effort the session read isn't
       state.answered()
       try task.save(state)
       task.show(state)
@@ -793,8 +794,8 @@ public enum TaskCommand {
       classify --amend --reason <why>          Correct the classification's reason while S4 is active, keeping the
                                                one it replaces. Changing the kind or the risks goes back to S1
       design <file>                            Record the next version of the design, while S2 is active
-      approve <risk> --reason <what Javier approved, and where>
-                                               Record Javier's approval of the current design, as its risk needs
+      approve <risk> --reason <what the developer approved, and where>
+                                               Record the developer's approval of the current design, as its risk needs
       stage <id> <active|completed|skipped|blocked> [--reason <why>] [--candidate <commit>]
                                                Set a stage's status; skipped and blocked need a reason.
                                                S4 completes with a test for a change to Swift outside tests,
@@ -803,8 +804,8 @@ public enum TaskCommand {
                                                touch in its own PR (ownPR), or --shared-pr <why the others land>
       back <id> --reason <why> [--fix <id>]... Return to an earlier stage, invalidating the later results. A fix
                                                addresses every finding that needs action, and the Low ones named
-      back <S4|S5|S6> --by javier --reason <what Javier asked>
-                                               Return for a change Javier asked for on the PR, exactly as asked,
+      back <S4|S5|S6> --by developer --reason <what the developer asked>
+                                               Return for a change the developer asked for on the PR, exactly as asked,
                                                whose candidate passes S7 without the independent review
       check [<name>]...                        Run the checks on this commit, each or the ones named, and record
                                                whether they passed, for S5
@@ -815,20 +816,20 @@ public enum TaskCommand {
                                                keeps every screen the same when the changes match ui.detect. A
                                                visual candidate has a preview capture naming each changed Swift
                                                file with #Preview as a source, or --no-preview says why it can't
-      decide <id> <accept|reject|extend> --reason <what Javier decided>
-                                               Record Javier's decision on a finding: accept a Medium one's risk, reject
-                                               one as wrong, or extend the ticket to fix it. Only Javier decides.
-      decide round --reason <what Javier decided>
-                                               Record Javier granting a round of fixes past the two allowed
+      decide <id> <accept|reject|extend> --reason <what the developer decided>
+                                               Record the developer's decision on a finding: accept a Medium one's risk,
+                                               reject it as wrong, or extend the ticket to fix it. Only they decide.
+      decide round --reason <what the developer decided>
+                                               Record the developer granting a round of fixes past the two allowed
       rootcause <id> --reason <what you found> Record the root cause of a finding that survived two fixes
-      wait start --reason <what's asked>       Record asking Javier in the chat, until his answer: wait end. The
-      wait end                                 timings count it as waiting on him. flow.sh records its own stops
-                                               for his answer, and the command that records it ends the wait
+      wait start --reason <what's asked>       Record asking the developer in the chat, until they answer: wait end. The
+      wait end                                 timings count it as waiting on them. flow.sh records its own stops
+                                               for their answer, and the command that records it ends the wait
       switch --model <id> [--effort <level>] --reason <why>
-                                               Change the session's settings, only when Javier asks, or record
+                                               Change the session's settings, only when the developer asks, or record
                                                the effort once the session reads it
       timings [--summary]                      Where the task's time went: each stage, the reviews, the checks, and
-                                               waiting on Javier, replayed from its events. --summary is one line
+                                               waiting on the developer, replayed from its events. --summary is one line
       path                                     Print where the task's state is saved
       reviewer                                 Print the reviewer the saved settings choose, for review.sh
 

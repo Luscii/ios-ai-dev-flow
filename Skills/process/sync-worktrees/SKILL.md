@@ -1,6 +1,6 @@
 ---
 name: sync-worktrees
-description: Sync gitignored-but-needed files (.env, Config plists, local Claude settings, seed/media assets) from the main worktree into the linked worktrees under .worktrees/. Use when the user says "sync the worktrees", "the worktree is missing its env/config/assets", "copy the ignored files to the worktrees", "set up a new worktree", after creating a worktree, or after changing a secret/config/asset in main that the worktrees also need.
+description: Sync gitignored-but-needed files (.env, Config plists, local Claude settings, seed/media assets) from the main worktree into the linked worktrees under .worktrees/. Use when the developer says "sync the worktrees", "the worktree is missing its env/config/assets", "copy the ignored files to the worktrees", "set up a new worktree", after creating a worktree, or after changing a secret/config/asset in main that the worktrees also need.
 ---
 
 # Sync Worktrees

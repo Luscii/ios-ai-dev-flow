@@ -28,8 +28,10 @@ extension TaskState {
       throw TaskError(".dev/config.json has no \(kind) checklist")
     }
 
-    if checklist.elements.contains(where: { $0["owner"].isIn("session", "reviewer", "javier") == false }) {
-      throw TaskError("Every stage in .dev/config.json is owned by the session, the reviewer, or javier")
+    if checklist.elements.contains(where: {
+      ["session", "reviewer", "developer"].contains(role($0["owner"].string) ?? "") == false
+    }) {
+      throw TaskError("Every stage in .dev/config.json is owned by the session, the reviewer, or the developer")
     }
     // A pattern that doesn't compile would never match, and the candidate's UI gate would never refuse
     let detect = config["ui"]["detect"]
@@ -78,7 +80,7 @@ extension TaskState {
     }
     var stages = checklist.elements.map { stage -> JSON in
       var stage = stage
-      stage.merge(["status": "pending", "history": []])
+      stage.merge(["owner": .string(role(stage["owner"].string) ?? ""), "status": "pending", "history": []])
       return stage
     }
     var state = TaskState(
@@ -99,7 +101,7 @@ extension TaskState {
   /// Sets a stage's status, one active at a time, through its gate. S4's completion takes the Swift files outside
   /// tests that changed with no test (`untested`), and the session's reason for no test (`noTests`), recorded on S4,
   /// and the paths changed (`changed`), with the session's reason for those a risk's own PR may not touch
-  /// (`sharedPR`). A blocked stage set active, or S3 completed with Javier's decision, ends the wait on him.
+  /// (`sharedPR`). A blocked stage set active, or S3 completed with the developer's decision, ends the wait on them.
   public mutating func setStage(
     _ id: String, _ status: String, reason: String, candidate: String, designSha: String, detected: [String],
     head: String, material: [String], untested: [String] = [], noTests: String = "", changed: [String] = [],
@@ -121,7 +123,7 @@ extension TaskState {
     )
     let shared =
       id == "S4" && status == "completed" ? strays(detected: detected, changed: changed) : (risks: [], paths: [])
-    // Only Javier merges, so the merge completes his review if nothing recorded it
+    // Only the developer merges, so the merge completes their review if nothing recorded it
     if id == "S10", status == "completed",
       let review = stages.firstIndex(where: { $0["id"].string == "S9" && $0["status"].isIn("pending", "active") })
     {
@@ -144,7 +146,7 @@ extension TaskState {
           "paths": .array(shared.paths.map { .string($0) }),
         ]
       }
-      // S7 completed on the change Javier asked for records that, with the candidate, in place of a review
+      // S7 completed on the change the developer asked for records that, with the candidate, in place of a review
       if id == "S7", status == "completed", last["directed"] != .null,
         stage["review"] == .null || stage["review"]["commit"] != last["commit"]
       {
@@ -187,23 +189,25 @@ extension TaskState {
 
   // MARK: wait
 
-  /// Starts or ends a wait on Javier's answer in the chat, which the timings count as waiting on him
+  /// Starts or ends a wait on the developer's answer in the chat, which the timings count as waiting on them
   public mutating func wait(_ status: String, reason: String) throws {
     let waiting = json["waiting"] != .null
     switch status {
     case "start":
       if waiting {
-        throw TaskError("Already waiting on Javier: \(json["waiting"]["reason"].string ?? ""). End it first: wait end")
+        throw TaskError(
+          "Already waiting on the developer: \(json["waiting"]["reason"].string ?? ""). End it first: wait end"
+        )
       }
       if reason.isEmpty {
-        throw TaskError("Say what Javier is asked: wait start --reason <what's asked>")
+        throw TaskError("Say what the developer is asked: wait start --reason <what's asked>")
       }
       json["waiting"] = ["reason": .string(reason), "at": .string(now)]
 
     case "end":
       if waiting == false {
         throw TaskError(
-          "Nothing is waiting on Javier. Start a wait when you ask him: wait start --reason <what's asked>"
+          "Nothing is waiting on the developer. Start a wait when you ask them: wait start --reason <what's asked>"
         )
       }
       json["waiting"] = .null
@@ -214,8 +218,8 @@ extension TaskState {
     record(event: ["event": "wait", "status": .string(status), "reason": reason.isEmpty ? .null : .string(reason)])
   }
 
-  /// Ends the wait on Javier open now, as each command that records his answer does, task.sh switch included, and
-  /// a return to an earlier stage, so the session's work after it isn't counted as waiting on him
+  /// Ends the wait on the developer open now, as each command that records their answer does, task.sh switch too, and
+  /// a return to an earlier stage, so the session's work after it isn't counted as waiting on them
   public mutating func answered() {
     if json["waiting"] != .null {
       json["waiting"] = .null
@@ -308,12 +312,12 @@ extension TaskState {
 
   // MARK: approve
 
-  /// Records Javier's approval of the current design, as its risk needs
+  /// Records the developer's approval of the current design, as its risk needs
   public mutating func approve(risk: String, reason: String, designSha: String) throws {
     let stamp = JSON.string(now)
     try currentDesign(sha: designSha)
     guard classifiedRisks.contains(risk), config["risks"][risk]["approval"] != .null else {
-      throw TaskError("The classification has no risk \(risk) that needs Javier's approval")
+      throw TaskError("The classification has no risk \(risk) that needs the developer's approval")
     }
 
     json["approvals"].append([
@@ -345,19 +349,19 @@ extension TaskState {
         json["fixing"] = .array(fixing.map { .string($0) })
       }
     }
-    // The change Javier asked for on the PR, exactly as asked, marks the next candidate to pass S7 without a
-    // review, since Javier reviews it again at S9. Any other return clears it: the change is the session's too.
+    // The change the developer asked for on the PR, exactly as asked, marks the next candidate to pass S7 without a
+    // review, since the developer reviews it again at S9. Any other return clears it: the change is the session's too.
     if by.isEmpty {
       json["directed"] = .null
     } else if isTicket == false {
-      throw TaskError("Only a ticket has a change Javier asked for on its PR")
+      throw TaskError("Only a ticket has a change the developer asked for on its PR")
     } else if json["pr"] == .null {
       throw TaskError(
-        "A change Javier asks for comes from his review of the PR (S9), and this task has no PR yet. Its candidate gets the independent review: back \(id) --reason <why>"
+        "A change the developer asks for comes from their review of the PR (S9), and this task has no PR yet. Its candidate gets the independent review: back \(id) --reason <why>"
       )
     } else if try i < position("S4") || i > position("S6") {
       throw TaskError(
-        "A change Javier asked for returns to S4, S5 or S6. One that changes the design needs its review: back \(id) --reason <why>"
+        "A change the developer asked for returns to S4, S5 or S6. One that changes the design needs its review: back \(id) --reason <why>"
       )
     } else if needsAction.isEmpty == false {
       throw TaskError(
@@ -596,7 +600,7 @@ extension TaskState {
     update(stage: s7) { $0["review"] = review }
     if capped {
       let reason =
-        "Review \(reviewID) still finds \(Self.ids(needsAction)) to act on after \(rounds) rounds of fixes, the most without Javier"
+        "Review \(reviewID) still finds \(Self.ids(needsAction)) to act on after \(rounds) rounds of fixes, the most without the developer"
       update(stage: s7) { $0.merge(["status": "blocked", "at": stamp, "reason": .string(reason)]) }
     }
     record(event: [
@@ -636,7 +640,7 @@ extension TaskState {
 
   // MARK: decide
 
-  /// Records what Javier decided: a finding's risk accepted, rejected as wrong, or the ticket extended to fix
+  /// Records what the developer decided: a finding's risk accepted, rejected as wrong, or the ticket extended to fix
   /// it, or a round of fixes past the two allowed
   public mutating func decide(_ id: String, kind: String, reason: String) throws {
     let stamp = JSON.string(now)
@@ -653,7 +657,7 @@ extension TaskState {
 
       if kind == "accept", finding["severity"].string != "Medium" {
         throw TaskError(
-          "Javier accepts the risk of a Medium finding only. \(id) is \(finding["severity"].string ?? ""): it gets fixed, unless Javier rejects it as wrong"
+          "The developer accepts the risk of a Medium finding only. \(id) is \(finding["severity"].string ?? ""): it gets fixed, unless the developer rejects it as wrong"
         )
       }
       if kind == "extend", finding["inScope"].bool == true {
@@ -700,7 +704,7 @@ extension TaskState {
 
   // MARK: switch
 
-  /// Changes the session's settings, only when Javier asks, or records the effort a task started without
+  /// Changes the session's settings, only when the developer asks, or records the effort a task started without
   public mutating func switchSettings(model: String?, effort: String?, reason: String) throws {
     let (session, reviewer) = try Self.resolve(model: model, effort: effort, in: config)
     record(event: [

@@ -2,13 +2,26 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
 
+## 1.6.0
+
+A flow any developer runs on any computer: no person's or project's name, the vault each computer sets, what a new computer needs, and the rules an agent's memory held, in the repository. Nothing migrates.
+
+- The developer, in place of one person's name, in every message of the engine and the commands, the reviewer's prompts and handoff, the PR report, the process doc, the AGENTS.md block, the skills, the PR template, the flow page and this changelog. "The user" became the developer where it means the person the agents work for.
+- The stages' owner and the actor `flow.sh` stops on are `developer`, and `task back --by developer` records a change the developer asked for. A config, a saved task or a `--by` that still says `javier` reads as `developer`, and `dev doctor` warns of a config's stage still owned by it.
+- `project.vault` names the project's folder under `DEV_FLOW_VAULT`, the folder each computer keeps its projects' notes under, exported in `~/.zshenv`. A path from `/` or `~/` still reads whole. `config vault` and `merged` read it so, and refuse a folder under the variable while it isn't set. `dev doctor` warns of an unset variable, of a vault folder that doesn't exist on this computer, and of a whole path.
+- `dev doctor` warns of what this computer lacks for the flow that it can check: `mise`, and `gh`, `codex` and `claude` signed in, and Xcode's permission for the main checkout when the project's agents use its MCP server. The README lists what a new computer needs.
+- `flow.sh start` reads Claude Code's `CLAUDE_EFFORT` when `--effort` isn't given.
+- `merged`, in the framework's own repository, writes "released as X.Y.Z (tagged <date> as `<sha>`, PR #N)" on the task line of a merge that tags a version. It also pulls the main checkout's `main` from `origin/main` when the checkout has `main` checked out, and warns otherwise.
+- The process doc and the AGENTS.md block say how a decision is asked, that a worktree is addressed by absolute paths and `git -C`, how a review ticket runs, that grilling asks one question at a time, and that no rule lives in an agent's memory. The `writing-tickets` skill estimates from a measured draft.
+- A suite, `test-names.sh`, fails on a person's or a project's name in the tree.
+
 ## 1.5.0
 
-- `flow.sh` records a wait on Javier when it stops for his answer, with the stop's reason:
-  - It records one at a stage that's neither blocked nor his own, such as an approval, a Medium design finding, or a fix beyond the ticket.
-  - It records none at a blocked stage, or at S9 and S10, which the timings count as waiting on him already.
+- `flow.sh` records a wait on the developer when it stops for their answer, with the stop's reason:
+  - It records one at a stage that's neither blocked nor their own, such as an approval, a Medium design finding, or a fix beyond the ticket.
+  - It records none at a blocked stage, or at S9 and S10, which the timings count as waiting on them already.
   - A wait already open is kept.
-  - The command that records his answer ends it: `task decide`, `task approve`, `task stage S3 completed --reason`, `task stage <id> active` after a block, `task switch`, and `task back`. `flow.sh`'s own record of an effort the session read ends nothing.
+  - The command that records their answer ends it: `task decide`, `task approve`, `task stage S3 completed --reason`, `task stage <id> active` after a block, `task switch`, and `task back`. `flow.sh`'s own record of an effort the session read ends nothing.
   - `task wait start` and `wait end` by hand still record a question asked in the chat.
 - `flow.sh` warns on every run once a task is two days old without a PR.
 - A risk takes an optional `ownPR`: the only path prefixes its PR may touch.
@@ -24,7 +37,7 @@ Versions a project pins by tag. A stricter gate, or an optional config key whose
 
 ## 1.4.0
 
-- `merged`, with its shim `Scripts/merged.sh`, does in one run what follows Javier's merge of a task's PR, in its worktree. It first checks, changing nothing and naming every problem at once:
+- `merged`, with its shim `Scripts/merged.sh`, does in one run what follows the developer's merge of a task's PR, in its worktree. It first checks, changing nothing and naming every problem at once:
   - `gh pr view` shows the PR merged, exit 2 otherwise;
   - its merge commit is on `origin/main` after a fetch;
   - the branch is exactly the PR's head, with nothing uncommitted;
@@ -81,7 +94,7 @@ Versions a project pins by tag. A stricter gate, or an optional config key whose
 ## 1.0.0
 
 - `Docs/development-flow.html` shows the flow on one page: the stages in order, who owns each, what each gate refuses, and where the project's own steps are called.
-- The flow calls the project's own scripts as its steps, under `steps` in `.dev/config.json` or as `Scripts/<step>.sh` by convention: `check` (the list S5 and S8 run, which replaces `checks`), `verify-ui` (run by `task candidate` on a visual candidate with `DEV_FLOW_CANDIDATE` and `DEV_FLOW_CAPTURES`, whose images under `previews/` and `simulator/` become the candidate's captures once the worktree still holds exactly the commit), `after-merge` (run once `task stage S10 completed` records the merge, never un-recording it), `validate-release` (run before `task stage S11 completed --release` completes) and `deploy` (the new `dev deploy`, run only when Javier asks, with no shim over the project's `Scripts/deploy.sh`). A step is a command or `{"skip": "<why>"}`; a stage that needs one the project neither supplies nor skips refuses and names the fix, every skip's reason is recorded on the task and listed in the reviewer's handoff with the steps, and `dev doctor` checks each configured step can run and that a project with platforms has `verify-ui` or skips it. Migration: move `checks` under `steps.check`.
+- The flow calls the project's own scripts as its steps, under `steps` in `.dev/config.json` or as `Scripts/<step>.sh` by convention: `check` (the list S5 and S8 run, which replaces `checks`), `verify-ui` (run by `task candidate` on a visual candidate with `DEV_FLOW_CANDIDATE` and `DEV_FLOW_CAPTURES`, whose images under `previews/` and `simulator/` become the candidate's captures once the worktree still holds exactly the commit), `after-merge` (run once `task stage S10 completed` records the merge, never un-recording it), `validate-release` (run before `task stage S11 completed --release` completes) and `deploy` (the new `dev deploy`, run only when the developer asks, with no shim over the project's `Scripts/deploy.sh`). A step is a command or `{"skip": "<why>"}`; a stage that needs one the project neither supplies nor skips refuses and names the fix, every skip's reason is recorded on the task and listed in the reviewer's handoff with the steps, and `dev doctor` checks each configured step can run and that a project with platforms has `verify-ui` or skips it. Migration: move `checks` under `steps.check`.
 - In the framework repository, recording a merge (`task stage S10 completed`) tags the PR's merge commit with the version the changelog names first and pushes the tag, once per version, with `gh` naming the commit, before `after-merge` runs: a tag that fails stops before the cleanup. A merge GitHub doesn't show yet is recorded untagged, and recording it again tags it.
 - The generic skills and the process doc live in the framework: `Skills/process/` (`opening-pr`, `validate-ui`, `sync-worktrees`, `writing-spec`, `writing-tickets`, `ux-design`, `adding-preview`, `adding-view`, `adding-service`, `adding-mocked-protocol`, `dependency-injection`, `package-folder-structure`, `run-tests` and `roadmap`, which replaces each project's `<name>-roadmap`), `Skills/apple/` (`adding-feature-flag`, `adding-kit-package`, `swiftdata-models`, `localization`, `bump-version`, `release-notes`, `deploy-device`) and `Docs/development-process.md`, which `dev install` links into a project. They carry no project's values: a skill reads them with `dev config <key>` and `dev simulators`, and a project's specifics from its own files in `.dev/`: `datasets.md` (its test data) and `platforms.md` (its platforms beyond the iPhone), which several skills share, and `skills/<skill>.md`, the project's additions to one skill, such as its components, rules and examples. Each says what to do when its file is absent. A project adopting them moves what its copies say of its own into those files.
 - `dev config <key>` prints a value that starts with `~`, such as the vault folder, with the home folder in its place, so a command can use it quoted.

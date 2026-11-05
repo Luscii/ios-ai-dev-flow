@@ -1,6 +1,6 @@
 ---
 name: release-notes
-description: Write local App Store release-note files for a version of the app in all store locales. Use when the user asks to draft, generate, or translate What's New text. This skill does not upload live App Store Connect metadata.
+description: Write local App Store release-note files for a version of the app in all store locales. Use when the developer asks to draft, generate, or translate What's New text. This skill does not upload live App Store Connect metadata.
 ---
 
 # App Store Release Notes

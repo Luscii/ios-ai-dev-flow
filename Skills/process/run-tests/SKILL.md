@@ -1,6 +1,6 @@
 ---
 name: run-tests
-description: Run the project's tests (an app's AllTests scheme, or the checks a package configures), with recovery steps for stale workspace or mocks. Use when the user says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run ModelKit tests", or after changes that need test verification.
+description: Run the project's tests (an app's AllTests scheme, or the checks a package configures), with recovery steps for stale workspace or mocks. Use when the developer says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run ModelKit tests", or after changes that need test verification.
 ---
 
 # Running the Tests

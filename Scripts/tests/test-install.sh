@@ -35,6 +35,16 @@ git -C "$FW" -c user.name=Test -c user.email=test@example.com commit --quiet --a
 git -C "$FW" tag 1.3.0
 git -C "$FW" remote add origin "$FW"
 
+# Stand-ins for the computer's tools doctor checks, each signed in until a case signs it out with a file named
+# <tool>.out beside it, and the folder this computer keeps its projects' notes under, with the project's
+mkdir -p "$TMP/cli" "$TMP/vaults/summit"
+for tool in mise gh codex claude; do
+  printf '#!/bin/bash\nif [ -e "%s.out" ]; then echo "{\\"loggedIn\\": false}"; exit 1; fi\necho "{\\"loggedIn\\": true}"\n' \
+    "$TMP/cli/$tool" > "$TMP/cli/$tool"
+  chmod +x "$TMP/cli/$tool"
+done
+export PATH="$TMP/cli:$PATH" DEV_FLOW_VAULT="$TMP/vaults"
+
 # A stand-in project: an empty repository with its config, a sample app's, and a copy of the bootstrap to run
 PROJECT="$TMP/app"
 git init --quiet -b main "$PROJECT"
@@ -65,7 +75,7 @@ let package = Package(
   name: "Tool",
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.5.0"),
-    .package(url: "https://github.com/javier/dev-flow.git", exact: "1.3.0"),
+    .package(url: "https://github.com/example/dev-flow.git", exact: "1.3.0"),
   ],
   targets: []
 )
@@ -154,7 +164,39 @@ expect "A second install changes nothing" \
 output="$(dev doctor)"
 status=$?
 expect "doctor passes a set-up project, naming the override and the latest tag" '[ "$status" -eq 0 ] \
-  && grep -q "override is in use, DEV_FLOW_PATH=$FW" <<< "$output" && grep -q "dev-flow 1.2.0, the latest tag is 1.3.0" <<< "$output"'
+  && grep -q "override is in use, DEV_FLOW_PATH=$FW" <<< "$output" && grep -q "dev-flow 1.2.0, the latest tag is 1.3.0" <<< "$output" \
+  && ! grep -q "signed in\|vault\|installed" <<< "$output"'
+
+# What this computer lacks is warned of, and fails nothing: the reviewers' tools signed out, the vault folder
+# missing, then DEV_FLOW_VAULT unset
+touch "$TMP/cli/codex.out" "$TMP/cli/claude.out"
+rm -r "$TMP/vaults/summit"
+output="$(dev doctor)"
+status=$?
+expect "doctor warns of the reviewers' tools signed out and a vault folder this computer lacks, and passes" '[ "$status" -eq 0 ] \
+  && grep -q "codex isn.t installed or signed in, and it reviews a Claude session.s work: codex login" <<< "$output" \
+  && grep -q "claude isn.t installed or signed in, and it reviews a Codex session.s work: claude auth login" <<< "$output" \
+  && ! grep -q "gh isn.t installed\|mise isn.t installed" <<< "$output" \
+  && grep -q "The vault folder $TMP/vaults/summit doesn.t exist on this computer" <<< "$output"'
+rm "$TMP/cli/codex.out" "$TMP/cli/claude.out"
+mkdir "$TMP/vaults/summit"
+output="$(unset DEV_FLOW_VAULT; dev doctor)"
+status=$?
+expect "doctor warns of a vault folder under DEV_FLOW_VAULT while it isn't set" '[ "$status" -eq 0 ] \
+  && grep -q "project.vault names summit, a folder under DEV_FLOW_VAULT, which this computer doesn.t set: export DEV_FLOW_VAULT=" <<< "$output"'
+
+# A config from before 1.6.0 still passes: the developer's stages owned by the old value, which reads as
+# developer, and the vault named whole, each warned of
+former='checklists.ticket has S9, S10 owned by "javier", the developer'"'"'s role before 1.6.0, which still reads as developer: rename it developer'
+cp "$PROJECT/.dev/config.json" "$TMP/current.json"
+jq '.checklists.ticket[9].owner = "javier" | .checklists.ticket[10].owner = "javier" | .project.vault = "~/Notes/summit"' \
+  "$TMP/current.json" > "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor passes a config from before 1.6.0, warning of the old owner and the whole path" '[ "$status" -eq 0 ] \
+  && grep -qF "$former" <<< "$output" \
+  && grep -q "project.vault, ~/Notes/summit, is one computer.s path: name the project.s folder under DEV_FLOW_VAULT instead" <<< "$output"'
+cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 
 # Behind its version: the block's marker names another version
 sed -i '' 's/<!-- dev-flow 1.2.0 -->/<!-- dev-flow 1.1.0 -->/' "$PROJECT/AGENTS.md"
@@ -191,7 +233,7 @@ status=$?
 expect "doctor names a shim and a hook that can't run, and a config of the wrong shape" '[ "$status" -eq 1 ] \
   && grep -q "Scripts/task.sh isn'"'"'t executable" <<< "$output" && grep -q "Scripts/hooks/pre-push isn'"'"'t executable" <<< "$output" \
   && grep -q "lacks families, each with its modelPrefix, its efforts, and its reviewer'"'"'s model and effort" <<< "$output" \
-  && grep -q "lacks checklists.ticket, its stages each with id, title and an owner of session, reviewer or javier" <<< "$output" \
+  && grep -q "lacks checklists.ticket, its stages each with id, title and an owner of session, reviewer or developer" <<< "$output" \
   && grep -q "4 problem(s)" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .
 chmod +x "$PROJECT/Scripts/task.sh" "$PROJECT/Scripts/hooks/pre-push"
@@ -313,7 +355,17 @@ expect "and doctor passes it again" '[ "$status" -eq 0 ]'
 expect "config prints a project key" '[ "$(dev config name)" = "Summit" ]'
 expect "config prints a list one value per line" '[ "$(dev config platforms)" = "$(printf "ios\nwatchos")" ]'
 expect "config prints a path into the file" '[ "$(dev config size.target)" = "300" ]'
-expect "config prints a path that starts with ~ from the home folder" '[ "$(dev config vault)" = "$HOME/Vaults/Brain/javier/personal/product/summit" ]'
+expect "config prints the vault as this computer's: the config's folder under DEV_FLOW_VAULT" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
+output="$(unset DEV_FLOW_VAULT; dev config vault)"
+status=$?
+expect "config refuses a vault under DEV_FLOW_VAULT while it isn't set, saying how to set it" '[ "$status" -eq 1 ] \
+  && grep -q "export DEV_FLOW_VAULT=<the folder your projects. notes are under> in ~/.zshenv" <<< "$output"'
+cp "$PROJECT/.dev/config.json" "$TMP/current.json"
+jq '.project.vault = "~/Notes/summit"' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+expect "config prints a vault that starts with ~ whole, from the home folder" '[ "$(dev config vault)" = "$HOME/Notes/summit" ]'
+jq '.project.vault = "/Volumes/Notes/summit"' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+expect "config prints a vault that starts with / whole, whatever DEV_FLOW_VAULT says" '[ "$(dev config vault)" = "/Volumes/Notes/summit" ]'
+cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 output="$(dev config nothing)"
 status=$?
 expect "config exits 1 for a key the file lacks" '[ "$status" -eq 1 ] && grep -q "has no nothing" <<< "$output"'

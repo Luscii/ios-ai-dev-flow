@@ -1,6 +1,6 @@
 ---
 name: adding-feature-flag
-description: Hide unfinished user-facing work behind a local DevelopmentFlag, test the gate in both states, turn it on while developing, and delete it at launch. Use when the user says "put it behind a flag", "hide this until it's ready", "this feature will take several PRs", "launch X", "turn on the X flag", "remove the flag", or when a user-facing change spans more than one PR or shouldn't ship in the next release.
+description: Hide unfinished user-facing work behind a local DevelopmentFlag, test the gate in both states, turn it on while developing, and delete it at launch. Use when the developer says "put it behind a flag", "hide this until it's ready", "this feature will take several PRs", "launch X", "turn on the X flag", "remove the flag", or when a user-facing change spans more than one PR or shouldn't ship in the next release.
 ---
 
 # Adding a Feature Flag
@@ -13,7 +13,7 @@ When `.dev/skills/adding-feature-flag.md` exists, read it too: the project's own
 
 - **Required**: a user-facing change spans more than one PR, or a finished change shouldn't ship in the next release.
 - **Not needed**: bug fixes, refactors, and code the UI can't reach yet (new services, views nothing presents).
-- **Can't be flagged**: SwiftData schema changes ship with the next release regardless. They get their own PR and the user's approval of the model design (`swiftdata-models` skill).
+- **Can't be flagged**: SwiftData schema changes ship with the next release regardless. They get their own PR and the developer's approval of the model design (`swiftdata-models` skill).
 
 ## What a development flag is
 

@@ -20,7 +20,7 @@
 
 ## Size
 
-<!-- From ./Scripts/pr-size.sh: "<N> / 300 added lines of logic and infrastructure". Up to 500 is fine; above that, the reason Javier approved. -->
+<!-- From ./Scripts/pr-size.sh: "<N> / 300 added lines of logic and infrastructure". Up to 500 is fine; above that, the reason the developer approved. -->
 
 ## How to verify
 

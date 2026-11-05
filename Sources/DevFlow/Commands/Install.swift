@@ -73,7 +73,7 @@ enum Framework {
   }
 
   /// Tags the merged PR's commit with the changelog's version and pushes the tag, once per version: the
-  /// framework's merge step, since only Javier merges and publish can't tag
+  /// framework's merge step, since only the developer merges and publish can't tag
   static func tagMerge(_ task: Task, _ ctx: Context) throws {
     let version = try version(at: ctx.root)
     guard let number = try task.load().json["pr"]["number"].int else {
@@ -437,6 +437,7 @@ public enum DoctorCommand {
       problems.append("The git hooks aren't installed: core.hooksPath isn't Scripts/hooks")
     }
     problems += configProblems(ctx)
+    computerWarnings(ctx).forEach { Log.warning($0) }
     if let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)")) {
       Log.info(
         "Steps: \(Steps.names.lazy.map { Steps.describe($0, config: config, ctx: ctx) }.joined(separator: "; "))"
@@ -469,8 +470,56 @@ public enum DoctorCommand {
     Checks the project's setup against the framework version it runs on, and exits 1 naming each problem: a
     missing shim, hooks not installed, an invalid or incomplete config, a missing or dangling skill or doc link,
     an AGENTS.md block missing or of another version, a PR template or MCP config differing from the version's.
-    It reports the version against the latest tag, and a path override in use.
+    It reports the version against the latest tag, and a path override in use. It warns of what this computer
+    lacks for the flow: mise, gh, codex and claude signed in, the vault folder, and Xcode's permission when the
+    project's agents use its MCP server. It also warns of a stage owned by the developer's role before 1.6.0.
     """
+
+  /// What this computer lacks for the flow that doctor can check, as the README's "A new computer" lists it:
+  /// warnings, since dev install fixes none of them
+  static func computerWarnings(_ ctx: Context) -> [String] {
+    let tools: [(command: [String], fix: String)] = [
+      (["mise", "--version"], "mise isn't installed, and it installs the tools a project pins: brew install mise"),
+      (["gh", "auth", "status"], "gh isn't installed or signed in, or GitHub can't be reached: gh auth login"),
+      (
+        ["codex", "login", "status"],
+        "codex isn't installed or signed in, and it reviews a Claude session's work: codex login",
+      ),
+      (
+        ["claude", "auth", "status"],
+        "claude isn't installed or signed in, and it reviews a Codex session's work: claude auth login",
+      ),
+    ]
+    var warnings = tools.filter { tool in
+      let result = ctx.capture(tool.command, errorOutput: .discard)
+      // claude's status is JSON, whose loggedIn says it whatever the exit status
+      let json =
+        tool.command[0] == "claude" ? try? JSONDecoder().decode(JSON.self, from: Data(result.stdout.utf8)) : nil
+      return result.succeeded == false || json.map { $0["loggedIn"].bool != true } == true
+    }
+    .map(\.fix)
+    if let unset = ctx.vaultUnset {
+      warnings.append(unset)
+    } else if let vault = ctx.vault, ctx.directoryExists(vault) == false {
+      warnings.append(
+        "The vault folder \(vault) doesn't exist on this computer: check \(Project.configFile)'s project.vault and DEV_FLOW_VAULT"
+      )
+    }
+    if let folder = ctx.project.vault, folder.hasPrefix("/") || folder.hasPrefix("~/") {
+      warnings.append(
+        "\(Project.configFile)'s project.vault, \(folder), is one computer's path: name the project's folder under DEV_FLOW_VAULT instead"
+      )
+    }
+    if StartGates.usesXcode(ctx), let main = try? WorktreeCommand.mainCheckout(ctx) {
+      let folders = StartGates.xcodeStatus(ctx).flatMap(StartGates.permittedFolders)
+      if folders.map({ StartGates.permits($0, main) }) != true {
+        warnings.append(
+          "\(folders == nil ? "Xcode's MCP server status couldn't be read" : "Xcode doesn't permit \(main)"), so its MCP server won't serve the previews. Install Xcode, and permit the main checkout: sudo xcrun mcp-server allow-folder \(main) --always"
+        )
+      }
+    }
+    return warnings
+  }
 
   /// What .dev/config.json lacks for the flow to run
   static func configProblems(_ ctx: Context) -> [String] {
@@ -495,14 +544,24 @@ public enum DoctorCommand {
       ),
       ("steps.check, a list of checks each with its name and command", (try? Steps.checks(json)) != nil),
       (
-        "checklists.ticket, its stages each with id, title and an owner of session, reviewer or javier",
+        "checklists.ticket, its stages each with id, title and an owner of session, reviewer or developer",
         stages.isEmpty == false
           && stages.allSatisfy {
-            $0["id"].string != nil && $0["title"].string != nil && $0["owner"].isIn("session", "reviewer", "javier")
+            $0["id"].string != nil && $0["title"].string != nil
+              && ["session", "reviewer", "developer"].contains(TaskState.role($0["owner"].string) ?? "")
           },
       ),
     ]
     var problems = required.filter { $0.1 == false }.map { "\(Project.configFile) lacks \($0.0)" }
+    // The developer's role by its value before 1.6.0 still reads, so it's named only to rename
+    for (name, checklist) in json["checklists"].fields.sorted(by: { $0.key < $1.key }) {
+      let former = checklist.elements.filter { TaskState.role($0["owner"].string) != $0["owner"].string }
+      if let value = former.first?["owner"].string {
+        Log.warning(
+          "\(Project.configFile)'s checklists.\(name) has \(former.compactMap { $0["id"].string }.joined(separator: ", ")) owned by \"\(value)\", the developer's role before 1.6.0, which still reads as developer: rename it developer"
+        )
+      }
+    }
     // A reviewer is a model of another family, at an effort that family lists, as the engine resolves it when a
     // task starts
     for (name, family) in families.sorted(by: { $0.key < $1.key }) {
@@ -600,6 +659,14 @@ public enum ConfigCommand {
 
     let json = try JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
     var value = json["project"][key]
+    // The vault is this computer's: the config's folder under DEV_FLOW_VAULT
+    if key == "vault", value.string?.isEmpty == false {
+      guard let vault = ctx.vault else {
+        throw Failure(ctx.vaultUnset ?? "\(Project.configFile) has no vault")
+      }
+
+      value = .string(vault)
+    }
     if value == .null {
       value = key.split(separator: ".").reduce(json) { $0[String($1)] }
     }
@@ -626,6 +693,8 @@ public enum ConfigCommand {
 
     Prints a value of .dev/config.json: a key of the project (name, bundleID, platforms, vault, skills...),
     or a path into the file (size.target). A list prints one value per line, and a path that starts with ~
-    prints with the home folder in its place. Exits 1 for a key the file lacks.
+    prints with the home folder in its place. The vault prints as this computer's folder: the one the config
+    names under DEV_FLOW_VAULT, or a path from / or ~/ whole. Exits 1 for a key the file lacks, and for a
+    vault under DEV_FLOW_VAULT while it isn't set.
     """
 }

@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
   /* Layout: a one-column explainer, with the pipeline as a horizontal rail that stacks on a phone, and the
-     stages as a list the rail points into. Three owner colors do the work: the session, the reviewer, the user. */
+     stages as a list the rail points into. Three owner colors do the work: the session, the reviewer, the developer. */
   :root {
     --bg: #f7f8f6;
     --surface: #ffffff;
@@ -14,8 +14,8 @@
     --session-soft: #d8efe9;
     --reviewer: #a85d14;
     --reviewer-soft: #f6e4d0;
-    --user: #5b4bb5;
-    --user-soft: #e3dff6;
+    --developer: #5b4bb5;
+    --developer-soft: #e3dff6;
     --step: #b4301f;
     --step-soft: #f8dcd7;
     --code-bg: #eef1ee;
@@ -26,14 +26,14 @@
     :root:not([data-theme="light"]) {
       --bg: #141816; --surface: #1c2220; --fg: #e8ece9; --muted: #9aa69f; --line: #2d3531;
       --session: #5fc7b4; --session-soft: #173b35; --reviewer: #e9a05c; --reviewer-soft: #3f2a14;
-      --user: #a899f0; --user-soft: #2b2650; --step: #f08a7a; --step-soft: #4a221c; --code-bg: #0f1311;
+      --developer: #a899f0; --developer-soft: #2b2650; --step: #f08a7a; --step-soft: #4a221c; --code-bg: #0f1311;
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
     --bg: #141816; --surface: #1c2220; --fg: #e8ece9; --muted: #9aa69f; --line: #2d3531;
     --session: #5fc7b4; --session-soft: #173b35; --reviewer: #e9a05c; --reviewer-soft: #3f2a14;
-    --user: #a899f0; --user-soft: #2b2650; --step: #f08a7a; --step-soft: #4a221c; --code-bg: #0f1311;
+    --developer: #a899f0; --developer-soft: #2b2650; --step: #f08a7a; --step-soft: #4a221c; --code-bg: #0f1311;
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
@@ -62,7 +62,7 @@
   .legend { display: flex; flex-wrap: wrap; gap: 10px 20px; font-size: 0.9rem; color: var(--muted); }
   .legend span { display: inline-flex; align-items: center; gap: 7px; }
   .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-  .dot.session { background: var(--session); } .dot.reviewer { background: var(--reviewer); } .dot.user { background: var(--user); }
+  .dot.session { background: var(--session); } .dot.reviewer { background: var(--reviewer); } .dot.developer { background: var(--developer); }
   .dot.step { background: var(--step); border-radius: 2px; }
 
   /* The rail: the stages in order, each a node, with the project's step hanging under the stage that calls it */
@@ -73,7 +73,7 @@
   .node .name { font-size: 0.92rem; font-weight: 600; line-height: 1.25; }
   .node .who { font-size: 0.78rem; color: var(--muted); }
   .node .hook { font-family: var(--font-mono); font-size: 0.75rem; color: var(--step); background: var(--step-soft); border-radius: 4px; padding: 2px 6px; justify-self: start; margin-top: 2px; }
-  .node.session { --owner: var(--session); } .node.reviewer { --owner: var(--reviewer); } .node.user { --owner: var(--user); }
+  .node.session { --owner: var(--session); } .node.reviewer { --owner: var(--reviewer); } .node.developer { --owner: var(--developer); }
   .node.release { border-style: dashed; }
 
   /* The stages in full */
@@ -86,7 +86,7 @@
   .pill { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--owner-soft); color: var(--owner); }
   .stage.session { --owner: var(--session); --owner-soft: var(--session-soft); }
   .stage.reviewer { --owner: var(--reviewer); --owner-soft: var(--reviewer-soft); }
-  .stage.user { --owner: var(--user); --owner-soft: var(--user-soft); }
+  .stage.developer { --owner: var(--developer); --owner-soft: var(--developer-soft); }
   .stage dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 0.95rem; }
   .stage dt { color: var(--muted); font-weight: 500; }
   .stage dd { margin: 0; min-width: 0; }
@@ -119,14 +119,14 @@
     <div class="legend">
       <span><i class="dot session"></i> the session, the agent working the ticket</span>
       <span><i class="dot reviewer"></i> the reviewer, a model of the other family</span>
-      <span><i class="dot user"></i> the user</span>
+      <span><i class="dot developer"></i> the developer</span>
       <span><i class="dot step"></i> a step the project supplies</span>
     </div>
   </header>
 
   <section>
     <h2>The stages</h2>
-    <p>Every stage has an owner and a gate <code>flow.sh</code> enforces. The flow runs what needs no one, stops at the session's turn or the user's, and says what's next. Select a stage to read it in full.</p>
+    <p>Every stage has an owner and a gate <code>flow.sh</code> enforces. The flow runs what needs no one, stops at the session's turn or the developer's, and says what's next. Select a stage to read it in full.</p>
     <div class="rail" aria-label="The stages in order">
       <a class="node session" href="#s1"><span class="id">S1</span><span class="name">Requirements and risk</span><span class="who">session</span></a>
       <a class="node session" href="#s2"><span class="id">S2</span><span class="name">Technical design</span><span class="who">session, when risky</span></a>
@@ -137,10 +137,10 @@
       <a class="node reviewer" href="#s7"><span class="id">S7</span><span class="name">Local review</span><span class="who">reviewer</span></a>
       <a class="node session" href="#s8"><span class="id">S8</span><span class="name">Final gate</span><span class="who">session</span><span class="hook">check</span></a>
       <a class="node session" href="#pr"><span class="id">PR</span><span class="name">Open or update the PR</span><span class="who">session</span></a>
-      <a class="node user" href="#s9"><span class="id">S9</span><span class="name">The user's review</span><span class="who">user</span></a>
-      <a class="node user" href="#s10"><span class="id">S10</span><span class="name">Merge</span><span class="who">user</span><span class="hook">after-merge</span></a>
+      <a class="node developer" href="#s9"><span class="id">S9</span><span class="name">The developer's review</span><span class="who">developer</span></a>
+      <a class="node developer" href="#s10"><span class="id">S10</span><span class="name">Merge</span><span class="who">developer</span><span class="hook">after-merge</span></a>
       <a class="node session release" href="#s11"><span class="id">S11</span><span class="name">Release validation</span><span class="who">session, per release</span><span class="hook">validate-release</span></a>
-      <a class="node user release" href="#s12"><span class="id">S12</span><span class="name">Deploy and monitor</span><span class="who">user, per release</span><span class="hook">deploy</span></a>
+      <a class="node developer release" href="#s12"><span class="id">S12</span><span class="name">Deploy and monitor</span><span class="who">developer, per release</span><span class="hook">deploy</span></a>
     </div>
   </section>
 
@@ -155,7 +155,7 @@
           <tr><td><code>verify-ui</code></td><td>S6, for a visual candidate</td><td>Run with the commit and a folder for its captures. The images it leaves there become the candidate's captures, once the worktree still holds exactly the commit. A step that fails, moves HEAD or changes the worktree refuses the candidate.</td></tr>
           <tr><td><code>after-merge</code></td><td>S10, once the merge is recorded</td><td>Cleanup. An app deletes the worktree's build products and simulators. A failure is reported; the merge stays recorded.</td></tr>
           <tr><td><code>validate-release</code></td><td>S11</td><td>Run before S11 completes, like a check.</td></tr>
-          <tr><td><code>deploy</code></td><td>S12, only when the user asks</td><td>Run by <code>dev deploy</code>. Neither <code>flow.sh</code> nor <code>task.sh</code> ever runs it.</td></tr>
+          <tr><td><code>deploy</code></td><td>S12, only when the developer asks</td><td>Run by <code>dev deploy</code>. Neither <code>flow.sh</code> nor <code>task.sh</code> ever runs it.</td></tr>
         </tbody>
       </table>
     </div>
@@ -195,7 +195,7 @@
         <div class="id">S3</div>
         <div class="body">
           <div class="title"><h3>Independent architecture review</h3><span class="pill">reviewer</span></div>
-          <p>The other family reviews the design: findings with a severity, and questions only the user can answer, which block the stage until answered. A Critical or High finding sends the task back to S2, so S4 always follows a review of the design it implements.</p>
+          <p>The other family reviews the design: findings with a severity, and questions only the developer can answer, which block the stage until answered. A Critical or High finding sends the task back to S2, so S4 always follows a review of the design it implements.</p>
           <dl><dt>Runs</dt><dd><code>flow.sh</code> hands the design over through <code>review.sh architecture</code></dd></dl>
         </div>
       </article>
@@ -227,7 +227,7 @@
         <div class="id">S7</div>
         <div class="body">
           <div class="title"><h3>Independent local review</h3><span class="pill">reviewer</span></div>
-          <p>The other family reviews the candidate's code and, when it applies, its captures. Findings keep their ids across rechecks. Critical and High are fixed; Medium unless the user accepts the risk; Low waits. A fix goes back to S4 as a new candidate the reviewer rechecks. Two rounds run without the user; a third needs their say.</p>
+          <p>The other family reviews the candidate's code and, when it applies, its captures. Findings keep their ids across rechecks. Critical and High are fixed; Medium unless the developer accepts the risk; Low waits. A fix goes back to S4 as a new candidate the reviewer rechecks. Two rounds run without the developer; a third needs their say.</p>
           <dl><dt>Runs</dt><dd><code>flow.sh</code>, through <code>review.sh code</code> and <code>review.sh resume</code></dd></dl>
         </div>
       </article>
@@ -247,19 +247,19 @@
           <dl><dt>Command</dt><dd><code>publish.sh --title &lt;title&gt; --body &lt;file&gt; [--screenshot &lt;capture&gt;]... [--artifact &lt;folder&gt;]</code></dd></dl>
         </div>
       </article>
-      <article class="stage user" id="s9">
+      <article class="stage developer" id="s9">
         <div class="id">S9</div>
         <div class="body">
-          <div class="title"><h3>The user's review</h3><span class="pill">user</span></div>
-          <p>The user reviews the PR. A change they ask for, exactly as asked, goes back to S4 and passes S7 without a review, since they review it again on the same PR. One that goes further takes a targeted recheck.</p>
-          <dl><dt>Command</dt><dd><code>task.sh back S4 --by user --reason &lt;what they asked&gt;</code></dd></dl>
+          <div class="title"><h3>The developer's review</h3><span class="pill">developer</span></div>
+          <p>The developer reviews the PR. A change they ask for, exactly as asked, goes back to S4 and passes S7 without a review, since they review it again on the same PR. One that goes further takes a targeted recheck.</p>
+          <dl><dt>Command</dt><dd><code>task.sh back S4 --by developer --reason &lt;what they asked&gt;</code></dd></dl>
         </div>
       </article>
-      <article class="stage user" id="s10">
+      <article class="stage developer" id="s10">
         <div class="id">S10</div>
         <div class="body">
-          <div class="title"><h3>Merge</h3><span class="pill">user</span></div>
-          <p>Only the user merges. <code>merged.sh</code> first checks the merge on GitHub and <code>origin/main</code>, the branch, and that Xcode doesn't have the worktree's workspace open. Then it records the merge, which completes their review, tags the framework's own merge with the version its changelog names, and runs the project's cleanup. It marks the ticket done with its counted size against its estimate, and removes the worktree and its branch.</p>
+          <div class="title"><h3>Merge</h3><span class="pill">developer</span></div>
+          <p>Only the developer merges. <code>merged.sh</code> first checks the merge on GitHub and <code>origin/main</code>, the branch, and that Xcode doesn't have the worktree's workspace open. Then it records the merge, which completes their review, tags the framework's own merge with the version its changelog names, and runs the project's cleanup. It marks the ticket done with its counted size against its estimate, and removes the worktree and its branch.</p>
           <dl><dt>Project step</dt><dd class="plug"><code>after-merge</code></dd><dt>Command</dt><dd><code>merged.sh</code></dd></dl>
         </div>
       </article>
@@ -271,11 +271,11 @@
           <dl><dt>Project step</dt><dd class="plug"><code>validate-release</code></dd><dt>Command</dt><dd><code>task.sh stage S11 completed --release &lt;version&gt;</code></dd></dl>
         </div>
       </article>
-      <article class="stage user" id="s12">
+      <article class="stage developer" id="s12">
         <div class="id">S12</div>
         <div class="body">
-          <div class="title"><h3>Deploy and monitor</h3><span class="pill">user</span></div>
-          <p>The user decides when it ships. The deploy step runs only on their word.</p>
+          <div class="title"><h3>Deploy and monitor</h3><span class="pill">developer</span></div>
+          <p>The developer decides when it ships. The deploy step runs only on their word.</p>
           <dl><dt>Project step</dt><dd class="plug"><code>deploy</code></dd><dt>Command</dt><dd><code>dev deploy</code></dd></dl>
         </div>
       </article>
@@ -300,7 +300,7 @@
           <li>A branch that conflicts with <code>origin/main</code>, at the candidate and at the PR.</li>
           <li>A change to Swift with no test, a change <code>ui.detect</code> matches without its captures, a changed file with previews and no preview capture of it, or a schema change's PR touching other paths, unless the session's reason is recorded for the reviewer.</li>
           <li>A review of a worktree with changes, or of another commit than the candidate's.</li>
-          <li>A PR while a finding needs action, or a third round of fixes without the user.</li>
+          <li>A PR while a finding needs action, or a third round of fixes without the developer.</li>
           <li>A stage that needs a step the project neither supplies nor skips.</li>
           <li>A task's start on a worktree <code>wt.sh new</code> wouldn't make (another branch name, a base behind or ahead of <code>origin/main</code>, a synced file missing, a main checkout Xcode doesn't permit), or with a model of another family than the shell's.</li>
         </ul>
@@ -310,7 +310,7 @@
         <ul>
           <li>A fix returns to S4 and comes back through S5 and S6 as a new candidate the reviewer rechecks.</li>
           <li>A fix that changes the design returns to S2, so its review comes before it's built.</li>
-          <li>A fix beyond the ticket waits for the user, and so does rejecting a finding or accepting a risk. <code>flow.sh</code> records each wait on the user, and the command that records their answer ends it.</li>
+          <li>A fix beyond the ticket waits for the developer, and so does rejecting a finding or accepting a risk. <code>flow.sh</code> records each wait on the developer, and the command that records their answer ends it.</li>
           <li>A task two days old without a PR is warned of on every run.</li>
         </ul>
       </div>

@@ -47,7 +47,7 @@ struct StartGatesTests {
     #expect(StartGates.problems(model: "gpt-6.1-sol", branch: nil, config: .null, ctx: ctx).problems.isEmpty)
     let refused = StartGates.problems(model: "claude-opus-5-5", branch: nil, config: .null, ctx: ctx)
     #expect(refused.problems.count == 1)
-    #expect(refused.javier == false)
+    #expect(refused.developer == false)
   }
 
   @Test func `Xcode permits a folder it lists, or one under it by whole components`() {
