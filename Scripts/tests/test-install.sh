@@ -20,7 +20,7 @@ export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 FW="$TMP/dev-flow"
 mkdir -p "$FW/Skills/process/opening-pr" "$FW/Skills/apple/bump-version" "$FW/Docs" "$FW/Templates" "$FW/Scripts/hooks"
 cp "$SCRIPTS/dev" "$FW/Scripts/"
-cp "$SCRIPTS/hooks/pre-push" "$FW/Scripts/hooks/"
+cp "$SCRIPTS/hooks/pre-commit" "$SCRIPTS/hooks/pre-push" "$FW/Scripts/hooks/"
 cp "$SCRIPTS/../Templates/AGENTS.md" "$SCRIPTS/../Templates/AGENTS-apple.md" "$SCRIPTS/../Templates/mcp.json" \
   "$SCRIPTS/../Templates/codex-config.toml" "$SCRIPTS/../Templates/pull_request_template.md" "$FW/Templates/"
 echo "# Opening a PR" > "$FW/Skills/process/opening-pr/SKILL.md"
@@ -54,6 +54,17 @@ cp "$SCRIPTS/tests/config.json" "$PROJECT/.dev/config.json"
 # The clone's vault, in the file git ignores once install writes .dev/.gitignore
 echo "DEV_FLOW_VAULT=$TMP/vaults/summit" > "$PROJECT/.dev/.env"
 printf '# App\n\nKeep this line, the project'"'"'s own.\n' > "$PROJECT/AGENTS.md"
+# The project's own Claude settings, with a hook of its own, which install keeps
+mkdir -p "$PROJECT/.claude"
+printf '{"permissions": {"deny": ["Edit(.env)"]}, "hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "./lint.sh"}]}]}}\n' \
+  > "$PROJECT/.claude/settings.json"
+# What Claude's settings hold once install adds the guardrails' hook after the project's own
+cat > "$TMP/guarded.jq" <<'JQ'
+.permissions.deny == ["Edit(.env)"]
+  and (.hooks.PreToolUse | length) == 2
+  and .hooks.PreToolUse[0].matcher == "Edit"
+  and .hooks.PreToolUse[1] == {matcher: "Bash", hooks: [{type: "command", command: "\"$CLAUDE_PROJECT_DIR\"/Scripts/dev pre-tool-use", timeout: 600}]}
+JQ
 
 # dev <command>...: the project's bootstrap, on the stand-in framework as a path override
 dev() {
@@ -95,9 +106,11 @@ printf '{"pins": [{"identity": "dev-flow", "location": "%s", "state": {"revision
 EOF
 chmod +x "$TMP/bin/swift"
 
+# commit_project <message>: commits the stand-in's setup on main, past the pre-commit hook install sets, as the
+# developer would
 commit_project() {
   git -C "$PROJECT" add -A
-  git -C "$PROJECT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "$1"
+  git -C "$PROJECT" -c user.name=Test -c user.email=test@example.com commit --quiet --no-verify -m "$1"
 }
 
 pass() {
@@ -128,8 +141,8 @@ status=$?
 expect "install sets an empty project up" '[ "$status" -eq 0 ] \
   && [ "$(readlink "$PROJECT/.dev/framework")" = "$FW" ] \
   && [ -x "$PROJECT/Scripts/task.sh" ] && [ -x "$PROJECT/Scripts/build.sh" ] && [ ! -e "$PROJECT/Scripts/pre-push.sh" ] \
-  && [ ! -e "$PROJECT/Scripts/pre-tool-use.sh" ] \
-  && [ -x "$PROJECT/Scripts/hooks/pre-push" ] \
+  && [ ! -e "$PROJECT/Scripts/pre-tool-use.sh" ] && [ ! -e "$PROJECT/Scripts/pre-commit.sh" ] \
+  && [ -x "$PROJECT/Scripts/hooks/pre-commit" ] && [ -x "$PROJECT/Scripts/hooks/pre-push" ] \
   && [ "$(git -C "$PROJECT" config core.hooksPath)" = "Scripts/hooks" ]'
 expect "The shims run the bootstrap's command" \
   'grep -q '"'"'exec "$(dirname "$0")/dev" task "$@"'"'"' "$PROJECT/Scripts/task.sh"'
@@ -143,6 +156,10 @@ expect "The process doc links through the framework link" \
 expect "The PR template and the MCP configs are the version's" \
   'cmp -s "$PROJECT/.github/pull_request_template.md" "$FW/Templates/pull_request_template.md" \
   && cmp -s "$PROJECT/.mcp.json" "$FW/Templates/mcp.json" && cmp -s "$PROJECT/.codex/config.toml" "$FW/Templates/codex-config.toml"'
+expect "Codex's config runs the guardrails before each shell command" \
+  'grep -qF "command = '"'"'\"\$(git rev-parse --show-toplevel)/Scripts/dev\" pre-tool-use'"'"'" "$PROJECT/.codex/config.toml"'
+expect "Claude's settings run them too, after the project's own settings and hooks" \
+  'grep -q ".claude/settings.json (the agents'"'"' guardrails)" <<< "$output" && jq -e -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null'
 expect "AGENTS.md keeps the project's lines and gets the version's block with the commands table" \
   '[ "$(head -3 "$PROJECT/AGENTS.md")" = "$(printf "# App\n\nKeep this line, the project'"'"'s own.")" ] \
   && [ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$PROJECT/AGENTS.md")" = 1 ] \
@@ -170,6 +187,63 @@ status=$?
 expect "doctor passes a set-up project, naming the override and the latest tag" '[ "$status" -eq 0 ] \
   && grep -q "override is in use, DEV_FLOW_PATH=$FW" <<< "$output" && grep -q "dev-flow 1.2.0, the latest tag is 1.3.0" <<< "$output" \
   && ! grep -q "signed in\|vault\|installed" <<< "$output"'
+
+# The hooks install wrote run: the set-up project's pre-commit refuses a commit on main
+output="$(git -C "$PROJECT" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m "On main" 2>&1)"
+status=$?
+expect "The set-up project's pre-commit hook refuses a commit on main" \
+  '[ "$status" -eq 1 ] && grep -q "A commit on '"'"'main'"'"' is blocked by the pre-commit hook" <<< "$output"'
+
+# Claude's guardrails hook removed, then under a matcher that doesn't cover Bash: doctor names each, and install
+# adds the hook beside the other
+jq 'del(.hooks.PreToolUse[1])' "$PROJECT/.claude/settings.json" > "$TMP/settings.json" \
+  && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
+output="$(dev doctor)"
+status=$?
+missing=".claude/settings.json doesn't run the flow's guardrails before each shell command (dev pre-tool-use): run ./Scripts/dev install"
+expect "doctor names Claude's settings without the guardrails' hook" \
+  '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output" && grep -q "1 problem(s)" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .claude/settings.json
+jq '.hooks.PreToolUse[1].matcher = "Read"' "$PROJECT/.claude/settings.json" > "$TMP/settings.json" \
+  && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
+output="$(dev doctor)"
+status=$?
+expect "and the guard's command under a matcher that doesn't cover Bash" \
+  '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output"'
+output="$(dev install)"
+status=$?
+expect "install adds the hook beside it" '[ "$status" -eq 0 ] && jq -e "(.hooks.PreToolUse | length) == 3
+  and .hooks.PreToolUse[1].matcher == \"Read\" and .hooks.PreToolUse[2].matcher == \"Bash\"" "$PROJECT/.claude/settings.json" > /dev/null'
+git -C "$PROJECT" checkout --quiet .claude/settings.json
+
+# Claude's settings that aren't JSON, or whose hooks aren't the shape Claude reads: install stops before it writes
+# anything, a missing shim included, and doctor names them
+unreadable=".claude/settings.json isn't a JSON object with its hooks an object and their PreToolUse a list, so the agents' guardrails can't be added to it: fix it, then install again"
+echo "not json" > "$PROJECT/.claude/settings.json"
+rm "$PROJECT/Scripts/flow.sh"
+output="$(dev install)"
+status=$?
+expect "install stops at Claude settings that aren't JSON, writing nothing" '[ "$status" -eq 1 ] \
+  && grep -qF "$unreadable" <<< "$output" && [ ! -e "$PROJECT/Scripts/flow.sh" ] \
+  && [ "$(cat "$PROJECT/.claude/settings.json")" = "not json" ]'
+output="$(dev doctor)"
+status=$?
+expect "and doctor names them" '[ "$status" -eq 1 ] && grep -qF "$unreadable" <<< "$output"'
+echo '{"hooks": {"PreToolUse": {}}}' > "$PROJECT/.claude/settings.json"
+output="$(dev install)"
+status=$?
+expect "install stops at hooks Claude wouldn't read" '[ "$status" -eq 1 ] && grep -qF "$unreadable" <<< "$output" \
+  && [ ! -e "$PROJECT/Scripts/flow.sh" ]'
+git -C "$PROJECT" checkout --quiet .
+
+# A project with no Claude settings gets the file with the hook alone
+rm "$PROJECT/.claude/settings.json"
+output="$(dev install)"
+status=$?
+expect "install writes Claude's settings with only the hook when the project has none" '[ "$status" -eq 0 ] \
+  && grep -q ".claude/settings.json (the agents'"'"' guardrails)" <<< "$output" \
+  && jq -e "keys == [\"hooks\"] and (.hooks.PreToolUse | length) == 1" "$PROJECT/.claude/settings.json" > /dev/null'
+git -C "$PROJECT" checkout --quiet .
 
 # What this computer lacks is warned of, and fails nothing: the reviewers' tools signed out, the vault folder
 # missing, then the clone's vault file

@@ -96,8 +96,8 @@ public enum PRSizeCommand {
       Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(override)")
     } else {
       Log.error("PR size: \(summary), over the \(limit)-line limit")
-      Log.info("Split the work into more PRs. Going past the limit needs the developer's explicit approval, then:")
-      Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" git push")
+      Log.info("Split the work into more PRs. Only the developer goes past the limit, in a push they run:")
+      Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" ./Scripts/publish.sh ...")
       Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
       throw Exit(1)
     }
@@ -169,7 +169,7 @@ public enum PRSizeCommand {
       -h, --help    Show this help message
 
     Environment:
-      PR_SIZE_OVERRIDE="<reason>"  Allow going over the limit (needs the developer's approval)
+      PR_SIZE_OVERRIDE="<reason>"  Allow going over the limit (the developer's, in a push they run)
       DEBUG=1                      List the count per file
     """
 
@@ -202,8 +202,9 @@ public enum PRSizeCommand {
 
 // MARK: - PrePushCommand
 
-/// The pre-push hook: it blocks force pushes to the protected branches and pushes over the PR size limit.
-/// git gives it one "local ref, local sha, remote ref, remote sha" line per ref on stdin.
+/// The pre-push hook: it refuses any push to a protected branch, which changes only through a merged PR, and a
+/// branch push publish.sh didn't make, then checks the PR size limit. git gives it one "local ref, local sha,
+/// remote ref, remote sha" line per ref on stdin.
 public enum PrePushCommand {
   // MARK: Public
 
@@ -216,25 +217,39 @@ public enum PrePushCommand {
 
       let localSha = fields[1]
       let remoteRef = fields[2]
-      let remoteSha = fields[3]
-      let remoteBranch =
-        remoteRef.hasPrefix("refs/heads/") ? String(remoteRef.dropFirst("refs/heads/".count)) : remoteRef
-      for protected in ["main", "master"] where remoteBranch == protected && remoteSha != zero {
-        // A force push: the remote's commit is no ancestor of the one pushed
-        if ctx.gitOutput(["merge-base", "--is-ancestor", remoteSha, localSha]).succeeded == false {
-          Log.write("ERROR: Force push to '\(protected)' is blocked by pre-push hook.")
-          Log.write("If you really need to force push, use --no-verify.")
-          throw Exit(1)
-        }
+      guard remoteRef.hasPrefix("refs/heads/") else {
+        continue
       }
-      // The PR size limit on every branch push (not tags or branch deletions)
-      if localSha != zero, remoteRef.hasPrefix("refs/heads/") {
-        try PRSizeCommand.run([localSha], ctx: ctx)
+
+      let branch = String(remoteRef.dropFirst("refs/heads/".count))
+      if protected.contains(branch) {
+        Log.write(
+          "ERROR: A push to '\(branch)' is blocked by the pre-push hook: \(branch) changes only through a merged PR."
+        )
+        Log.write("If you really need to push to it, use --no-verify.")
+        throw Exit(1)
       }
+      // A deletion pushes nothing; any other branch push is publish's, which sets the marker
+      guard localSha != zero else {
+        continue
+      }
+      guard let published = ctx.environment[marker], published.isEmpty == false else {
+        Log.write(
+          "ERROR: A branch push goes through ./Scripts/publish.sh, which pushes the candidate S8 passed and opens or updates its PR."
+        )
+        Log.write("If you really need to push without it, use --no-verify.")
+        throw Exit(1)
+      }
+
+      try PRSizeCommand.run([localSha], ctx: ctx)
     }
   }
 
   // MARK: Internal
 
   static let zero: String = .init(repeating: "0", count: 40)
+  /// The branches that change only through a merged PR
+  static let protected = ["main", "master"]
+  /// What publish.sh sets for its push, the one branch push the hook lets through
+  static let marker = "DEV_FLOW_PUBLISH"
 }

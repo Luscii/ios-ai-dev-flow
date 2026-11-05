@@ -54,8 +54,10 @@ public enum Tool {
       name: "pr-size", summary: "Added lines of logic and infrastructure vs the size target (fails above the limit)",
       run: PRSizeCommand.run,
     ),
+    Command(name: "pre-commit", summary: "The pre-commit hook: no commit on main", run: PreCommitCommand.run),
     Command(
-      name: "pre-push", summary: "The pre-push hook: the size limit and the force-push guard", run: PrePushCommand.run,
+      name: "pre-push", summary: "The pre-push hook: no push to main, a branch pushed only by publish, the size limit",
+      run: PrePushCommand.run,
     ),
     Command(
       name: "pre-tool-use",
@@ -70,7 +72,8 @@ public enum Tool {
       name: "deploy", summary: "Run the project's deploy step, only when the developer asks", run: DeployCommand.run,
     ),
     Command(
-      name: "setup-hooks", summary: "Install the git hooks (pre-push: size limit, force-push guard)",
+      name: "setup-hooks",
+      summary: "Install the git hooks (pre-commit: no commit on main; pre-push: main, publish's pushes, size limit)",
       run: SetupHooksCommand.run,
     ),
     Command(
@@ -154,7 +157,8 @@ public enum Tool {
       Usage: dev <command> [options]
 
       The project's command-line tool, which every script in Scripts/ runs: ./Scripts/<command>.sh is
-      dev <command>, and the pre-push hook and the sync-worktrees skill run pre-push and sync-worktrees.
+      dev <command>. The git hooks run pre-commit and pre-push, the agents' hook pre-tool-use, and the
+      sync-worktrees skill sync-worktrees.
       Each command takes -h for its options, and DEBUG=1 for verbose output.
 
       Commands:

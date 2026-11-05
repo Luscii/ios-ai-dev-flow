@@ -5,7 +5,7 @@ The shared development flow behind the `dev` command: a ticket's stages (require
 ## Layout
 
 - `Sources/TaskEngine`: the task's state, stages, gates, findings and timings, the only writer of a task's state.
-- `Sources/DevFlow`: the engine's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `mark-viewed`, `pr-size`, `pre-push`, `pre-tool-use`, `setup-hooks`, `wt`, `sync-worktrees`.
+- `Sources/DevFlow`: the engine's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `mark-viewed`, `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `setup-hooks`, `wt`, `sync-worktrees`.
 - `Sources/DevFlowApple`: the Apple platform's commands: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources, the shims (`./Scripts/<command>.sh`), the git hooks, and the bash suites in `tests/`.
@@ -16,7 +16,7 @@ The shared development flow behind the `dev` command: a ticket's stages (require
 
 ## A project
 
-A project depends on the package by exact tag through a thin `Scripts/Tool` package (`Templates/Tool/`) whose `dev` executable registers `Tool.commands + Apple.commands` and its own, and keeps its config in `.dev/config.json`: its name, bundle ids, platforms, size rules, sync allowlist, Kit layer rules and skill sets, beside the review settings, checks, risks and checklists the flow reads. `dev install` sets the checkout up on the pinned version (shims, hooks, skills, the process doc, the templates and the `AGENTS.md` block), `dev doctor` checks it, and `dev config <key>` gives the skills the project's values. Each clone sets the vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. The task's state is saved in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`, all ignored by git with `.dev/.env`. `DEV_FLOW_PATH=<folder>` builds the thin package against a folder of this repository instead of the tag, to try a change before it's tagged.
+A project depends on the package by exact tag through a thin `Scripts/Tool` package (`Templates/Tool/`) whose `dev` executable registers `Tool.commands + Apple.commands` and its own, and keeps its config in `.dev/config.json`: its name, bundle ids, platforms, size rules, sync allowlist, Kit layer rules and skill sets, beside the review settings, checks, risks and checklists the flow reads. `dev install` sets the checkout up on the pinned version (shims, the git hooks and the agents' guardrails hooks, skills, the process doc, the templates and the `AGENTS.md` block), `dev doctor` checks it, and `dev config <key>` gives the skills the project's values. Each clone sets the vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. The task's state is saved in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`, all ignored by git with `.dev/.env`. `DEV_FLOW_PATH=<folder>` builds the thin package against a folder of this repository instead of the tag, to try a change before it's tagged.
 
 ## A new computer
 
@@ -26,6 +26,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - `mise` (`brew install mise`), which installs the tools a project pins.
 - `gh`, signed in: `gh auth login`.
 - The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's.
+- Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use`. Codex runs no project hook until you do, and asks again after the hook's entry changes. Claude Code runs it from the project's settings.
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.
 

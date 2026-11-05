@@ -1,6 +1,6 @@
 #!/bin/bash
 # Regression tests for the guardrails: the agents' hook, dev pre-tool-use, given the input Claude Code and Codex
-# give a PreToolUse hook, run through a stand-in checkout's bootstrap
+# give a PreToolUse hook, and the git hooks, pre-commit and pre-push, run through a stand-in checkout's bootstrap
 #
 # Usage: ./Scripts/tests/test-guardrails.sh
 
@@ -78,6 +78,53 @@ check "input that isn't JSON is denied" 2 "couldn't read the shell command" give
 check "a shell call without its command is denied" 2 "couldn't read the shell command" \
   given '{"tool_name": "Bash", "tool_input": {}}'
 check "no input is denied" 2 "couldn't read the shell command" given ""
+check "publish's marker is denied" 2 "DEV_FLOW_PUBLISH is publish.sh's own" claude "DEV_FLOW_PUBLISH=1 git push origin HEAD"
+
+# The git hooks, installed in the stand-in as install sets them, with a bare repository as its origin
+mkdir -p "$REPO/Scripts/hooks"
+cp "$SCRIPTS/hooks/pre-commit" "$SCRIPTS/hooks/pre-push" "$REPO/Scripts/hooks/"
+printf 'Scripts/\n.dev/\n' >> "$REPO/.git/info/exclude"
+git -C "$REPO" config core.hooksPath Scripts/hooks
+git init --quiet --bare "$TMP/origin.git"
+git -C "$REPO" remote add origin "$TMP/origin.git"
+
+# commit [option]...: an empty commit in the stand-in, through its hooks
+commit() {
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Change" "$@"
+}
+# push [option]...: a push from the stand-in, through its hooks; publish: one with publish's marker
+push() {
+  git -C "$REPO" push --quiet "$@"
+}
+publish() {
+  DEV_FLOW_PUBLISH=1 git -C "$REPO" push --quiet "$@"
+}
+
+check "pre-commit refuses a commit on main" 1 \
+  "A commit on 'main' is blocked by the pre-commit hook: main changes only through a merged PR." commit
+check "--no-verify is the developer's way around pre-commit" 0 - commit --no-verify
+git -C "$REPO" branch --quiet -m main master
+check "pre-commit refuses a commit on master" 1 "A commit on 'master' is blocked by the pre-commit hook" commit
+git -C "$REPO" branch --quiet -m master main
+git -C "$REPO" checkout --quiet -b feat/race-screen
+check "pre-commit allows a commit on a branch" 0 - commit
+git -C "$REPO" checkout --quiet --detach
+check "pre-commit allows a commit on a detached HEAD, as in a rebase" 0 - commit
+git -C "$REPO" checkout --quiet feat/race-screen
+
+check "pre-push refuses creating main" 1 \
+  "A push to 'main' is blocked by the pre-push hook: main changes only through a merged PR." push origin main
+check "--no-verify is the developer's way around pre-push" 0 - push --no-verify origin main
+git -C "$REPO" fetch --quiet origin
+check "pre-push refuses a fast-forward of main" 1 "A push to 'main' is blocked" push origin HEAD:main
+check "even with publish's marker" 1 "A push to 'main' is blocked" publish origin HEAD:main
+check "pre-push refuses deleting main" 1 "A push to 'main' is blocked" push origin --delete main
+check "pre-push refuses a branch push publish didn't make" 1 \
+  "A branch push goes through ./Scripts/publish.sh, which pushes the candidate S8 passed" push origin HEAD
+check "and passes publish's, after its size check" 0 "PR size: 0 / 300" publish origin HEAD
+check "pre-push lets a branch's deletion through" 0 - push origin --delete feat/race-screen
+git -C "$REPO" tag v1
+check "pre-push lets a tag through" 0 - push origin v1
 
 echo ""
 if [ "$failures" -eq 0 ]; then

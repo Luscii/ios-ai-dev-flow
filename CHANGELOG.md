@@ -2,6 +2,18 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
 
+## 1.9.0
+
+The guardrails' hooks, which refuse the moves that damage `main` or publish outside the flow, for both model families.
+
+- A `pre-commit` hook refuses a commit on `main` or `master`.
+- The `pre-push` hook refuses any push to `main` or `master`, a fast-forward included, where it refused only a force push before. It refuses a branch push `publish.sh` didn't make, too: publish sets `DEV_FLOW_PUBLISH` for its one push. Tags pass, and so does deleting another branch. `--no-verify` remains the developer's way around both git hooks.
+- `dev install` writes the agents' hook, which runs `dev pre-tool-use` before each shell command. It's in Claude Code's `.claude/settings.json`, merged with the project's own keys and hooks, and in Codex's `.codex/config.toml`. It counts Claude's hook as there only under a matcher that covers `Bash`, as a synchronous command hook. A settings file it can't read stops install before anything is written. `dev doctor` reports a missing hook.
+- The agents' check denies an assignment of `DEV_FLOW_PUBLISH`, as it denies `PR_SIZE_OVERRIDE`. The suites clear the marker from their environment.
+- Only the developer sets `PR_SIZE_OVERRIDE`, by running the push themselves: `PR_SIZE_OVERRIDE="<reason>" ./Scripts/publish.sh …`, which pr-size's hint now names in place of a `git push` the hook refuses.
+- The process doc's Guardrails section says what each hook refuses, how the agents' hook fails, and its limits.
+- Migration: run `./Scripts/dev install` after the bump. It writes the pre-commit hook, the Claude hook and the Codex config, and re-sorts `.claude/settings.json`'s keys once. Each developer then trusts the Codex hook once with `/hooks` in a Codex session in the project. Their own branch pushes outside publish take `--no-verify`.
+
 ## 1.8.0
 
 The agents' guardrails check, `dev pre-tool-use`. No project runs it yet: the guardrails' hooks, in a later version, will run it before each shell command, Claude Code's and Codex's alike.

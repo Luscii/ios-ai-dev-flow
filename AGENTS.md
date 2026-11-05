@@ -86,8 +86,8 @@ hard rules:
   and the generic skills in `Skills/`. Tests, the templates, other docs, and
   deleted lines don't count. One ticket is one PR, estimated at 150–300 counted
   lines, up to 500, the hard limit. Over 300 before any code, or heading past 500,
-  stop and propose a split. Never set `PR_SIZE_OVERRIDE` without the developer's
-  explicit approval in chat.
+  stop and propose a split. Only the developer sets `PR_SIZE_OVERRIDE`, by running
+  the push themselves: the agents' hook denies it in a command.
 - Nothing here is visual: a candidate is recorded with `task.sh candidate --no-ui
   --reason <why>`, and the reviewer judges the code, the suites and the docs.
 - Before the PR, the other family reviews the work locally: `flow.sh` hands a risky
@@ -148,7 +148,7 @@ swift test                   # Run the Swift suites; the S5 check
 ./Scripts/publish.sh         # Open or update the PR once the final local gate passes
 ./Scripts/merged.sh          # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed
 ./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
-./Scripts/setup-hooks.sh     # Install the git hooks (pre-push: size limit, force-push guard)
+./Scripts/setup-hooks.sh     # Install the git hooks (pre-commit: no commit on main; pre-push: main, publish's pushes, size limit)
 ./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start Claude in it
 ./Scripts/install.sh         # Set a project up on the framework: shims, hooks, skills, doc, templates, AGENTS.md
 ./Scripts/doctor.sh          # Check a project's setup against the framework version it runs on

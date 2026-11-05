@@ -250,8 +250,10 @@ public enum PublishCommand {
 
     Log.step("Pushing candidate \(candidateID) (\(commit.prefix(7)))")
     // With a lease: a candidate rebased on main replaces the PR's branch, as long as the branch is where this
-    // worktree last saw it
-    let pushed = ctx.run(["git", "push", "-u", "--force-with-lease", "origin", "HEAD"])
+    // worktree last saw it. The marker tells the pre-push hook the push is publish's
+    let pushed = ctx.with([PrePushCommand.marker: "1"]).run([
+      "git", "push", "-u", "--force-with-lease", "origin", "HEAD",
+    ])
     if pushed != 0 {
       throw Exit(pushed)
     }

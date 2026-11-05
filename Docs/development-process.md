@@ -36,6 +36,18 @@ Bug fixes, chores, and small single changes skip this flow. They go straight to 
 - Rebase onto `origin/main` only when the branch conflicts with it. Squash merge doesn't need an up-to-date branch.
 - Don't stack branches. The next slice of a feature starts from `main` after the previous PR merges. While a PR waits for review, pick up an independent ticket.
 
+### Guardrails
+
+Hooks refuse the moves that damage `main` or publish outside the flow, so none of these rules rests on an agent remembering it:
+
+- **The git hooks**, which `dev install` and `./Scripts/setup-hooks.sh` install. `pre-commit` refuses a commit on `main` or `master`. `pre-push` refuses any push to them, and a branch push `./Scripts/publish.sh` didn't make: publish sets `DEV_FLOW_PUBLISH` for its one push. Tags pass, and so does deleting another branch. `--no-verify` is the developer's way around both, for a commit or a push of their own.
+- **The agents' hook**, `dev pre-tool-use`, which Claude Code runs from `.claude/settings.json` and Codex from `.codex/config.toml` before each shell command, as `dev install` writes them. It denies, with its reason for the agent, `gh pr merge`, an approval, `gh pr create` or `new`, an assignment of `PR_SIZE_OVERRIDE` or `DEV_FLOW_PUBLISH`, `--no-verify` on a commit or a push, and `sqlite3` on a simulator's store. It reads a command as the shell splits it, without running it: quoted words stay whole, a substitution's commands are read wherever it runs, and single quotes and a quoted heredoc are literal. So a commit message, a review body or a heredoc that only names a move passes.
+- **Failing.** A shell call the hook can't read is denied, since it can't tell whether the call is allowed; a format either family changes is read by a newer dev-flow. When the tool can't build or start, the command runs, since blocking then would block the commands that fix the build too, and a timeout runs it as well.
+- **Codex's trust.** Codex runs a project's hook once each developer trusts it, with `/hooks`, and again after its entry changes. The rules live in the tool, so a version that changes them keeps the trust.
+- **The simulator rule** lives in the engine, an exception to the line between the engine and the Apple layer, like the start and merge gates' reading of Xcode's MCP status: it matches only paths a Mac with Xcode has.
+
+The hooks catch an agent's mistake, not an agent set on getting around them. The agents' hook doesn't read a program in another command's quoted argument (`bash -c '…'`, `eval "…"`, `ssh host '…'`), a path a variable holds from an earlier call, `gh api` calls and `gh pr edit`, git's own settings (`-c core.hooksPath=…`), or what a script runs inside it. The developer's commands in their own terminal don't go through it.
+
 ## Pull requests
 
 - **Title**: a plain imperative sentence that describes the outcome, such as "Keep event names as typed in the race form". No `feat:` prefixes. The title becomes the commit subject on `main`.
@@ -69,7 +81,7 @@ A ticket is estimated at **300 lines** at most. A PR can land bigger than its es
 
 `./Scripts/pr-size.sh` prints the count. It runs inside `./Scripts/check.sh` and from the `pre-push` hook, which `./Scripts/setup-hooks.sh` installs.
 
-If a PR goes over 500 lines, split it. Going past 500 needs the developer's explicit approval in chat first. Then push with `PR_SIZE_OVERRIDE="<reason>" git push` and put the reason in the PR's Size section. Agents never set the override on their own, and never squeeze code to get under a number.
+If a PR goes over 500 lines, split it. Going past 500 is the developer's decision, and their push: they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/publish.sh …` themselves, with the reason in the PR's Size section. Agents never set the override, which the agents' hook denies in a command (see [Guardrails](#guardrails)), and never squeeze code to get under a number.
 
 ### Viewed files
 
@@ -253,6 +265,11 @@ When the project has datasets, a simulator check's test data comes from them: `.
 
 The dated decisions behind the rules above, newest first, kept here so the rules read as rules. Those before 2026-11-03 were made in the app the flow grew in, and are told without its names, PRs, Kits or screens.
 
+- **2026-11-05**: hooks refuse the moves that damage `main` or publish outside the flow, the guardrails, in dev-flow 1.8.0 and 1.9.0. When the gates were planned on 2026-11-03, only Claude Code ran hooks before an agent's command, so the question of a Claude-only hook waited. Codex has since gained `PreToolUse` hooks, with Claude Code's input and deny, and the developer chose one check for both families, `dev pre-tool-use`, beside the git hooks.
+  - `--no-verify` and publish's marker are the developer's way around the git hooks, so the check denies them in an agent's command. A push over the size limit is the developer's too, in a push they run.
+  - When the check can't decide, the developer chose to fail closed on input only: a shell call it can't read is denied, while a tool that can't build or start lets the command run, since blocking then would block the commands that fix it.
+  - The simulator rule stays in the engine, the developer's choice, as an exception to the line between the engine and the Apple layer.
+  - The check landed first, in 1.8.0, and the hooks in 1.9.0: the developer split the work when it measured past the 500 limit.
 - **2026-11-05**: the vault moved into a file each clone keeps, `.dev/.env`, which git ignores, in dev-flow 1.7.0. After 1.6.0 merged, the developer asked: "Why a os env instead of a .env variable in the project, git ignored". The shell variable had to be exported where every agent's shell read it, and nothing in the repository showed it.
   - The file holds the project's whole folder, and the main checkout's serves every worktree, so nothing is synced.
   - 1.6.0's variable went with no fallback, since only dev-flow's own checkout had set it. A config's whole path, as configs named it before 1.6.0, still reads, so no project migrates.

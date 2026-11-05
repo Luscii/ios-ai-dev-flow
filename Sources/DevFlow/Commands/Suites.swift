@@ -20,10 +20,11 @@ public enum SuitesCommand {
     let log = NSTemporaryDirectory() + "dev-flow-suite-\(getpid())-\(UUID().uuidString).log"
     defer { try? FileManager.default.removeItem(atPath: log) }
     // The root and the Scripts folder of this checkout, which a suite's stand-in scripts would take for their
-    // own, and a size override given to this gate, which is no part of what the size suite checks
+    // own, and a size override or publish's marker given to this gate, which no suite's cases expect
     // Nothing of this run reaches the suites, DEV_FLOW_TOOL least of all: each tests the tool its stand-ins build
     let suiteContext = ctx.with([
       "PROJECT_ROOT": nil, "SCRIPT_DIR": nil, "DEV_FLOW_SCRIPTS": nil, "PR_SIZE_OVERRIDE": nil, "DEV_FLOW_TOOL": nil,
+      PrePushCommand.marker: nil,
     ])
     var failed: [String] = []
     let tests = "\(ctx.scripts)/tests"
