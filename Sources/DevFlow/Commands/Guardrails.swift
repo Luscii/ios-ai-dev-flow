@@ -166,8 +166,12 @@ public enum PreToolUseCommand {
             split = rest
           }
         }
-        // Its words are the shell's, quotes removed and split at spaces and tabs
-        names += split.map { assigned(in: ["env"] + ShellCommands($0).commands.flatMap(\.self)) } ?? []
+        // env -S has a syntax of its own, so any split string that names the override counts as setting it,
+        // whatever its quotes, escapes or ${…} expansions, the developer's choice on 2026-11-05
+        let bare = split?.replacing(/\$\{[^}]*\}/, with: "").filter { "\"'\\".contains($0) == false }
+        if bare?.contains("PR_SIZE_OVERRIDE") == true {
+          names.append("PR_SIZE_OVERRIDE")
+        }
       }
 
     case "declare",
