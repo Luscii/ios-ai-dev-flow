@@ -166,7 +166,8 @@ public enum PreToolUseCommand {
             split = rest
           }
         }
-        names += split.map { assigned(in: ["env"] + $0.split(separator: " ").map(String.init)) } ?? []
+        // Its words are the shell's, quotes removed and split at spaces and tabs
+        names += split.map { assigned(in: ["env"] + ShellCommands($0).commands.flatMap(\.self)) } ?? []
       }
 
     case "declare",

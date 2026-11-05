@@ -104,6 +104,8 @@ struct GuardrailsTests {
     "env -uHOME PR_SIZE_OVERRIDE=x git push",
     "cat <<\\\nEOF\nbody\nEOF\ngh pr merge 13",
     "cat << \\\nEOF\nbody\nEOF\ngh pr merge 13",
+    "env -S '\"PR_SIZE_OVERRIDE=x\" ./Scripts/publish.sh'",
+    "env -S $'-i\\tPR_SIZE_OVERRIDE=x ./Scripts/publish.sh'",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
