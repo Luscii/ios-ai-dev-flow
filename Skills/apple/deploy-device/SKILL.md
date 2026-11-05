@@ -1,11 +1,11 @@
 ---
 name: deploy-device
-description: Build, install, and launch the app on the user's real iPhone. Use ONLY when the user explicitly asks in their own words — "put it on my phone", "install it on my iPhone", "run it on the device", "deploy to my phone", "let me try it on real hardware". NEVER invoke proactively after code changes, as part of validation, or because a build succeeded — simulator work never escalates to device on its own.
+description: Build, install, and launch the app on the developer's real iPhone. Use ONLY when the developer explicitly asks in their own words — "put it on my phone", "install it on my iPhone", "run it on the device", "deploy to my phone", "let me try it on real hardware". NEVER invoke proactively after code changes, as part of validation, or because a build succeeded — simulator work never escalates to device on its own.
 ---
 
 # Deploy to Real Device
 
-**Never deploy to the device unless the user explicitly asked for it in this conversation.** Building for simulator or running tests is never a reason to also deploy.
+**Never deploy to the device unless the developer explicitly asked for it in this conversation.** Building for simulator or running tests is never a reason to also deploy.
 
 When `.dev/skills/deploy-device.md` exists, read it too: the project's own additions to this skill, such as a capability the device needs turned on.
 
@@ -16,7 +16,7 @@ When `.dev/skills/deploy-device.md` exists, read it too: the project's own addit
 ./Scripts/run.sh --device      # install + launch via devicectl
 ```
 
-Both scripts auto-detect the connected device. If auto-detection fails or multiple devices are connected, use the user's iPhone explicitly:
+Both scripts auto-detect the connected device. If auto-detection fails or multiple devices are connected, use the developer's iPhone explicitly:
 
 ```bash
 ./Scripts/build.sh --device 00008140-00025C662690801C

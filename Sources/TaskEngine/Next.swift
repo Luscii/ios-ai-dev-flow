@@ -2,7 +2,7 @@ import Foundation
 
 extension TaskState {
   /// What the task needs next, and who does it, for flow.sh: a flow step is one flow.sh takes itself, through
-  /// task.sh and review.sh, and the session's turn and Javier's stop it, with what to do
+  /// task.sh and review.sh, and the session's turn and the developer's stop it, with what to do
   public func next(designSha: String, head: String, coverageGiven: Bool, changed: [String]) throws -> JSON {
     func turn(_ actor: String, _ stage: String?, _ say: String) -> JSON {
       ["actor": .string(actor), "stage": stage.map { .string($0) } ?? .null, "say": .string(say)]
@@ -33,15 +33,15 @@ extension TaskState {
       return result
     }
 
-    // What the findings that need action wait on: Javier for a fix beyond the ticket, and the session otherwise
+    // What the findings that need action wait on: the developer for a fix beyond the ticket, and the session otherwise
     func fix(_ stage: String) -> JSON {
       let todo = needsAction
       let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
       let designStage = isDesignTask ? "S2" : "S1"
       if beyond.isEmpty == false {
         return turn(
-          "javier", stage,
-          "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask Javier, and record his answer: task.sh decide <id> <extend|accept|reject> --reason <what Javier decided>",
+          "developer", stage,
+          "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer, and record their answer: task.sh decide <id> <extend|accept|reject> --reason <what the developer decided>",
         )
       }
       let designFindings = todo.filter { $0["route"].string == "design" }
@@ -53,7 +53,7 @@ extension TaskState {
       }
       return turn(
         "session", stage,
-        "Fix \(Self.ids(todo)): task.sh back S4 --reason <why>, then fix them, commit, and complete S4. A Medium one can go to Javier instead: task.sh decide <id> accept --reason <what Javier decided>",
+        "Fix \(Self.ids(todo)): task.sh back S4 --reason <why>, then fix them, commit, and complete S4. A Medium one can go to the developer instead: task.sh decide <id> accept --reason <what the developer decided>",
       )
     }
 
@@ -78,13 +78,13 @@ extension TaskState {
     if let blocked {
       let id = blocked["id"].string ?? ""
       return turn(
-        "javier", id,
-        "\(id) is blocked: \(blocked["reason"].string ?? ""). Once Javier answers, record it, set \(id) active again (task.sh stage \(id) active), and run flow.sh",
+        "developer", id,
+        "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record it, set \(id) active again (task.sh stage \(id) active), and run flow.sh",
       )
     }
     guard let active else {
       guard let pending else {
-        return turn("javier", nil, "Every stage is done")
+        return turn("developer", nil, "Every stage is done")
       }
 
       let id = pending["id"].string ?? ""
@@ -101,13 +101,13 @@ extension TaskState {
         )
       }
       if id == "S10" {
-        return turn("javier", "S10", "Only Javier merges PR #\(pr["number"].int ?? 0)")
+        return turn("developer", "S10", "Only the developer merges PR #\(pr["number"].int ?? 0)")
       }
       if id == "S4", missing.isEmpty == false {
         let approvals = missing.compactMap { config["risks"][$0]["approval"].string }.joined(separator: "; ")
         return turn(
-          "javier", "S4",
-          "\(approvals), for design v\(design["version"].int ?? 0). Ask Javier, then: task.sh approve \(missing[0]) --reason <what Javier approved, and where>",
+          "developer", "S4",
+          "\(approvals), for design v\(design["version"].int ?? 0). Ask the developer, then: task.sh approve \(missing[0]) --reason <what the developer approved, and where>",
         )
       }
       return step(id, "activate")
@@ -154,8 +154,8 @@ extension TaskState {
       }
       if (record["medium"].int ?? 0) > 0 {
         return turn(
-          "javier", "S3",
-          "Review \(record["id"].int ?? 0) has Medium findings. Ask Javier, then: task.sh stage S3 completed --reason <what Javier decided>, or revise the design: task.sh back S2 --reason <why>",
+          "developer", "S3",
+          "Review \(record["id"].int ?? 0) has Medium findings. Ask the developer, then: task.sh stage S3 completed --reason <what the developer decided>, or revise the design: task.sh back S2 --reason <why>",
         )
       }
       return step("S3", "complete")
@@ -203,7 +203,7 @@ extension TaskState {
         .filter { $0["candidate"] == candidate["commit"] && $0["coverage"] != .null }
         .last?["coverage"] ?? .null
       let reviewed = json["reviewed"].elements
-      // The change Javier asked for, exactly as asked, passes without the reviewer
+      // The change the developer asked for, exactly as asked, passes without the reviewer
       if candidate["directed"] != .null, record == .null || record["commit"] != candidate["commit"] {
         return blocking.isEmpty ? step("S7", "complete") : fix("S7")
       }
@@ -229,12 +229,12 @@ extension TaskState {
 
     case "S9":
       return turn(
-        "javier", "S9",
-        "Javier reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""): the UI, the code, and the outcome. A change he asks for starts from S4: task.sh back S4 --by javier --reason <what Javier asked> when the fix is exactly what he asked, which passes S7 without a review, and task.sh back S4 --reason <why> when it goes further, so the reviewer rechecks it. Only Javier merges",
+        "developer", "S9",
+        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""): the UI, the code, and the outcome. A change they ask for starts from S4: task.sh back S4 --by developer --reason <what the developer asked> when the fix is exactly what they asked, which passes S7 without a review, and task.sh back S4 --reason <why> when it goes further, so the reviewer rechecks it. Only the developer merges",
       )
 
     case let id:
-      return turn("javier", id, "Only Javier works \(id)")
+      return turn("developer", id, "Only the developer works \(id)")
     }
   }
 

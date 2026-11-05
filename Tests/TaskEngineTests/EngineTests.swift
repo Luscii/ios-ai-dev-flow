@@ -22,7 +22,7 @@ private let config: JSON = [
   "risks": [
     "schema": [
       "title": "a SwiftData schema or migration change", "detect": "^ModelKit/",
-      "approval": "Javier approves the model design",
+      "approval": "The developer approves the model design",
     ],
     "sync": ["title": "a change to sync behavior", "detect": "^SyncKit/"],
   ],
@@ -37,8 +37,8 @@ private let config: JSON = [
       ["id": "S7", "title": "Independent local review", "owner": "reviewer"],
       ["id": "S8", "title": "Final local gate", "owner": "session"],
       ["id": "PR", "title": "Open or update the PR", "owner": "session"],
-      ["id": "S9", "title": "Javier's review", "owner": "javier"],
-      ["id": "S10", "title": "Merge", "owner": "javier"],
+      ["id": "S9", "title": "The developer's review", "owner": "developer"],
+      ["id": "S10", "title": "Merge", "owner": "developer"],
     ]
   ],
 ]
@@ -172,10 +172,10 @@ struct GateTests {
     #expect(state.stageStatus("S5") == "completed")
   }
 
-  @Test func `a review Javier skipped passes the final gate on the candidate as recorded`() throws {
+  @Test func `a review the developer skipped passes the final gate on the candidate as recorded`() throws {
     var state = try Self.atS7()
     try state.setStage(
-      "S7", "skipped", reason: "Javier skipped the review for this PR", candidate: "", designSha: "missing",
+      "S7", "skipped", reason: "The developer skipped the review for this PR", candidate: "", designSha: "missing",
       detected: [], head: "abc1234def", material: ["d1"],
     )
     try state.setStage(
@@ -417,7 +417,7 @@ struct TimingsTests {
     let text = try state.timingsText(end: #require(Timings.seconds("2026-10-26T11:13:00Z")), summary: true)
     #expect(
       text
-        == "S1 3m, S4 48m, S5 12m; 0 review runs, 0s; 0 check runs, 0s; 10m waiting on Javier; 1h 13m since the start"
+        == "S1 3m, S4 48m, S5 12m; 0 review runs, 0s; 0 check runs, 0s; 10m waiting on the developer; 1h 13m since the start"
     )
   }
 }
@@ -458,7 +458,7 @@ private func reviewed(_ risk: String, config: JSON = config, medium: Int = 0) th
 // MARK: - WaitTests
 
 struct WaitTests {
-  /// A routine task at S4, waiting on Javier's answer in the chat
+  /// A routine task at S4, waiting on the developer's answer in the chat
   static func waiting() throws -> TaskState {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
@@ -477,7 +477,7 @@ struct WaitTests {
   @Test func `a decision, a blocked stage set active, and a return end the wait`() throws {
     var state = try Self.waiting()
     state.json["findings"] = [["id": "F1", "status": "open", "severity": "Medium", "inScope": true]]
-    try state.decide("F1", kind: "accept", reason: "Javier accepts the risk")
+    try state.decide("F1", kind: "accept", reason: "The developer accepts the risk")
     #expect(Self.ended(state))
 
     state = try Self.waiting()
@@ -495,20 +495,21 @@ struct WaitTests {
         stage, status, reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
       )
     }
-    try state.back(to: "S4", reason: "Javier: revise it", fixes: [], by: "")
+    try state.back(to: "S4", reason: "The developer: revise it", fixes: [], by: "")
     #expect(Self.ended(state))
   }
 
-  @Test func `s 3 completed with Javier's decision, and his approval, end the wait`() throws {
+  @Test func `s 3 completed with the developer's decision, and their approval, end the wait`() throws {
     var state = try reviewed("schema", medium: 1)
     try state.wait("start", reason: "Review 1 has Medium findings")
     try state.setStage(
-      "S3", "completed", reason: "Javier accepts the Medium finding", candidate: "", designSha: "d1", detected: [],
+      "S3", "completed", reason: "The developer accepts the Medium finding", candidate: "", designSha: "d1",
+      detected: [],
       head: "abc1234def", material: [],
     )
     #expect(Self.ended(state))
-    try state.wait("start", reason: "Javier approves the model design, for design v1")
-    try state.approve(risk: "schema", reason: "Javier approved the RaceGoal model in the chat", designSha: "d1")
+    try state.wait("start", reason: "The developer approves the model design, for design v1")
+    try state.approve(risk: "schema", reason: "The developer approved the RaceGoal model in the chat", designSha: "d1")
     #expect(Self.ended(state))
   }
 
@@ -524,8 +525,9 @@ struct WaitTests {
     }
     try state.switchSettings(model: "claude-opus-5-5", effort: "max", reason: "The session read its effort")
     #expect(state.json["waiting"]["reason"] == "Which name the Splits section takes")
-    #expect(throws: TaskError("Already waiting on Javier: Which name the Splits section takes. End it first: wait end"))
-    {
+    #expect(
+      throws: TaskError("Already waiting on the developer: Which name the Splits section takes. End it first: wait end")
+    ) {
       try state.wait("start", reason: "Another question")
     }
     state.answered()
@@ -568,7 +570,7 @@ struct OwnPRTests {
     try state.setStage(
       "S3", "completed", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
     )
-    try state.approve(risk: "schema", reason: "Javier approved the RaceGoal model", designSha: "d1")
+    try state.approve(risk: "schema", reason: "The developer approved the RaceGoal model", designSha: "d1")
     try state.setStage(
       "S4", "active", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
     )
@@ -612,7 +614,7 @@ struct OwnPRTests {
     try state.setStage(
       "S3", "completed", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
     )
-    try state.approve(risk: "schema", reason: "Javier approved the RaceGoal model", designSha: "d1")
+    try state.approve(risk: "schema", reason: "The developer approved the RaceGoal model", designSha: "d1")
     for (stage, status) in [("S4", "active"), ("S4", "completed")] {
       try state.setStage(
         stage, status, reason: "", candidate: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
@@ -673,5 +675,46 @@ struct DetectConfigTests {
     valid["risks"]["schema"]["ownPR"] = ["ModelKit/Sources/", "ModelKit/Tests/"]
     valid["risks"]["empty"] = ["title": "nothing yet", "ownPR": []]
     try Self.start(valid)
+  }
+}
+
+// MARK: - RoleTests
+
+/// The developer's role by its value before 1.6.0, which reads as the developer's from a config and a saved task
+struct RoleTests {
+  @Test func `the role before 1.6.0 reads as the developer, and any other as itself`() {
+    #expect(TaskState.role("javier") == "developer")
+    #expect(TaskState.role("developer") == "developer")
+    #expect(TaskState.role("session") == "session")
+    #expect(TaskState.role(nil) == nil)
+  }
+
+  @Test func `a config's stages owned by it start owned by the developer, in the state start returns`() throws {
+    var old = config
+    old["checklists"]["ticket"][9]["owner"] = "javier"
+    old["checklists"]["ticket"][10]["owner"] = "javier"
+    let state = try TaskState.start(
+      task: "chore-race-screen", kind: "ticket", branch: "chore/race-screen", model: "claude-opus-5-5", effort: "high",
+      config: old, now: "2026-10-26T10:00:00Z",
+    )
+    #expect(state.json["stages"].elements.suffix(2).map { $0["owner"].string } == ["developer", "developer"])
+  }
+
+  @Test func `a saved task's stage owned by it loads owned by the developer`() throws {
+    var json = try started().json
+    json["stages"][9]["owner"] = "javier"
+    let loaded = TaskState(json: json, now: "2026-10-26T11:00:00Z")
+    #expect(loaded.json["stages"][9]["owner"].string == "developer")
+    #expect(loaded.json["stages"][8]["owner"].string == "session")
+  }
+
+  @Test func `an owner that's no role still refuses the start`() {
+    var invalid = config
+    invalid["checklists"]["ticket"][3]["owner"] = "claude-sonnet-5-5"
+    #expect(
+      throws: TaskError("Every stage in .dev/config.json is owned by the session, the reviewer, or the developer")
+    ) {
+      try DetectConfigTests.start(invalid)
+    }
   }
 }

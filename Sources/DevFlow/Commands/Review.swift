@@ -83,7 +83,7 @@ public enum ReviewCommand {
     changes since the last candidate reviewed, for a limited fix, and full reviews the whole candidate again.
 
     Exits 0 when the reviewer answered, which doesn't mean the review passed: read its findings.
-    Exits 2 when it needs something from Javier or the session, 130 when interrupted, and 1 on failure.
+    Exits 2 when it needs something from the developer or the session, 130 when interrupted, and 1 on failure.
 
     Options:
       -h, --help    Show this help message
@@ -106,7 +106,7 @@ struct Review {
     if let claudeCode = ctx.environment["CLAUDECODE"], claudeCode.isEmpty == false, session["family"].string != "claude"
     {
       throw Failure(
-        "This is a Claude session, but a \(session["model"].string ?? "") session owns this task. If Javier moved it to Claude, record that first: task.sh switch --model <id> --effort <level> --reason <why>"
+        "This is a Claude session, but a \(session["model"].string ?? "") session owns this task. If the developer moved it to Claude, record that first: task.sh switch --model <id> --effort <level> --reason <why>"
       )
     }
     model = reviewer["model"].string ?? ""
@@ -433,7 +433,7 @@ struct Review {
     let refused = denied.isEmpty ? "" : " It was refused: \(denied)."
 
     // The architecture result decides S3: a Critical or High finding sends the design back to S2, questions
-    // block the task for Javier, and otherwise the session completes S3, with Javier's decision on any Medium
+    // block the task for the developer, and otherwise the session completes S3, with their decision on any Medium
     // finding
     if type == "architecture" {
       let findings = result["findings"].elements
@@ -447,18 +447,18 @@ struct Review {
       let version = "design v\(design["version"].int ?? 0)"
       switch outcome {
       case "needs-input":
-        try task.stage("S3", "blocked", reason: "Review \(reviewID) asks Javier: \(questions)")
+        try task.stage("S3", "blocked", reason: "Review \(reviewID) asks the developer: \(questions)")
         return finish(
-          "needs-input", "It has questions only Javier can answer, so S3 is blocked until they're answered.", 2,
+          "needs-input", "It has questions only the developer can answer, so S3 is blocked until they're answered.", 2,
         )
 
       case "changes-required":
         try task.back(to: "S2", reason: "Architecture review \(reviewID) sent \(version) back")
         if questions.isEmpty == false {
-          try task.stage("S2", "blocked", reason: "Review \(reviewID) asks Javier: \(questions)")
+          try task.stage("S2", "blocked", reason: "Review \(reviewID) asks the developer: \(questions)")
           return finish(
             "needs-input",
-            "It sent \(version) back with blocking findings, and asks Javier questions, so S2 is blocked until they're answered: then revise the design.",
+            "It sent \(version) back with blocking findings, and asks the developer questions, so S2 is blocked until they're answered: then revise the design.",
             2,
           )
         }
@@ -471,7 +471,7 @@ struct Review {
       default:
         return finish(
           "answered",
-          "It accepted \(version). Complete S3 with task.sh stage S3 completed, with Javier's decision on any Medium finding.\(refused)",
+          "It accepted \(version). Complete S3 with task.sh stage S3 completed, with the developer's decision on any Medium finding.\(refused)",
           0,
         )
       }
@@ -492,16 +492,18 @@ struct Review {
       "code \(s7["review"]["code"]["outcome"].string ?? ""), UI/UX \(s7["review"]["ui"]["outcome"].string ?? "")"
     let candidateID = candidateRecord["id"].int ?? 0
     if questions.isEmpty == false {
-      try task.stage("S7", "blocked", reason: "Review \(reviewID) asks Javier: \(questions)")
+      try task.stage("S7", "blocked", reason: "Review \(reviewID) asks the developer: \(questions)")
       return finish(
         "needs-input",
-        "Candidate \(candidateID): \(outcomes). It asks Javier: \(questions) S7 is blocked until they're answered.", 2,
+        "Candidate \(candidateID): \(outcomes). It asks the developer: \(questions) S7 is blocked until they're answered.",
+        2,
       )
     }
     if s7["status"].string == "blocked" {
       return finish(
         "needs-input",
-        "Candidate \(candidateID): \(outcomes). \(s7["reason"].string ?? ""), so Javier decides: task.sh decide.", 2,
+        "Candidate \(candidateID): \(outcomes). \(s7["reason"].string ?? ""), so the developer decides: task.sh decide.",
+        2,
       )
     }
     return finish(
@@ -635,7 +637,7 @@ struct Review {
           "- Earlier finding \(finding["id"].string ?? ""), \(finding["severity"].string ?? "") (\(finding["part"].string ?? "")), at \(finding["location"].string ?? ""): \(finding["evidence"].string ?? "")"
         if finding["decision"] != .null {
           line +=
-            " Javier decided: \(finding["decision"]["kind"].string ?? ""), \(finding["decision"]["reason"].string ?? "")"
+            " The developer decided: \(finding["decision"]["kind"].string ?? ""), \(finding["decision"]["reason"].string ?? "")"
         }
         lines.append(line)
       }
@@ -672,18 +674,18 @@ struct Review {
       prompt += """
 
         Examine the technical design the handoff names before it's implemented: the approach, Kit boundaries, data and sync behavior, shared contracts, and risks, against the ticket's acceptance criteria, the code it touches, and Docs/vision.md.
-        Answer only with the JSON your output schema asks for. Give each finding a severity (Critical and High send the design back, Medium needs Javier's decision), its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
-        Put in questions what only Javier can decide: a product ambiguity, a scope decision, or an approval such as a schema's model design. Your review doesn't replace those approvals.
+        Answer only with the JSON your output schema asks for. Give each finding a severity (Critical and High send the design back, Medium needs the developer's decision), its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
+        Put in questions what only the developer can decide: a product ambiguity, a scope decision, or an approval such as a schema's model design. Your review doesn't replace those approvals.
         """
     } else {
       prompt += """
 
         Review the candidate the handoff names: its changes are in its diff, and the worktree holds its commit. Read the files they touch for context, and check them against the ticket's acceptance criteria in the context and Docs/vision.md.
         Answer only with the JSON your output schema asks for, with the code and the UI/UX reported separately. When UI/UX applies, judge the candidate's captures the handoff lists against Apple's Human Interface Guidelines and the audit checklist in .agents/skills/ux-design/SKILL.md. When it doesn't, leave its findings empty, and report as a code finding anything showing that a screen did change.
-        Give each finding a severity (Critical and High block the candidate, Medium needs a fix or Javier's decision, Low can wait), its location, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
+        Give each finding a severity (Critical and High block the candidate, Medium needs a fix or the developer's decision, Low can wait), its location, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
         Give each finding its id: the earlier finding's, as the handoff lists it, when that one remains, and empty when it's new. Its route is design when the fix changes the technical design (Kit boundaries, data, sync, or a shared contract), and implementation otherwise. inScope is false when the fix goes beyond the ticket's acceptance criteria.
         In earlier, say of each earlier finding the handoff lists whether it's fixed or remains, with what changed or why it remains. Leave it empty when the handoff lists none.
-        Put in questions what only Javier can decide, such as a product ambiguity or a scope decision.
+        Put in questions what only the developer can decide, such as a product ambiguity or a scope decision.
         """
       if coverage == "targeted" {
         prompt +=

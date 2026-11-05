@@ -1,6 +1,6 @@
 #!/bin/bash
 # Regression tests for flow.sh: the steps it takes on its own, the reviews it hands to the other family, where
-# it stops for the session or Javier, and how it resumes
+# it stops for the session or the developer, and how it resumes
 #
 # Usage: ./Scripts/tests/test-flow.sh
 
@@ -98,7 +98,7 @@ case "\$*" in
   "api graphql"*) ;;
   "pr create"* | "pr edit"*)
     echo "\$*" >> "$TMP/gh.log"
-    echo "https://github.com/javier/summit-ios/pull/151"
+    echo "https://github.com/example/summit-ios/pull/151"
     ;;
   *) echo "unexpected gh \$*" >&2; exit 1 ;;
 esac
@@ -143,7 +143,9 @@ reset() {
 
 # flow_from <claude|other> <args...>: runs the stand-in's flow.sh from Claude Code (which sets CLAUDECODE) or
 # from any other shell. A start runs as wt new leaves a worktree, with the branch at origin/main's head, and the
-# branch's work is back on it afterwards
+# branch's work is back on it afterwards. CLAUDE_EFFORT is the one a case sets in claude_effort, never this
+# session's own
+claude_effort=""
 flow_from() {
   local shell="$1" branch="" work status
   shift
@@ -153,9 +155,11 @@ flow_from() {
     git -C "$REPO" checkout --quiet -B "$branch" origin/main
   fi
   if [ "$shell" = "claude" ]; then
-    (cd "$REPO" && env CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
+    (cd "$REPO" && env -u CLAUDE_EFFORT ${claude_effort:+CLAUDE_EFFORT="$claude_effort"} CLAUDECODE=1 \
+      PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
   else
-    (cd "$REPO" && env -u CLAUDECODE PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
+    (cd "$REPO" && env -u CLAUDECODE -u CLAUDE_EFFORT ${claude_effort:+CLAUDE_EFFORT="$claude_effort"} \
+      PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
   fi
   status=$?
   if [ -n "$branch" ]; then
@@ -226,7 +230,7 @@ to_s6() {
   flow_from "$1" > /dev/null
 }
 
-# A Claude session, Opus 5.5 at high, from the start to Javier's review
+# A Claude session, Opus 5.5 at high, from the start to the developer's review
 reset
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md")"
 status=$?
@@ -279,19 +283,19 @@ body
 (cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh --title "Race screen" --body "$TMP/template.md" > /dev/null 2>&1)
 output="$(flow_from claude)"
 status=$?
-expect "Once the PR is open, S9 is active and flow.sh waits on Javier" test "$status" -eq 2 \
+expect "Once the PR is open, S9 is active and flow.sh waits on the developer" test "$status" -eq 2 \
   -a "$(state '.stages[] | select(.id == "S9") | .status')" = "active" -a "$(state '.stages[] | select(.id == "S10") | .status')" = "pending"
-says "Javier reviews PR #151" && says "Only Javier merges"
-expect "S9 says Javier reviews the PR, and only Javier merges" test $? -eq 0
-expect "His review records no wait on him, since S9 counts as his time already" test "$(state '.waiting')" = "null"
+says "The developer reviews PR #151" && says "Only the developer merges"
+expect "S9 says the developer reviews the PR, and only the developer merges" test $? -eq 0
+expect "Their review records no wait on them, since S9 counts as their time already" test "$(state '.waiting')" = "null"
 output="$(flow_from claude)"
 status=$?
-expect "Running again publishes nothing more and still waits on Javier" test "$status" -eq 2 -a "$(wc -l < "$TMP/gh.log" | tr -d ' ')" = "1"
-says "task.sh back S4 --by javier"
-expect "S9 says how to record a change Javier asks for" test $? -eq 0
+expect "Running again publishes nothing more and still waits on the developer" test "$status" -eq 2 -a "$(wc -l < "$TMP/gh.log" | tr -d ' ')" = "1"
+says "task.sh back S4 --by developer"
+expect "S9 says how to record a change the developer asks for" test $? -eq 0
 
-# A change Javier asks for at S9, exactly as asked, passes S7 without the reviewer
-task back S4 --by javier --reason "Javier: rename the Splits section" > /dev/null
+# A change the developer asks for at S9, exactly as asked, passes S7 without the reviewer
+task back S4 --by developer --reason "Rename the Splits section" > /dev/null
 commit "// renamed"
 task stage S4 completed > /dev/null
 flow_from claude > /dev/null
@@ -299,12 +303,12 @@ task candidate --no-ui --reason "Only the title changed" > /dev/null
 CALLS="$(wc -l < "$TMP/calls.log" | tr -d ' ')"
 output="$(flow_from claude)"
 status=$?
-expect "The change Javier asked for passes S7 without the reviewer, and the PR is the session's to update" test "$status" -eq 0 \
+expect "The change the developer asked for passes S7 without the reviewer, and the PR is the session's to update" test "$status" -eq 0 \
   -a "$(state '.stages[6].status')" = "completed" -a "$(state '.stages[7].status')" = "completed" \
   -a "$(wc -l < "$TMP/calls.log" | tr -d ' ')" = "$CALLS" && says "Update PR #151"
 
 # A GPT session, GPT-6.1 Sol at high, on a schema change: Opus 5.5 reviews the design, a rejected design goes
-# back to the session, and S4 waits for Javier's approval of the model design
+# back to the session, and S4 waits for the developer's approval of the model design
 reset
 flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify design --risk schema --reason "A new race goal model" > /dev/null
@@ -327,14 +331,14 @@ task design "$TMP/design.md" > /dev/null
 design_answer "[]"
 output="$(flow_from other)"
 status=$?
-expect "The revised design is rechecked in the same reviewer session, and S4 waits on Javier's approval" \
+expect "The revised design is rechecked in the same reviewer session, and S4 waits on the developer's approval" \
   test "$status" -eq 2 -a "$(state '.stages[2].status')" = "completed" -a "$(state '.stages[3].status')" = "pending"
 grep -qxF -- "--resume" "$TMP/calls.log" && says "task.sh approve schema"
-expect "The recheck resumes the reviewer, and S4 names the approval Javier gives" test $? -eq 0
-task approve schema --reason "Javier approved the RaceGoal model in the chat" > /dev/null
+expect "The recheck resumes the reviewer, and S4 names the approval the developer gives" test $? -eq 0
+task approve schema --reason "The developer approved the RaceGoal model in the chat" > /dev/null
 output="$(flow_from other)"
 status=$?
-expect "With Javier's approval, S4 is the session's, at its own settings" test "$status" -eq 0 \
+expect "With the developer's approval, S4 is the session's, at its own settings" test "$status" -eq 0 \
   -a "$(state '.stages[3].by.model')" = "gpt-6.1-sol" -a "$(state '.stages[3].by.effort')" = "high"
 commit "// the race goal"
 task stage S4 completed > /dev/null
@@ -508,7 +512,7 @@ says "in a new review, since review 1's last two runs failed the same way: Its a
   && grep -q "context/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/2/handoff.md"
 expect "It says why the review starts afresh, and the new review reads the saved context" test $? -eq 0
 
-# What only Javier decides stops the flow: a question, and a fix beyond the ticket
+# What only the developer decides stops the flow: a question, and a fix beyond the ticket
 
 reset
 flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
@@ -517,13 +521,13 @@ task candidate --no-ui --reason "Only the store changed" > /dev/null
 code_answer "[]" '["Should the splits show in miles?"]'
 output="$(flow_from claude)"
 status=$?
-expect "A reviewer's question blocks S7 and waits on Javier" test "$status" -eq 2 -a "$(state '.stages[6].status')" = "blocked"
+expect "A reviewer's question blocks S7 and waits on the developer" test "$status" -eq 2 -a "$(state '.stages[6].status')" = "blocked"
 says "Should the splits show in miles?"
-expect "The question reaches the session to ask Javier" test $? -eq 0
-expect "A blocked stage records no wait, since its time counts as waiting on him already" test "$(state '.waiting')" = "null"
+expect "The question reaches the session to ask the developer" test $? -eq 0
+expect "A blocked stage records no wait, since its time counts as waiting on them already" test "$(state '.waiting')" = "null"
 task wait start --reason "Should the splits show in miles?" > /dev/null
 task stage S7 active > /dev/null
-expect "Setting the blocked stage active, once he answers, ends a wait started by hand" test "$(state '.waiting')" = "null" \
+expect "Setting the blocked stage active, once they answer, ends a wait started by hand" test "$(state '.waiting')" = "null" \
   -a "$(state '[.events[] | select(.event == "wait") | .status] | join(",")')" = "start,end"
 
 reset
@@ -533,11 +537,11 @@ task candidate --no-ui --reason "Only the store changed" > /dev/null
 code_answer "[$(finding High "" false)]"
 output="$(flow_from claude)"
 status=$?
-expect "A fix beyond the ticket waits on Javier" test "$status" -eq 2 && says "goes beyond the ticket"
+expect "A fix beyond the ticket waits on the developer" test "$status" -eq 2 && says "goes beyond the ticket"
 expect "flow.sh records the wait, with the stop's reason" test -n "$(state '.waiting.reason' | grep -F "Fixing F1 goes beyond the ticket")" \
-  && says "The wait on him is recorded, and the command that records his answer ends it"
-task decide F1 extend --reason "Javier extends the ticket to it" > /dev/null
-expect "His decision ends it" test "$(state '.waiting')" = "null"
+  && says "The wait on them is recorded, and the command that records their answer ends it"
+task decide F1 extend --reason "The developer extends the ticket to it" > /dev/null
+expect "Their decision ends it" test "$(state '.waiting')" = "null"
 
 # An interrupted review: a second runner is refused meanwhile, and the next run resumes the review
 reset
@@ -623,12 +627,12 @@ wait "$HOLDER" 2> /dev/null
 expect "A start is refused while another runner holds the lock, and saves nothing" test "$status" -eq 1 \
   -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" && says "One runs at a time"
 
-# Only Javier changes the session's settings, never a stage
+# Only the developer changes the session's settings, never a stage
 reset
 flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 output="$(flow_from claude --model claude-sonnet-5-5 --effort medium)"
 status=$?
-expect "A session with other settings than the task saved waits on Javier, and nothing switches" test "$status" -eq 2 \
+expect "A session with other settings than the task saved waits on the developer, and nothing switches" test "$status" -eq 2 \
   -a "$(state '.session.model')" = "claude-opus-5-5" -a "$(state '[.events[] | select(.event == "switch")] | length')" = "0"
 output="$(flow_from claude --model claude-opus-5-5 --effort high)"
 status=$?
@@ -682,18 +686,43 @@ output="$(flow_from claude --effort high)"
 status=$?
 expect "A later run records the effort the session read" test "$status" -eq 0 -a "$(state '.session.effort')" = "high" \
   -a "$(state '.events[-1] | "\(.event) \(.reason)"')" = "switch The session read its effort"
-expect "Recording it keeps the wait on Javier, since it isn't his answer" \
+expect "Recording it keeps the wait on the developer, since it isn't their answer" \
   test "$(state '.waiting.reason')" = "Which name the Splits section takes"
 output="$(flow_from claude --effort xhigh)"
 status=$?
-expect "Another effort than the saved one waits on Javier" test "$status" -eq 2 && says "Only Javier changes the effort"
+expect "Another effort than the saved one waits on the developer" test "$status" -eq 2 && says "Only the developer changes the effort"
 expect "The settings' stop records no wait of its own" test "$(state '[.events[] | select(.event == "wait")] | length')" = "1"
-task switch --model claude-opus-5-5 --effort xhigh --reason "Javier asked for xhigh" > /dev/null
-expect "task.sh switch, which records his answer, ends the wait" test "$(state '.waiting')" = "null" \
+task switch --model claude-opus-5-5 --effort xhigh --reason "The developer asked for xhigh" > /dev/null
+expect "task.sh switch, which records their answer, ends the wait" test "$(state '.waiting')" = "null" \
   -a "$(state '.session.effort')" = "xhigh"
 
-# A stop for Javier's answer at a stage that isn't his records the wait on him, with the stop's reason, and the
-# command that records his answer ends it: S3's Medium findings, then S4's approval
+# Claude Code gives its effort in CLAUDE_EFFORT, which a start without --effort reads. A given --effort wins, an
+# effort the family doesn't list is refused before anything is saved, and a shell Claude Code doesn't run isn't read
+reset
+claude_effort=xhigh
+output="$(flow_from claude start --model claude-opus-5-5 --no-ticket --context "$TMP/ticket.md")"
+status=$?
+expect "A start from Claude Code reads its effort from CLAUDE_EFFORT" test "$status" -eq 0 \
+  -a "$(state '.session.effort')" = "xhigh" && says "Session: claude-opus-5-5 at xhigh."
+reset
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md")"
+status=$?
+expect "A given --effort wins over CLAUDE_EFFORT" test "$status" -eq 0 -a "$(state '.session.effort')" = "high"
+reset
+claude_effort=extreme
+output="$(flow_from claude start --model claude-opus-5-5 --no-ticket --context "$TMP/ticket.md")"
+status=$?
+expect "A CLAUDE_EFFORT the family doesn't list is refused, with nothing saved" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" && says "claude models have no extreme effort"
+reset
+claude_effort=xhigh
+output="$(flow_from other start --model gpt-6.1-sol --no-ticket --context "$TMP/ticket.md")"
+status=$?
+expect "A shell Claude Code doesn't run doesn't read CLAUDE_EFFORT" test "$status" -eq 0 -a "$(state '.session.effort')" = "null"
+claude_effort=""
+
+# A stop for the developer's answer at a stage that isn't theirs records the wait on them, with the stop's reason, and the
+# command that records their answer ends it: S3's Medium findings, then S4's approval
 reset
 flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify design --risk schema --reason "A new race goal model" > /dev/null
@@ -702,21 +731,21 @@ task design "$TMP/design.md" > /dev/null
 design_answer "[$(finding Medium | jq -c 'del(.id, .route, .inScope)')]"
 output="$(flow_from other)"
 status=$?
-expect "Medium findings at S3 record a wait on Javier, with the stop's reason" test "$status" -eq 2 \
-  -a "$(state '.waiting.reason')" = "Review 1 has Medium findings. Ask Javier, then: task.sh stage S3 completed --reason <what Javier decided>, or revise the design: task.sh back S2 --reason <why>"
+expect "Medium findings at S3 record a wait on the developer, with the stop's reason" test "$status" -eq 2 \
+  -a "$(state '.waiting.reason')" = "Review 1 has Medium findings. Ask the developer, then: task.sh stage S3 completed --reason <what the developer decided>, or revise the design: task.sh back S2 --reason <why>"
 output="$(flow_from other)"
 status=$?
 expect "Another run at the same stop keeps the one wait" test "$status" -eq 2 \
   -a "$(state '[.events[] | select(.event == "wait")] | length')" = "1"
-task stage S3 completed --reason "Javier accepts F1's risk" > /dev/null
-expect "S3 completed with Javier's decision ends it" test "$(state '.waiting')" = "null" \
+task stage S3 completed --reason "The developer accepts F1's risk" > /dev/null
+expect "S3 completed with the developer's decision ends it" test "$(state '.waiting')" = "null" \
   -a "$(state '[.events[] | select(.event == "wait") | .status] | join(",")')" = "start,end"
 output="$(flow_from other)"
 status=$?
 expect "S4's approval records the next wait" test "$status" -eq 2 \
-  -a -n "$(state '.waiting.reason' | grep -F "Javier approves the model design, for design v1")"
-task approve schema --reason "Javier approved the RaceGoal model in the chat" > /dev/null
-expect "His approval ends it" test "$(state '.waiting')" = "null"
+  -a -n "$(state '.waiting.reason' | grep -F "The developer approves the model design, for design v1")"
+task approve schema --reason "The developer approved the RaceGoal model in the chat" > /dev/null
+expect "Their approval ends it" test "$(state '.waiting')" = "null"
 
 # A task two days old without a PR is warned of on every run, until its PR is open
 reset
@@ -728,7 +757,7 @@ output="$(flow_from claude)"
 status=$?
 expect "A task started more than two days ago without a PR is warned of, and the run goes on" test "$status" -eq 0 \
   -a -n "$(grep -F "and has no PR. A PR opens within 2 days of the branch: land what's done behind a flag" <<< "$output")"
-jq '.pr = {number: 151, url: "https://github.com/javier/summit-ios/pull/151"}' "$REPO/.dev/tasks/chore-race-screen.json" \
+jq '.pr = {number: 151, url: "https://github.com/example/summit-ios/pull/151"}' "$REPO/.dev/tasks/chore-race-screen.json" \
   > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 output="$(flow_from claude)"
 expect "Once it has a PR, it isn't" test -z "$(grep -F "has no PR" <<< "$output")"
@@ -742,7 +771,7 @@ printf '# Design\nA RaceGoal model.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
 design_answer "[]"
 flow_from claude > /dev/null
-task approve schema --reason "Javier approved the RaceGoal model" > /dev/null
+task approve schema --reason "The developer approved the RaceGoal model" > /dev/null
 flow_from claude > /dev/null
 mkdir -p "$REPO/ModelKit/Sources/ModelKit"
 commit_file ModelKit/Sources/ModelKit/RaceGoal.swift "    @Attribute(.unique) var raceID: UUID"

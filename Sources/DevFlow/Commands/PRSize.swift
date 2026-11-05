@@ -75,7 +75,7 @@ public enum CountedFiles {
 
 /// pr-size.sh: a branch's added lines of logic and infrastructure against the PR size target and limit:
 /// tickets are estimated at 300 lines at most, and a PR can land bigger, up to 500. Above 500, the check fails
-/// unless PR_SIZE_OVERRIDE carries the user's approval.
+/// unless PR_SIZE_OVERRIDE carries the developer's approval.
 public enum PRSizeCommand {
   // MARK: Public
 
@@ -96,7 +96,7 @@ public enum PRSizeCommand {
       Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(override)")
     } else {
       Log.error("PR size: \(summary), over the \(limit)-line limit")
-      Log.info("Split the work into more PRs. Going past the limit needs the user's explicit approval, then:")
+      Log.info("Split the work into more PRs. Going past the limit needs the developer's explicit approval, then:")
       Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" git push")
       Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
       throw Exit(1)
@@ -169,7 +169,7 @@ public enum PRSizeCommand {
       -h, --help    Show this help message
 
     Environment:
-      PR_SIZE_OVERRIDE="<reason>"  Allow going over the limit (needs the user's approval)
+      PR_SIZE_OVERRIDE="<reason>"  Allow going over the limit (needs the developer's approval)
       DEBUG=1                      List the count per file
     """
 

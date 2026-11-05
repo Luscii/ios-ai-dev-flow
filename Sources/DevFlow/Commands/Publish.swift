@@ -160,7 +160,7 @@ public enum PublishCommand {
       }
     }
 
-    // An update once Javier's review started returns the task to the PR stage itself, as task.sh back PR would
+    // An update once the developer's review started returns the task to the PR stage itself, as task.sh back PR would
     if state.stageStatus("S9") != "pending", state.stageStatus("S10") == "pending" {
       try task.back(to: "PR", reason: "publish.sh updates PR #\(pr) with candidate \(candidateID)")
     }
@@ -295,7 +295,9 @@ public enum PublishCommand {
     if published.succeeded == false {
       throw Failure("PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it.")
     }
-    Log.success("Candidate \(candidateID) is PR #\(pr): \(url). Javier reviews it next (S9), and only Javier merges.")
+    Log.success(
+      "Candidate \(candidateID) is PR #\(pr): \(url). The developer reviews it next (S9), and only the developer merges."
+    )
     try Log.write(task.load().show())
   }
 
@@ -312,10 +314,10 @@ public enum PublishCommand {
     Publishes the candidate S8 passed: pushes the branch, then opens its PR with --title and --body, the
     filled-in PR template, or updates the PR the task already has, or the branch's open PR when the task
     hasn't recorded one, keeping its body unless --body replaces it. Either way it adds a report of the candidate, its local checks, its review's code and UI/UX
-    outcomes, and its findings: fixed, decided by Javier, or deferred. A UI candidate's screenshots are
+    outcomes, and its findings: fixed, decided by the developer, or deferred. A UI candidate's screenshots are
     the captures named with --screenshot, uploaded to GitHub with their captions, or the text after #, as
     alt text; an update keeps the ones the PR shows of the same candidate unless --screenshot names new
-    ones. An update once Javier's review started returns the task to the PR stage itself. Then it ticks
+    ones. An update once the developer's review started returns the task to the PR stage itself. Then it ticks
     the uncounted files as viewed, and copies the ticket and the artifact's folder for the reviewer to
     .dev/review/<PR number>/. The artifact never goes on the PR.
 
@@ -333,11 +335,11 @@ public enum PublishCommand {
     """
 
   /// The report of the candidate: its commit, its checks, where the time went, the review's outcomes, and
-  /// each finding fixed, decided by Javier, or deferred
+  /// each finding fixed, decided by the developer, or deferred
   static func report(_ state: TaskState, images: String) throws -> [String] {
     let candidate = state.lastCandidate
     let s7 = try state.stage("S7")
-    // The review the report describes: the candidate's, or for the change Javier asked for, the last one before it
+    // The review the report describes: the candidate's, or for a change the developer asked for, the last one before it
     let review =
       s7["review"] != .null
       ? s7["review"] : (s7["history"].elements.compactMap { $0["review"] != .null ? $0["review"] : nil }.last ?? .null)
@@ -383,7 +385,7 @@ public enum PublishCommand {
       "",
       "Candidate \(candidate["id"].int ?? 0), `\(short(candidate["commit"]))`, from `origin/main` at `\(short(candidate["base"]))`, passed the final local gate. If the PR's head isn't `\(short(candidate["commit"]))`, this report doesn't cover it.",
       "",
-      "**Local checks**, run on `\(short(candidate["commit"]))` on Javier's Mac, not GitHub CI: \(checks.joined(separator: ", ")).",
+      "**Local checks**, run on `\(short(candidate["commit"]))` on the developer's computer, not GitHub CI: \(checks.joined(separator: ", ")).",
       "",
       "**Timings**: \(timings).",
       "",
@@ -391,7 +393,7 @@ public enum PublishCommand {
     let reviewer = "\(who["model"].string ?? "") at \(who["effort"].string ?? "")"
     if directed != .null {
       lines.append(
-        "**Change requested by Javier** at S9, not independently reviewed, since it is exactly what he asked: \(sentence(directed["reason"].string ?? ""))"
+        "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: \(sentence(directed["reason"].string ?? ""))"
       )
       lines.append("")
       if review != .null {
@@ -399,11 +401,13 @@ public enum PublishCommand {
           "**Last independent review**, of candidate \(review["candidate"].int ?? 0) (`\(short(review["commit"]))`) by \(reviewer), review \(review["id"].int ?? 0) run \(review["run"].int ?? 0):"
         )
       } else {
-        lines.append("**Independent review**: none on this task. Javier skipped it on the earlier candidates.")
+        lines.append("**Independent review**: none on this task. The developer skipped it on the earlier candidates.")
       }
     } else if s7["status"].string == "skipped" {
-      // The skip is Javier's decision, with its reason recorded, and S8 passed the candidate on it
-      lines.append("**Independent review**: skipped by Javier's decision. \(sentence(s7["reason"].string ?? ""))")
+      // The skip is the developer's decision, with its reason recorded, and S8 passed the candidate on it
+      lines.append(
+        "**Independent review**: skipped by the developer's decision. \(sentence(s7["reason"].string ?? ""))"
+      )
     } else {
       var line = "**Independent review** by \(reviewer), review \(review["id"].int ?? 0) run \(review["run"].int ?? 0)"
       if review["coverage"] != .null {
@@ -432,9 +436,9 @@ public enum PublishCommand {
       if finding["status"].string == "fixed" {
         line += "Fixed: \(sentence(finding["notes"].elements.last?["note"].string ?? ""))"
       } else if finding["decision"]["kind"].string == "accept" {
-        line += "Risk accepted by Javier: \(sentence(finding["decision"]["reason"].string ?? ""))"
+        line += "Risk accepted by the developer: \(sentence(finding["decision"]["reason"].string ?? ""))"
       } else if finding["decision"]["kind"].string == "reject" {
-        line += "Rejected by Javier: \(sentence(finding["decision"]["reason"].string ?? ""))"
+        line += "Rejected by the developer: \(sentence(finding["decision"]["reason"].string ?? ""))"
       } else {
         line += "Deferred: \(finding["remedy"].string ?? "")"
       }

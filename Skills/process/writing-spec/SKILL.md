@@ -1,6 +1,6 @@
 ---
 name: writing-spec
-description: Turn an approved plan for a new feature into a spec note in the Obsidian vault's specs/ folder. Use right after the user approves a feature plan in the chat, or when the user says "write the spec", "save the plan as a spec", "create a spec note", "spec this out".
+description: Turn an approved plan for a new feature into a spec note in the Obsidian vault's specs/ folder. Use right after the developer approves a feature plan in the chat, or when the developer says "write the spec", "save the plan as a spec", "create a spec note", "spec this out".
 ---
 
 # Writing a Spec
@@ -13,7 +13,7 @@ A new feature moves from idea to code in five steps (see `Docs/development-proce
 4. Split the spec into tickets with `writing-tickets`.
 5. Code it one ticket at a time.
 
-Start only once the user has approved the plan. The spec records what the grilling and the plan settled. Don't add decisions they didn't make: anything still unresolved goes under Further Notes as an open question.
+Start only once the developer has approved the plan. The spec records what the grilling and the plan settled. Don't add decisions they didn't make: anything still unresolved goes under Further Notes as an open question.
 
 When `.dev/skills/writing-spec.md` exists, read it too: the project's own additions to this skill, such as a section its specs always carry.
 
@@ -67,4 +67,4 @@ The links name the hub note and the roadmap note without their `.md`. The roadma
 
 ## After writing
 
-Give the user the note's path and a one-line summary, then move on to `writing-tickets`. That skill proposes the ticket breakdown for the user's approval before writing any ticket.
+Give the developer the note's path and a one-line summary, then move on to `writing-tickets`. That skill proposes the ticket breakdown for the developer's approval before writing any ticket.

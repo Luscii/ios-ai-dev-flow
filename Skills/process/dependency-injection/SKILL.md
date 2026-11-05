@@ -1,6 +1,6 @@
 ---
 name: dependency-injection
-description: The project's dependency injection patterns — per-Kit ServiceContainer, Module facade, Registrable, cross-module adapters, constructor injection. Use when the user says "wire it up", "register the service", "expose it from the module", "how do I inject this", "where does this service live", "Kit A needs something from Kit B", when adding any service to a container, when a service calls a Module or an `init` default builds a dependency, when code declares `static let shared` or static state, when a caseless enum or static function reads UserDefaults, files, `Bundle.main` or a system singleton like `UIApplication.shared`, or when tempted to use a singleton, @Injected, @Environment for services, or a DI framework.
+description: The project's dependency injection patterns — per-Kit ServiceContainer, Module facade, Registrable, cross-module adapters, constructor injection. Use when the developer says "wire it up", "register the service", "expose it from the module", "how do I inject this", "where does this service live", "Kit A needs something from Kit B", when adding any service to a container, when a service calls a Module or an `init` default builds a dependency, when code declares `static let shared` or static state, when a caseless enum or static function reads UserDefaults, files, `Bundle.main` or a system singleton like `UIApplication.shared`, or when tempted to use a singleton, @Injected, @Environment for services, or a DI framework.
 ---
 
 # Dependency Injection

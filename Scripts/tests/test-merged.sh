@@ -1,5 +1,5 @@
 #!/bin/bash
-# Regression tests for merged.sh: what follows Javier's merge of a task's PR, checked before anything changes
+# Regression tests for merged.sh: what follows the developer's merge of a task's PR, checked before anything changes
 #
 # Usage: ./Scripts/tests/test-merged.sh
 
@@ -12,12 +12,14 @@ TMP="$(cd "$TMP" && pwd -P)"
 failures=0
 # The tool the stand-ins' copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
-# Every start runs as Claude Code runs a session of its model
+# Every start runs as Claude Code runs a session of its model, and the vault is the config's whole path until a
+# case says otherwise
 export CLAUDECODE=1
+unset DEV_FLOW_VAULT
 mkdir -p "$TMP/bin" "$TMP/fake" "$TMP/after"
 
-# Stand-ins on the PATH. gh answers pr view --json with $TMP/fake/pr-<number>.json, and without it fails as gh does
-# for a PR it can't find. xcrun answers mcp-server status with $TMP/fake/status.json, and without it fails as xcrun
+# Stand-ins on the PATH. gh answers pr view --json with $TMP/fake/pr-<number>.json, through its --jq filter when
+# given one, and without it fails as gh does for a PR it can't find. xcrun answers mcp-server status with $TMP/fake/status.json, and without it fails as xcrun
 # does for a utility an older Xcode lacks.
 cat > "$TMP/bin/gh" <<STUB
 #!/bin/bash
@@ -25,7 +27,11 @@ if [ ! -e "$TMP/fake/pr-\$3.json" ]; then
   echo "GraphQL: Could not resolve to a PullRequest with the number of \$3. (repository.pullRequest)" >&2
   exit 1
 fi
-cat "$TMP/fake/pr-\$3.json"
+if [ "\${6:-}" = "--jq" ]; then
+  jq -r "\$7" "$TMP/fake/pr-\$3.json"
+else
+  cat "$TMP/fake/pr-\$3.json"
+fi
 STUB
 cat > "$TMP/bin/xcrun" <<STUB
 #!/bin/bash
@@ -130,7 +136,7 @@ t() {
 }
 
 # ready <slug> [note] [number]: a ticket's worktree on feat/<slug>, fresh from origin/main as wt new makes it, its
-# task started on the note ("" for none) and taken to Javier's review: a counted change and its test, files of their
+# task started on the note ("" for none) and taken to the developer's review: a counted change and its test, files of their
 # own in each case so a slug used again still changes something, the checks, the candidate, the review, the final
 # gate, and PR <number> published. SIZE is pr-size's count of its head.
 CHANGES=0
@@ -267,8 +273,8 @@ cp "$TMP/saved.json" "$(state_file)"
 answer OPEN
 output="$(merged)"
 status=$?
-expect "A PR GitHub shows open waits on Javier, exit 2, with nothing changed" \
-  '[ "$status" -eq 2 ] && says "merged on GitHub (OPEN): run merged.sh once Javier merges it" && unchanged'
+expect "A PR GitHub shows open waits on the developer, exit 2, with nothing changed" \
+  '[ "$status" -eq 2 ] && says "merged on GitHub (OPEN): run merged.sh once the developer merges it" && unchanged'
 rm "$TMP/fake/pr-151.json"
 output="$(merged)"
 status=$?
@@ -294,7 +300,7 @@ git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -am
 output="$(merged)"
 status=$?
 expect "A commit after the PR's head is in no PR, so the branch is kept" \
-  '[ "$status" -eq 1 ] && says "but PR #151 merged" && says "Ask Javier what becomes of them" && unchanged'
+  '[ "$status" -eq 1 ] && says "but PR #151 merged" && says "Ask the developer what becomes of them" && unchanged'
 git -C "$WT" checkout --quiet -B feat/race-splits HEAD~1
 
 echo "// A draft" > "$WT/Summit/Draft.swift"
@@ -324,6 +330,11 @@ jq 'del(.project.vault)' "$TMP/config.json" > "$WT/.dev/config.json"
 output="$(merged)"
 status=$?
 expect "A config that names no vault is refused" '[ "$status" -eq 1 ] && says "names no project.vault" && unchanged'
+jq '.project.vault = "summit"' "$TMP/config.json" > "$WT/.dev/config.json"
+output="$(merged)"
+status=$?
+expect "A vault under DEV_FLOW_VAULT while it isn't set is refused, saying how to set it" '[ "$status" -eq 1 ] \
+  && says "names summit, a folder under DEV_FLOW_VAULT, which this computer doesn" && says "export DEV_FLOW_VAULT=" && unchanged'
 cp "$TMP/config.json" "$WT/.dev/config.json"
 
 xcode "$WT/Summit.xcworkspace"
@@ -347,28 +358,31 @@ cp "$TMP/merged-answer.json" "$TMP/fake/pr-151.json"
 xcode "$MAIN/Summit.xcworkspace"
 output="$(merged)"
 status=$?
-expect "The merge is recorded, completing Javier's review, and after-merge runs in the worktree" \
+expect "The merge is recorded, completing the developer's review, and after-merge runs in the worktree" \
   '[ "$status" -eq 0 ] && [ "$(jq -r "[.stages[] | select(.id == \"S9\" or .id == \"S10\") | .status] | join(\" \")" \
     "$TMP/after/feat-race-splits.json")" = "completed completed" ] && grep -qxF "after-merge in $WT" "$TMP/after/calls.log"'
-expect "The ticket's task line is ticked with the merge's date, and no other line changes" \
-  'ticked race-splits-01-screen && grep -qxF -- "- [x] Feature: Race list [[race-list-01-rows]] ⏫ 🆔 rl-01 ✅ 2026-11-01" "$BACKLOG" \
+expect "The ticket's task line is ticked with the merge's date, no release in a project, and no other line changes" \
+  'ticked race-splits-01-screen && ! grep -q "released as" "$BACKLOG" \
+    && grep -qxF -- "- [x] Feature: Race list [[race-list-01-rows]] ⏫ 🆔 rl-01 ✅ 2026-11-01" "$BACKLOG" \
     && grep -qxF -- "- [ ] Feature: Splits export [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01" "$BACKLOG"'
 comment="PR #151, merged as \`${MERGE:0:7}\`: $SIZE counted lines against the estimate of 250."
 expect "The note is done, with the PR's counted size against its estimate, the count pr-size gave" \
   '[ "$SIZE" = "3" ] && done_with race-splits-01-screen "$comment"'
 expect "The worktree and its branch are removed, and the reminder to run /compact comes last" \
   'gone && says "its ticket is done, and its worktree and branch are removed" \
-    && [ "$(tail -n 1 <<< "$output")" = "End your reply by asking Javier to run /compact, so the next ticket starts from a short context." ]'
+    && [ "$(tail -n 1 <<< "$output")" = "End your reply by asking the developer to run /compact, so the next ticket starts from a short context." ]'
 
 # A squash merge leaves the branch's own commits off main, and counts the same
 clean
 ready race-squash race-splits-01-screen 152
 merge squash
-output="$(merged)"
+jq '.project.vault = "summit"' "$TMP/config.json" > "$WT/.dev/config.json"
+output="$(export DEV_FLOW_VAULT="$TMP/vault"; merged)"
 status=$?
 comment="PR #152, merged as \`${MERGE:0:7}\`: 3 counted lines against the estimate of 250."
 expect "A squash merge counts the size pr-size gave at the PR's head, and its branch is deleted" \
   '[ "$status" -eq 0 ] && done_with race-splits-01-screen "$comment" && ticked race-splits-01-screen && gone'
+expect "The vault is found as the config's folder under DEV_FLOW_VAULT" 'ticked race-splits-01-screen'
 
 # A note without an estimate, and an Xcode status that can't be read
 clean
@@ -489,6 +503,61 @@ expect "A task in the main checkout is refused, with no worktree to remove" \
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D feat/race-main
 rm -rf "$MAIN/.dev"
+
+# In the framework's own repository, from here to the end: the merge that tags its changelog's version puts the
+# release on the ticket's task line, and pulls the main checkout's main from origin/main, whatever upstream it
+# tracks. Its main tracks another remote's here, which is behind, and the main checkout is behind origin's main
+mkdir -p "$MAIN/Sources/DevFlow"
+echo "// The tool" > "$MAIN/Sources/DevFlow/Tool.swift"
+printf '# Changelog\n\n## 1.6.0\n\n- Any developer\n' > "$MAIN/CHANGELOG.md"
+git -C "$MAIN" add -A
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The framework"
+git -C "$MAIN" push --quiet origin main
+git init --quiet --bare "$TMP/other.git"
+git -C "$MAIN" remote add other "$TMP/other.git"
+git -C "$MAIN" push --quiet other main
+git -C "$MAIN" fetch --quiet other
+git -C "$MAIN" branch --quiet --set-upstream-to=other/main main
+clean
+ready race-release race-splits-01-screen 160
+merge
+git -C "$MAIN" checkout --quiet -B main HEAD~1
+git -C "$MAIN" branch --quiet --set-upstream-to=other/main main
+output="$(merged)"
+status=$?
+expect "The framework's merge that tags its version puts the release on the ticket's task line" '[ "$status" -eq 0 ] \
+  && says "as 1.6.0 and pushed it" && grep -qxF -- "- [x] Feature: Race splits, released as 1.6.0 (tagged 2026-11-04 as \`${MERGE:0:7}\`, PR #160) [[race-splits-01-screen]] ⏫ 🆔 rs-01 ⛔ rl-01 ✅ 2026-11-04" "$BACKLOG"'
+expect "and pulls the main checkout's main from origin/main, not the upstream it tracks" \
+  '[ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && gone'
+
+# A merge whose version another merge tagged releases nothing, with a main checkout on another branch left on it
+clean
+ready race-notes race-splits-02-export 161
+merge
+git -C "$MAIN" checkout --quiet -b elsewhere
+output="$(merged)"
+status=$?
+expect "A merge that tags no version leaves its task line without a release" '[ "$status" -eq 0 ] && says "1.6.0 is tagged already" \
+  && grep -qxF -- "- [x] Feature: Splits export [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01 ✅ 2026-11-04" "$BACKLOG"'
+expect "A main checkout on another branch is warned of and left on it, with nothing pulled" \
+  'says "The main checkout has elsewhere checked out, not main, so it wasn" \
+    && [ "$(git -C "$MAIN" branch --show-current)" = "elsewhere" ] && [ "$(git -C "$MAIN" rev-parse elsewhere)" = "$MERGE" ] && gone'
+git -C "$MAIN" checkout --quiet main
+git -C "$MAIN" branch --quiet -D elsewhere
+
+# A main with a commit of its own can't fast-forward: the pull warns, and the merge is recorded all the same
+clean
+ready race-diverged race-splits-01-screen 162
+merge
+git -C "$MAIN" checkout --quiet -B main HEAD~1
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Here only"
+local_main="$(git -C "$MAIN" rev-parse main)"
+output="$(merged)"
+status=$?
+expect "A main checkout that can't fast-forward is warned of and left as it was, with the merge recorded" \
+  '[ "$status" -eq 0 ] && says "The main checkout" && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main" \
+    && [ "$(git -C "$MAIN" rev-parse main)" = "$local_main" ] && ticked race-splits-01-screen && gone'
+git -C "$MAIN" checkout --quiet -B main origin/main
 
 echo
 if [ "$failures" -eq 0 ]; then

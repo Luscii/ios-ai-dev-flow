@@ -34,7 +34,10 @@ a script, with a recorded `--reason` escape only where a legitimate exception
 exists, shown to the reviewer; an agent remembers only what no script can decide.
 The framework carries nothing of any one project: a project's values come from its
 `.dev/config.json`, and a skill that needs one reads it through the tool. The spec
-is in the vault (`~/Vaults/Brain/javier/personal/product/dev-flow/specs/`).
+is in the `specs/` of the vault folder `./Scripts/config.sh vault` prints. No rule
+of the flow lives in an agent's private memory, which no other agent, model family
+or computer reads: a rule the developer gives goes into this repository, in its
+docs, a skill or a script.
 
 ## Development Process
 
@@ -43,25 +46,35 @@ pins. The full rules and their reasons are in `Docs/development-process.md`, the
 doc every project links, with the dated decisions behind them in its History. The
 hard rules:
 
-- A new feature starts with the `grilling` skill, then a plan presented in the
+- A new feature starts with the `grilling` skill, asking one question at a time
+  and one topic at a time in place of the skill's rounds, then a plan presented in the
   chat (never enter plan mode), then a spec (`writing-spec` skill), then tickets
-  (`writing-tickets` skill), with the user approving the plan and the ticket
+  (`writing-tickets` skill), with the developer approving the plan and the ticket
   breakdown. Bug fixes and chores skip this.
 - Never commit to `main`. Make each ticket's worktree with `./Scripts/wt.sh new
   <type>/<kebab-slug>`, which cuts the branch from `origin/main` under `.worktrees/`,
   and land it through a PR; `flow.sh start` refuses another branch name or base.
   Don't stack branches: the next slice starts from `main` after the previous PR merges.
   This repository has no files git doesn't track, so a new worktree needs no sync.
-- Agents only run locally, on the user's Mac. Never use cloud agents: no cloud
+- Agents only run locally, on the developer's computer. Never use cloud agents: no cloud
   sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
 - Every ticket works through the stages in `.dev/config.json` (S1–S10) with
   `./Scripts/flow.sh`. Start it once the worktree is ready: `flow.sh start --model
   <id> [--effort <level>] --ticket <note> --context <spec>`, with your
-  session's exact model and, when you can read it, its effort. A chore with no
+  session's exact model and, when you can read it, its effort. Claude Code gives
+  its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given. A chore with no
   ticket passes `--no-ticket` and a short note of its why and what done looks like
   as `--context` instead. Show
-  the user the checklist it prints at the start and whenever a stage changes, and
+  the developer the checklist it prints at the start and whenever a stage changes, and
   run `flow.sh` again once the step it stopped at is done.
+- Ask the developer each decision that's theirs as a question with two to four
+  options, the recommended first (Claude's `AskUserQuestion`), that stands on its
+  own, since the dialog may hide the chat.
+- Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a
+  call that changes files: a shell's directory may not carry over to the next call.
+- A review ticket changes no code and runs without `flow.sh`: it works in a
+  detached worktree at `origin/main`, records its findings in the ticket's
+  Comments, and proposes fix tickets for the developer's approval.
 - Design, implementation, fixes and every subagent run on the session's own model
   and effort. Only reviews run on the other family, with the reviewer
   `.dev/config.json` sets.
@@ -70,35 +83,38 @@ hard rules:
   and the generic skills in `Skills/`. Tests, the templates, other docs, and
   deleted lines don't count. One ticket is one PR, estimated at 150–300 counted
   lines, up to 500, the hard limit. Over 300 before any code, or heading past 500,
-  stop and propose a split. Never set `PR_SIZE_OVERRIDE` without the user's
+  stop and propose a split. Never set `PR_SIZE_OVERRIDE` without the developer's
   explicit approval in chat.
 - Nothing here is visual: a candidate is recorded with `task.sh candidate --no-ui
   --reason <why>`, and the reviewer judges the code, the suites and the docs.
 - Before the PR, the other family reviews the work locally: `flow.sh` hands a risky
-  task's design to it at S3, and the committed candidate at S7. Ask the user any
+  task's design to it at S3, and the committed candidate at S7. Ask the developer any
   open question first. When the final gate (S8) passes, open the PR without waiting
   to be asked, with `./Scripts/publish.sh` (`opening-pr` skill), which every later
-  push goes through too. Then stop: the user reviews the PR (S9), and only the
-  user merges.
+  push goes through too. Then stop: the developer reviews the PR (S9), and only the
+  developer merges.
 - Fix the local review's findings without waiting to be asked: Critical and High
-  always, Medium unless the user accepts its risk. Low ones wait, listed in the
-  report. Ask the user before rejecting a finding, accepting a risk, or a fix
+  always, Medium unless the developer accepts its risk. Low ones wait, listed in the
+  report. Ask the developer before rejecting a finding, accepting a risk, or a fix
   beyond the ticket, and record the answer (`task.sh decide`). A fix goes back
   through S4–S7 (`task.sh back S4`). Run at most two rounds of fixes on your own.
-- A change the user asks for at S9 that is exactly what they asked goes back with
-  `task.sh back S4 --by javier --reason <what they asked>`; one that goes further
+- A change the developer asks for at S9 that is exactly what they asked goes back with
+  `task.sh back S4 --by developer --reason <what they asked>`; one that goes further
   takes `task.sh back S4 --reason <why>` and a `targeted` recheck.
-- `flow.sh` records a wait on the user at each stop for their answer, and the
+- `flow.sh` records a wait on the developer at each stop for their answer, and the
   command that records the answer ends it. When a started task otherwise pauses
-  for the user's answer in the chat, record it with `task.sh wait start --reason
+  for the developer's answer in the chat, record it with `task.sh wait start --reason
   <what's asked>` before asking, and `task.sh wait end` once they answer. Push a
-  notification to the user's phone when waiting on them, if you have a push tool.
-- When the user says a PR merged, run `./Scripts/merged.sh` in its worktree. It
+  notification to the developer's phone when waiting on them, if you have a push tool.
+- When the developer says a PR merged, run `./Scripts/merged.sh` in its worktree. It
   checks the merge on GitHub and `origin/main` first, then records S10, which tags
   the merge commit with the version `CHANGELOG.md` names first and pushes the tag,
   once per version: a PR that releases renames Unreleased to its version. Then it
   marks the ticket done in the vault, with its counted size against its estimate,
-  and removes the worktree and local branch. End your reply by asking the user to
+  and removes the worktree and local branch. Here, it also writes the release on the
+  ticket's task line, "released as X.Y.Z (tagged <date> as `<sha>`, PR #N)", and
+  pulls `main` in the main checkout when it has `main` checked out. End your reply
+  by asking the developer to
   run `/compact`.
 - The generic skills (`Skills/process/`, `Skills/apple/`) and the process doc carry
   no project's values: a skill reads them through `./Scripts/config.sh <key>` and

@@ -24,7 +24,7 @@ struct SimulatorCheckTests {
           ;;
         "xctrace list devices")
           echo "== Devices =="
-          echo "Javier's iPhone (26.0) (\(device))"
+          echo "The developer's iPhone (26.0) (\(device))"
           for i in $(seq 3000); do echo "iPhone $i (26.0) ($(printf '%024d' "$i"))"; done
           echo "== Simulators =="
           ;;

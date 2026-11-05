@@ -1,6 +1,6 @@
 ---
 name: validate-ui
-description: Run the app on the iOS Simulator, and on the other platforms the project ships on, and visually verify a feature or UI change — previews first, then screenshots, log streaming, interaction. Use when the user says "let me see it", "show me how it looks", "does it actually work", "run it and check", "take a screenshot", "check it in the simulator", "try it out", "demo it", or after finishing UI work that should be confirmed in the running app rather than just compiled or unit-tested.
+description: Run the app on the iOS Simulator, and on the other platforms the project ships on, and visually verify a feature or UI change — previews first, then screenshots, log streaming, interaction. Use when the developer says "let me see it", "show me how it looks", "does it actually work", "run it and check", "take a screenshot", "check it in the simulator", "try it out", "demo it", or after finishing UI work that should be confirmed in the running app rather than just compiled or unit-tested.
 ---
 
 # Validate UI Changes
@@ -20,13 +20,13 @@ Check a UI change in its previews first, and go to the simulator only for what p
 | Each language the app ships in | Screens that read a dataset's rows, and anything that needs services wired up |
 | Empty, filled and error states a preview defines | The app on the other platforms it ships on, and what one saves for another |
 
-A visual change still reaches the user as screenshots of each changed screen, on its PR and in an Artifact, once the other family's local review has judged them (see the `opening-pr` skill). Previews settle the components first, so the simulator pass needs fewer rounds.
+A visual change still reaches the developer as screenshots of each changed screen, on its PR and in an Artifact, once the other family's local review has judged them (see the `opening-pr` skill). Previews settle the components first, so the simulator pass needs fewer rounds.
 
 The project's names come from its config: `./Scripts/config.sh name` is the app's name, which names the workspace (`<name>.xcworkspace`), the schemes (`<name> Dev`), the process and the simulators, and `./Scripts/config.sh bundleID` is the Prod bundle id, which a Dev build ends with `.dev`. Below, `<name>` and `<bundleID>` stand for them. Two files of the project's own add what's specific to it: `.dev/datasets.md`, its test data (see Test data), and `.dev/platforms.md`, its platforms beyond the iPhone (see Other platforms). When `.dev/skills/validate-ui.md` exists, read it too: the project's own additions to this skill, such as a permission prompt a check meets.
 
 ## Previews first
 
-Xcode's MCP server serves a workspace only from a folder the user permitted. The main checkout's folder is permitted once, with `sudo xcrun mcp-server allow-folder <main checkout> --always`, and that covers every worktree under its `.worktrees/`, so a new worktree's workspace opens without asking; `xcrun mcp-server status` lists the permitted folders. Connect at the start of every ticket, visual or not, right after setting up the worktree, so a missing permission shows while the user is still at the Mac. When `XcodeOpenWorkspace` answers that Xcode is waiting for the user's approval, as on a new Mac or after its permissions are reset, push a notification, ask the user to run that command, which needs `sudo`, and wait for it before `flow.sh start` or anything else, then connect again. `flow.sh start` checks the permission too, and refuses with exit 2 and the command while it's missing. The task hasn't started yet, so this wait isn't recorded. Later in the ticket the user may be following from the phone, where they can't approve it. The repository's `.mcp.json` and `.codex/config.toml` give Claude and Codex the `xcode` server, and allow the calls below without asking.
+Xcode's MCP server serves a workspace only from a folder the developer permitted. The main checkout's folder is permitted once, with `sudo xcrun mcp-server allow-folder <main checkout> --always`, and that covers every worktree under its `.worktrees/`, so a new worktree's workspace opens without asking; `xcrun mcp-server status` lists the permitted folders. Connect at the start of every ticket, visual or not, right after setting up the worktree, so a missing permission shows while the developer is still at the computer. When `XcodeOpenWorkspace` answers that Xcode is waiting for the developer's approval, as on a new Mac or after its permissions are reset, push a notification, ask the developer to run that command, which needs `sudo`, and wait for it before `flow.sh start` or anything else, then connect again. `flow.sh start` checks the permission too, and refuses with exit 2 and the command while it's missing. The task hasn't started yet, so this wait isn't recorded. Later in the ticket the developer may be following from the phone, where they can't approve it. The repository's `.mcp.json` and `.codex/config.toml` give Claude and Codex the `xcode` server, and allow the calls below without asking.
 
 1. **Connect** with `XcodeOpenWorkspace`, passing this worktree's `<name>.xcworkspace` by absolute path (run `./Scripts/generate.sh --auto` first if it's missing). Keep the `workspaceIdentifier` it returns and pass it to every later call, so previews render this worktree's sources and not the main checkout's.
 2. **Pick the scheme and simulator**: `XcodeSwitchScheme` to `<name> Dev`, since `AllTests` can't run previews, then `XcodeSwitchRunDestination` to this checkout's simulator, which `./Scripts/simulators.sh phone` names and creates on first use: `<name>` in the main checkout, `<name> <worktree>` in a worktree. Never leave a device as the destination. Xcode reloads an open workspace that `generate.sh` regenerates on `AllTests` and some other simulator, so switch both again after every `generate.sh`, before rendering.
@@ -45,10 +45,10 @@ When the check is part of a ticket and your tool has subagents (Claude's Agent t
 - the sources to give each capture with `--sources`
 - where to save the screenshots, such as a folder in the scratchpad
 - the notes it needs, such as the simulator quirks in memory, and the paths of `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/validate-ui.md` when the check needs them
-- to drive the simulator with the `rocketsim` CLI (the `rocketsim` skill), never the iOS Simulator MCP tool, whose request for access to the worktree's simulator is a prompt the user can't answer from the phone. A subagent that edited a Kit checks its compile with `./Scripts/build.sh --kit <Kit>`, which builds into the Kit's own folder, not the worktree's DerivedData
+- to drive the simulator with the `rocketsim` CLI (the `rocketsim` skill), never the iOS Simulator MCP tool, whose request for access to the worktree's simulator is a prompt the developer can't answer from the phone. A subagent that edited a Kit checks its compile with `./Scripts/build.sh --kit <Kit>`, which builds into the Kit's own folder, not the worktree's DerivedData
 - the `workspaceIdentifier` from Previews first, when it renders previews too. A Claude subagent shares the session's connection to Xcode, so it needs no approval of its own
 
-If Xcode or the simulator asks for something only the user can give, such as an approval or access to a device, the subagent stops and returns the request, and the session asks the user, recording the wait as AGENTS.md says. It never waits on a prompt the user can't see.
+If Xcode or the simulator asks for something only the developer can give, such as an approval or access to a device, the subagent stops and returns the request, and the session asks the developer, recording the wait as AGENTS.md says. It never waits on a prompt the developer can't see.
 
 The subagent works in your worktree, at its current state, uncommitted changes included, so it captures the ticket's changes and not `main`. Pass it the worktree's path. Tell it to build and install from there, and not to create a worktree, switch branches or commit. Don't build or test in that worktree while it runs, since two builds into one DerivedData folder collide.
 
@@ -81,14 +81,14 @@ App: scheme `<name> Dev`, configuration `Dev-Debug`, bundle id `<bundleID>.dev`.
 Every check takes its rows from the same place, so it can be repeated and reviewed:
 
 - **When `.dev/datasets.md` exists**, the app loads named test data in place, and the file says how: the launch argument, what each dataset loads and how they combine, where their rows and IDs are documented, how to tell a load finished, and what a load leaves set. Pick the datasets there, install with `simctl install` as in Run on simulator, since `run.sh` uninstalls the app first, and launch with the file's argument. When no dataset has the rows a check needs, the same PR adds or extends one, as the file says, and lists it there.
-- **When it doesn't exist**, the app has no datasets yet: every `run.sh` starts from an empty store, and a check that needs rows types them in through the app. The first ticket whose check needs rows no screen can enter adds the mechanism, a Dev build launched with named recipes that load their rows in place, and writes `.dev/datasets.md`. Leave no hand-made rows behind in a store the user keeps, whether typed into the app or set with sqlite3.
+- **When it doesn't exist**, the app has no datasets yet: every `run.sh` starts from an empty store, and a check that needs rows types them in through the app. The first ticket whose check needs rows no screen can enter adds the mechanism, a Dev build launched with named recipes that load their rows in place, and writes `.dev/datasets.md`. Leave no hand-made rows behind in a store the developer keeps, whether typed into the app or set with sqlite3.
 
 ## Reach a screen
 
 Tap there from the app's first screen, so every check takes the same path through the same rows. `.dev/datasets.md`, when it exists, says how to reach the screens its datasets fill.
 
 - **Wait about 1.5 s after each tap** before a screenshot, or it can show the screen before the tap.
-- **A prompt the app shows once**, such as a permission the simulator asks for on first use: tap through it in the subagent, since the user can't see the simulator, and say so in the report.
+- **A prompt the app shows once**, such as a permission the simulator asks for on first use: tap through it in the subagent, since the developer can't see the simulator, and say so in the report.
 
 ## Inspect
 

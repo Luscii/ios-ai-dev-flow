@@ -1,11 +1,11 @@
 ---
 name: ux-design
-description: Act as a UX designer for the app — design new flows and audit existing screens against Apple's Human Interface Guidelines and the patterns of Apple's own apps (Fitness, Health, Wallet, Reminders, Calendar, Notes). Use when the user says "how should this look/feel", "design the flow for X", "where should this button go", "is this Apple-like", "does this feel native", "sheet or push?", "UX review this screen", or before implementing any new screen whose interaction pattern isn't already decided. Required when a feature plan changes what a screen shows, and before presenting a visual change's screenshots.
+description: Act as a UX designer for the app — design new flows and audit existing screens against Apple's Human Interface Guidelines and the patterns of Apple's own apps (Fitness, Health, Wallet, Reminders, Calendar, Notes). Use when the developer says "how should this look/feel", "design the flow for X", "where should this button go", "is this Apple-like", "does this feel native", "sheet or push?", "UX review this screen", or before implementing any new screen whose interaction pattern isn't already decided. Required when a feature plan changes what a screen shows, and before presenting a visual change's screenshots.
 ---
 
 # UX Design
 
-The app should feel like Apple could have shipped it. That's the user's vision for it, in full in `Docs/vision.md`, and Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) are its rules. Every design decision gets justified by one of: (a) an HIG rule, (b) a pattern visible in an official Apple app, or (c) an existing convention of the app's. If none applies, simplify until one does.
+The app should feel like Apple could have shipped it. That's the developer's vision for it, in full in `Docs/vision.md`, and Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) are its rules. Every design decision gets justified by one of: (a) an HIG rule, (b) a pattern visible in an official Apple app, or (c) an existing convention of the app's. If none applies, simplify until one does.
 
 When `.dev/skills/ux-design.md` exists, read it too: the project's own additions to this skill, such as the reference apps closest to its domain, in its order.
 

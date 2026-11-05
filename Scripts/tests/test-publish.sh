@@ -66,7 +66,7 @@ case "\$*" in
       esac
       shift
     done
-    echo "https://github.com/javier/summit-ios/pull/151"
+    echo "https://github.com/example/summit-ios/pull/151"
     [ ! -e "$TMP/fake/attach-fails" ]
     ;;
   *) echo "unexpected gh \$*" >&2; exit 1 ;;
@@ -104,7 +104,7 @@ sized() {
 
 # publish: publish.sh, with the bodies the session would write for the candidate, template.md and rewritten.md
 publish() {
-  body "$TMP/template.md" "Javier reviews a finished candidate."
+  body "$TMP/template.md" "The developer reviews a finished candidate."
   body "$TMP/rewritten.md" "The body, rewritten."
   (cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh "$@" 2>&1)
 }
@@ -238,18 +238,18 @@ status=$?
 expect "A check failing after the final gate stops the publication" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "test didn't pass" <<< "$output")"
 
-# A candidate whose review Javier skipped passes S8 and is published, with the report saying so
+# A candidate whose review the developer skipped passes S8 and is published, with the report saying so
 reset
 to_s7 --no-ui
-task stage S7 skipped --reason "Javier skipped the review for this PR" > /dev/null
+task stage S7 skipped --reason "The developer skipped the review for this PR" > /dev/null
 task stage S8 active > /dev/null
 task stage S8 completed > /dev/null
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
-expect "A candidate whose review Javier skipped is published" test "$status" -eq 0 \
+expect "A candidate whose review the developer skipped is published" test "$status" -eq 0 \
   -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(state '.pr.number')" = "151"
 expect "The report says the review was skipped, and why" \
-  has "**Independent review**: skipped by Javier's decision. Javier skipped the review for this PR." "$TMP/fake/body.md"
+  has "**Independent review**: skipped by the developer's decision. The developer skipped the review for this PR." "$TMP/fake/body.md"
 expect "The report has no review outcomes to give" test -z "$(grep -F -- "- Code:" "$TMP/fake/body.md")" \
   -a -n "$(grep -F "**Findings**, after 0 rounds of fixes:" "$TMP/fake/body.md")"
 
@@ -274,13 +274,13 @@ status=$?
 expect "A current candidate opens its PR" test "$status" -eq 0 \
   -a "$(grep -c "^pr create --base main --head chore/race-screen --title Publish the review package" "$TMP/calls.log")" = "1"
 expect "The candidate is pushed" test "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$COMMIT"
-expect "The PR is saved and its stage completed" test "$(state '"\(.pr.number) \(.pr.url)"')" = "151 https://github.com/javier/summit-ios/pull/151" \
+expect "The PR is saved and its stage completed" test "$(state '"\(.pr.number) \(.pr.url)"')" = "151 https://github.com/example/summit-ios/pull/151" \
   -a "$(state '(.stages[] | select(.id == "PR")) | "\(.status) \(.candidate)"')" = "completed $COMMIT"
-expect "The body keeps the template's sections" has "Javier reviews a finished candidate." "$TMP/fake/body.md"
+expect "The body keeps the template's sections" has "The developer reviews a finished candidate." "$TMP/fake/body.md"
 expect "The report names the candidate's commit" has "Candidate 1, \`${COMMIT:0:7}\`" "$TMP/fake/body.md"
 expect "The report says where the time went" has "**Timings**: S" "$TMP/fake/body.md"
 expect "The report says the checks ran locally, not on GitHub CI" \
-  has "on Javier's Mac, not GitHub CI: build passed, check passed, test passed." "$TMP/fake/body.md"
+  has "on the developer's computer, not GitHub CI: build passed, check passed, test passed." "$TMP/fake/body.md"
 expect "The report gives the code and UI/UX outcomes apart" has "- Code: accepted. The splits are sound." "$TMP/fake/body.md"
 expect "UI/UX that doesn't apply says why" has "- UI/UX: not applicable. Only the store changed" "$TMP/fake/body.md"
 expect "A deferred Low finding is reported" \
@@ -295,7 +295,7 @@ expect "A body without an attribution ends with the report" test "$(tail -n 1 "$
 # before the body's closing attribution
 printf '\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' >> "$TMP/fake/body.md"
 task stage S9 active > /dev/null
-task back S4 --reason "Javier asked for the splits sorted" --fix F1 > /dev/null
+task back S4 --reason "The developer asked for the splits sorted" --fix F1 > /dev/null
 to_s8 "[]" "[{\"id\": \"F1\", \"status\": \"fixed\", \"note\": \"They sort on load.\"}]" --no-ui
 NEXT="$(git -C "$REPO" rev-parse HEAD)"
 sized
@@ -304,7 +304,7 @@ status=$?
 expect "A later candidate updates the saved PR instead of opening another" test "$status" -eq 0 \
   -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(grep -c "^pr edit 151 --body-file body.md" "$TMP/calls.log")" = "1" \
   -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$NEXT"
-expect "The updated body keeps the template's sections" has "Javier reviews a finished candidate." "$TMP/fake/body.md"
+expect "The updated body keeps the template's sections" has "The developer reviews a finished candidate." "$TMP/fake/body.md"
 expect "The report is replaced, not added to" test "$(grep -c "## Local review" "$TMP/fake/body.md")" = "1" \
   -a -z "$(grep -F "${COMMIT:0:7}" "$TMP/fake/body.md")"
 expect "The attribution stays the body's last line, after the report" \
@@ -316,9 +316,9 @@ expect "A note's own period isn't doubled" test -z "$(grep -F "on load.." "$TMP/
 expect "The rounds of fixes are reported" has "after 1 round of fixes" "$TMP/fake/body.md"
 expect "mark-viewed runs after every push" test "$(tr '\n' ' ' < "$TMP/viewed.log")" = "151 151 "
 
-# A change Javier asks for at S9, exactly as asked, updates the PR without a new review, and the report says so
+# A change the developer asks for at S9, exactly as asked, updates the PR without a new review, and the report says so
 task stage S9 active > /dev/null
-task back S4 --by javier --reason "Javier: rename the Splits section" > /dev/null
+task back S4 --by developer --reason "Rename the Splits section" > /dev/null
 to_s7 --no-ui
 task stage S7 completed > /dev/null
 task stage S8 active > /dev/null
@@ -327,10 +327,10 @@ LAST="$(git -C "$REPO" rev-parse HEAD)"
 sized
 output="$(publish)"
 status=$?
-expect "The change Javier asked for updates the PR" test "$status" -eq 0 \
+expect "The change the developer asked for updates the PR" test "$status" -eq 0 \
   -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$LAST"
-expect "The report says the candidate is Javier's change, not independently reviewed" \
-  has "**Change requested by Javier** at S9, not independently reviewed, since it is exactly what he asked: Javier: rename the Splits section." "$TMP/fake/body.md"
+expect "The report says the candidate is the developer's change, not independently reviewed" \
+  has "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: Rename the Splits section." "$TMP/fake/body.md"
 expect "The report names the last independent review and its candidate" \
   has "**Last independent review**, of candidate 2 (\`${NEXT:0:7}\`) by gpt-6.1-sol at high, review 1 run 1:" "$TMP/fake/body.md"
 
@@ -344,7 +344,7 @@ git -C "$REPO" push --quiet origin "$MOVED:refs/heads/main"
 git -C "$REPO" fetch --quiet origin main
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com rebase --quiet origin/main
 task stage S9 active > /dev/null
-task back S4 --by javier --reason "Javier: rebase on main" > /dev/null
+task back S4 --by developer --reason "The developer: rebase on main" > /dev/null
 to_s7 --no-ui
 task stage S7 completed > /dev/null
 task stage S8 active > /dev/null
@@ -362,7 +362,7 @@ OTHER="$(git -C "$TMP/origin.git" -c user.name=Other -c user.email=other@example
 git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$OTHER"
 EDITS="$(grep -c "^pr edit" "$TMP/calls.log")"
 task stage S9 active > /dev/null
-task back S4 --by javier --reason "Javier: one more line" > /dev/null
+task back S4 --by developer --reason "The developer: one more line" > /dev/null
 to_s7 --no-ui
 task stage S7 completed > /dev/null
 task stage S8 active > /dev/null
@@ -405,7 +405,7 @@ expect "A screenshot is attached with its caption as alt text" test "$status" -e
 expect "The body refers to the screenshot gh uploads" has "![The race screen after, in dark mode](screenshot-$CAPTURE.png)" "$TMP/fake/body.md"
 expect "The UI/UX outcome is reported" has "- UI/UX: accepted. The race screen reads well." "$TMP/fake/body.md"
 
-# An update of the same candidate keeps the screenshots the PR shows, and once Javier's review started it
+# An update of the same candidate keeps the screenshots the PR shows, and once the developer's review started it
 # returns to the PR stage itself
 task stage S9 active > /dev/null
 output="$(publish --body "$TMP/rewritten.md" --artifact "$TMP/artifact")"
@@ -414,7 +414,7 @@ expect "An update without --screenshot keeps the PR's screenshots of the candida
   -a "$(wc -l < "$TMP/attached.log" | tr -d ' ')" = "1" -a -n "$(grep -F "keeps the screenshots it shows of candidate 1" <<< "$output")"
 expect "The new body shows them still" has "![The race screen after, in dark mode](screenshot-$CAPTURE.png)" "$TMP/fake/body.md"
 expect "And the rewritten sections" has "The body, rewritten." "$TMP/fake/body.md"
-expect "Javier's review is returned to the PR stage, which completes again" \
+expect "The developer's review is returned to the PR stage, which completes again" \
   test "$(state '[.stages[] | select(.id == "PR" or .id == "S9") | .status] | join(" ")')" = "completed pending" \
   -a "$(state '.stages[] | select(.id == "S9") | .history | length')" = "1"
 output="$(publish --screenshot "$CAPTURE#The race screen, again" --artifact "$TMP/artifact")"
@@ -443,10 +443,10 @@ expect "Running it again updates that PR" test "$status" -eq 0 \
   -a "$(tail -1 "$TMP/attached.log")" = "screenshot-$CAPTURE.png#The race screen" \
   -a "$(state '(.stages[] | select(.id == "PR")) | .status')" = "completed"
 
-# The report credits the reviewer that ran the review, even after Javier switches the session's family
+# The report credits the reviewer that ran the review, even after the developer switches the session's family
 reset
 to_s8 "[]" "[]" --no-ui
-task switch --model gpt-6.1-sol --effort high --reason "Javier moved the task to Codex" > /dev/null
+task switch --model gpt-6.1-sol --effort high --reason "The developer moved the task to Codex" > /dev/null
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "A switch after the review keeps its reviewer in the report" test "$status" -eq 0 \
@@ -483,22 +483,22 @@ expect "Both are named at once" has "type prefix" <(echo "$output")
 rm "$TMP/fake/open-pr" "$TMP/fake/title"
 
 # The body follows the template, with nothing left of its comments, no artifact and no mention of an agent
-body "$TMP/bad.md" "Javier reviews a finished candidate."
+body "$TMP/bad.md" "The developer reviews a finished candidate."
 grep -v "^## How to verify" "$TMP/bad.md" > "$TMP/missing.md"
 refused "A body missing a heading of the template is refused, naming it" "misses the PR template's ## How to verify" \
   --title "Publish the review package" --body "$TMP/missing.md"
 printf '<!-- The problem or goal -->\n' >> "$TMP/bad.md"
 refused "A body keeping an HTML comment is refused" "keeps an HTML comment" --title "Publish the review package" --body "$TMP/bad.md"
-body "$TMP/bad.md" "Javier shows it in https://claude.ai/code/artifact/abc to @Codex."
+body "$TMP/bad.md" "The developer shows it in https://claude.ai/code/artifact/abc to @Codex."
 refused "A body linking an Artifact is refused" "links an Artifact" --title "Publish the review package" --body "$TMP/bad.md"
 expect "And one mentioning an agent, in any case" has "mentions @codex" <(echo "$output")
-SCHEMA="Yes: the splits" body "$TMP/bad.md" "Javier reviews a finished candidate."
+SCHEMA="Yes: the splits" body "$TMP/bad.md" "The developer reviews a finished candidate."
 refused "A schema change the classification doesn't have is refused" "Schema change says Yes" \
   --title "Publish the review package" --body "$TMP/bad.md"
-FLAGS="Gates the splits behind \`raceSplits\`" body "$TMP/bad.md" "Javier reviews a finished candidate."
+FLAGS="Gates the splits behind \`raceSplits\`" body "$TMP/bad.md" "The developer reviews a finished candidate."
 refused "A flag named while the diff neither changes nor reads one is refused" "Flags names a flag" \
   --title "Publish the review package" --body "$TMP/bad.md"
-body "$TMP/bad.md" "Javier reviews a finished candidate."
+body "$TMP/bad.md" "The developer reviews a finished candidate."
 sed -E 's|^[0-9]+ / ([0-9]+) added|999 / \1 added|' "$TMP/bad.md" > "$TMP/oversized.md"
 refused "A Size other than pr-size's count is refused, naming the count" "Size says 999, but pr-size counts $(size | cut -d' ' -f1)" \
   --title "Publish the review package" --body "$TMP/oversized.md"
@@ -506,7 +506,7 @@ refused "A Size other than pr-size's count is refused, naming the count" "Size s
 # An update that keeps the PR's body after the count changed says the new Size
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 task stage S9 active > /dev/null
-task back S4 --by javier --reason "Javier: one more line" > /dev/null
+task back S4 --by developer --reason "The developer: one more line" > /dev/null
 to_s7 --no-ui
 task stage S7 completed > /dev/null
 task stage S8 active > /dev/null

@@ -1,6 +1,6 @@
 ---
 name: localization
-description: "Use when adding, modifying, translating, auditing, or referencing user-facing text in any language. Use when working with LocalizationKit, Strings enum, .strings/.stringsdict files, plurals, translations, or localized seed data. Use when the user asks to translate, localize, add a new language, review translations, fix translation issues, do a full localization quality audit, or run a quality pass across all languages. Also use when translating the content the app ships with, such as seed data files. Also use to regenerate the Strings enum when the user says 'regenerate strings' or 'run swiftgen', or when a `Strings.X.y` reference doesn't compile. NEVER hardcode user-facing strings in views — always go through LocalizationKit."
+description: "Use when adding, modifying, translating, auditing, or referencing user-facing text in any language. Use when working with LocalizationKit, Strings enum, .strings/.stringsdict files, plurals, translations, or localized seed data. Use when the developer asks to translate, localize, add a new language, review translations, fix translation issues, do a full localization quality audit, or run a quality pass across all languages. Also use when translating the content the app ships with, such as seed data files. Also use to regenerate the Strings enum when the developer says 'regenerate strings' or 'run swiftgen', or when a `Strings.X.y` reference doesn't compile. NEVER hardcode user-facing strings in views — always go through LocalizationKit."
 ---
 
 # Localization

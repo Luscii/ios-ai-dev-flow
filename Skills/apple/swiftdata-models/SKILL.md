@@ -1,11 +1,11 @@
 ---
 name: swiftdata-models
-description: The project's SwiftData rules — CloudKit-safe @Model constraints, schema versioning/migration convention, LocalDataStore mutation rules, model file placement. Use when the user says "add a field/property to X", "store/persist/save Y", "new model/entity", "add a relationship", "we need a migration", "track Z per item", or any change touching a @Model, schema version, or index.
+description: The project's SwiftData rules — CloudKit-safe @Model constraints, schema versioning/migration convention, LocalDataStore mutation rules, model file placement. Use when the developer says "add a field/property to X", "store/persist/save Y", "new model/entity", "add a relationship", "we need a migration", "track Z per item", or any change touching a @Model, schema version, or index.
 ---
 
 # SwiftData Models (Project Rules)
 
-Models live in `ModelKit/Sources/ModelKit/Models/<Domain>/`, one folder per domain entity group. Schema versioning lives in `Models/Schema/`. These project invariants **override** generic SwiftData advice. A schema change is a risk `flow.sh` detects: it gets its own PR, and only after the user approves the model design.
+Models live in `ModelKit/Sources/ModelKit/Models/<Domain>/`, one folder per domain entity group. Schema versioning lives in `Models/Schema/`. These project invariants **override** generic SwiftData advice. A schema change is a risk `flow.sh` detects: it gets its own PR, and only after the developer approves the model design.
 
 When `.dev/skills/swiftdata-models.md` exists, read it first: the project's own additions to these rules, such as how its models sync, the accessors that read a model safely after a sync merge, and its reference models.
 

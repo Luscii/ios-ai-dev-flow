@@ -199,7 +199,7 @@ for stage in S7 S8; do
   task stage "$stage" completed > /dev/null
 done
 task stage PR active > /dev/null
-task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
+task published 151 https://github.com/example/summit-ios/pull/151 > /dev/null
 session_stages="$(state '[.stages[] | select(.owner == "session") | "\(.by.model) \(.by.effort)"] | unique | join(",")')"
 reviewer_stages="$(state '[.stages[] | select(.owner == "reviewer") | "\(.by.model) \(.by.effort)"] | unique | join(",")')"
 expect "Non-review stages inherit the session's model and effort" test "$session_stages" = "claude-opus-5-5 high"
@@ -248,8 +248,22 @@ configure '.families.claude.reviewer.effort = "max"'
 refused "A reviewer effort its family lacks is refused" "gpt models have no max effort" --model claude-opus-5-5 --effort high
 reset
 configure '.checklists.ticket[3].owner = "claude-sonnet-5-5"'
-refused "A stage owned by a model instead of a role is refused" "owned by the session, the reviewer, or javier" \
+refused "A stage owned by a model instead of a role is refused" "owned by the session, the reviewer, or the developer" \
   --model claude-opus-5-5 --effort high
+reset
+
+# The developer's role before 1.6.0 still reads, from a config and from a saved task, and the first save
+# writes it as developer
+configure '.checklists.ticket[9].owner = "javier" | .checklists.ticket[10].owner = "javier"'
+output="$(task start --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A config's stages owned by the developer's role before 1.6.0 start, and save, owned by developer" \
+  test "$status" -eq 0 -a "$(state '[.stages[9].owner, .stages[10].owner] | join(",")')" = "developer,developer"
+jq '.stages[9].owner = "javier"' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/saved.json" \
+  && mv "$TMP/saved.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(task classify routine --reason "A fix on an established pattern")"
+expect "A saved task's stage owned by that role reads as the developer's, and its next save says so" \
+  test -n "$(grep -F "[ ] S9  The developer's review · developer" <<< "$output")" -a "$(state '.stages[9].owner')" = "developer"
 reset
 echo "{" > "$CONFIG"
 refused "A broken configuration is refused" "" --model claude-opus-5-5 --effort high
@@ -281,7 +295,7 @@ reset
 task start --model claude-opus-5-5 --effort high > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
 task stage S4 active > /dev/null
-output="$(task stage S4 blocked --reason "Waiting for Javier's answer")"
+output="$(task stage S4 blocked --reason "Waiting for the developer's answer")"
 status=$?
 expected="chore-race-screen (ticket, started $(state .created))
 Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high.
@@ -289,14 +303,14 @@ Classification: routine: A fix on an established pattern
   [x] S1  Requirements and risk assessment · session: claude-opus-5-5 at high
   [-] S2  Technical design · skipped: Routine: A fix on an established pattern
   [-] S3  Independent architecture review · skipped: Routine: A fix on an established pattern
-  [!] S4  Implementation and tests · blocked: Waiting for Javier's answer
+  [!] S4  Implementation and tests · blocked: Waiting for the developer's answer
   [ ] S5  Local automated checks · session
   [ ] S6  Review candidate snapshot · session
   [ ] S7  Independent local review · reviewer
   [ ] S8  Final local gate · session
   [ ] PR  Open or update the PR · session
-  [ ] S9  Javier's review · Javier
-  [ ] S10 Merge · Javier"
+  [ ] S9  The developer's review · developer
+  [ ] S10 Merge · developer"
 expect "The checklist renders every stage" test "$status" -eq 0 -a "$output" = "$expected"
 expect "Status renders the same checklist after a restart" test "$(task status)" = "$expected"
 
@@ -350,14 +364,14 @@ output="$(task back S4 --reason "Again")"
 status=$?
 expect "Going back with no later results is refused" test "$status" -eq 1
 
-# A switch Javier asks for is recorded, and the reviewer follows the new family
+# A switch the developer asks for is recorded, and the reviewer follows the new family
 output="$(task switch --model gpt-6.1-sol --effort high)"
 status=$?
-expect "A switch needs the reason Javier gave" test "$status" -eq 1 -a "$(state '.session.model')" = "claude-opus-5-5"
-output="$(task switch --model gpt-6.1-sol --effort high --reason "Javier asked for GPT")"
+expect "A switch needs the reason the developer gave" test "$status" -eq 1 -a "$(state '.session.model')" = "claude-opus-5-5"
+output="$(task switch --model gpt-6.1-sol --effort high --reason "The developer asked for GPT")"
 status=$?
 expect "A switch is recorded, and the reviewer comes from the other family" test "$status" -eq 0 \
-  -a "$(state '.events[-1] | "\(.event) \(.from.model) \(.to.model) \(.reason)"')" = "switch claude-opus-5-5 gpt-6.1-sol Javier asked for GPT" \
+  -a "$(state '.events[-1] | "\(.event) \(.from.model) \(.to.model) \(.reason)"')" = "switch claude-opus-5-5 gpt-6.1-sol The developer asked for GPT" \
   -a "$(state '.reviewer.model')" = "claude-opus-5-5" -a "$(state '.stages[3].by.model')" = "gpt-6.1-sol" \
   -a "$(state '.stages[0].by.model')" = "claude-opus-5-5"
 
@@ -376,7 +390,7 @@ expect "S1 completes only by classifying the task" test "$status" -eq 1 -a -n "$
 output="$(task stage S2 skipped --reason "Small")"
 status=$?
 expect "Only a routine classification skips S2" test "$status" -eq 1 -a -n "$(grep -F "Only a routine classification" <<< "$output")"
-task stage S1 blocked --reason "Waiting for Javier" > /dev/null
+task stage S1 blocked --reason "Waiting for the developer" > /dev/null
 output="$(task stage S4 active)"
 status=$?
 expect "S4 waits for the classification" test "$status" -eq 1 -a -n "$(grep -F "Classify the task before S4" <<< "$output")"
@@ -397,7 +411,7 @@ output="$(task classify routine --reason "A long screen on the established List 
 status=$?
 expect "A long UI change on an established pattern can skip S2–S3" test "$status" -eq 0 \
   -a "$(state '[.stages[1:3][] | .status] | join(" ")')" = "skipped skipped" -a "$(state '.classification.detected | length')" = "0"
-task back S1 --reason "Javier added a field" > /dev/null
+task back S1 --reason "The developer added a field" > /dev/null
 change ModelKit/Sources/ModelKit/Models/Goals/RaceGoal.swift '    @Attribute(.unique) var raceID: UUID'
 output="$(task classify routine --reason "One line")"
 status=$?
@@ -472,8 +486,8 @@ expect "S3 needs a review that accepted the design" test "$status" -eq 1 -a -n "
 accept_design 1
 output="$(task stage S3 completed)"
 status=$?
-expect "A Medium finding needs Javier's decision" test "$status" -eq 1 -a -n "$(grep -F "give Javier's decision" <<< "$output")"
-task stage S3 completed --reason "Javier accepted one engine per store" > /dev/null
+expect "A Medium finding needs the developer's decision" test "$status" -eq 1 -a -n "$(grep -F "give the developer's decision" <<< "$output")"
+task stage S3 completed --reason "The developer accepted one engine per store" > /dev/null
 output="$(task stage S4 active)"
 status=$?
 expect "S4 starts once S3 accepted the design" test "$status" -eq 0
@@ -487,8 +501,8 @@ expect "A risk the changes show after S1 sends the task back to classify" test "
 # A stage blocked across a switch records the settings that completed it
 reset
 task start --model claude-opus-5-5 --effort high > /dev/null
-task stage S1 blocked --reason "Waiting for Javier" > /dev/null
-task switch --model gpt-6.1-sol --effort xhigh --reason "Javier asked for GPT" > /dev/null
+task stage S1 blocked --reason "Waiting for the developer" > /dev/null
+task switch --model gpt-6.1-sol --effort xhigh --reason "The developer asked for GPT" > /dev/null
 output="$(task classify routine --reason "A copy change")"
 status=$?
 expect "A stage blocked across a switch records the new settings when it completes" test "$status" -eq 0 \
@@ -722,7 +736,7 @@ expect "A Critical or High finding keeps S7 open" test "$status" -eq 1 -a -n "$(
 answer '[]' '["Should the splits show the stations?"]' "[$(earlier F1 fixed)]" > /dev/null
 output="$(task stage S7 completed)"
 status=$?
-expect "Questions for Javier keep S7 open" test "$status" -eq 1 -a -n "$(grep -F "asks Javier questions" <<< "$output")"
+expect "Questions for the developer keep S7 open" test "$status" -eq 1 -a -n "$(grep -F "asks the developer questions" <<< "$output")"
 answer > /dev/null
 echo "// later" >> "$REPO/RaceScreen.swift"
 output="$(task stage S7 completed)"
@@ -772,14 +786,14 @@ expect "S8 waits for S7" test "$status" -eq 1
 output="$(task stage S8 completed)"
 status=$?
 expect "A review with a blocking finding doesn't pass S8" test "$status" -eq 1 -a -n "$(grep -F "S8 passes the candidate S7 reviewed" <<< "$output")"
-output="$(task decide F1 accept --reason "Javier: fine for now")"
+output="$(task decide F1 accept --reason "The developer: fine for now")"
 status=$?
-expect "Javier accepts the risk of a Medium finding only" test "$status" -eq 1 -a -n "$(grep -F "Medium finding only. F1 is High" <<< "$output")" \
+expect "The developer accepts the risk of a Medium finding only" test "$status" -eq 1 -a -n "$(grep -F "Medium finding only. F1 is High" <<< "$output")" \
   -a "$(state '.findings[0].decision')" = "null"
 output="$(task decide F1 reject)"
 status=$?
-expect "A decision records what Javier decided" test "$status" -eq 1 -a "$(state '.findings[0].decision')" = "null"
-output="$(task decide F7 reject --reason "Javier: wrong")"
+expect "A decision records what the developer decided" test "$status" -eq 1 -a "$(state '.findings[0].decision')" = "null"
+output="$(task decide F7 reject --reason "The developer: wrong")"
 status=$?
 expect "A decision needs an open finding" test "$status" -eq 1 -a -n "$(grep -F "No finding F7 is open" <<< "$output")"
 task back S4 --reason "Fix F1" > /dev/null
@@ -804,8 +818,8 @@ task stage S7 completed > /dev/null
 task stage S8 active > /dev/null
 output="$(task stage S8 completed)"
 status=$?
-expect "A Medium finding needs a fix or Javier's decision" test "$status" -eq 1 -a -n "$(grep -F "F3 still need action" <<< "$output")"
-task decide F3 accept --reason "Javier, in the chat: the re-sort is fine for 1.23" > /dev/null
+expect "A Medium finding needs a fix or the developer's decision" test "$status" -eq 1 -a -n "$(grep -F "F3 still need action" <<< "$output")"
+task decide F3 accept --reason "The developer, in the chat: the re-sort is fine for 1.23" > /dev/null
 echo "// later" >> "$REPO/RaceScreen.swift"
 output="$(task stage S8 completed)"
 status=$?
@@ -829,61 +843,62 @@ output="$(task stage S8 completed)"
 status=$?
 expect "S8 passes a current review with every finding fixed, decided, or Low and deferred" test "$status" -eq 0 \
   -a -n "$(grep -F "[x] S8  Final local gate" <<< "$output")" \
-  -a -n "$(grep -F "  F3 Medium code · RaceScreen.swift:1 · accept by Javier: Javier, in the chat: the re-sort is fine for 1.23" <<< "$output")" \
+  -a -n "$(grep -F "  F3 Medium code · RaceScreen.swift:1 · accept by the developer: The developer, in the chat: the re-sort is fine for 1.23" <<< "$output")" \
   -a -n "$(grep -F "  F2 Low code · RaceScreen.swift:1 · deferred" <<< "$output")"
 
-# A change Javier asks for on the PR, exactly as asked, passes S7 without a review and adds no round of fixes
-output="$(task back S4 --by javier --reason "Javier: sort the splits by station")"
+# A change the developer asks for on the PR, exactly as asked, passes S7 without a review and adds no round of fixes
+output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
 status=$?
-expect "A change Javier asks for comes from the PR, which this task has none of" test "$status" -eq 1 \
+expect "A change the developer asks for comes from the PR, which this task has none of" test "$status" -eq 1 \
   -a -n "$(grep -F "this task has no PR yet" <<< "$output")" -a "$(state '.stages[3].status')" = "completed"
 task stage PR active > /dev/null
-task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
+task published 151 https://github.com/example/summit-ios/pull/151 > /dev/null
 task stage S9 active > /dev/null
 output="$(task back S4 --by codex --reason "Codex asked")"
 status=$?
-expect "Only Javier directs a change" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "completed"
-output="$(task back S4 --by javier --reason "Javier: sort the splits by station" --fix F2)"
+expect "Only the developer directs a change" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "completed"
+output="$(task back S4 --by developer --reason "The developer: sort the splits by station" --fix F2)"
 status=$?
-expect "A change Javier asks for fixes no finding" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "completed"
-output="$(task back S2 --by javier --reason "Javier: another store")"
+expect "A change the developer asks for fixes no finding" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "completed"
+output="$(task back S2 --by developer --reason "The developer: another store")"
 status=$?
-expect "A change Javier asks for returns to S4, S5 or S6" test "$status" -eq 1 -a -n "$(grep -F "returns to S4, S5 or S6" <<< "$output")"
-output="$(task back S4 --by javier --reason "Javier: sort the splits by station")"
+expect "A change the developer asks for returns to S4, S5 or S6" test "$status" -eq 1 -a -n "$(grep -F "returns to S4, S5 or S6" <<< "$output")"
+output="$(task back S4 --by "javier" --reason "The developer: sort the splits by station")"
 status=$?
-expect "A change Javier asks for is recorded for the next candidate" test "$status" -eq 0 \
-  -a "$(state '.directed.reason')" = "Javier: sort the splits by station" \
-  -a -n "$(grep -F "Next candidate: the change Javier asked for" <<< "$output")"
+expect "A change the developer asks for is recorded for the next candidate, with --by's value before 1.6.0" \
+  test "$status" -eq 0 -a "$(state '.directed.reason')" = "The developer: sort the splits by station" \
+  -a "$(state '[.events[] | select(.event == "back")][-1].by')" = "developer" \
+  -a -n "$(grep -F "Next candidate: the change the developer asked for" <<< "$output")"
 task stage S4 completed > /dev/null
 task stage S5 completed > /dev/null
 task stage S6 active > /dev/null
 output="$(task back S4 --reason "A change of the session's own")"
 status=$?
-expect "A return without Javier clears it" test "$status" -eq 0 -a "$(state '.directed')" = "null"
+expect "A return without the developer clears it" test "$status" -eq 0 -a "$(state '.directed')" = "null"
 task stage S4 completed > /dev/null
 task stage S5 completed > /dev/null
 task stage S6 active > /dev/null
-task back S4 --by javier --reason "Javier: sort the splits by station" > /dev/null
+task back S4 --by developer --reason "The developer: sort the splits by station" > /dev/null
 next_candidate
 output="$(task stage S7 completed)"
 status=$?
 expect "The candidate passes S7 without a review, and adds no round of fixes" test "$status" -eq 0 \
-  -a "$(state '.candidates[-1].directed.reason')" = "Javier: sort the splits by station" -a "$(state '.directed')" = "null" \
+  -a "$(state '.candidates[-1].directed.reason')" = "The developer: sort the splits by station" -a "$(state '.directed')" = "null" \
   -a "$(state '.reviewed | length')" = "2" \
-  -a -n "$(grep -F "[x] S7  Independent local review · reviewer: gpt-6.1-sol at high · candidate 3: the change Javier asked for, not independently reviewed" <<< "$output")"
+  -a -n "$(grep -F "[x] S7  Independent local review · reviewer: gpt-6.1-sol at high · candidate 3: the change the developer asked for, not independently reviewed" <<< "$output")"
 task stage S8 active > /dev/null
 output="$(task stage S8 completed)"
 status=$?
 expect "S8 passes it on its checks" test "$status" -eq 0 -a -n "$(grep -F "[x] S8  Final local gate" <<< "$output")"
 
-# Only Javier merges, so the merge completes his review
+# Only the developer merges, so the merge completes their review
 task stage PR active > /dev/null
-task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
+task published 151 https://github.com/example/summit-ios/pull/151 > /dev/null
 task stage S9 active > /dev/null
 output="$(task stage S10 completed)"
 status=$?
-expect "The merge completes Javier's review" test "$status" -eq 0 -a "$(state '.stages[-2].status')" = "completed" \
-  -a -n "$(grep -F "[x] S9  Javier's review" <<< "$output")" -a -n "$(grep -F "[x] S10 Merge" <<< "$output")"
+expect "The merge completes the developer's review" test "$status" -eq 0 -a "$(state '.stages[-2].status')" = "completed" \
+  -a -n "$(grep -F "[x] S9  The developer's review" <<< "$output")" -a -n "$(grep -F "[x] S10 Merge" <<< "$output")"
 
 # The merge runs the project's after-merge step once it's recorded: a step that fails, or none, is reported
 # with the merge still recorded
@@ -898,7 +913,7 @@ merged() {
   task stage S8 active > /dev/null
   task stage S8 completed > /dev/null
   task stage PR active > /dev/null
-  task published 151 https://github.com/javier/summit-ios/pull/151 > /dev/null
+  task published 151 https://github.com/example/summit-ios/pull/151 > /dev/null
   task stage S9 active > /dev/null
   task stage S10 completed
 }
@@ -1011,7 +1026,7 @@ expect "Origin's tags that can't be read are refused, rather than read as none" 
 rm -rf "$REPO/Sources" "$REPO/CHANGELOG.md"
 
 # A fix returns by its finding's route: a design finding to S1 or S2, and a fix beyond the ticket only once
-# Javier extends it
+# The developer extends it
 reset
 at_s6
 task candidate --no-ui --reason "Only the store changed" > /dev/null
@@ -1023,11 +1038,11 @@ expect "A design finding isn't fixed in S4" test "$status" -eq 1 -a "$(state '.s
   -a -n "$(grep -F "F1 change the design, so the fix starts from S1: back S1 --reason <why>, then classify design" <<< "$output")"
 output="$(task back S1 --reason "Redesign the splits")"
 status=$?
-expect "A fix beyond the ticket waits for Javier" test "$status" -eq 1 -a -n "$(grep -F "Fixing F2 goes beyond the ticket" <<< "$output")"
-output="$(task decide F1 extend --reason "Javier: yes")"
+expect "A fix beyond the ticket waits for the developer" test "$status" -eq 1 -a -n "$(grep -F "Fixing F2 goes beyond the ticket" <<< "$output")"
+output="$(task decide F1 extend --reason "The developer: yes")"
 status=$?
 expect "Only a fix beyond the ticket is extended" test "$status" -eq 1 -a -n "$(grep -F "Fixing F1 is within the ticket" <<< "$output")"
-task decide F2 extend --reason "Javier: fix the station names here too" > /dev/null
+task decide F2 extend --reason "The developer: fix the station names here too" > /dev/null
 output="$(task back S1 --reason "Redesign the splits")"
 status=$?
 expect "A design finding goes back to S1 for a routine task" test "$status" -eq 0 -a "$(state '.stages[0].status')" = "active"
@@ -1036,7 +1051,7 @@ status=$?
 expect "A design finding's fix can't skip the design" test "$status" -eq 1 -a "$(state '.stages[0].status')" = "active" \
   -a -n "$(grep -F "F1 change the design, so its fix needs a design and its review" <<< "$output")"
 
-# A Low finding waits unless the fix names it, and then a fix beyond the ticket still needs Javier
+# A Low finding waits unless the fix names it, and then a fix beyond the ticket still needs the developer
 reset
 at_s6
 task candidate --no-ui --reason "Only the store changed" > /dev/null
@@ -1047,10 +1062,10 @@ status=$?
 expect "A fix names open findings only" test "$status" -eq 1 -a -n "$(grep -F "No finding F2 is open" <<< "$output")"
 output="$(task back S4 --reason "Fix the station names" --fix F1)"
 status=$?
-expect "Fixing a Low finding beyond the ticket needs Javier" test "$status" -eq 1 -a -n "$(grep -F "Fixing F1 goes beyond the ticket" <<< "$output")"
+expect "Fixing a Low finding beyond the ticket needs the developer" test "$status" -eq 1 -a -n "$(grep -F "Fixing F1 goes beyond the ticket" <<< "$output")"
 output="$(task back S4 --reason "Fix something else")"
 status=$?
-expect "A fix that leaves a Low finding deferred doesn't need Javier" test "$status" -eq 0 -a "$(state '.fixing')" = "[]"
+expect "A fix that leaves a Low finding deferred doesn't need the developer" test "$status" -eq 0 -a "$(state '.fixing')" = "[]"
 reset
 at_s6
 task candidate --no-ui --reason "Only the store changed" > /dev/null
@@ -1064,7 +1079,7 @@ output="$(task classify routine --reason "Still routine")"
 status=$?
 expect "Nor can its fix skip the design" test "$status" -eq 1 -a -n "$(grep -F "F1 change the design, so its fix needs a design" <<< "$output")"
 
-# Two rounds of fixes run without Javier, a third review that still needs action stops for him, and a finding
+# Two rounds of fixes run without the developer, a third review that still needs action stops for them, and a finding
 # that survived two fixes needs its root cause before another
 reset
 at_s6
@@ -1076,16 +1091,16 @@ for round in 1 2; do
   next_candidate
   output="$(answer "[$(finding High F1)]" '[]' "[$(earlier F1 remains)]")"
 done
-expect "A third review that still needs action blocks S7 for Javier" test "$(state '.stages[6].status')" = "blocked" \
+expect "A third review that still needs action blocks S7 for the developer" test "$(state '.stages[6].status')" = "blocked" \
   -a "$(state '.findings[0].attempts')" = "2" \
-  -a -n "$(grep -F "Review 1 still finds F1 to act on after 2 rounds of fixes, the most without Javier" <<< "$output")"
+  -a -n "$(grep -F "Review 1 still finds F1 to act on after 2 rounds of fixes, the most without the developer" <<< "$output")"
 output="$(task back S4 --reason "A third fix")"
 status=$?
-expect "No third round of fixes without Javier" test "$status" -eq 1 -a -n "$(grep -F "after 2 rounds of fixes, the most without Javier" <<< "$output")"
+expect "No third round of fixes without the developer" test "$status" -eq 1 -a -n "$(grep -F "after 2 rounds of fixes, the most without the developer" <<< "$output")"
 output="$(task decide round)"
 status=$?
-expect "A round needs what Javier decided" test "$status" -eq 1 -a "$(state '.grants // [] | length')" = "0"
-task decide round --reason "Javier: one more round" > /dev/null
+expect "A round needs what the developer decided" test "$status" -eq 1 -a "$(state '.grants // [] | length')" = "0"
+task decide round --reason "The developer: one more round" > /dev/null
 output="$(task back S4 --reason "A third fix")"
 status=$?
 expect "A finding that survived two fixes needs its root cause first" test "$status" -eq 1 \
@@ -1097,7 +1112,7 @@ expect "The granted round runs once the root cause is recorded" test "$status" -
   -a "$(state '.findings[0].rootCauses[0] | "\(.attempts) \(.reason)"')" = "2 The sort runs in the view body"
 next_candidate
 output="$(answer "[$(finding Medium)]" '[]' "[$(earlier F1 fixed)]")"
-expect "The rounds Javier grants don't reset the count" test "$(state '.stages[6].status')" = "blocked" \
+expect "The rounds the developer grants don't reset the count" test "$(state '.stages[6].status')" = "blocked" \
   -a -n "$(grep -F "Findings, after 3 of 3 rounds of fixes:" <<< "$output")"
 
 # Only captures of the candidate's source count: an exploratory one, taken before a change to its sources,
@@ -1163,32 +1178,32 @@ expect "An amendment keeps the reason it replaces, and the skipped stages give t
   -a "$(state '.stages[1].reason')" = "Routine: Tiles and rows" \
   -a -n "$(grep -F "Classification: routine (amended): Tiles and rows" <<< "$output")"
 
-# A wait on Javier's answer in the chat shows on the checklist, and the timings count it as waiting on him
+# A wait on the developer's answer in the chat shows on the checklist, and the timings count it as waiting on them
 output="$(task wait end)"
 status=$?
 expect "A wait that didn't start can't end" test "$status" -eq 1
 output="$(task wait start)"
 status=$?
-expect "A wait says what Javier is asked" test "$status" -eq 1
+expect "A wait says what the developer is asked" test "$status" -eq 1
 output="$(task wait start --reason "Leave the Start button over Duration?")"
 status=$?
 expect "A wait shows on the checklist" test "$status" -eq 0 \
-  -a -n "$(grep -F "Waiting on Javier in the chat: Leave the Start button over Duration?" <<< "$output")"
+  -a -n "$(grep -F "Waiting on the developer in the chat: Leave the Start button over Duration?" <<< "$output")"
 output="$(task wait start --reason "Another question")"
 status=$?
 expect "One wait at a time" test "$status" -eq 1
 output="$(task wait end)"
 status=$?
 expect "Ending the wait clears it" test "$status" -eq 0 -a "$(state '.waiting')" = "null" \
-  -a -z "$(grep -F "Waiting on Javier in the chat" <<< "$output")"
+  -a -z "$(grep -F "Waiting on the developer in the chat" <<< "$output")"
 T='["2026-10-26T10:00:00Z", "2026-10-26T10:01:00Z", "2026-10-26T10:02:00Z", "2026-10-26T10:03:00Z", "2026-10-26T10:05:00Z",
   "2026-10-26T10:15:00Z"]'
 jq --argjson t "$T" '.events |= [to_entries[] | .value + {at: $t[.key]}]' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
   && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 output="$(task timings)"
-expect "The wait counts as waiting on Javier, and pauses the stage" \
-  test -n "$(grep -F "  Waiting on Javier's answer in the chat · 10m" <<< "$output")" \
-  -a -n "$(grep -E "^chore-race-screen: .*, 10m waiting on Javier" <<< "$output")" \
+expect "The wait counts as waiting on the developer, and pauses the stage" \
+  test -n "$(grep -F "  Waiting on the developer's answer in the chat · 10m" <<< "$output")" \
+  -a -n "$(grep -E "^chore-race-screen: .*, 10m waiting on the developer" <<< "$output")" \
   -a -n "$(grep -F "  S4  Implementation and tests · " <<< "$output")" -a -z "$(grep -F "visits" <<< "$output")"
 
 # A stage that changes during a wait doesn't take the wait's time, and the wait's end resumes the stage active then
@@ -1208,7 +1223,7 @@ jq --argjson t "$T" '.events |= [to_entries[] | .value + {at: $t[.key]}]' "$REPO
 output="$(task timings)"
 expect "A wait keeps its time while the stages change under it, and its end resumes the stage active then" \
   test -n "$(grep -F "  S4  Implementation and tests · 3m" <<< "$output")" \
-  -a -n "$(grep -F "  Waiting on Javier's answer in the chat · 10m" <<< "$output")" \
+  -a -n "$(grep -F "  Waiting on the developer's answer in the chat · 10m" <<< "$output")" \
   -a -n "$(grep -F "  S5  Local automated checks · " <<< "$output")" -a -z "$(grep -F "S5  Local automated checks · 0s" <<< "$output")"
 
 # The timings replay the events: each stage's time and visits, the checks, and the summary line
@@ -1230,7 +1245,7 @@ expect "The timings give each stage's time, its visits, and the checks" test "$s
 output="$(task timings --summary)"
 status=$?
 expect "The summary is one line" test "$status" -eq 0 -a "$(wc -l <<< "$output" | tr -d ' ')" = "1" \
-  -a -n "$(grep -F "S1 3m, S4 48m, S5 12m" <<< "$output")" -a -n "$(grep -F "3 check runs, 12m; 0s waiting on Javier" <<< "$output")"
+  -a -n "$(grep -F "S1 3m, S4 48m, S5 12m" <<< "$output")" -a -n "$(grep -F "3 check runs, 12m; 0s waiting on the developer" <<< "$output")"
 
 # A risk that lands in a PR of its own: S4 refuses the paths outside its ownPR, unless --shared-pr says why they
 # land with it. The sample config's schema lands with ModelKit's sources and tests, and the datasets.
@@ -1244,7 +1259,7 @@ task stage S2 completed > /dev/null
 task stage S3 active > /dev/null
 accept_design
 task stage S3 completed > /dev/null
-task approve schema --reason "Javier approved the RaceGoal model" > /dev/null
+task approve schema --reason "The developer approved the RaceGoal model" > /dev/null
 task stage S4 active > /dev/null
 change ModelKit/Tests/ModelKitTests/RaceGoalTests.swift '// The race goal'
 change RaceKit/Sources/RaceKit/RaceView.swift 'struct RaceView {}'
@@ -1577,8 +1592,8 @@ printf '{"mcpServers": {"xcode": {"type": "stdio", "command": "xcrun", "args": [
 xcode_permits "/Users/summit/Code/other-ios"
 output="$(start_from claude --model claude-opus-5-5 --effort high)"
 status=$?
-expect "A main checkout Xcode doesn't permit is Javier's to fix, exit 2, with the command he runs" test "$status" -eq 2 \
-  -a ! -e "$START" -a -n "$(grep -F "Ask Javier to run: sudo xcrun mcp-server allow-folder $REPO --always" <<< "$output")"
+expect "A main checkout Xcode doesn't permit is the developer's to fix, exit 2, with the command they run" test "$status" -eq 2 \
+  -a ! -e "$START" -a -n "$(grep -F "Ask the developer to run: sudo xcrun mcp-server allow-folder $REPO --always" <<< "$output")"
 xcode_permits "$TMP"
 output="$(start_from claude --model claude-opus-5-5 --effort high)"
 status=$?

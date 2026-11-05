@@ -3,7 +3,7 @@ import TaskEngine
 
 // MARK: - MergedCommand
 
-/// merged.sh: what follows Javier's merge of the task's PR, as one command in its worktree. It checks the merge on
+/// merged.sh: what follows the developer's merge of a task's PR, as one command in its worktree. It checks the merge on
 /// GitHub and origin/main, the branch, the ticket's records and Xcode before anything changes, then records S10,
 /// marks the ticket done in the vault with the PR's counted size against its estimate, and removes the worktree
 /// and its branch. One run at a time per repository. See "After the merge" in Docs/development-process.md.
@@ -36,7 +36,7 @@ public enum MergedCommand {
     var problems: [String] = []
     if isMerged == false {
       problems.append(
-        "PR #\(number) isn't merged on GitHub (\(pr["state"].string ?? view.text)): run merged.sh once Javier merges it"
+        "PR #\(number) isn't merged on GitHub (\(pr["state"].string ?? view.text)): run merged.sh once the developer merges it"
       )
     } else if ctx.gitOutput(["fetch", "--quiet", "origin", "main"]).succeeded == false
       || ctx.gitOutput(["merge-base", "--is-ancestor", merge, "origin/main"]).succeeded == false
@@ -47,7 +47,7 @@ public enum MergedCommand {
     }
     if isMerged, let current = ctx.headCommit, current != head {
       problems.append(
-        "The branch is at \(current.prefix(7)), but PR #\(number) merged \(head.prefix(7)): its commits after that are in no PR, so merged keeps the branch. Ask Javier what becomes of them"
+        "The branch is at \(current.prefix(7)), but PR #\(number) merged \(head.prefix(7)): its commits after that are in no PR, so merged keeps the branch. Ask the developer what becomes of them"
       )
     }
     if ctx.isDirty {
@@ -60,9 +60,9 @@ public enum MergedCommand {
       )
     }
     let note = state.ticket.flatMap { $0.isEmpty ? nil : $0 }
-    let backlog = Merged.backlog(ctx.project.vault)
+    let backlog = Merged.backlog(ctx.vault)
     if let note {
-      problems += ticketProblems(note, backlog: backlog)
+      problems += ticketProblems(note, backlog: backlog, unset: ctx.vaultUnset)
     }
     problems += xcodeProblems(ctx)
     guard problems.isEmpty, let date else {
@@ -73,9 +73,13 @@ public enum MergedCommand {
 
     try task.stage("S10", "completed")
     try task.afterMerge()
+    // The framework's merge that tags its version releases it, which its task line says, and its main checkout
+    // takes it in, all read before the worktree is gone
+    let framework = ctx.isFramework
     if let note, let backlog {
       let size = try PRSizeCommand.count(ctx, commit: head, base: "\(merge)^1")
-      try markDone(note, backlog: backlog, pr: number, merge: merge, date: date, size: size)
+      let release = framework ? releaseNote(ctx, merge: merge, date: date, pr: number) : nil
+      try markDone(note, backlog: backlog, pr: number, merge: merge, date: date, size: size, release: release)
     } else {
       Log.info("No ticket to mark done: the task started without one")
     }
@@ -86,10 +90,14 @@ public enum MergedCommand {
       throw Failure("The worktree is removed, but not its branch: git -C \(main) branch -D \(branch)")
     }
 
+    if framework {
+      pull(main, ctx)
+    }
+
     Log.success(
       "PR #\(number)'s merge is recorded\(note == nil ? "" : ", its ticket is done"), and its worktree and branch are removed. The worktree's folder is gone: go on from \(main)."
     )
-    Log.write("End your reply by asking Javier to run /compact, so the next ticket starts from a short context.")
+    Log.write("End your reply by asking the developer to run /compact, so the next ticket starts from a short context.")
   }
 
   // MARK: Internal
@@ -97,14 +105,16 @@ public enum MergedCommand {
   static let usage = """
     Usage: merged.sh
 
-    Once Javier merged this worktree's PR, records the merge and cleans up after it. It first checks, changing
+    Once the developer merged this worktree's PR, records the merge and cleans up after it. It first checks, changing
     nothing and naming every problem at once, that GitHub shows the PR merged with its merge commit on
     origin/main, that the branch holds exactly the PR's head with no change uncommitted, that the ticket's task
     line is in the vault's backlog, and that Xcode doesn't have the worktree's workspace open. Then it records
     S10, which tags the framework's version in its own repository and runs the project's after-merge step, ticks
     the ticket's task line with the merge date, sets its note's status to done with the PR's counted size against
     its estimate in its Comments, removes the worktree and its branch from the main checkout, and reminds you to
-    ask Javier to run /compact. One run at a time per repository: another waits for it.
+    ask the developer to run /compact. In the framework's own repository, the task line of a merge that tags a
+    version says it's released as that version, and the main checkout's main is pulled from origin/main, when
+    the checkout has main checked out. One run at a time per repository: another waits for it.
     """
 
   // MARK: Private
@@ -139,13 +149,15 @@ public enum MergedCommand {
 
   /// Why the ticket can't be marked done: a note or backlog that can't be read, no vault, or no task line linking
   /// the note
-  private static func ticketProblems(_ note: String, backlog: String?) -> [String] {
+  private static func ticketProblems(_ note: String, backlog: String?, unset: String?) -> [String] {
     var problems: [String] = []
     if FileManager.default.isReadableFile(atPath: note) == false {
       problems.append("The ticket's note can't be read: \(note)")
     }
     guard let backlog else {
-      return problems + ["\(Project.configFile) names no project.vault, so the ticket's task line can't be found"]
+      return problems + [
+        unset ?? "\(Project.configFile) names no project.vault, so the ticket's task line can't be found"
+      ]
     }
     guard let tasks = try? String(contentsOfFile: backlog, encoding: .utf8) else {
       return problems + ["The vault's backlog can't be read: \(backlog)"]
@@ -160,7 +172,7 @@ public enum MergedCommand {
   }
 
   /// Xcode's open workspaces in the worktree, when the project's agents use Xcode's MCP server. A status that
-  /// can't be read is a warning, as Javier decided on 2026-11-04: refusing would stop every merge's cleanup
+  /// can't be read is a warning, as the developer decided on 2026-11-04: refusing would stop every merge's cleanup
   /// whenever Xcode changes its output.
   private static func xcodeProblems(_ ctx: Context) -> [String] {
     guard StartGates.usesXcode(ctx) else {
@@ -181,10 +193,11 @@ public enum MergedCommand {
   /// The ticket done: its task line ticked with the merge date, its note's status done, and the PR's counted size
   /// against its estimate in its Comments, each file written whole and only when it changes
   private static func markDone(
-    _ note: String, backlog: String, pr number: Int, merge: String, date: String, size: Int,
+    _ note: String, backlog: String, pr number: Int, merge: String, date: String, size: Int, release: String?,
   ) throws {
     let tasks = try contents(of: backlog)
-    try save(Merged.tick(tasks, note: Merged.name(note), date: date) ?? tasks, over: tasks, to: backlog)
+    let ticked = Merged.tick(tasks, note: Merged.name(note), date: date, release: release)
+    try save(ticked ?? tasks, over: tasks, to: backlog)
     let text = try contents(of: note)
     let against =
       Merged.estimate(text).map { " against the estimate of \($0)." }
@@ -192,6 +205,34 @@ public enum MergedCommand {
     let marker = "PR #\(number), merged as"
     let comment = "### \(date) — Merged\n\n\(marker) `\(merge.prefix(7))`: \(size) counted lines\(against)"
     try save(Merged.done(text, comment: comment, marker: marker), over: text, to: note)
+  }
+
+  /// The release note of a framework's merge that its changelog's version tags: released as X.Y.Z (tagged <date>
+  /// as `<sha>`, PR #N). Nil when that version's tag is another commit's, as when the PR releases nothing
+  private static func releaseNote(_ ctx: Context, merge: String, date: String, pr number: Int) -> String? {
+    guard let version = try? Framework.version(at: ctx.root),
+      ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\(version)^{commit}"]) == merge
+    else {
+      return nil
+    }
+
+    return "released as \(version) (tagged \(date) as `\(merge.prefix(7))`, PR #\(number))"
+  }
+
+  /// The main checkout's main brought to origin/main, which the next worktree starts from, when the checkout has
+  /// main checked out, whatever upstream it configures. Anything else is warned of: the merge is recorded either way
+  private static func pull(_ main: String, _ ctx: Context) {
+    let branch = ctx.git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: main) ?? "a detached HEAD"
+    let command = "git -C \(main) pull --ff-only origin main"
+    if branch != "main" {
+      Log.warning(
+        "The main checkout has \(branch) checked out, not main, so it wasn't pulled: git -C \(main) switch main && \(command)"
+      )
+    } else if ctx.gitOutput(["pull", "--ff-only", "--quiet", "origin", "main"], in: main, errorOutput: .terminal)
+      .succeeded == false
+    {
+      Log.warning("The main checkout's main didn't fast-forward to origin/main: \(command)")
+    }
   }
 
   private static func contents(of path: String) throws -> String {
@@ -270,16 +311,22 @@ enum Merged {
     }
   }
 
-  /// The backlog with that line ticked and the date stamped at its end, where the Tasks plugin reads it, or as it
-  /// is when the line is ticked already; nil when no task line links the note
-  static func tick(_ backlog: String, note: String, date: String) -> String? {
+  /// The backlog with that line ticked and the date stamped at its end, where the Tasks plugin reads it, and a
+  /// release's note after its title, or as it is when the line is ticked already; nil when no task line links the
+  /// note
+  static func tick(_ backlog: String, note: String, date: String, release: String? = nil) -> String? {
     var lines = backlog.components(separatedBy: "\n")
     guard let index = taskLine(lines, note: note) else {
       return nil
     }
 
     if let line = lines[index].wholeMatch(of: /(\s*)- \[ \] (.*?)\s*/) {
-      lines[index] = "\(line.1)- [x] \(line.2) ✅ \(date)"
+      var text = String(line.2)
+      // A release's note goes after the title, before the link, unless the line has one
+      if let release, text.contains("released as") == false, let link = text.range(of: " [[\(note)") {
+        text.insert(contentsOf: ", \(release)", at: link.lowerBound)
+      }
+      lines[index] = "\(line.1)- [x] \(text) ✅ \(date)"
     }
     return lines.joined(separator: "\n")
   }

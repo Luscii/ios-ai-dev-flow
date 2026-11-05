@@ -1,7 +1,7 @@
 import Foundation
 import TaskEngine
 
-/// dev deploy: the project's deploy step (S12), run only when Javier asks. Neither flow nor task runs it, and
+/// dev deploy: the project's deploy step (S12), run only when the developer asks. Neither flow nor task runs it, and
 /// install writes no shim for it: Scripts/deploy.sh is the project's own implementation, by convention.
 /// Tests: Scripts/tests/test-task.sh.
 public enum DeployCommand {
@@ -37,6 +37,6 @@ public enum DeployCommand {
   static let usage = """
     Usage: deploy.sh
 
-    Runs the project's deploy step (steps.deploy, or Scripts/deploy.sh), only when Javier asks for a deploy.
+    Runs the project's deploy step (steps.deploy, or Scripts/deploy.sh), only when the developer asks for a deploy.
     """
 }

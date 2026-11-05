@@ -1,6 +1,6 @@
 ---
 name: adding-service
-description: Add a new service to an existing Kit following the project's protocol-first pattern (Creator/Finder/Updater/Deleter naming, AutoMockable, constructor injection). Use when the user says "add a service", "we need something that creates/finds/updates/deletes X", "extract this logic out of the view", "add business logic for X", or any new protocol + implementation in a *Kit package.
+description: Add a new service to an existing Kit following the project's protocol-first pattern (Creator/Finder/Updater/Deleter naming, AutoMockable, constructor injection). Use when the developer says "add a service", "we need something that creates/finds/updates/deletes X", "extract this logic out of the view", "add business logic for X", or any new protocol + implementation in a *Kit package.
 ---
 
 # Adding a Service

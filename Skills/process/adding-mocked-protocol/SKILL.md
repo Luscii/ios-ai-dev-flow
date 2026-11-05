@@ -1,6 +1,6 @@
 ---
 name: adding-mocked-protocol
-description: Create AutoMockable protocols and write tests against Sourcery-generated mocks — injection via constructor, verifying call counts and arguments. Use when the user says "write tests for X", "mock this service", "test this without hitting the database", when a new protocol needs a mock, or when verifying how a dependency was called in Swift Testing. Also use to regenerate mocks when the user says "run sourcery" or "the mock is missing/stale", when a `*Mock` type doesn't exist or doesn't compile, or right after an AutoMockable protocol changes.
+description: Create AutoMockable protocols and write tests against Sourcery-generated mocks — injection via constructor, verifying call counts and arguments. Use when the developer says "write tests for X", "mock this service", "test this without hitting the database", when a new protocol needs a mock, or when verifying how a dependency was called in Swift Testing. Also use to regenerate mocks when the developer says "run sourcery" or "the mock is missing/stale", when a `*Mock` type doesn't exist or doesn't compile, or right after an AutoMockable protocol changes.
 ---
 
 # Adding a Mocked Protocol and Writing Tests

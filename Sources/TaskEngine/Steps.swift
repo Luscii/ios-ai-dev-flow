@@ -17,7 +17,7 @@ public enum Steps {
   public static let names = ["check", "verify-ui", "after-merge", "validate-release", "deploy"]
 
   /// The checks: a non-empty list, each with its name and command. Never a command string, a skip or a
-  /// convention script (Javier, 2026-11-04)
+  /// convention script (the developer, 2026-11-04)
   public static func checks(_ config: JSON) throws -> [JSON] {
     let checks = config["steps"]["check"].elements
     guard checks.isEmpty == false, checks.allSatisfy({ $0["name"].string != nil && $0["command"].string != nil })

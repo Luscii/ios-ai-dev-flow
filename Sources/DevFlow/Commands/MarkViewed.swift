@@ -2,7 +2,7 @@ import Foundation
 
 /// mark-viewed.sh: a PR's files that don't count toward its size, ticked as viewed on GitHub, so its Files
 /// changed tab leaves only the logic and infrastructure pr-size counts. The Viewed checkbox is per person, and
-/// gh acts as Javier, so the files show as viewed to Javier. GitHub unticks a file whenever a push changes it,
+/// gh acts as the developer, so the files show as viewed to them. GitHub unticks a file whenever a push changes it,
 /// so this runs again after every push. See "Viewed files" in Docs/development-process.md.
 /// Tests: Scripts/tests/test-mark-viewed.sh
 public enum MarkViewedCommand {

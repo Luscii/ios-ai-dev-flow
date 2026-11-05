@@ -125,7 +125,7 @@ Every Kit belongs to one of four layers, listed in the Kit layer rules, `.dev/ki
 
 A new Kit gets a `layer` line in the layer rules; the check fails on a Kit without one. When a dependency you need is forbidden, use a bridge protocol or move the shared code down a layer.
 
-A known offender is an `exception` line in the same file, naming the ticket that removes it. The check fails on an exception that is no longer needed, so the PR that fixes an offender deletes its line. A new exception needs the user's approval and a ticket to remove it.
+A known offender is an `exception` line in the same file, naming the ticket that removes it. The check fails on an exception that is no longer needed, so the PR that fixes an offender deletes its line. A new exception needs the developer's approval and a ticket to remove it.
 
 ## Where Should This File Go?
 

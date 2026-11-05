@@ -419,38 +419,38 @@ called "resume" && called "thread-7" && grep -qF -- "- The design to review, ver
 expect "The recheck reviews the revised design in the reviewer's session" test $? -eq 0 -a "$status" -eq 0 \
   -a "$(state '.stages[2].review | "\(.outcome) \(.design) \(.run)"')" = "accepted 3 2" -a -n "$(grep -F "It accepted design v3" <<< "$output")"
 
-# An accepted review doesn't replace Javier's approval of a schema's model design
+# An accepted review doesn't replace the developer's approval of a schema's model design
 task stage S3 completed > /dev/null
 output="$(task stage S4 active)"
 status=$?
-expect "A schema design still needs Javier's approval" test "$status" -eq 1 \
-  -a -n "$(grep -F "doesn't replace Javier's approval: Javier approves the model design, for design v3" <<< "$output")"
-task approve schema --reason "Javier approved the RaceGoal model in chat" > /dev/null
+expect "A schema design still needs the developer's approval" test "$status" -eq 1 \
+  -a -n "$(grep -F "doesn't replace the developer's approval: The developer approves the model design, for design v3" <<< "$output")"
+task approve schema --reason "The developer approved the RaceGoal model in chat" > /dev/null
 output="$(task stage S4 active)"
 status=$?
-expect "Once Javier approves, S4 starts on the accepted design" test "$status" -eq 0 \
+expect "Once the developer approves, S4 starts on the accepted design" test "$status" -eq 0 \
   -a "$(state '.approvals[0] | "\(.risk) \(.design)"')" = "schema 3"
 
-# A design edited after its review isn't covered by it, or by Javier's approval
+# A design edited after its review isn't covered by it, or by the developer's approval
 reset claude-opus-5-5 high
 at_s3
 verdict '[]'
 review_from claude architecture --context "$TMP/ticket.md" > /dev/null
 task stage S3 completed > /dev/null
-task approve schema --reason "Javier approved it" > /dev/null
+task approve schema --reason "The developer approved it" > /dev/null
 echo "And a second model." >> "$TMP/design.md"
 output="$(task stage S4 active)"
 status=$?
 expect "A design edited after its review can't start S4" test "$status" -eq 1 -a -n "$(grep -F "changed after design v1" <<< "$output")"
 
-# Questions only Javier can answer block S3, and an answer in no schema fails
+# Questions only the developer can answer block S3, and an answer in no schema fails
 reset claude-opus-5-5 high
 at_s3
 verdict '[]' '["Does a race goal replace the time goal?"]'
 output="$(review_from claude architecture --context "$TMP/ticket.md")"
 status=$?
-expect "Questions for Javier block S3" test "$status" -eq 2 -a "$(state '.reviews[0].runs[0].status')" = "needs-input" \
-  -a "$(state '.stages[2] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks Javier: Does a race goal replace the time goal?"
+expect "Questions for the developer block S3" test "$status" -eq 2 -a "$(state '.reviews[0].runs[0].status')" = "needs-input" \
+  -a "$(state '.stages[2] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Does a race goal replace the time goal?"
 reset claude-opus-5-5 high
 at_s3
 fake answer "Looks good to me."
@@ -475,8 +475,8 @@ verdict '[{"severity": "Critical", "location": "Storage", "evidence": "Goals are
   "expected": "Goals survive", "remedy": "Keep the goals table"}]' '["Should old goals convert to race goals?"]'
 output="$(review_from claude architecture --context "$TMP/ticket.md")"
 status=$?
-expect "A blocking finding with questions sends the design back, and blocks S2 for Javier" test "$status" -eq 2 \
-  -a "$(state '.stages[1] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks Javier: Should old goals convert to race goals?" \
+expect "A blocking finding with questions sends the design back, and blocks S2 for the developer" test "$status" -eq 2 \
+  -a "$(state '.stages[1] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should old goals convert to race goals?" \
   -a "$(state '.stages[2].history[-1].review.outcome')" = "changes-required"
 task stage S2 active > /dev/null
 task design "$TMP/design.md" > /dev/null
@@ -586,7 +586,7 @@ output="$(review_from claude code --context "$TMP/ticket.md")"
 expect "A long answer comes back bounded" test "$(grep -c "^Low: finding" <<< "$output")" = "200" \
   -a "$(grep -c "… 300 more lines in .dev/tasks/chore-race-screen/reviews/1/run-1.md" <<< "$output")" = "1"
 
-# The reviewer has questions only Javier can answer: exit 2, so the session can ask, and S7 is blocked
+# The reviewer has questions only the developer can answer: exit 2, so the session can ask, and S7 is blocked
 reset claude-opus-5-5 high
 at_s7
 code_result '[]' '[]' '["Should the splits show the station names?"]'
@@ -594,7 +594,7 @@ output="$(review_from claude code --context "$TMP/ticket.md")"
 status=$?
 expect "A reviewer with questions stops with exit 2, and blocks S7" test "$status" -eq 2 \
   -a "$(state '.reviews[0].runs[0].status')" = "needs-input" \
-  -a "$(state '.stages[6] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks Javier: Should the splits show the station names?" \
+  -a "$(state '.stages[6] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should the splits show the station names?" \
   -a "$(grep -c "station names" <<< "$output")" = "2"
 
 # Interrupted: the reviewer stops, the run is marked interrupted, and its session can still be resumed
@@ -703,7 +703,7 @@ expect "The recheck reviews the new candidate, and keeps each finding's id" test
   -a "$(state '[.findings[] | "\(.id) \(.status) \(.attempts)"] | join(", ")')" = "F1 fixed 0, F2 open 1" \
   -a "$(state '.reviews[0].runs | map(.candidate) | join(" ")')" = "$CANDIDATE $FIXED $FIXED"
 
-# A third review that still has findings to act on stops for Javier, with exit 2
+# A third review that still has findings to act on stops for the developer, with exit 2
 reset claude-opus-5-5 high
 at_s7
 code_result "[$(code_finding High)]"
@@ -723,9 +723,9 @@ for round in 1 2; do
   output="$(review_from claude resume 1 --coverage full --reason "The fix touches the whole screen")"
   status=$?
 done
-expect "A third review that still has findings stops for Javier" test "$status" -eq 2 \
+expect "A third review that still has findings stops for the developer" test "$status" -eq 2 \
   -a "$(state '.stages[6].status')" = "blocked" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
-  -a -n "$(grep -F "after 2 rounds of fixes, the most without Javier, so Javier decides" <<< "$output")" \
+  -a -n "$(grep -F "after 2 rounds of fixes, the most without the developer, so the developer decides" <<< "$output")" \
   -a -n "$(grep -F "Review the whole candidate again" "$TMP/calls.log")"
 
 # Answers that aren't a code result fail, even when the reviewer exits normally
@@ -828,12 +828,12 @@ for args in "design" "code --context $TMP/missing.md" "resume 4" "resume"; do
   expect "Refused: review.sh $args" test "$status" -eq 1 -a ! -e "$TMP/calls.log"
 done
 
-# After Javier moves the task to GPT, an earlier review by GPT can't be resumed: start a new one
+# After the developer moves the task to GPT, an earlier review by GPT can't be resumed: start a new one
 reset claude-opus-5-5 high
 at_s7
 review_from claude code --context "$TMP/ticket.md" > /dev/null
 rm -f "$TMP/calls.log"
-"$REPO/Scripts/task.sh" switch --model gpt-6.1-sol --effort high --reason "Javier moved it to Codex" > /dev/null
+"$REPO/Scripts/task.sh" switch --model gpt-6.1-sol --effort high --reason "The developer moved it to Codex" > /dev/null
 output="$(review_from other resume 1)"
 status=$?
 expect "A review by the old reviewer isn't resumed after a switch" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \

@@ -136,6 +136,10 @@ public struct TaskState {
   public init(json: JSON, now: String) {
     self.json = json
     self.now = now
+    // A task saved before 1.6.0 names the developer's stages by the old value, which reads as theirs from here
+    for (index, stage) in stages.enumerated() where Self.role(stage["owner"].string) != stage["owner"].string {
+      self.json["stages"][index]["owner"] = .string(Self.role(stage["owner"].string) ?? "")
+    }
   }
 
   // MARK: Public
@@ -181,8 +185,8 @@ public struct TaskState {
     json["findings"].elements.filter { $0["status"].string == "open" }
   }
 
-  /// The open findings that need a fix or Javier: a Low one waits as deferred, Javier accepts the risk of a
-  /// Medium one, and Javier rejects any one as wrong
+  /// The open findings that need a fix or the developer: a Low one waits as deferred, they accept the risk of a
+  /// Medium one, and the developer rejects any one as wrong
   public var needsAction: [JSON] {
     openFindings.filter { $0["severity"].string != "Low" && $0["decision"]["kind"].isIn("accept", "reject") == false }
   }
@@ -266,7 +270,17 @@ public struct TaskState {
     findings.compactMap { $0["id"].string }.joined(separator: ", ")
   }
 
-  /// Who works a stage: the session or the reviewer, with the settings the task saved, or Javier
+  /// A role as the flow reads it: "javier", the developer's before 1.6.0, is "developer", so a config, a saved task
+  /// or a --by that still says it reads the same, and no project migrates
+  public static func role(_ value: String?) -> String? {
+    if value == "javier" {
+      "developer"
+    } else {
+      value
+    }
+  }
+
+  /// Who works a stage: the session or the reviewer, with the settings the task saved, or the developer
   public func by(stage: JSON) -> JSON {
     switch stage["owner"].string {
     case "session":
@@ -274,7 +288,7 @@ public struct TaskState {
     case "reviewer":
       json["reviewer"]
     default:
-      ["who": "Javier"]
+      ["who": "developer"]
     }
   }
 
@@ -389,8 +403,8 @@ public struct TaskState {
     }
   }
 
-  /// Whether returning to stage i, at S6 or before, to fix findings is allowed: past the rounds Javier
-  /// allows, a design finding after the design, a fix beyond the ticket without Javier, or a third fix of a
+  /// Whether returning to stage i, at S6 or before, to fix findings is allowed: past the rounds the developer
+  /// allows, a design finding after the design, a fix beyond the ticket without the developer, or a third fix of a
   /// finding before its root cause is investigated, are refused
   public func route(to i: Int, named: [String]) throws {
     let todo = try addressed(named: named)
@@ -401,7 +415,7 @@ public struct TaskState {
     }
     if capped {
       throw TaskError(
-        "\(Self.ids(todo)) still need action after \(rounds) rounds of fixes, the most without Javier. Ask Javier for another round (decide round --reason <what Javier decided>), or to decide each finding (decide <id> <accept|reject|extend> --reason <what Javier decided>)"
+        "\(Self.ids(todo)) still need action after \(rounds) rounds of fixes, the most without the developer. Ask the developer for another round (decide round --reason <what the developer decided>), or to decide each finding (decide <id> <accept|reject|extend> --reason <what the developer decided>)"
       )
     }
     let designFindings = todo.filter { $0["route"].string == "design" }
@@ -414,7 +428,7 @@ public struct TaskState {
     let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
     if beyond.isEmpty == false {
       throw TaskError(
-        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask Javier: decide <id> <extend|accept|reject> --reason <what Javier decided>"
+        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: decide <id> <extend|accept|reject> --reason <what the developer decided>"
       )
     }
     let unexplained = todo.filter { finding in

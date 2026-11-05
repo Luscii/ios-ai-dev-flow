@@ -1,6 +1,6 @@
 ---
 name: roadmap
-description: Read and update the project's product docs in the Obsidian vault — product roadmap (with premium markers) and task backlog. Use when the user says "what's on the roadmap", "what's next", "add X to the backlog", "mark X as shipped/done", "plan the next release", "what's planned for 1.12", "add a feature idea", "update the roadmap", or when shipped work should be reflected in product docs.
+description: Read and update the project's product docs in the Obsidian vault — product roadmap (with premium markers) and task backlog. Use when the developer says "what's on the roadmap", "what's next", "add X to the backlog", "mark X as shipped/done", "plan the next release", "what's planned for 1.12", "add a feature idea", "update the roadmap", or when shipped work should be reflected in product docs.
 ---
 
 # Roadmap & Backlog
@@ -12,7 +12,7 @@ Product docs live in the vault folder `./Scripts/config.sh vault` prints (access
 | `YYYY-MM-DD-HHMM-product-roadmap.md` | **Implementation status** across the product's pillars, the roadmap's own sections | Marking things shipped/planned, adding items to a pillar |
 | `<folder>-tasks.md` | **Flat actionable backlog** (Obsidian Tasks plugin) | Concrete work items, release milestones, priorities, dates |
 
-Vision flows downstream: an idea enters the roadmap as a 📋 item (💎 if premium), becomes tasks when actionable, and the roadmap item flips to ✅ when shipped. Done tasks are archived to `archive/<folder>-tasks-done.md`. A folder with no roadmap note keeps the backlog alone: everything below about the roadmap waits until the user starts one.
+Vision flows downstream: an idea enters the roadmap as a 📋 item (💎 if premium), becomes tasks when actionable, and the roadmap item flips to ✅ when shipped. Done tasks are archived to `archive/<folder>-tasks-done.md`. A folder with no roadmap note keeps the backlog alone: everything below about the roadmap waits until the developer starts one.
 
 When `.dev/skills/roadmap.md` exists, read it too: the project's own additions to this skill, such as its pillars or another folder of the vault it keeps.
 
@@ -34,7 +34,7 @@ Append to the `## Tasks` section (the source of truth — the `## Open` block is
 - Priority emojis: 🔺 highest, ⏫ high, 🔼 medium, 🔽 low, ⏬ lowest — one or none.
 - 📅 dates only for items that must surface in the cross-area dashboards (releases always have one); plain features stay undated, ordered by priority.
 - Place the task in the correct release group (before the matching `Release X.Y.Z` line).
-- Marking done: check the box and append `✅ YYYY-MM-DD`. The Tasks plugin only stamps boxes ticked inside Obsidian, so a box ticked by editing the file needs the date written out. Never move done items to the archive yourself; that's the user's weekly review.
+- Marking done: check the box and append `✅ YYYY-MM-DD`. The Tasks plugin only stamps boxes ticked inside Obsidian, so a box ticked by editing the file needs the date written out. Never move done items to the archive yourself; that's the developer's weekly review.
 
 ## Updating the roadmap
 

@@ -2,7 +2,7 @@ import Foundation
 import TaskEngine
 
 /// flow.sh: this worktree's task through its stages: each step that needs no one, the design and the candidate
-/// handed to the other family's reviewer, and a stop at the session's next turn or at what only Javier decides.
+/// handed to the other family's reviewer, and a stop at the session's next turn or at what only the developer decides.
 /// The session that owns the task runs it, and keeps its own model and effort for everything it does. See
 /// "Task progress" in Docs/development-process.md. Tests: Scripts/tests/test-flow.sh
 public enum FlowCommand {
@@ -114,6 +114,10 @@ public enum FlowCommand {
           "Give the reviewers a chore's short note with its why and what done looks like: --context <file>"
         )
       }
+      // Claude Code gives its session's effort in CLAUDE_EFFORT, so a start without --effort needn't remember it
+      if effort.isEmpty, ctx.environment["CLAUDECODE"]?.isEmpty == false {
+        effort = ctx.environment["CLAUDE_EFFORT"] ?? ""
+      }
       _ = try task.start(model: model, effort: effort)
       try task.update { state in
         state.recordTicket(ticket ?? "")
@@ -127,11 +131,11 @@ public enum FlowCommand {
     var state = try task.load()
     let savedModel = state.json["session"]["model"].string ?? ""
     let savedEffort = state.json["session"]["effort"].string ?? ""
-    // A stage change never changes the session's settings: only Javier does, and task.sh switch records it. An
+    // A stage change never changes the session's settings: only the developer does, and task.sh switch records it. An
     // effort the task started without is recorded once the session reads it.
     if model.isEmpty == false, model != savedModel {
       throw Failure(
-        "This session works as \(model), but the task saved \(savedModel). Only Javier changes the model. Ask him, then: task.sh switch --model <id> [--effort <level>] --reason <what Javier asked>",
+        "This session works as \(model), but the task saved \(savedModel). Only the developer changes the model. Ask them, then: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>",
         code: 2,
       )
     }
@@ -141,7 +145,7 @@ public enum FlowCommand {
       }
     } else if effort.isEmpty == false, effort != savedEffort {
       throw Failure(
-        "This session works at \(effort), but the task saved \(savedEffort). Only Javier changes the effort. Ask him, then: task.sh switch --model <id> --effort <level> --reason <what Javier asked>",
+        "This session works at \(effort), but the task saved \(savedEffort). Only the developer changes the effort. Ask them, then: task.sh switch --model <id> --effort <level> --reason <what the developer asked>",
         code: 2,
       )
     }
@@ -156,7 +160,7 @@ public enum FlowCommand {
     let age = Date().timeIntervalSince1970 - (Timings.seconds(state.json["created"].string ?? "") ?? .infinity)
     if state.json["pr"] == .null, age > 2 * 24 * 3600 {
       Log.warning(
-        "This task started \(Timings.minutes(age)) ago and has no PR. A PR opens within 2 days of the branch: land what's done behind a flag and go on in a new branch, or ask Javier"
+        "This task started \(Timings.minutes(age)) ago and has no PR. A PR opens within 2 days of the branch: land what's done behind a flag and go on in a new branch, or ask the developer"
       )
     }
 
@@ -206,19 +210,20 @@ public enum FlowCommand {
         if stage.isEmpty == false {
           Log.write("Next: \(title(stage, state)) · \(who(actor, state))")
         }
-        if actor == "javier" {
+        if actor == "developer" {
           Log.write("\(next["say"].string ?? "").")
-          var waiting = "Waiting on Javier. Ask him in the chat, and let nothing that depends on his answer go ahead."
-          // His answer is waited on from here, unless the timings count the stage as his already: blocked, or his
+          var waiting =
+            "Waiting on the developer. Ask them in the chat, and let nothing that depends on their answer go ahead."
+          // Their answer is waited on from here, unless the timings count the stage as theirs: blocked, or their
           // own. A wait already open is kept.
           let record = (try? state.stage(stage)) ?? .null
-          if record != .null, record["status"].string != "blocked", record["owner"].string != "javier" {
+          if record != .null, record["status"].string != "blocked", record["owner"].string != "developer" {
             try task.update { saved in
               if saved.json["waiting"] == .null {
                 try saved.wait("start", reason: next["say"].string ?? "")
               }
             }
-            waiting += " The wait on him is recorded, and the command that records his answer ends it."
+            waiting += " The wait on them is recorded, and the command that records their answer ends it."
           }
           Log.warning(waiting)
           throw Exit(2)
@@ -311,7 +316,7 @@ public enum FlowCommand {
         }
 
         Log.step(handing)
-        // The review exits 2 when it needs Javier, and blocks its stage, which the next step reports
+        // The review exits 2 when it needs the developer, and blocks its stage, which the next step reports
         do {
           try ReviewCommand.run(arguments, ctx: ctx)
         } catch let exit as Exit {
@@ -353,17 +358,17 @@ public enum FlowCommand {
     that needs no one: it activates the next stage, runs the checks that haven't passed on this commit,
     completes a stage whose gate passes, and has the other family review the design at S3 and the
     candidate at S7, or continues a review that was interrupted. It stops at the session's turn, such as
-    the implementation, the candidate, or publishing, and at what only Javier decides, and says what's next.
+    the implementation, the candidate, or publishing, and at what only the developer decides, and says what's next.
     --model and --effort, when given, have to be the settings the task saved. The effort is given when the
-    session can read it, Claude in the desktop app from get_session self and Codex from its config, and a
-    later run records one the task started without. A fix's recheck covers what the fix changed: targeted
-    when it changes only files the findings name, and full otherwise, unless --coverage says what it covers,
-    as review.sh takes it. It never merges, and never publishes. The checklist is shown on start, and after
-    a run that advanced the task; otherwise only what's next. A stop for Javier's answer records the wait on
-    him (task.sh wait), unless its stage is blocked or his own, S9 and S10, which the timings count already,
-    and the command that records his answer ends it. A task two days old without a PR is warned of.
+    session can read it, Codex from its config. Claude Code sets CLAUDE_EFFORT, which start reads when
+    --effort isn't given. A later run records one the task started without. A fix's recheck covers what the
+    fix changed: targeted when it changes only files the findings name, and full otherwise, unless
+    --coverage says what it covers, as review.sh takes it. It never merges, and never publishes. The checklist is shown on start, and after
+    a run that advanced the task; otherwise only what's next. A stop for the developer's answer records the wait on
+    them (task.sh wait), unless its stage is blocked or their own, S9 and S10, which the timings count already,
+    and the command that records their answer ends it. A task two days old without a PR is warned of.
 
-    Exits 0 at the session's turn, 2 at Javier's, 130 when interrupted, and 1 on failure.
+    Exits 0 at the session's turn, 2 at the developer's, 130 when interrupted, and 1 on failure.
 
     Options:
       -h, --help    Show this help message
@@ -409,8 +414,8 @@ public enum FlowCommand {
   /// Who that is, and for the session, the settings any work it delegates runs with
   static func who(_ actor: String, _ state: TaskState) -> String {
     switch actor {
-    case "javier":
-      return "Javier"
+    case "developer":
+      return "developer"
 
     case "reviewer":
       return "reviewer: \(Settings(state.json["reviewer"])?.at ?? "")"
