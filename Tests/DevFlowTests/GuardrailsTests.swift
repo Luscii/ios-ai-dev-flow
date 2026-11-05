@@ -5,8 +5,6 @@ import Testing
 /// What the agents' hook denies, read from what a command runs rather than what it says. The hook itself, given
 /// each family's input, runs in Scripts/tests/test-guardrails.sh.
 struct GuardrailsTests {
-  // MARK: Internal
-
   @Test(arguments: [
     "gh pr merge 13 --squash",
     "/opt/homebrew/bin/gh pr merge 13",
@@ -43,6 +41,27 @@ struct GuardrailsTests {
     "sqlite3 ~/Library/Developer/CoreSimulator/Devices/X/data/store.sqlite",
     "sqlite3 -cmd .tables ~/Library/Developer/CoreSimulator/x.sqlite",
     "cd \"$(xcrun simctl get_app_container booted com.example.app data)\" && sqlite3 Library/default.store \"select 1\"",
+    "gh</dev/null pr merge 13",
+    "gh 2>/dev/null pr merge 13",
+    "gh >&2 pr merge 13",
+    "gh &>/dev/null pr merge 13",
+    "git push --no-verify>/dev/null",
+    "diff <(gh pr merge 1) notes.txt",
+    "echo \"$( (true); gh pr merge 13)\"",
+    "echo \"$(true | (true); gh pr merge 13)\"",
+    "cat <<E\\ OF\ndata\nE OF\ngh pr merge 13",
+    "cat <<E\\;OF\ndata\nE;OF\ngh pr merge 13",
+    "if true; then PR_SIZE_OVERRIDE=x git push; fi",
+    "command export PR_SIZE_OVERRIDE=x",
+    "git commit -nm message",
+    "gh pr review 13 -ab ok",
+    "gh pr review 13 --approve=true",
+    "git --work-tree /tmp push --no-verify",
+    "git --git-dir /tmp/.git commit -n -m x",
+    "git push --no-veri",
+    "export PR_SIZE_OVERRIDE",
+    "PR_SIZE_OVERRIDE+=x git push",
+    "declare -x PR_SIZE_OVERRIDE=x",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -81,6 +100,15 @@ struct GuardrailsTests {
     "cat > notes.md <<EOF\nsqlite3 ~/Library/Developer/CoreSimulator/x.store\nEOF",
     "sqlite3 ./scratch.db \"SELECT 'CoreSimulator';\"",
     "sqlite3 build/cache.sqlite \"select 1\"",
+    "git commit -- --no-verify",
+    "git commit -mn",
+    "gh pr review 13 -ba",
+    "gh pr review 13 --approve=false",
+    "cat <<'END X'\n$(gh pr merge 13)\nEND X",
+    "git push origin HEAD 2>&1 | tail -3",
+    "echo done > \"gh pr merge\"",
+    "git push --no-v origin HEAD",
+    "PR_SIZE_OVERRIDE_NOTE=x git push",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
@@ -92,7 +120,9 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: "gh pr create")?.contains("./Scripts/publish.sh") == true)
     #expect(PreToolUseCommand.denial(of: "PR_SIZE_OVERRIDE=x git push")?.contains("the developer sets") == true)
     #expect(PreToolUseCommand.denial(of: "git push --no-verify")?.hasPrefix("--no-verify is the developer's") == true)
-    #expect(PreToolUseCommand.denial(of: "sqlite3 ~/Library/Developer/CoreSimulator/a.db")?.contains("datasets") == true)
+    #expect(
+      PreToolUseCommand.denial(of: "sqlite3 ~/Library/Developer/CoreSimulator/a.db")?.contains("datasets") == true
+    )
   }
 
   @Test func `a command's words are the shell's, with the commands its substitutions run`() {

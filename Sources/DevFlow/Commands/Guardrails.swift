@@ -55,8 +55,7 @@ public enum PreToolUseCommand {
   /// Why the flow denies a simple command, from its words: a tool is any word naming it, so a wrapper such as
   /// env or xargs doesn't hide it, while a quoted mention is a word of its own, spaces and all
   private static func denial(of words: [String], folders: [String]) -> String? {
-    let assigned = assignments(in: words)
-    if assigned.contains(where: { $0.hasPrefix("PR_SIZE_OVERRIDE=") }) {
+    if assigned(in: words).contains("PR_SIZE_OVERRIDE") {
       return
         "Only the developer sets PR_SIZE_OVERRIDE, by running the push themselves: show them the count and propose a split, or give them the command to run."
     }
@@ -79,7 +78,9 @@ public enum PreToolUseCommand {
           return
             "A PR opens through ./Scripts/publish.sh once the final local gate (S8) passes: it pushes the candidate and opens the PR with its report."
 
-        case "review" where options.contains("--approve") || options.contains("-a"):
+        case "review"
+        where options.contains { $0 == "--approve" || $0.hasPrefix("--approve=") && $0 != "--approve=false" }
+          || clustered("a", in: options, valued: "bFR"):
           return "Only the developer approves a PR. Post findings as review comments instead."
 
         default:
@@ -87,13 +88,16 @@ public enum PreToolUseCommand {
         }
 
       case "git":
-        guard let action = subcommand(after: index, in: words, valued: ["-C", "-c"]) else {
+        let global: Set = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]
+        guard let action = subcommand(after: index, in: words, valued: global) else {
           continue
         }
 
         let options = flags(after: action, in: words, valued: valued[words[action]] ?? [])
-        if options.contains("--no-verify") && ["commit", "push"].contains(words[action])
-          || words[action] == "commit" && options.contains("-n")
+        // git takes an unambiguous prefix of a long option, so --no-veri is --no-verify
+        let noVerify = options.contains { $0.count >= "--no-veri".count && "--no-verify".hasPrefix($0) }
+        if noVerify && ["commit", "push"].contains(words[action])
+          || words[action] == "commit" && clustered("n", in: options, valued: "mFCct")
         {
           return
             "--no-verify is the developer's way around the git hooks, not an agent's: fix what the hook refused, or ask the developer."
@@ -117,22 +121,35 @@ public enum PreToolUseCommand {
     return nil
   }
 
-  /// The words a simple command assigns: those before its name, and after a command that assigns its arguments
-  private static func assignments(in words: [String]) -> [String] {
-    let assigns = { (word: String) in word.firstMatch(of: /^[A-Za-z_][A-Za-z0-9_]*=/) != nil }
-    let before = words.prefix(while: assigns)
-    let name = words.dropFirst(before.count).first ?? ""
+  /// The names a simple command assigns or exports: its assignments before its name, past the reserved words
+  /// and wrappers that lead it, and the arguments of a command that assigns or exports them
+  private static func assigned(in words: [String]) -> [String] {
+    let leading: Set = ["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "command", "builtin"]
+    let name = { (word: String) in word.firstMatch(of: /^([A-Za-z_][A-Za-z0-9_]*)\+?=/).map { String($0.1) } }
+    let start = words.drop { leading.contains($0) }
+    let before = start.prefix { name($0) != nil }
+    let command = start.dropFirst(before.count).first ?? ""
     let after =
-      ["export", "env", "declare", "typeset", "local", "readonly"].contains(name)
-      ? words.dropFirst(before.count + 1).filter(assigns) : []
-    return Array(before) + after
+      ["export", "env", "declare", "typeset", "local", "readonly"].contains(command)
+      ? start.dropFirst(before.count + 1).filter { $0.hasPrefix("-") == false }.map { name($0) ?? $0 } : []
+    return before.compactMap(name) + after
   }
 
-  /// The words after a subcommand, without the values of the options that take one: a message isn't a flag
+  /// Whether a short option is among the words, alone or run together with others as getopt reads them: up to
+  /// the first letter that takes a value, which the rest of the word is
+  private static func clustered(_ flag: Character, in options: [String], valued: String) -> Bool {
+    options.contains { option in
+      option.wholeMatch(of: /-[A-Za-z]+/) != nil
+        && option.dropFirst().prefix { valued.contains($0) == false }.contains(flag)
+    }
+  }
+
+  /// The words after a subcommand, up to the `--` that ends its options, without the values of the options that
+  /// take one: a message isn't a flag
   private static func flags(after index: Int, in words: [String], valued: Set<String>) -> [String] {
     var flags: [String] = []
     var next = index + 1
-    while next < words.count {
+    while next < words.count, words[next] != "--" {
       flags.append(words[next])
       next += valued.contains(words[next]) ? 2 : 1
     }
@@ -192,20 +209,27 @@ struct ShellCommands {
     var words: [String] = []
     var word: String?
     var heredocs: [Heredoc] = []
+    var redirecting = false  // whether the next word is a redirection's target, which is no argument
+    var depth = 0  // the parentheses open inside a $(…), whose `)` doesn't close it
     func endWord() {
       if let word {
-        words.append(word)
+        if redirecting {
+          redirecting = false
+        } else {
+          words.append(word)
+        }
       }
       word = nil
     }
     func endCommand() {
       endWord()
+      redirecting = false
       if words.isEmpty == false {
         commands.append(words)
       }
       words = []
     }
-    while index < text.count, text[index] != terminator {
+    while index < text.count, text[index] != terminator || terminator == ")" && depth > 0 {
       let next = index + 1 < text.count ? text[index + 1] : nil
       switch text[index] {
       case " ",
@@ -219,11 +243,19 @@ struct ShellCommands {
         readBodies(of: heredocs)
         heredocs = []
 
+      case "&" where next == ">":
+        // &> redirects both streams: the > that follows reads its target
+        endWord()
+        index += 1
+
       case ";",
         "(",
         ")",
         "&",
         "|":
+        if terminator == ")" {
+          depth += text[index] == "(" ? 1 : text[index] == ")" ? -1 : 0
+        }
         endCommand()
         index += 1
 
@@ -252,9 +284,22 @@ struct ShellCommands {
         "$" where next == "(":
         word = (word ?? "") + substitution()
 
-      case "<" where next == "<":
+      case "<" where next == "<" && (index + 2 < text.count && text[index + 2] == "<") == false:
         endWord()
         heredocs += heredoc()
+
+      case "<",
+        ">":
+        // A redirection, here-strings included: its target is no argument, nor is a descriptor's number before it
+        if word?.allSatisfy(\.isNumber) == true {
+          word = nil
+        }
+        endWord()
+        index += 1
+        while index < text.count, "<>&|".contains(text[index]) {
+          index += 1
+        }
+        redirecting = true
 
       default:
         word = (word ?? "") + String(text[index])
@@ -298,15 +343,10 @@ struct ShellCommands {
     return String(text[start..<min(index, text.count)])
   }
 
-  /// A heredoc's operator and its delimiter, whose body starts on the next line, or a here-string's operator
+  /// A heredoc's operator and its delimiter, whose body starts on the next line
   private mutating func heredoc() -> [Heredoc] {
     index += 2
-    guard index < text.count, text[index] != "<" else {
-      index += 1
-      return []
-    }
-
-    let stripsTabs = text[index] == "-"
+    let stripsTabs = index < text.count && text[index] == "-"
     if stripsTabs {
       index += 1
     }
@@ -320,11 +360,18 @@ struct ShellCommands {
         let end = text[(index + 1)...].firstIndex(of: text[index]) ?? text.count
         delimiter += String(text[(index + 1)..<end])
         index = end + 1
+        quoted = true
+      } else if text[index] == "\\" {
+        // An escaped character is the delimiter's own, a space or a ; included
+        if index + 1 < text.count {
+          delimiter.append(text[index + 1])
+        }
+        index += 2
+        quoted = true
       } else {
-        delimiter += text[index] == "\\" ? "" : String(text[index])
+        delimiter.append(text[index])
         index += 1
       }
-      quoted = quoted || "'\"\\".contains(text[index - 1])
     }
     return delimiter.isEmpty ? [] : [Heredoc(delimiter: delimiter, expands: quoted == false, stripsTabs: stripsTabs)]
   }
