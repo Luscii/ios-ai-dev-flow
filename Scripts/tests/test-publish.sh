@@ -26,6 +26,11 @@ git -C "$REPO" fetch --quiet origin main
 mkdir -p "$REPO/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" "$REPO/Scripts/"
 printf '.dev/\nScripts/\n.github/\n' >> "$REPO/.git/info/exclude"
+# The git hooks, as install sets them, so publish's push goes through pre-push with its marker. The pushes to
+# main below stand in for a merge on GitHub, past the hooks
+mkdir -p "$REPO/Scripts/hooks"
+cp "$SCRIPTS/hooks/pre-commit" "$SCRIPTS/hooks/pre-push" "$REPO/Scripts/hooks/"
+git -C "$REPO" config core.hooksPath Scripts/hooks
 mkdir -p "$REPO/.github"
 cp "$SCRIPTS/../Templates/pull_request_template.md" "$REPO/.github/"
 # Checks that pass at once
@@ -203,6 +208,13 @@ has() {
   grep -qF -- "$1" "$2" 2> /dev/null
 }
 
+# The stand-in's pre-push hook refuses a branch push publish didn't make, so publish's pushes below pass it with
+# its marker
+output="$(git -C "$REPO" push --quiet origin HEAD 2>&1)"
+status=$?
+expect "A branch push publish didn't make is refused" test "$status" -ne 0 \
+  -a -n "$(grep -F "A branch push goes through ./Scripts/publish.sh" <<< "$output")"
+
 # Before S8 passes, nothing is pushed or opened
 reset
 to_s7 --no-ui
@@ -340,7 +352,7 @@ expect "No round of fixes is added" has "after 1 round of fixes" "$TMP/fake/body
 # main moved, and the candidate is rebased on it, as opening-pr does for a branch that conflicts: the push
 # replaces the PR's branch, since the branch is where this worktree last saw it
 MOVED="$(git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit-tree -p origin/main -m "Main moved" "origin/main^{tree}")"
-git -C "$REPO" push --quiet origin "$MOVED:refs/heads/main"
+git -C "$REPO" push --quiet --no-verify origin "$MOVED:refs/heads/main"
 git -C "$REPO" fetch --quiet origin main
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com rebase --quiet origin/main
 task stage S9 active > /dev/null
@@ -586,7 +598,7 @@ git -C "$REPO" checkout --quiet -b on-main origin/main
 echo "struct RaceScreen { let title = \"Main's\" }" > "$REPO/RaceScreen.swift"
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Main's race screen"
-git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" push --quiet --no-verify origin HEAD:main
 git -C "$REPO" checkout --quiet chore/race-screen
 PUSHED="$(git -C "$TMP/origin.git" rev-parse --verify --quiet chore/race-screen || echo none)"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"

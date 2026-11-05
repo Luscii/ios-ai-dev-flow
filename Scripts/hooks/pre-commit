@@ -1,0 +1,4 @@
+#!/bin/bash
+# The pre-commit hook: it refuses a commit on main or master, which change only through a merged PR (`dev
+# pre-commit`, in Scripts/Tool). --no-verify is the developer's way around it. ./Scripts/setup-hooks.sh installs it.
+exec "$(git rev-parse --show-toplevel)/Scripts/dev" pre-commit "$@"

@@ -1,5 +1,6 @@
 @testable import DevFlow
 import Foundation
+import TaskEngine
 import Testing
 
 /// What the agents' hook denies, read from what a command runs rather than what it says. The hook itself, given
@@ -110,6 +111,10 @@ struct GuardrailsTests {
     "env -S 'HOME=> PR_SIZE_OVERRIDE=x ./Scripts/publish.sh'",
     "env -S 'PR_SIZE_\"OVERRIDE\"=x git push'",
     "env -S 'PR_SIZE_${X}OVERRIDE=x git push'",
+    "DEV_FLOW_PUBLISH=1 git push origin HEAD",
+    "export DEV_FLOW_PUBLISH=1",
+    "env DEV_FLOW_PUBLISH=1 git push",
+    "env -S 'DEV_FLOW_PUBLISH=1 git push'",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -174,6 +179,9 @@ struct GuardrailsTests {
     "git commit -uno -m message",
     "env -uPR_SIZE_OVERRIDE git push",
     "env -S 'HOME=/tmp git status'",
+    "grep -rn DEV_FLOW_PUBLISH Sources",
+    "unset DEV_FLOW_PUBLISH",
+    "env -u DEV_FLOW_PUBLISH git push",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
@@ -184,6 +192,7 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: "gh pr review 1 -a")?.hasPrefix("Only the developer approves") == true)
     #expect(PreToolUseCommand.denial(of: "gh pr create")?.contains("./Scripts/publish.sh") == true)
     #expect(PreToolUseCommand.denial(of: "PR_SIZE_OVERRIDE=x git push")?.contains("the developer sets") == true)
+    #expect(PreToolUseCommand.denial(of: "DEV_FLOW_PUBLISH=1 git push")?.contains("publish.sh's own") == true)
     #expect(PreToolUseCommand.denial(of: "git push --no-verify")?.hasPrefix("--no-verify is the developer's") == true)
     #expect(
       PreToolUseCommand.denial(of: "sqlite3 ~/Library/Developer/CoreSimulator/a.db")?.contains("datasets") == true
@@ -197,5 +206,55 @@ struct GuardrailsTests {
     #expect(commands.contains(["echo", "$(date)"]))
     #expect(commands.contains(["FOO=a b", "/usr/bin/gh", "pr", "x y", "z w", "$(echo \"$(date)\")"]))
     #expect(ShellCommands("a; b && c | d\ne # f").commands == [["a"], ["b"], ["c"], ["d"], ["e"]])
+  }
+
+  @Test func `install adds the Claude hook once, after the project's own keys and hooks`() {
+    let settings: JSON = [
+      "permissions": ["deny": ["Edit(.env)"]],
+      "hooks": [
+        "PreToolUse": [["matcher": "Edit", "hooks": [["type": "command", "command": "./lint.sh"]]]],
+        "Stop": [["hooks": [["type": "command", "command": "./done.sh"]]]],
+      ],
+    ]
+    let guarded = Setup.guarded(settings)
+    #expect(guarded?["permissions"] == settings["permissions"])
+    #expect(guarded?["hooks"]["Stop"] == settings["hooks"]["Stop"])
+    #expect(guarded?["hooks"]["PreToolUse"].array?.count == 2)
+    #expect(guarded?["hooks"]["PreToolUse"][0] == settings["hooks"]["PreToolUse"][0])
+    #expect(
+      guarded?["hooks"]["PreToolUse"][1]
+        == ["matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "timeout": 600]]]
+    )
+    #expect(guarded.flatMap(Setup.guarded) == nil)
+    #expect(Setup.guarded([:])?["hooks"]["PreToolUse"].array?.count == 1)
+  }
+
+  @Test(arguments: [nil, "", "*", "Bash", "Bash|Edit", ".*"] as [String?])
+  func `a synchronous command hook under a matcher that covers Bash is the guard`(matcher: String?) {
+    var entry: JSON = ["hooks": [["type": "command", "command": .string(Setup.guardCommand)]]]
+    if let matcher {
+      entry["matcher"] = .string(matcher)
+    }
+    #expect(Setup.guarded(["hooks": ["PreToolUse": [entry]]]) == nil)
+  }
+
+  @Test(
+    arguments: [
+      ["matcher": "Read", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
+      ["matcher": "Bas", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
+      ["matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "async": true]]],
+      [
+        "matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "asyncRewake": true]],
+      ],
+      [
+        "matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "if": "Bash(git *)"]],
+      ],
+      ["matcher": "Bash", "hooks": [["type": "command", "command": "./Scripts/dev pre-tool-use"]]],
+    ] as [JSON]
+  )
+  func `the guard's command elsewhere leaves the guard to add beside it`(entry: JSON) {
+    let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]])
+    #expect(guarded?["hooks"]["PreToolUse"].array?.count == 2)
+    #expect(guarded?["hooks"]["PreToolUse"][0] == entry)
   }
 }

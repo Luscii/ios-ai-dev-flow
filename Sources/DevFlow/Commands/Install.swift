@@ -129,7 +129,7 @@ enum Framework {
 // MARK: - Setup
 
 /// What `dev install` writes into a project and `dev doctor` checks, from the framework's files the checkout
-/// runs on: the link to them, the bootstrap, the shims and the hook as copies, the skills and the process doc as
+/// runs on: the link to them, the bootstrap, the shims and the hooks as copies, the skills and the process doc as
 /// links through that link, the PR template and the agents' MCP configs as copies, and the block of AGENTS.md
 struct Setup {
   // MARK: Lifecycle
@@ -146,12 +146,13 @@ struct Setup {
       return content
     }
     // No shim for deploy, which is the project's own step by convention, or for the hooks' commands
-    let unshimmed = ["deploy", "pre-push", "pre-tool-use"]
+    let unshimmed = ["deploy", "pre-commit", "pre-push", "pre-tool-use"]
     let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
     var items: [Item] = try [
       .link(".dev/framework", target: framework),
       .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\n"),
       .file("Scripts/dev", content: read("Scripts/dev"), executable: true),
+      .file("Scripts/hooks/pre-commit", content: read("Scripts/hooks/pre-commit"), executable: true),
       .file("Scripts/hooks/pre-push", content: read("Scripts/hooks/pre-push"), executable: true),
     ]
     for command in commands {
@@ -216,6 +217,9 @@ struct Setup {
 
   static let opening = "<!-- dev-flow"
   static let closing = "<!-- /dev-flow -->"
+  static let settingsFile = ".claude/settings.json"
+  /// The agents' guardrails, as Claude Code runs them before each shell command
+  static let guardCommand = "\"$CLAUDE_PROJECT_DIR\"/Scripts/dev pre-tool-use"
 
   let ctx: Context
   let framework: String
@@ -223,6 +227,33 @@ struct Setup {
   let items: [Item]
   /// The block of AGENTS.md, markers included: the hard rules and the commands table of this version
   let block: String
+
+  /// The settings with the guardrails' hook after the project's own, or nil when they run it already: a
+  /// synchronous command hook with no `if` condition, under a matcher that covers Bash
+  static func guarded(_ settings: JSON) -> JSON? {
+    let entries = settings["hooks"]["PreToolUse"].array ?? []
+    let covered = entries.contains { entry in
+      let matcher = entry["matcher"].string ?? ""
+      let bash = ["", "*"].contains(matcher) || (try? Regex(matcher)).map { "Bash".wholeMatch(of: $0) != nil } == true
+      return bash
+        && (entry["hooks"].array ?? []).contains {
+          $0["type"].string == "command" && $0["async"].bool != true && $0["asyncRewake"].bool != true
+            && $0["if"].isNull && $0["command"].string == guardCommand
+        }
+    }
+    guard covered == false else {
+      return nil
+    }
+
+    // Codex's default timeout, so a version's first call, which builds the tool, finishes the build
+    var guarded = settings
+    guarded["hooks"]["PreToolUse"] = .array(
+      entries + [
+        ["matcher": "Bash", "hooks": [["type": "command", "command": .string(guardCommand), "timeout": 600]]]
+      ]
+    )
+    return guarded
+  }
 
   /// Writes an item when what's there differs, and says so. A project's own file where a link goes is reported.
   func write(_ item: Item) throws -> String? {
@@ -313,6 +344,46 @@ struct Setup {
       : "AGENTS.md's dev-flow block is version \(other), not \(version)"
   }
 
+  /// The project's Claude settings with the guardrails' hook, and whether that changed them. Settings Claude
+  /// Code couldn't read throw, since the hook can't be added to them, and so do settings that turn every hook off
+  func settings() throws -> (text: String, changed: Bool) {
+    let path = "\(ctx.root)/\(Self.settingsFile)"
+    var settings = JSON.object([:])
+    if FileManager.default.fileExists(atPath: path) {
+      guard let read = try? JSON.read(file: URL(fileURLWithPath: path)), read.object != nil,
+        read["hooks"].isNull || read["hooks"].object != nil,
+        read["hooks"]["PreToolUse"].isNull || read["hooks"]["PreToolUse"].array != nil
+      else {
+        throw Failure(
+          "\(Self.settingsFile) isn't a JSON object with its hooks an object and their PreToolUse a list, so the agents' guardrails can't be added to it: fix it, then install again"
+        )
+      }
+
+      settings = read
+    }
+    if settings["disableAllHooks"].bool == true {
+      throw Failure(
+        "\(Self.settingsFile) sets disableAllHooks, which turns off every hook, the agents' guardrails included: remove it, then install again"
+      )
+    }
+    guard let guarded = Self.guarded(settings) else {
+      return ("", false)
+    }
+
+    return try (guarded.text() + "\n", true)
+  }
+
+  /// What's wrong with the project's Claude settings, or nil
+  func settingsProblem() -> String? {
+    do {
+      return try settings().changed
+        ? "\(Self.settingsFile) doesn't run the flow's guardrails before each shell command (dev pre-tool-use): run ./Scripts/dev install"
+        : nil
+    } catch {
+      return "\(error)"
+    }
+  }
+
   // MARK: Private
 
   private func blockRange(in text: String) -> Range<String.Index>? {
@@ -330,8 +401,8 @@ struct Setup {
 
 /// install.sh: sets a project up on the framework it runs on, and again after a version bump: the link to the
 /// framework, the bootstrap and the shims, the hooks, the skills and the process doc, the PR template, the
-/// agents' MCP configs and the block of AGENTS.md. Everything outside the block is the project's. A second run
-/// changes nothing.
+/// agents' MCP configs, the Claude hook among the project's settings, and the block of AGENTS.md. Everything
+/// outside the block and the hook is the project's. A second run changes nothing.
 public enum InstallCommand {
   // MARK: Public
 
@@ -340,6 +411,8 @@ public enum InstallCommand {
       throw Usage.show(usage)
     }
     let setup = try Setup(ctx, framework: framework(ctx))
+    // Read before anything is written, so settings it can't read leave the project as it was
+    let settings = try setup.settings()
     var written: [String] = []
     for item in setup.items {
       if let path = try setup.write(item) {
@@ -359,6 +432,11 @@ public enum InstallCommand {
       try agents.text.write(toFile: "\(ctx.root)/AGENTS.md", atomically: true, encoding: .utf8)
       written.append("AGENTS.md (the dev-flow \(setup.version) block)")
     }
+    if settings.changed {
+      try FileManager.default.createDirectory(atPath: "\(ctx.root)/.claude", withIntermediateDirectories: true)
+      try settings.text.write(toFile: "\(ctx.root)/\(Setup.settingsFile)", atomically: true, encoding: .utf8)
+      written.append("\(Setup.settingsFile) (the agents' guardrails)")
+    }
     if written.isEmpty {
       Log.success("The project is set up for dev-flow \(setup.version); nothing to change")
     } else {
@@ -377,8 +455,9 @@ public enum InstallCommand {
     Sets the project up on the framework its thin package pins, or on the folder DEV_FLOW_PATH names: the
     link .dev/framework to the framework's files, the bootstrap and the shims in Scripts/, the git hooks, the
     skills of the configured sets into .agents/skills and .claude/skills, Docs/development-process.md, the
-    PR template, .mcp.json, .codex/config.toml, and the dev-flow block of AGENTS.md between its markers.
-    Everything outside the markers is the project's. Running it again changes nothing.
+    PR template, .mcp.json, .codex/config.toml with the agents' guardrails hook, the same hook among the
+    project's own settings in .claude/settings.json, and the dev-flow block of AGENTS.md between its markers.
+    Everything outside the markers and the hook is the project's. Running it again changes nothing.
     """
 
   /// The framework's files to set the project up on: the override, this checkout when it's the framework, or
@@ -447,6 +526,9 @@ public enum DoctorCommand {
     if let problem = setup.blockProblem() {
       problems.append(problem)
     }
+    if let problem = setup.settingsProblem() {
+      problems.append(problem)
+    }
     if let latest = Framework.latestTag(of: framework, ctx) {
       let note = latest == setup.version ? "the latest" : "the latest tag is \(latest)"
       Log.info("dev-flow \(setup.version), \(note)")
@@ -470,7 +552,8 @@ public enum DoctorCommand {
 
     Checks the project's setup against the framework version it runs on, and exits 1 naming each problem: a
     missing shim, hooks not installed, an invalid or incomplete config, a missing or dangling skill or doc link,
-    an AGENTS.md block missing or of another version, a PR template or MCP config differing from the version's.
+    an AGENTS.md block missing or of another version, a PR template or MCP config differing from the version's,
+    Claude's settings without the guardrails' hook.
     It reports the version against the latest tag, and a path override in use. It warns of what this computer
     lacks for the flow: mise, gh, codex and claude signed in, the vault the main checkout's .dev/.env sets and
     its folder, and Xcode's permission when the project's agents use its MCP server. It also warns of a stage

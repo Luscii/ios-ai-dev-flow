@@ -54,8 +54,9 @@ The hard rules:
   don't count. One ticket is one PR, estimated at 150–300 counted lines, combining
   work in the same area rather than leaving small tickets small. A PR can land up
   to 500, the hard limit. Over 300 before any code, or heading past 500, stop and
-  propose a split. Don't squeeze code to fit a number, and never set
-  `PR_SIZE_OVERRIDE` without the developer's explicit approval in chat.
+  propose a split. Don't squeeze code to fit a number. Only the developer sets
+  `PR_SIZE_OVERRIDE`, by running the push themselves: the agents' hook denies it
+  in a command.
 - The generic skills and `Docs/development-process.md` are dev-flow's, linked by
   `dev install` through `.dev/framework`: never edit them here, since a change to
   one is a dev-flow PR. This project's own specifics for a skill go in

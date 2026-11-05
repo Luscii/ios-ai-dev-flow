@@ -55,8 +55,9 @@ check() {
   fi
 }
 
+# push <sha>: the pre-push hook given a branch push as publish makes it, with its marker
 push() {
-  echo "refs/heads/feat/test $1 refs/heads/feat/test $ZERO_SHA" | ./Scripts/hooks/pre-push origin url
+  echo "refs/heads/feat/test $1 refs/heads/feat/test $ZERO_SHA" | DEV_FLOW_PUBLISH=1 ./Scripts/hooks/pre-push origin url
 }
 
 new_repo

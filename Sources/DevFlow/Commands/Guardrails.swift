@@ -56,9 +56,14 @@ public enum PreToolUseCommand {
   /// Why the flow denies a simple command, from its words: a tool is any word naming it, so a wrapper such as
   /// env or xargs doesn't hide it, while a quoted mention is a word of its own, spaces and all
   private static func denial(of words: [String], folders: [String]) -> String? {
-    if assigned(in: words).contains("PR_SIZE_OVERRIDE") {
+    let names = assigned(in: words)
+    if names.contains("PR_SIZE_OVERRIDE") {
       return
         "Only the developer sets PR_SIZE_OVERRIDE, by running the push themselves: show them the count and propose a split, or give them the command to run."
+    }
+    if names.contains(PrePushCommand.marker) {
+      return
+        "\(PrePushCommand.marker) is publish.sh's own, for its push: open or update the PR with ./Scripts/publish.sh."
     }
     for (index, word) in words.enumerated() {
       switch word.split(separator: "/").last.map(String.init) ?? word {
@@ -166,12 +171,10 @@ public enum PreToolUseCommand {
             split = rest
           }
         }
-        // env -S has a syntax of its own, so any split string that names the override counts as setting it,
-        // whatever its quotes, escapes or ${…} expansions, the developer's choice on 2026-11-05
+        // env -S has a syntax of its own, so any split string that names the override or publish's marker counts
+        // as setting it, whatever its quotes, escapes or ${…} expansions, the developer's choice on 2026-11-05
         let bare = split?.replacing(/\$\{[^}]*\}/, with: "").filter { "\"'\\".contains($0) == false }
-        if bare?.contains("PR_SIZE_OVERRIDE") == true {
-          names.append("PR_SIZE_OVERRIDE")
-        }
+        names += ["PR_SIZE_OVERRIDE", PrePushCommand.marker].filter { bare?.contains($0) == true }
       }
 
     case "declare",
@@ -245,6 +248,27 @@ public enum PreToolUseCommand {
       next += valued.contains(words[next]) ? 2 : 1
     }
     return next < words.count ? next : nil
+  }
+}
+
+// MARK: - PreCommitCommand
+
+/// The pre-commit hook: it refuses a commit on a protected branch, which changes only through a merged PR. A
+/// detached HEAD, as in a rebase or a bisect, is on no branch, and passes
+public enum PreCommitCommand {
+  public static func run(_: [String], ctx: Context) throws {
+    guard let branch = ctx.git(["symbolic-ref", "--short", "-q", "HEAD"]), PrePushCommand.protected.contains(branch)
+    else {
+      return
+    }
+
+    Log.write(
+      "ERROR: A commit on '\(branch)' is blocked by the pre-commit hook: \(branch) changes only through a merged PR."
+    )
+    Log.write(
+      "Make the ticket's worktree with ./Scripts/wt.sh new <type>/<kebab-slug>. If you really need to commit here, use --no-verify."
+    )
+    throw Exit(1)
   }
 }
 
