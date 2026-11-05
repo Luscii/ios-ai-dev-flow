@@ -30,29 +30,25 @@ public struct Context: Sendable {
     Project.load(root: root)
   }
 
-  /// The folder of the project's notes on this computer: project.vault under DEV_FLOW_VAULT, the folder each
-  /// computer keeps its projects' notes under, or read whole from / or ~/, as configs named it before 1.6.0. Nil
-  /// when the config names none, or names a folder under DEV_FLOW_VAULT while it isn't set
-  public var vault: String? {
-    guard let folder = project.vault, folder.isEmpty == false else {
-      return nil
-    }
-
-    let expanded = { (path: String) in path.hasPrefix("~/") ? "\(home)\(path.dropFirst())" : path }
-    if folder.hasPrefix("/") || folder.hasPrefix("~/") {
-      return expanded(folder)
-    }
-    return environment["DEV_FLOW_VAULT"].flatMap { $0.isEmpty ? nil : "\(expanded($0))/\(folder)" }
+  /// The file each clone sets its vault in, which git ignores: the main checkout's .dev/.env, which every
+  /// worktree reads, so nothing is synced. This checkout's own when git can't name the main one
+  public var vaultFile: String {
+    "\((try? WorktreeCommand.mainCheckout(self)) ?? root)/\(Project.folder)/.env"
   }
 
-  /// Why the vault isn't found on this computer: the config names a folder under DEV_FLOW_VAULT, which isn't set
-  public var vaultUnset: String? {
-    guard vault == nil, let folder = project.vault, folder.isEmpty == false else {
-      return nil
-    }
+  /// The folder of the project's notes in this clone: the first whole path, from / or ~/, of DEV_FLOW_VAULT in
+  /// the vault file and the config's project.vault, as configs named it before 1.6.0. A leading ~/ reads from
+  /// HOME. Nil when neither gives one
+  public var vault: String? {
+    let folder = [Self.setting("DEV_FLOW_VAULT", in: vaultFile), project.vault]
+      .compactMap(\.self)
+      .first { $0.hasPrefix("/") || $0.hasPrefix("~/") }
+    return folder.map { $0.hasPrefix("~/") ? "\(home)\($0.dropFirst())" : $0 }
+  }
 
-    return
-      "\(Project.configFile)'s project.vault names \(folder), a folder under DEV_FLOW_VAULT, which this computer doesn't set: export DEV_FLOW_VAULT=<the folder your projects' notes are under> in ~/.zshenv"
+  /// Why no vault is found, with the line that sets it and where it goes. Read only when vault is nil
+  public var vaultUnset: String {
+    "No vault is set for this clone: write DEV_FLOW_VAULT=<the folder of the project's notes, from / or ~/> in \(vaultFile), which git ignores"
   }
 
   /// DEBUG=1: verbose output
@@ -141,5 +137,23 @@ public struct Context: Sendable {
   public func directoryExists(_ path: String) -> Bool {
     var isDirectory: ObjCBool = false
     return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+  }
+
+  // MARK: Private
+
+  /// The last value a file of NAME=value lines gives the name, with the spaces and quotes around it dropped.
+  /// Other lines, comments among them, don't name it. Nil when the file is missing or never names it
+  private static func setting(_ name: String, in file: String) -> String? {
+    let text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
+    return text.components(separatedBy: .newlines)
+      .compactMap { line in
+        let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == name else {
+          return nil
+        }
+
+        return parts[1].trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'")))
+      }
+      .last
   }
 }

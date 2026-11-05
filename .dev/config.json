@@ -8,7 +8,6 @@
     ],
     "packageAtRoot": true,
     "environmentPrefix": "DEV_FLOW",
-    "vault": "dev-flow",
     "skills": [
       "process"
     ]

@@ -55,7 +55,10 @@ hard rules:
   <type>/<kebab-slug>`, which cuts the branch from `origin/main` under `.worktrees/`,
   and land it through a PR; `flow.sh start` refuses another branch name or base.
   Don't stack branches: the next slice starts from `main` after the previous PR merges.
-  This repository has no files git doesn't track, so a new worktree needs no sync.
+  The one file git doesn't track here, the main checkout's `.dev/.env`, sets the vault
+  (`DEV_FLOW_VAULT=<the folder of dev-flow's notes>`), and every worktree reads it
+  there, so a new worktree needs no sync. When it's missing, ask the developer for
+  the folder, then write the line.
 - Agents only run locally, on the developer's computer. Never use cloud agents: no cloud
   sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
 - Every ticket works through the stages in `.dev/config.json` (S1–S10) with

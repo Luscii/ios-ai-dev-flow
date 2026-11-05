@@ -149,7 +149,7 @@ struct Setup {
     let commands = Tool.registered.filter { $0.name != "pre-push" && $0.name != "deploy" }
     var items: [Item] = try [
       .link(".dev/framework", target: framework),
-      .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n"),
+      .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\n"),
       .file("Scripts/dev", content: read("Scripts/dev"), executable: true),
       .file("Scripts/hooks/pre-push", content: read("Scripts/hooks/pre-push"), executable: true),
     ]
@@ -471,8 +471,9 @@ public enum DoctorCommand {
     missing shim, hooks not installed, an invalid or incomplete config, a missing or dangling skill or doc link,
     an AGENTS.md block missing or of another version, a PR template or MCP config differing from the version's.
     It reports the version against the latest tag, and a path override in use. It warns of what this computer
-    lacks for the flow: mise, gh, codex and claude signed in, the vault folder, and Xcode's permission when the
-    project's agents use its MCP server. It also warns of a stage owned by the developer's role before 1.6.0.
+    lacks for the flow: mise, gh, codex and claude signed in, the vault the main checkout's .dev/.env sets and
+    its folder, and Xcode's permission when the project's agents use its MCP server. It also warns of a stage
+    owned by the developer's role before 1.6.0, and of a project.vault in the config, which .dev/.env holds now.
     """
 
   /// What this computer lacks for the flow that doctor can check, as the README's "A new computer" lists it:
@@ -498,16 +499,18 @@ public enum DoctorCommand {
       return result.succeeded == false || json.map { $0["loggedIn"].bool != true } == true
     }
     .map(\.fix)
-    if let unset = ctx.vaultUnset {
-      warnings.append(unset)
-    } else if let vault = ctx.vault, ctx.directoryExists(vault) == false {
-      warnings.append(
-        "The vault folder \(vault) doesn't exist on this computer: check \(Project.configFile)'s project.vault and DEV_FLOW_VAULT"
-      )
+    if let vault = ctx.vault {
+      if ctx.directoryExists(vault) == false {
+        warnings.append(
+          "The vault folder \(vault) doesn't exist on this computer: check DEV_FLOW_VAULT in \(ctx.vaultFile)"
+        )
+      }
+    } else {
+      warnings.append(ctx.vaultUnset)
     }
-    if let folder = ctx.project.vault, folder.hasPrefix("/") || folder.hasPrefix("~/") {
+    if let folder = ctx.project.vault, folder.isEmpty == false {
       warnings.append(
-        "\(Project.configFile)'s project.vault, \(folder), is one computer's path: name the project's folder under DEV_FLOW_VAULT instead"
+        "\(Project.configFile)'s project.vault, \(folder), is each clone's to set now: write DEV_FLOW_VAULT=<the folder of the project's notes, from / or ~/> in \(ctx.vaultFile), which git ignores, and remove it from the config"
       )
     }
     if StartGates.usesXcode(ctx), let main = try? WorktreeCommand.mainCheckout(ctx) {
@@ -659,10 +662,10 @@ public enum ConfigCommand {
 
     let json = try JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
     var value = json["project"][key]
-    // The vault is this computer's: the config's folder under DEV_FLOW_VAULT
-    if key == "vault", value.string?.isEmpty == false {
+    // The vault is this clone's: DEV_FLOW_VAULT in the main checkout's .dev/.env, or a whole path the config names
+    if key == "vault" {
       guard let vault = ctx.vault else {
-        throw Failure(ctx.vaultUnset ?? "\(Project.configFile) has no vault")
+        throw Failure(ctx.vaultUnset)
       }
 
       value = .string(vault)
@@ -693,8 +696,8 @@ public enum ConfigCommand {
 
     Prints a value of .dev/config.json: a key of the project (name, bundleID, platforms, vault, skills...),
     or a path into the file (size.target). A list prints one value per line, and a path that starts with ~
-    prints with the home folder in its place. The vault prints as this computer's folder: the one the config
-    names under DEV_FLOW_VAULT, or a path from / or ~/ whole. Exits 1 for a key the file lacks, and for a
-    vault under DEV_FLOW_VAULT while it isn't set.
+    prints with the home folder in its place. The vault prints as this clone's folder: DEV_FLOW_VAULT in the
+    main checkout's .dev/.env, or else a whole path the config names. Exits 1 for a key the file lacks, and for
+    the vault when neither sets it.
     """
 }

@@ -149,15 +149,13 @@ public enum MergedCommand {
 
   /// Why the ticket can't be marked done: a note or backlog that can't be read, no vault, or no task line linking
   /// the note
-  private static func ticketProblems(_ note: String, backlog: String?, unset: String?) -> [String] {
+  private static func ticketProblems(_ note: String, backlog: String?, unset: String) -> [String] {
     var problems: [String] = []
     if FileManager.default.isReadableFile(atPath: note) == false {
       problems.append("The ticket's note can't be read: \(note)")
     }
     guard let backlog else {
-      return problems + [
-        unset ?? "\(Project.configFile) names no project.vault, so the ticket's task line can't be found"
-      ]
+      return problems + [unset]
     }
     guard let tasks = try? String(contentsOfFile: backlog, encoding: .utf8) else {
       return problems + ["The vault's backlog can't be read: \(backlog)"]

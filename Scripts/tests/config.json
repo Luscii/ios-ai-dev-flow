@@ -9,7 +9,6 @@
     ],
     "packageAtRoot": false,
     "environmentPrefix": "SUMMIT",
-    "vault": "summit",
     "skills": [
       "process",
       "apple"

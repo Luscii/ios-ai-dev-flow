@@ -18,6 +18,10 @@ The hard rules:
   and sets the worktree up, and land it through a PR; `flow.sh start` refuses
   another branch name or base. A subagent works in the worktree of the agent that started it. Don't stack
   branches: the next slice starts from `main` after the previous PR merges.
+- The vault, with the specs and tickets, is each clone's: `DEV_FLOW_VAULT=<the
+  folder of the project's notes>` in the main checkout's `.dev/.env`, which git
+  ignores and every worktree reads. `./Scripts/config.sh vault` prints it. When it's
+  missing, ask the developer for the folder, then write the line.
 - Agents only run locally, on the developer's computer. Never use cloud agents: no cloud
   sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
 - Every ticket works through the stages in `.dev/config.json` (S1–S10) with

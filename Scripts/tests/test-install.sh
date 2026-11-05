@@ -36,14 +36,14 @@ git -C "$FW" tag 1.3.0
 git -C "$FW" remote add origin "$FW"
 
 # Stand-ins for the computer's tools doctor checks, each signed in until a case signs it out with a file named
-# <tool>.out beside it, and the folder this computer keeps its projects' notes under, with the project's
+# <tool>.out beside it, and the folder of the project's notes
 mkdir -p "$TMP/cli" "$TMP/vaults/summit"
 for tool in mise gh codex claude; do
   printf '#!/bin/bash\nif [ -e "%s.out" ]; then echo "{\\"loggedIn\\": false}"; exit 1; fi\necho "{\\"loggedIn\\": true}"\n' \
     "$TMP/cli/$tool" > "$TMP/cli/$tool"
   chmod +x "$TMP/cli/$tool"
 done
-export PATH="$TMP/cli:$PATH" DEV_FLOW_VAULT="$TMP/vaults"
+export PATH="$TMP/cli:$PATH"
 
 # A stand-in project: an empty repository with its config, a sample app's, and a copy of the bootstrap to run
 PROJECT="$TMP/app"
@@ -51,6 +51,8 @@ git init --quiet -b main "$PROJECT"
 mkdir -p "$PROJECT/Scripts" "$PROJECT/.dev"
 cp "$SCRIPTS/dev" "$PROJECT/Scripts/"
 cp "$SCRIPTS/tests/config.json" "$PROJECT/.dev/config.json"
+# The clone's vault, in the file git ignores once install writes .dev/.gitignore
+echo "DEV_FLOW_VAULT=$TMP/vaults/summit" > "$PROJECT/.dev/.env"
 printf '# App\n\nKeep this line, the project'"'"'s own.\n' > "$PROJECT/AGENTS.md"
 
 # dev <command>...: the project's bootstrap, on the stand-in framework as a path override
@@ -150,8 +152,9 @@ expect "The block has the Apple rules, since the tool has the Apple commands, an
   'grep -q "goes behind a \`DevelopmentFlag\`" "$PROJECT/AGENTS.md" \
   && grep -q "gate (S5) runs on the commit: \`./Scripts/check.sh\`, \`./Scripts/build.sh\`, \`./Scripts/test.sh\`." "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
-expect "The runtime state and the framework link are ignored" \
-  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework")" ]'
+expect "The runtime state, the framework link and the clone's vault file are ignored" \
+  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env")" ] \
+  && git -C "$PROJECT" check-ignore --quiet .dev/.env'
 
 # A second run changes nothing
 commit_project "Set up"
@@ -168,7 +171,7 @@ expect "doctor passes a set-up project, naming the override and the latest tag" 
   && ! grep -q "signed in\|vault\|installed" <<< "$output"'
 
 # What this computer lacks is warned of, and fails nothing: the reviewers' tools signed out, the vault folder
-# missing, then DEV_FLOW_VAULT unset
+# missing, then the clone's vault file
 touch "$TMP/cli/codex.out" "$TMP/cli/claude.out"
 rm -r "$TMP/vaults/summit"
 output="$(dev doctor)"
@@ -177,13 +180,15 @@ expect "doctor warns of the reviewers' tools signed out and a vault folder this 
   && grep -q "codex isn.t installed or signed in, and it reviews a Claude session.s work: codex login" <<< "$output" \
   && grep -q "claude isn.t installed or signed in, and it reviews a Codex session.s work: claude auth login" <<< "$output" \
   && ! grep -q "gh isn.t installed\|mise isn.t installed" <<< "$output" \
-  && grep -q "The vault folder $TMP/vaults/summit doesn.t exist on this computer" <<< "$output"'
+  && grep -q "The vault folder $TMP/vaults/summit doesn.t exist on this computer: check DEV_FLOW_VAULT in $PROJECT/.dev/.env" <<< "$output"'
 rm "$TMP/cli/codex.out" "$TMP/cli/claude.out"
 mkdir "$TMP/vaults/summit"
-output="$(unset DEV_FLOW_VAULT; dev doctor)"
+mv "$PROJECT/.dev/.env" "$TMP/env.saved"
+output="$(dev doctor)"
 status=$?
-expect "doctor warns of a vault folder under DEV_FLOW_VAULT while it isn't set" '[ "$status" -eq 0 ] \
-  && grep -q "project.vault names summit, a folder under DEV_FLOW_VAULT, which this computer doesn.t set: export DEV_FLOW_VAULT=" <<< "$output"'
+expect "doctor warns of a clone without its vault file, naming the line to write and where" '[ "$status" -eq 0 ] \
+  && grep -qF "No vault is set for this clone: write DEV_FLOW_VAULT=<the folder of the project'"'"'s notes, from / or ~/> in $PROJECT/.dev/.env, which git ignores" <<< "$output"'
+mv "$TMP/env.saved" "$PROJECT/.dev/.env"
 
 # A config from before 1.6.0 still passes: the developer's stages owned by the old value, which reads as
 # developer, and the vault named whole, each warned of
@@ -195,7 +200,7 @@ output="$(dev doctor)"
 status=$?
 expect "doctor passes a config from before 1.6.0, warning of the old owner and the whole path" '[ "$status" -eq 0 ] \
   && grep -qF "$former" <<< "$output" \
-  && grep -q "project.vault, ~/Notes/summit, is one computer.s path: name the project.s folder under DEV_FLOW_VAULT instead" <<< "$output"'
+  && grep -qF ".dev/config.json'"'"'s project.vault, ~/Notes/summit, is each clone'"'"'s to set now: write DEV_FLOW_VAULT=<the folder of the project'"'"'s notes, from / or ~/> in $PROJECT/.dev/.env, which git ignores, and remove it from the config" <<< "$output"'
 cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 
 # Behind its version: the block's marker names another version
@@ -355,16 +360,21 @@ expect "and doctor passes it again" '[ "$status" -eq 0 ]'
 expect "config prints a project key" '[ "$(dev config name)" = "Summit" ]'
 expect "config prints a list one value per line" '[ "$(dev config platforms)" = "$(printf "ios\nwatchos")" ]'
 expect "config prints a path into the file" '[ "$(dev config size.target)" = "300" ]'
-expect "config prints the vault as this computer's: the config's folder under DEV_FLOW_VAULT" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
-output="$(unset DEV_FLOW_VAULT; dev config vault)"
+expect "config prints the vault as this clone's: DEV_FLOW_VAULT in its .dev/.env" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
+printf 'DEV_FLOW_VAULT="~/Notes/summit"\n' > "$PROJECT/.dev/.env"
+expect "config prints the file's vault from ~ with the home folder in its place" '[ "$(dev config vault)" = "$HOME/Notes/summit" ]'
+rm "$PROJECT/.dev/.env"
+output="$(export DEV_FLOW_VAULT="$TMP/vaults"; dev config vault)"
 status=$?
-expect "config refuses a vault under DEV_FLOW_VAULT while it isn't set, saying how to set it" '[ "$status" -eq 1 ] \
-  && grep -q "export DEV_FLOW_VAULT=<the folder your projects. notes are under> in ~/.zshenv" <<< "$output"'
+expect "config refuses a clone without its vault file, whatever 1.6.0's DEV_FLOW_VAULT says, naming the line and where" '[ "$status" -eq 1 ] \
+  && grep -qF "write DEV_FLOW_VAULT=<the folder of the project'"'"'s notes, from / or ~/> in $PROJECT/.dev/.env, which git ignores" <<< "$output"'
 cp "$PROJECT/.dev/config.json" "$TMP/current.json"
 jq '.project.vault = "~/Notes/summit"' "$TMP/current.json" > "$PROJECT/.dev/config.json"
-expect "config prints a vault that starts with ~ whole, from the home folder" '[ "$(dev config vault)" = "$HOME/Notes/summit" ]'
+expect "config prints a config's whole path from ~ without the file, as configs named it before 1.6.0" '[ "$(dev config vault)" = "$HOME/Notes/summit" ]'
 jq '.project.vault = "/Volumes/Notes/summit"' "$TMP/current.json" > "$PROJECT/.dev/config.json"
-expect "config prints a vault that starts with / whole, whatever DEV_FLOW_VAULT says" '[ "$(dev config vault)" = "/Volumes/Notes/summit" ]'
+expect "config prints a config's whole path from / without the file" '[ "$(dev config vault)" = "/Volumes/Notes/summit" ]'
+echo "DEV_FLOW_VAULT=$TMP/vaults/summit" > "$PROJECT/.dev/.env"
+expect "config prints the file's vault over the config's" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
 cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 output="$(dev config nothing)"
 status=$?

@@ -1,5 +1,5 @@
 {
-  "about": "Who works each stage of a task, and who reviews. Every stage a session owns runs on the session's own model and effort, saved when task.sh starts the task. Only reviews run on the other family's reviewer below. A task with any of the risks below needs a design and its architecture review before it's implemented: detect is what the changes show it by, a pattern of the paths and the Swift lines changed, or detectors: {\"kits\": K, \"lines\": L} for more than L counted lines in each of at least K Kits' Sources/, and {\"publicProtocols\": true} for a change inside a public protocol there. approval is what the developer still decides, and ownPR the only paths a PR with the risk may touch: S4 refuses others unless the session says why they land with it. ui.detect is what they show a screen change by, the same way: a candidate recorded without UI whose changes it matches says what keeps every screen the same. project.vault is the folder of the project's notes under DEV_FLOW_VAULT, the folder each computer keeps its projects' notes under. Checks are the project scripts S5 runs on the candidate's commit, from the worktree's root. A task keeps the settings it started with: an edit here applies to new tasks. See \"Task progress\" in Docs/development-process.md.",
+  "about": "Who works each stage of a task, and who reviews. Every stage a session owns runs on the session's own model and effort, saved when task.sh starts the task. Only reviews run on the other family's reviewer below. A task with any of the risks below needs a design and its architecture review before it's implemented: detect is what the changes show it by, a pattern of the paths and the Swift lines changed, or detectors: {\"kits\": K, \"lines\": L} for more than L counted lines in each of at least K Kits' Sources/, and {\"publicProtocols\": true} for a change inside a public protocol there. approval is what the developer still decides, and ownPR the only paths a PR with the risk may touch: S4 refuses others unless the session says why they land with it. ui.detect is what they show a screen change by, the same way: a candidate recorded without UI whose changes it matches says what keeps every screen the same. The vault, the folder of the project's notes, isn't kept here: each clone sets it in its main checkout's .dev/.env, which git ignores, as DEV_FLOW_VAULT=<the folder>. Checks are the project scripts S5 runs on the candidate's commit, from the worktree's root. A task keeps the settings it started with: an edit here applies to new tasks. See \"Task progress\" in Docs/development-process.md.",
   "project": {
     "name": "App",
     "bundleID": "com.example.app",
@@ -8,7 +8,6 @@
     ],
     "packageAtRoot": false,
     "environmentPrefix": "APP",
-    "vault": "<project>",
     "skills": [
       "process",
       "apple"
