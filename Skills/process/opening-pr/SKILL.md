@@ -9,7 +9,7 @@ The rules behind these steps are in `Docs/development-process.md` ("Task progres
 
 When `.dev/skills/opening-pr.md` exists, read it too: the project's own additions to these steps, such as a check it runs by hand.
 
-The UI steps below use the apple set's `validate-ui` and `ux-design` skills. A project without that set checks its screens as `.dev/skills/opening-pr.md` says: when it doesn't say, ask the developer how, and write their answer there in the same PR.
+The UI steps below use the apple set's `validate-ui` skill and its `ux-design` skill. A project without that set checks its screens as `.dev/skills/opening-pr.md` says: when it doesn't say, ask the developer how, and write their answer there in the same PR.
 
 ## 1. Check the branch
 

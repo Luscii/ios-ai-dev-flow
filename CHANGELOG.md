@@ -17,7 +17,7 @@ Skills any project can use: the skills that assume one app's architecture leave 
 - `config.sh checks` prints the checks S5 runs, `steps.check`, one `name: command` line each, as `opening-pr` and `run-tests` tell agents to run it. Before, it exited 1 in every project.
 - `dev install` removes its links to skills no configured set holds, whether a later version removed the skill or the config no longer lists its set, and says which. `dev doctor` names them.
 - The process doc and the AGENTS.md block name the removed skills as the project's own, when it has them. The block's rule that a plan changing a screen is designed with `ux-design` moves to its Apple rules.
-- `test-skills.sh` fails on the Kits, types and lint rules of the original app's architecture, and on a device's id.
+- `test-skills.sh` fails on the Kits, types and lint rules of the original app's architecture, on a device's id, and on a skill that names one outside its set with nothing to do without it.
 - Migration: a project that uses any of the ten keeps them as its own skills. Before the bump, while the links still resolve, copy each one in place of its links, from the project's root:
 
   ```bash

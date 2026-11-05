@@ -1,7 +1,8 @@
 #!/bin/bash
 # Regression tests for the generic skills and the process doc: the two sets hold the skills they name, each
 # skill is named after its folder and reads the project's notes for it, none carries a project's values or one
-# app architecture's names, and every link in them resolves from a project that dev install set up on them
+# app architecture's names, one outside its set is named with what to do without it, and every link in them
+# resolves from a project that dev install set up on them
 #
 # Usage: ./Scripts/tests/test-skills.sh
 
@@ -67,6 +68,25 @@ rules='data_store_outside_services|explicit_kit_import_access|model_context_outs
 ids='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
 output="$(grep -rn -E "\b($kits|$types)\b|$rules|$ids" "$REPO/Skills")"
 expect "no skill names one app architecture's Kits, types or lint rules, or a device's id" '[ -z "$output" ]'
+
+# A skill names one of another set, or of none, such as a computer's own, only with what to do without it: a
+# line that names it says so. Each set installs without the others
+output="$(python3 -I - "$REPO/Skills" <<'PY'
+import os, re, sys
+
+root = sys.argv[1]
+fallback = re.compile(r"without|otherwise|when (it|the project|the computer) (has|doesn't)", re.I)
+for kind in sorted(os.listdir(root)):
+    own = set(os.listdir(os.path.join(root, kind)))
+    for skill in sorted(own):
+        lines = open(os.path.join(root, kind, skill, "SKILL.md"), encoding="utf-8").read().split("\n")
+        named = {name for line in lines for name in re.findall(r"`([a-z][a-z0-9-]+)` skill", line)}
+        for name in sorted(named - own):
+            if not any(f"`{name}` skill" in line and fallback.search(line) for line in lines):
+                print(f"{kind}/{skill} names {name}, outside its set, with nothing to do without it")
+PY
+)"
+expect "a skill names one outside its set only with what to do without it" '[ -z "$output" ]'
 
 # A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a
 # project with its own vision and AGENTS.md, set up on it by install

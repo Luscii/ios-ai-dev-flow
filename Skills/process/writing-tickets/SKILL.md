@@ -74,11 +74,11 @@ Spec: [[<spec-note-name>]]
 
 Mention the flag in "What to build" when the ticket works behind one.
 
-A visual ticket's criteria say how it's validated: the text sizes, devices and appearances to check, for each item. They always include the default text size for a layout change, since a layout fixed for large sizes can regress there. In an Apple app, the apple set's `validate-ui` skill builds the simulator check's matrix from these criteria.
+A visual ticket's criteria say how it's validated: the text sizes, devices and appearances to check, for each item. They always include the default text size for a layout change, since a layout fixed for large sizes can regress there. With the apple set, its `validate-ui` skill builds the simulator check's matrix from these criteria. Without it, the screens are checked as `.dev/skills/opening-pr.md` says, against each criterion as written.
 
 **Findings from an audit**, such as a simulator pass over a screen, are triaged before they're written into a ticket:
 
-- Check each against the Human Interface Guidelines with the apple set's `ux-design` skill, in an Apple app, or against the project's own design rules in another. Standard iOS behavior, such as a floating button over content at rest or the system navigation bar truncating its subtitle, isn't a finding. Leave it out, or name it as checked and left as it is.
+- Check each against the design rules: the Human Interface Guidelines with the apple set's `ux-design` skill when the project has it, the Guidelines themselves in an Apple app without it, and the project's own rules in another app. Standard iOS behavior, such as a floating button over content at rest or the system navigation bar truncating its subtitle, isn't a finding. Leave it out, or name it as checked and left as it is.
 - Verify each on the simulator as the ticket will describe it, so the ticket names the screen, the state and what breaks, and a fix can start from the code.
 - Copy the screenshots a ticket cites into `issues/attachments/<ticket-note>/` in the vault, and link them from the note. A worktree's `.dev/review/` and `.dev/tasks/` are deleted with it.
 
