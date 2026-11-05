@@ -105,20 +105,24 @@ public struct ChangedFiles {
     var ranges: [ClosedRange<Int>] = []
     var start: Int?
     // Where the attributes on the lines just above start: lines of code that start with @, the rest of an
-    // attribute's parentheses, and the blank and comment lines between them
+    // attribute's parentheses, and the blank and comment lines between them, a block comment's included
     var attributes: Int?
+    var comment = false
     var depth = 0
     var parens = 0
     for (index, line) in lines.enumerated() {
       let code = line.replacing(#/"(?:[^"\\]|\\.)*"/#, with: "\"\"").replacing(#/\/\/.*/#, with: "")
       let trimmed = code.trimmingCharacters(in: .whitespaces)
+      let commented = comment || trimmed.hasPrefix("/*")
+      comment = code.contains("*/") ? false : comment || code.contains("/*")
       if start == nil {
-        if trimmed.contains(#/(^|\s)public\s+protocol\s/#) {
+        // A modifier can come between, as in public nonisolated protocol
+        if trimmed.contains(#/(^|\s)public\s+(?:[a-z]+\s+)*protocol\s/#) {
           start = attributes ?? index
           depth = 0
         } else if trimmed.hasPrefix("@") || (attributes != nil && parens > 0) {
           attributes = attributes ?? index
-        } else if trimmed.isEmpty == false {
+        } else if trimmed.isEmpty == false, commented == false {
           attributes = nil
         }
       }

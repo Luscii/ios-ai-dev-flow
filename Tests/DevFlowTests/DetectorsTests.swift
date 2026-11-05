@@ -22,11 +22,23 @@ struct DetectorsTests {
 
     """
 
-  /// A repository whose origin/main has a public protocol in ModelKit, an internal one, a public one with its
-  /// attribute on the line above, and a public one in TestSupportKit, which only tests use
+  /// A protocol declared with a modifier, below its attribute and a block doc comment
+  static let documented = """
+    @MainActor
+    /** Loads the races. */
+    public nonisolated protocol Loader {
+      func load()
+    }
+
+    """
+
+  /// A repository whose origin/main has a public protocol in ModelKit with its attribute on the line above, one
+  /// with a modifier and a block doc comment, an internal one, and a public one in TestSupportKit, which only tests
+  /// use
   static func repository() -> Fixture {
     let fixture = Fixture()
     fixture.write("ModelKit/Sources/ModelKit/Store.swift", Self.store)
+    fixture.write("ModelKit/Sources/ModelKit/Loader.swift", Self.documented)
     fixture.write("ModelKit/Sources/ModelKit/Hidden.swift", "protocol Hidden {\n  func x()\n}\n")
     fixture.write("TestSupportKit/Sources/TestSupportKit/Fake.swift", "public protocol Fake {\n  func x()\n}\n")
     fixture.repository()
@@ -77,6 +89,25 @@ struct DetectorsTests {
       public protocol Plain {}
       """
     #expect(ChangedFiles.protocols(in: source) == [4...12, 17...17, 21...21])
+  }
+
+  @Test func `a modifier before protocol, and a block comment between it and its attributes, keep it whole`() {
+    let source = """
+      @MainActor
+      /** Saves the races. */
+      public nonisolated protocol Store {
+        func save()
+      }
+      @available(iOS 18, *)
+      /**
+       Loads them.
+       */
+      nonisolated public protocol Loader { func load() }
+      /* An earlier note */
+      final class Recorder {}
+      public protocol Plain {}
+      """
+    #expect(ChangedFiles.protocols(in: source) == [1...5, 6...10, 13...13])
   }
 
   @Test func `a brace in a line's string or comment isn't code`() {
@@ -176,6 +207,22 @@ struct DetectorsTests {
     #expect(
       try Self.touches {
         $0.write(store, Self.store.replacing("@MainActor\n", with: "@MainActor\n@available(iOS 18, *)\n"))
+      }
+    )
+  }
+
+  @Test func `a protocol with a modifier, or an attribute above its block doc, changes the contract`() throws {
+    let loader = "ModelKit/Sources/ModelKit/Loader.swift"
+    #expect(try Self.touches { $0.write(loader, Self.documented.replacing("@MainActor\n", with: "")) })
+    #expect(try Self.touches { $0.write(loader, Self.documented.replacing("@MainActor", with: "@preconcurrency")) })
+    #expect(
+      try Self.touches {
+        $0.write(loader, Self.documented.replacing("func load()\n", with: "func load()\n  func reload()\n"))
+      }
+    )
+    #expect(
+      try Self.touches {
+        $0.write("RaceKit/Sources/RaceKit/Racing.swift", "public nonisolated protocol Racing {\n  func race()\n}\n")
       }
     )
   }
