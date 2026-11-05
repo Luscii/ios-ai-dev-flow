@@ -128,6 +128,7 @@ status=$?
 expect "install sets an empty project up" '[ "$status" -eq 0 ] \
   && [ "$(readlink "$PROJECT/.dev/framework")" = "$FW" ] \
   && [ -x "$PROJECT/Scripts/task.sh" ] && [ -x "$PROJECT/Scripts/build.sh" ] && [ ! -e "$PROJECT/Scripts/pre-push.sh" ] \
+  && [ ! -e "$PROJECT/Scripts/pre-tool-use.sh" ] \
   && [ -x "$PROJECT/Scripts/hooks/pre-push" ] \
   && [ "$(git -C "$PROJECT" config core.hooksPath)" = "Scripts/hooks" ]'
 expect "The shims run the bootstrap's command" \
