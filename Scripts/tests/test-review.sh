@@ -728,6 +728,29 @@ expect "A third review that still has findings stops for the developer" test "$s
   -a -n "$(grep -F "after 2 rounds of fixes, the most without the developer, so the developer decides" <<< "$output")" \
   -a -n "$(grep -F "Review the whole candidate again" "$TMP/calls.log")"
 
+# A recheck may leave out an earlier finding the developer decided, which stays as they decided it
+reset claude-opus-5-5 high
+at_s7
+code_result "[$(code_finding High), $(code_finding Medium "The title is truncated")]"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+task decide F2 accept --reason "The developer accepts the truncation" > /dev/null
+task back S4 --reason "Fix F1" > /dev/null
+echo "// the fix" >> "$REPO/RaceSplits.swift"
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Fix F1"
+for stage in S4 S5; do
+  [ "$stage" = "S5" ] && task stage S5 active > /dev/null && task check > /dev/null
+  task stage "$stage" completed > /dev/null
+done
+task stage S6 active > /dev/null
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+task stage S7 active > /dev/null
+code_result '[]' '[]' '[]' '[{"id": "F1", "status": "fixed", "note": "The body is there"},
+  {"id": "F2", "status": "remains", "note": "Accepted by the developer"}]'
+output="$(review_from claude resume 1 --coverage targeted --reason "Only the splits changed")"
+status=$?
+expect "A recheck may leave out a finding the developer decided, which stays as decided" test "$status" -eq 0 \
+  -a "$(state '[.findings[] | "\(.id) \(.status) \(.decision.kind // "none")"] | join(", ")')" = "F1 fixed none, F2 open accept"
+
 # Answers that aren't a code result fail, even when the reviewer exits normally
 for answer in "architecture" "no remedy" "UI findings without UI" "no route" "no earlier"; do
   reset claude-opus-5-5 high

@@ -520,8 +520,15 @@ extension TaskState {
         f["part"] = "ui"
         return f
       }
-    let listed = found.compactMap { $0["id"].string }.filter { $0.isEmpty == false }.sorted()
-    let remaining = earlier.filter { $0["status"].string == "remains" }.compactMap { $0["id"].string }.sorted()
+    // One the developer decided needn't be listed again when it remains: it stays as they decided it
+    let decided = Set(open.filter { $0["decision"]["kind"].isIn("accept", "reject") }.compactMap { $0["id"].string })
+    let listed = found.compactMap { $0["id"].string }
+      .filter { $0.isEmpty == false && decided.contains($0) == false }
+      .sorted()
+    let remaining = earlier.filter { $0["status"].string == "remains" }
+      .compactMap { $0["id"].string }
+      .filter { decided.contains($0) == false }
+      .sorted()
     if listed != remaining {
       throw TaskError("Its findings list each earlier one that remains once, with its id, and no other earlier one")
     }
@@ -549,6 +556,12 @@ extension TaskState {
       if finding["seen"] != candidateID, fixing.contains(id) {
         finding["attempts"] = .int((finding["attempts"].int ?? 0) + 1)
       }
+      // A decided one the answer leaves out stays as it was decided
+      guard fresh != .null else {
+        finding["seen"] = candidateID
+        return finding
+      }
+
       if fresh["severity"] != finding["severity"] {
         finding["decision"] = .null
       }

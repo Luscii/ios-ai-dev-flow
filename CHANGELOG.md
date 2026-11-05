@@ -2,6 +2,29 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
 
+## 1.8.0
+
+The agents' guardrails check, `dev pre-tool-use`. No project runs it yet: the guardrails' hooks, in a later version, will run it before each shell command, Claude Code's and Codex's alike.
+
+- It reads a `PreToolUse` call on stdin, in the shape Claude Code and Codex both give it. It denies, with exit 2 and its reason on stderr:
+  - `gh pr merge` and `gh pr review --approve`;
+  - `gh pr create`, or its alias `gh pr new`;
+  - an assignment of `PR_SIZE_OVERRIDE`;
+  - `--no-verify` on a `git commit` or `git push`, and `-n` on a commit;
+  - `sqlite3` on a simulator's store.
+- It reads a command as the shell splits it, without running it:
+  - quoted words stay whole;
+  - command substitutions are read wherever they run;
+  - single quotes and a heredoc with a quoted delimiter are literal;
+  - an option's value is no flag;
+  - a heredoc ends at its exact delimiter.
+
+  So a commit message, a review body or a heredoc that only mentions a move passes.
+- A shell call it can't read is denied, since it can't tell whether the call is allowed. A call to another tool passes.
+- `dev install` writes no shim for it.
+- A code review's answer may leave out an earlier finding the developer decided, accepted or rejected, when it remains, and the finding stays as they decided it. Before, every such answer failed, since the check wanted it listed again and reviewers don't re-raise a decided finding.
+- Migration: none.
+
 ## 1.7.0
 
 The vault in a file each clone keeps, which git ignores, in place of 1.6.0's shell variable.

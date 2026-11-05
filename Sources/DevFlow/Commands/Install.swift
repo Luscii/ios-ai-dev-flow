@@ -145,8 +145,9 @@ struct Setup {
 
       return content
     }
-    // No shim for deploy: Scripts/deploy.sh is the project's own step, by convention
-    let commands = Tool.registered.filter { $0.name != "pre-push" && $0.name != "deploy" }
+    // No shim for deploy, which is the project's own step by convention, or for the hooks' commands
+    let unshimmed = ["deploy", "pre-push", "pre-tool-use"]
+    let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
     var items: [Item] = try [
       .link(".dev/framework", target: framework),
       .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\n"),
