@@ -22,6 +22,7 @@ The agents' guardrails check, `dev pre-tool-use`. No project runs it yet: the gu
   So a commit message, a review body or a heredoc that only mentions a move passes.
 - A shell call it can't read is denied, since it can't tell whether the call is allowed. A call to another tool passes.
 - `dev install` writes no shim for it.
+- A code review's answer may leave out an earlier finding the developer decided, accepted or rejected, when it remains, and the finding stays as they decided it. Before, every such answer failed, since the check wanted it listed again and reviewers don't re-raise a decided finding.
 - Migration: none.
 
 ## 1.7.0

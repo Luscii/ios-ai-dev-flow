@@ -143,13 +143,30 @@ public enum PreToolUseCommand {
       // Its assignments, up to the command it runs, past its options and their values: -u removes one
       while let argument = arguments.first, argument.hasPrefix("-") || name(argument) != nil {
         arguments = arguments.dropFirst()
-        if ["-S", "--split-string"].contains(argument), let split = arguments.first {
-          names += assigned(in: ["env"] + split.split(separator: " ").map(String.init))
+        if let assignment = name(argument) {
+          names.append(assignment)
+          continue
         }
-        if ["-u", "--unset", "-C", "--chdir", "-P", "-S", "--split-string"].contains(argument) {
+
+        // A split string, attached or the next word, is more of env's arguments. -u, -C and -P take the next
+        // word unless their value is attached, short options run together included
+        var split: String?
+        if argument.hasPrefix("--split-string=") {
+          split = String(argument.dropFirst("--split-string=".count))
+        } else if ["--split-string", "--unset", "--chdir"].contains(argument) {
+          split = argument == "--split-string" ? arguments.first : nil
           arguments = arguments.dropFirst()
+        } else if argument.hasPrefix("--") == false, let stop = argument.dropFirst().firstIndex(where: "SuCP".contains)
+        {
+          let rest = String(argument[argument.index(after: stop)...])
+          if rest.isEmpty {
+            split = argument[stop] == "S" ? arguments.first : nil
+            arguments = arguments.dropFirst()
+          } else if argument[stop] == "S" {
+            split = rest
+          }
         }
-        names += name(argument).map { [$0] } ?? []
+        names += split.map { assigned(in: ["env"] + $0.split(separator: " ").map(String.init)) } ?? []
       }
 
     case "declare",
@@ -529,12 +546,18 @@ struct ShellCommands {
     if stripsTabs {
       index += 1
     }
-    while index < text.count, text[index] == " " || text[index] == "\t" {
-      index += 1
+    // Blanks and line continuations come before the delimiter
+    while index < text.count, text[index] == " " || text[index] == "\t" || continues(at: index) {
+      index += text[index] == "\\" ? 2 : 1
     }
     var delimiter: String?
     var quoted = false
     while index < text.count, " \t\n;&|()<>".contains(text[index]) == false {
+      if continues(at: index) {
+        index += 2
+        continue
+      }
+
       delimiter = delimiter ?? ""
       if text[index] == "$", index + 1 < text.count, text[index + 1] == "'" {
         index += 2
@@ -586,6 +609,11 @@ struct ShellCommands {
         commands += ShellCommands(expanding: body).commands
       }
     }
+  }
+
+  /// Whether a line continuation, a backslash before a newline, starts at the index
+  private func continues(at index: Int) -> Bool {
+    text[index] == "\\" && index + 1 < text.count && text[index + 1] == "\n"
   }
 
   /// The text up to the next newline, which it reads past

@@ -98,6 +98,12 @@ struct GuardrailsTests {
     "echo \"$(case esac in e'sac') gh pr merge 13;; esac)\"",
     "echo \"$(case esac in \\esac) gh pr merge 13;; esac)\"",
     "echo \"$('case' x in x) true;; esac)\"; gh pr merge 13",
+    "env -SPR_SIZE_OVERRIDE=x ./Scripts/publish.sh",
+    "env -iSPR_SIZE_OVERRIDE=x git push",
+    "env --split-string=PR_SIZE_OVERRIDE=x git push",
+    "env -uHOME PR_SIZE_OVERRIDE=x git push",
+    "cat <<\\\nEOF\nbody\nEOF\ngh pr merge 13",
+    "cat << \\\nEOF\nbody\nEOF\ngh pr merge 13",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -160,6 +166,8 @@ struct GuardrailsTests {
     "cat <<$'EOF'\n$(gh pr merge 1)\nEOF",
     "git commit -Sname@example.com -m message",
     "git commit -uno -m message",
+    "env -uPR_SIZE_OVERRIDE git push",
+    "env -S 'HOME=/tmp git status'",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
