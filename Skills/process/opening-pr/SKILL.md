@@ -90,7 +90,7 @@ Report the PR URL, the Artifact's link for a visual change, what was verified, a
 
 ## Waiting on the user
 
-Whenever the task pauses for the user's answer in the chat, at any stage, record it: `./Scripts/task.sh wait start --reason <what's asked>` right before asking, and `./Scripts/task.sh wait end` once they answer. The timings then count it as waiting on the user, not as the stage's own time, and the checklist shows the question while it's open. That includes a stop `flow.sh` makes for the user's decision (exit 2), unless the checklist shows the stage blocked (`[!]`), which counts already: some of those stops, such as an approval it names, leave the stage active.
+`flow.sh` records the wait itself when it stops for the user's decision (exit 2) at a stage that is neither blocked nor theirs, and the command that records their answer ends it: `task.sh decide`, `approve`, `stage S3 completed --reason`, `stage <id> active` after a block, `switch`, or a return with `back`. A blocked stage (`[!]`), S9 and S10 count as waiting on the user already. Whenever the task otherwise pauses for the user's answer in the chat, at any stage, record it: `./Scripts/task.sh wait start --reason <what's asked>` right before asking, and `./Scripts/task.sh wait end` once they answer. The timings then count it as waiting on the user, not as the stage's own time, and the checklist shows the question while it's open.
 
 ## Notifications
 

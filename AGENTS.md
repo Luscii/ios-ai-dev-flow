@@ -88,10 +88,11 @@ hard rules:
 - A change the user asks for at S9 that is exactly what they asked goes back with
   `task.sh back S4 --by javier --reason <what they asked>`; one that goes further
   takes `task.sh back S4 --reason <why>` and a `targeted` recheck.
-- When a started task pauses for the user's answer in the chat, record it with
-  `task.sh wait start --reason <what's asked>` before asking, and `task.sh wait
-  end` once they answer. Push a notification to the user's phone when waiting on
-  them, if you have a push tool.
+- `flow.sh` records a wait on the user at each stop for their answer, and the
+  command that records the answer ends it. When a started task otherwise pauses
+  for the user's answer in the chat, record it with `task.sh wait start --reason
+  <what's asked>` before asking, and `task.sh wait end` once they answer. Push a
+  notification to the user's phone when waiting on them, if you have a push tool.
 - When the user says a PR merged, run `./Scripts/merged.sh` in its worktree. It
   checks the merge on GitHub and `origin/main` first, then records S10, which tags
   the merge commit with the version `CHANGELOG.md` names first and pushes the tag,

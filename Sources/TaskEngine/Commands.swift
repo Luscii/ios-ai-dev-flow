@@ -38,6 +38,44 @@ extension TaskState {
         "ui.detect in .dev/config.json isn't a pattern the gate can match: \(detect.string ?? "not a string")"
       )
     }
+    // So would a risk's detect, which would let a task skip the design its risk needs. An ownPR that isn't a list
+    // of paths would refuse every change.
+    for (risk, settings) in config["risks"].fields {
+      let readable =
+        switch settings["detect"] {
+        case .null:
+          true
+
+        case .string(let pattern):
+          (try? NSRegularExpression(pattern: pattern)) != nil
+
+        case .object(let detectors):
+          detectors.isEmpty == false
+            && detectors.allSatisfy { key, value in
+              switch key {
+              case "kits":
+                (value.int ?? 0) >= 1 && detectors["lines"] != nil
+              case "lines":
+                (value.int ?? -1) >= 0 && detectors["kits"] != nil
+              case "publicProtocols":
+                value.bool == true
+              default:
+                false
+              }
+            }
+
+        default:
+          false
+        }
+      if readable == false {
+        throw TaskError(
+          "risks.\(risk).detect in .dev/config.json is neither a pattern nor detectors the flow knows: {\"kits\": <count>, \"lines\": <count>}, {\"publicProtocols\": true}"
+        )
+      }
+      if settings["ownPR"] != .null, settings["ownPR"].array?.allSatisfy({ $0.string != nil }) != true {
+        throw TaskError("risks.\(risk).ownPR in .dev/config.json isn't a list of the paths its own PR may touch")
+      }
+    }
     var stages = checklist.elements.map { stage -> JSON in
       var stage = stage
       stage.merge(["status": "pending", "history": []])
@@ -59,13 +97,17 @@ extension TaskState {
   // MARK: stage
 
   /// Sets a stage's status, one active at a time, through its gate. S4's completion takes the Swift files outside
-  /// tests that changed with no test (`untested`), and the session's reason for no test (`noTests`), recorded on S4
+  /// tests that changed with no test (`untested`), and the session's reason for no test (`noTests`), recorded on S4,
+  /// and the paths changed (`changed`), with the session's reason for those a risk's own PR may not touch
+  /// (`sharedPR`). A blocked stage set active, or S3 completed with Javier's decision, ends the wait on him.
   public mutating func setStage(
     _ id: String, _ status: String, reason: String, candidate: String, designSha: String, detected: [String],
-    head: String, material: [String], untested: [String] = [], noTests: String = "",
+    head: String, material: [String], untested: [String] = [], noTests: String = "", changed: [String] = [],
+    sharedPR: String = "",
   ) throws {
     let stamp = JSON.string(now)
     let i = try position(id)
+    let unblocked = status == "active" && stages[i]["status"].string == "blocked"
     let other = stages.first { $0["status"].string == "active" && $0["id"].string != id }?["id"].string
     if stages[(i + 1)...].contains(where: { $0["status"].string != "pending" }) {
       throw TaskError("Later stages have results. Return to \(id) with: back \(id) --reason <why>")
@@ -75,8 +117,10 @@ extension TaskState {
     }
     try gate(
       id, status, reason: reason, designSha: designSha, detected: detected, head: head, material: material,
-      untested: untested, noTests: noTests,
+      untested: untested, noTests: noTests, changed: changed, sharedPR: sharedPR,
     )
+    let shared =
+      id == "S4" && status == "completed" ? strays(detected: detected, changed: changed) : (risks: [], paths: [])
     // Only Javier merges, so the merge completes his review if nothing recorded it
     if id == "S10", status == "completed",
       let review = stages.firstIndex(where: { $0["id"].string == "S9" && $0["status"].isIn("pending", "active") })
@@ -94,6 +138,12 @@ extension TaskState {
       if id == "S4", status == "completed", untested.isEmpty == false {
         stage["tests"] = ["none": .string(noTests), "sources": .array(untested.map { .string($0) })]
       }
+      if shared.paths.isEmpty == false {
+        stage["sharedPR"] = [
+          "reason": .string(sharedPR), "risks": .array(shared.risks.map { .string($0) }),
+          "paths": .array(shared.paths.map { .string($0) }),
+        ]
+      }
       // S7 completed on the change Javier asked for records that, with the candidate, in place of a review
       if id == "S7", status == "completed", last["directed"] != .null,
         stage["review"] == .null || stage["review"]["commit"] != last["commit"]
@@ -106,6 +156,9 @@ extension TaskState {
       update(stage: i) { $0["by"] = worker }
     }
     record(event: ["event": "stage", "stage": .string(id), "status": .string(status), "reason": stages[i]["reason"]])
+    if unblocked || (id == "S3" && status == "completed" && reason.isEmpty == false) {
+      answered()
+    }
   }
 
   // MARK: amend
@@ -159,6 +212,15 @@ extension TaskState {
       throw TaskError("A wait starts or ends: wait <start|end>")
     }
     record(event: ["event": "wait", "status": .string(status), "reason": reason.isEmpty ? .null : .string(reason)])
+  }
+
+  /// Ends the wait on Javier open now, as each command that records his answer does, task.sh switch included, and
+  /// a return to an earlier stage, so the session's work after it isn't counted as waiting on him
+  public mutating func answered() {
+    if json["waiting"] != .null {
+      json["waiting"] = .null
+      record(event: ["event": "wait", "status": "end", "reason": .null])
+    }
   }
 
   // MARK: classify
@@ -258,6 +320,7 @@ extension TaskState {
       "risk": .string(risk), "design": design["version"], "reason": .string(reason), "at": stamp,
     ])
     record(event: ["event": "approve", "risk": .string(risk), "design": design["version"], "reason": .string(reason)])
+    answered()
   }
 
   // MARK: back
@@ -313,6 +376,7 @@ extension TaskState {
       "event": "back", "stage": .string(id), "reason": .string(reason), "fixing": json["fixing"],
       "by": by.isEmpty ? .null : .string(by),
     ])
+    answered()
   }
 
   // MARK: check
@@ -608,6 +672,7 @@ extension TaskState {
       )
     }
     record(event: ["event": "decide", "finding": .string(id), "kind": .string(kind), "reason": .string(reason)])
+    answered()
   }
 
   // MARK: rootcause

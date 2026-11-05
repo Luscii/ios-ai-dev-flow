@@ -434,3 +434,244 @@ struct TicketTests {
     #expect(state.ticket == "/vault/issues/gates-02-publish.md")
   }
 }
+
+// MARK: - Design route
+
+/// A design task for the risk, with design v1 recorded and accepted by review 1, and S3 active
+private func reviewed(_ risk: String, config: JSON = config, medium: Int = 0) throws -> TaskState {
+  var state = try TaskState.start(
+    task: "chore-race-screen", kind: "ticket", branch: "chore/race-screen", model: "claude-opus-5-5", effort: "high",
+    config: config, now: "2026-10-26T10:00:00Z",
+  )
+  try state.classify(as: "design", risks: [risk], reason: "A design", detected: [])
+  _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v1.md", sha: "d1")
+  for (stage, status) in [("S2", "completed"), ("S3", "active")] {
+    try state.setStage(
+      stage, status, reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+    )
+  }
+  let s3 = try state.position("S3")
+  state.json["stages"][s3]["review"] = ["id": 1, "sha": "d1", "outcome": "accepted", "medium": .int(medium)]
+  return state
+}
+
+// MARK: - WaitTests
+
+struct WaitTests {
+  /// A routine task at S4, waiting on Javier's answer in the chat
+  static func waiting() throws -> TaskState {
+    var state = try started()
+    try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
+    try state.setStage(
+      "S4", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+    try state.wait("start", reason: "Which name the Splits section takes")
+    return state
+  }
+
+  static func ended(_ state: TaskState) -> Bool {
+    state.json["waiting"] == .null
+      && state.json["events"].elements.last { $0["event"] == "wait" }?["status"] == "end"
+  }
+
+  @Test func `a decision, a blocked stage set active, and a return end the wait`() throws {
+    var state = try Self.waiting()
+    state.json["findings"] = [["id": "F1", "status": "open", "severity": "Medium", "inScope": true]]
+    try state.decide("F1", kind: "accept", reason: "Javier accepts the risk")
+    #expect(Self.ended(state))
+
+    state = try Self.waiting()
+    for status in ["blocked", "active"] {
+      try state.setStage(
+        "S4", status, reason: status == "blocked" ? "A question" : "", candidate: "", designSha: "missing",
+        detected: [], head: "abc1234def", material: [],
+      )
+    }
+    #expect(Self.ended(state))
+
+    state = try Self.waiting()
+    for (stage, status) in [("S4", "completed"), ("S5", "active")] {
+      try state.setStage(
+        stage, status, reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      )
+    }
+    try state.back(to: "S4", reason: "Javier: revise it", fixes: [], by: "")
+    #expect(Self.ended(state))
+  }
+
+  @Test func `s 3 completed with Javier's decision, and his approval, end the wait`() throws {
+    var state = try reviewed("schema", medium: 1)
+    try state.wait("start", reason: "Review 1 has Medium findings")
+    try state.setStage(
+      "S3", "completed", reason: "Javier accepts the Medium finding", candidate: "", designSha: "d1", detected: [],
+      head: "abc1234def", material: [],
+    )
+    #expect(Self.ended(state))
+    try state.wait("start", reason: "Javier approves the model design, for design v1")
+    try state.approve(risk: "schema", reason: "Javier approved the RaceGoal model in the chat", designSha: "d1")
+    #expect(Self.ended(state))
+  }
+
+  @Test func `a stage set active that wasn't blocked, s 3 completed without a reason, and a switch alone keep it`()
+    throws
+  {
+    var state = try reviewed("sync")
+    try state.wait("start", reason: "Which name the Splits section takes")
+    for (stage, status) in [("S3", "completed"), ("S4", "active")] {
+      try state.setStage(
+        stage, status, reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      )
+    }
+    try state.switchSettings(model: "claude-opus-5-5", effort: "max", reason: "The session read its effort")
+    #expect(state.json["waiting"]["reason"] == "Which name the Splits section takes")
+    #expect(throws: TaskError("Already waiting on Javier: Which name the Splits section takes. End it first: wait end"))
+    {
+      try state.wait("start", reason: "Another question")
+    }
+    state.answered()
+    #expect(Self.ended(state))
+    state.answered()
+    #expect(state.json["events"].elements.count { $0["event"] == "wait" } == 2)
+  }
+}
+
+// MARK: - OwnPRTests
+
+struct OwnPRTests {
+  /// The configuration with a schema change that lands alone, with ModelKit, and a sync change with SyncKit
+  static let alone: JSON = {
+    var alone = config
+    alone["risks"]["schema"]["ownPR"] = ["ModelKit/Sources/", "ModelKit/Tests/"]
+    alone["risks"]["sync"]["ownPR"] = ["SyncKit/"]
+    return alone
+  }()
+
+  @Test func `the paths outside a detected risk's own PR are strays, unless its logic is kept`() throws {
+    var state = try reviewed("schema", config: Self.alone)
+    let changed = ["ModelKit/Sources/ModelKit/RaceGoal.swift", "ModelKit/Tests/RaceGoalTests.swift", "RaceKit/A.swift"]
+    #expect(state.strays(detected: ["schema"], changed: changed) == (["schema"], ["RaceKit/A.swift"]))
+    #expect(state.strays(detected: ["schema"], changed: Array(changed.prefix(2))) == ([], []))
+    #expect(state.strays(detected: [], changed: changed) == ([], []))
+    // Each risk lands alone, so a path has to be under both lists
+    #expect(
+      state.strays(detected: ["schema", "sync"], changed: ["ModelKit/Sources/A.swift", "SyncKit/B.swift"])
+        == (["schema", "sync"], ["ModelKit/Sources/A.swift", "SyncKit/B.swift"])
+    )
+    state.json["classification"]["unchanged"] = ["schema"]
+    #expect(state.strays(detected: ["schema"], changed: changed) == ([], []))
+    // A risk without ownPR shares its PR
+    #expect(try reviewed("schema").strays(detected: ["schema"], changed: changed) == ([], []))
+  }
+
+  @Test func `s 4 refuses a stray without the session's reason, and records it with one`() throws {
+    var state = try reviewed("schema", config: Self.alone)
+    try state.setStage(
+      "S3", "completed", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+    )
+    try state.approve(risk: "schema", reason: "Javier approved the RaceGoal model", designSha: "d1")
+    try state.setStage(
+      "S4", "active", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+    )
+    let changed = ["ModelKit/Sources/ModelKit/RaceGoal.swift", "RaceKit/Sources/RaceKit/RaceView.swift"]
+    #expect(
+      throws: TaskError(
+        "A PR with a SwiftData schema or migration change touches only its own paths, and these changes also touch RaceKit/Sources/RaceKit/RaceView.swift. Move them to another ticket, or say why they land together: stage S4 completed --shared-pr <why>"
+      )
+    ) {
+      try state.setStage(
+        "S4", "completed", reason: "", candidate: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
+        material: [], changed: changed,
+      )
+    }
+    try state.setStage(
+      "S4", "completed", reason: "", candidate: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
+      material: [], changed: changed, sharedPR: "The view reads the new field",
+    )
+    #expect(
+      try state.stage("S4")["sharedPR"] == [
+        "reason": "The view reads the new field", "risks": ["schema"],
+        "paths": ["RaceKit/Sources/RaceKit/RaceView.swift"],
+      ]
+    )
+    #expect(
+      state.show().contains(
+        "[x] S4  Implementation and tests · session: claude-opus-5-5 at high · shared PR: The view reads the new field"
+      )
+    )
+    // A return keeps it in S4's history
+    try state.setStage(
+      "S5", "active", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+    )
+    try state.back(to: "S4", reason: "A fix", fixes: [], by: "")
+    #expect(try state.stage("S4")["sharedPR"] == .null)
+    #expect(try state.stage("S4")["history"][0]["sharedPR"]["reason"].string == "The view reads the new field")
+  }
+
+  @Test func `no stray records nothing, whatever the session says`() throws {
+    var state = try reviewed("schema", config: Self.alone)
+    try state.setStage(
+      "S3", "completed", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+    )
+    try state.approve(risk: "schema", reason: "Javier approved the RaceGoal model", designSha: "d1")
+    for (stage, status) in [("S4", "active"), ("S4", "completed")] {
+      try state.setStage(
+        stage, status, reason: "", candidate: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
+        material: [], changed: ["ModelKit/Sources/ModelKit/RaceGoal.swift"], sharedPR: "Nothing to share",
+      )
+    }
+    #expect(try state.stage("S4")["sharedPR"] == .null)
+  }
+}
+
+// MARK: - DetectConfigTests
+
+struct DetectConfigTests {
+  static func start(_ config: JSON) throws {
+    _ = try TaskState.start(
+      task: "chore-race-screen", kind: "ticket", branch: "chore/race-screen", model: "claude-opus-5-5", effort: "high",
+      config: config, now: "2026-10-26T10:00:00Z",
+    )
+  }
+
+  @Test func `a risk's detect the flow can't read refuses the start`() {
+    let unreadable: [JSON] = [
+      "Text(", 3, [:], ["kit": 3], ["kits": 3], ["lines": 40], ["kits": 0, "lines": 40], ["kits": 3, "lines": -1],
+      ["kits": "3", "lines": 40], ["publicProtocols": false], ["publicProtocols": true, "pattern": "^ModelKit/"],
+    ]
+    for detect in unreadable {
+      var invalid = config
+      invalid["risks"]["kits"] = ["title": "a substantial change across several Kits", "detect": detect]
+      #expect(
+        throws: TaskError(
+          "risks.kits.detect in .dev/config.json is neither a pattern nor detectors the flow knows: {\"kits\": <count>, \"lines\": <count>}, {\"publicProtocols\": true}"
+        )
+      ) {
+        try Self.start(invalid)
+      }
+    }
+  }
+
+  @Test func `an own PR that isn't a list of paths refuses the start`() {
+    for paths: JSON in ["ModelKit/", ["ModelKit/", 3]] {
+      var invalid = config
+      invalid["risks"]["schema"]["ownPR"] = paths
+      #expect(
+        throws: TaskError("risks.schema.ownPR in .dev/config.json isn't a list of the paths its own PR may touch")
+      ) {
+        try Self.start(invalid)
+      }
+    }
+  }
+
+  @Test func `each detect the flow knows starts`() throws {
+    var valid = config
+    valid["risks"]["kits"] = ["title": "a substantial change across several Kits", "detect": ["kits": 3, "lines": 40]]
+    valid["risks"]["contracts"] = [
+      "title": "a change to a shared service contract", "detect": ["publicProtocols": true],
+    ]
+    valid["risks"]["both"] = ["title": "both", "detect": ["kits": 2, "lines": 0, "publicProtocols": true]]
+    valid["risks"]["schema"]["ownPR"] = ["ModelKit/Sources/", "ModelKit/Tests/"]
+    valid["risks"]["empty"] = ["title": "nothing yet", "ownPR": []]
+    try Self.start(valid)
+  }
+}

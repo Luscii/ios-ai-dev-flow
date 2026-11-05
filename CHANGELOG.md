@@ -2,6 +2,26 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
 
+## 1.5.0
+
+- `flow.sh` records a wait on Javier when it stops for his answer, with the stop's reason:
+  - It records one at a stage that's neither blocked nor his own, such as an approval, a Medium design finding, or a fix beyond the ticket.
+  - It records none at a blocked stage, or at S9 and S10, which the timings count as waiting on him already.
+  - A wait already open is kept.
+  - The command that records his answer ends it: `task decide`, `task approve`, `task stage S3 completed --reason`, `task stage <id> active` after a block, `task switch`, and `task back`. `flow.sh`'s own record of an effort the session read ends nothing.
+  - `task wait start` and `wait end` by hand still record a question asked in the chat.
+- `flow.sh` warns on every run once a task is two days old without a PR.
+- A risk takes an optional `ownPR`: the only path prefixes its PR may touch.
+  - While the changes show the risk, and the classification didn't keep its logic, `task stage S4 completed` refuses a change on any other path.
+  - The escape is `--shared-pr <why>`. It's recorded on S4 with the paths, shown in the checklist and the reviewer's handoff, and kept by `flow.sh`'s own return to S4 while the paths outside are the same.
+- A risk's `detect` can be detectors as well as a pattern:
+  - `{"kits": K, "lines": L}` for more than L counted lines in the `Sources/` of each of at least K Kits, the top-level folders named like a Kit;
+  - `{"publicProtocols": true}` for a hunk inside a `public protocol` declaration in a Kit's `Sources/`, tests left out. A declaration's range takes in its attributes on the lines above. It runs to the end of the file where a `/*` or a `"""` in it hides its extent.
+  - `--logic-unchanged` applies to both.
+- `task start` refuses a risk's `detect` that's neither a pattern that compiles nor detectors it knows, and an `ownPR` that isn't a list of paths.
+- The template config gives `schema` an `ownPR`, `kits` the detect `{"kits": 3, "lines": 40}`, and `contracts` `{"publicProtocols": true}`.
+- Migration: none. Run `./Scripts/dev install` after the bump for the AGENTS.md block. Each key is optional, and a config without it keeps the old behavior. Before giving `schema` an `ownPR`, narrow its `detect` to the schema itself: a pattern matching a whole models folder shows the risk for any change there, and S4 would refuse every one of those PRs that touches a view.
+
 ## 1.4.0
 
 - `merged`, with its shim `Scripts/merged.sh`, does in one run what follows Javier's merge of a task's PR, in its worktree. It first checks, changing nothing and naming every problem at once:

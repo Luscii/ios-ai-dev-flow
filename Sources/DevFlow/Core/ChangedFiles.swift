@@ -85,4 +85,113 @@ public struct ChangedFiles {
   // MARK: Internal
 
   let ctx: Context
+
+  /// The Kit whose Sources/ hold a path: a top-level folder named like a Kit, as kit-deps reads them
+  static func kit(of path: String) -> String? {
+    let parts = path.split(separator: "/", maxSplits: 2)
+    guard parts.count == 3, parts[0].hasSuffix("Kit"), parts[1] == "Sources" else {
+      return nil
+    }
+
+    return String(parts[0])
+  }
+
+  /// The lines of each public protocol declaration in a Swift source, 1-based, from the attributes attached above
+  /// it to its closing brace. A line's code is what's left without its string literals and its // comment. A
+  /// comment or a string that runs across lines (/*, """) hides where the braces are, so a declaration that
+  /// holds one runs to the end of the file, as does one whose braces never balance: read wide, never short.
+  static func protocols(in source: String) -> [ClosedRange<Int>] {
+    let lines = source.components(separatedBy: "\n")
+    var ranges: [ClosedRange<Int>] = []
+    var start: Int?
+    // Where the attributes on the lines just above start: lines of code that start with @, the rest of an
+    // attribute's parentheses, and the blank and comment lines between them
+    var attributes: Int?
+    var depth = 0
+    var parens = 0
+    for (index, line) in lines.enumerated() {
+      let code = line.replacing(#/"(?:[^"\\]|\\.)*"/#, with: "\"\"").replacing(#/\/\/.*/#, with: "")
+      let trimmed = code.trimmingCharacters(in: .whitespaces)
+      if start == nil {
+        if trimmed.contains(#/(^|\s)public\s+protocol\s/#) {
+          start = attributes ?? index
+          depth = 0
+        } else if trimmed.hasPrefix("@") || (attributes != nil && parens > 0) {
+          attributes = attributes ?? index
+        } else if trimmed.isEmpty == false {
+          attributes = nil
+        }
+      }
+      parens += code.count(where: { $0 == "(" }) - code.count(where: { $0 == ")" })
+      guard let first = start else {
+        continue
+      }
+
+      if line.contains("/*") || line.contains("\"\"\"") {
+        break
+      }
+      for character in code where character == "{" || character == "}" {
+        depth += character == "{" ? 1 : -1
+        if depth == 0 {
+          ranges.append((first + 1)...(index + 1))
+          (start, attributes) = (nil, nil)
+          break
+        }
+      }
+    }
+    if let first = start {
+      ranges.append((first + 1)...max(lines.count, first + 1))
+    }
+    return ranges
+  }
+
+  /// The lines each hunk of a diff with no context (-U0) removed, at the base, and added, now, 1-based: none on
+  /// a side whose count is 0, and one when its count is left out
+  static func hunks(_ diff: String) -> [(removed: ClosedRange<Int>?, added: ClosedRange<Int>?)] {
+    diff.split(separator: "\n").compactMap { line in
+      guard let match = line.firstMatch(of: #/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/#) else {
+        return nil
+      }
+
+      func lines(_ start: Substring, _ count: Substring?) -> ClosedRange<Int>? {
+        let first = Int(start) ?? 0
+        let length = count.map { Int($0) ?? 0 } ?? 1
+        return length > 0 ? first...(first + length - 1) : nil
+      }
+      return (lines(match.1, match.2), lines(match.3, match.4))
+    }
+  }
+
+  /// Whether a hunk removed lines inside a declaration at the base, or added lines inside one now
+  static func touches(
+    _ hunks: [(removed: ClosedRange<Int>?, added: ClosedRange<Int>?)], before: [ClosedRange<Int>],
+    now: [ClosedRange<Int>],
+  ) -> Bool {
+    hunks.contains { hunk in
+      before.contains { hunk.removed?.overlaps($0) == true } || now.contains { hunk.added?.overlaps($0) == true }
+    }
+  }
+
+  /// Whether a hunk of the changes falls inside a public protocol declaration in a Kit's Sources/, tests left out:
+  /// a line it removed inside one at the base, or a line it added inside one now. An untracked file is all added.
+  func touchesPublicProtocol() -> Bool {
+    let untracked = Set(
+      ctx.gitOutput(["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"]).lines
+    )
+    return changedPaths().contains { path in
+      guard path.hasSuffix(".swift"), Self.kit(of: path) != nil, CountedFiles.isTest(path) == false else {
+        return false
+      }
+
+      let now = (try? String(contentsOfFile: "\(ctx.root)/\(path)", encoding: .utf8)) ?? ""
+      let before = ctx.gitOutput(["show", "\(base):\(path)"])
+      let hunks =
+        untracked.contains(path)
+        ? [(removed: nil, added: 1...Int.max)]
+        : Self.hunks(ctx.gitOutput(["diff", "-U0", "--no-renames", base, "--", path]).stdout)
+      return Self.touches(
+        hunks, before: before.succeeded ? Self.protocols(in: before.stdout) : [], now: Self.protocols(in: now),
+      )
+    }
+  }
 }

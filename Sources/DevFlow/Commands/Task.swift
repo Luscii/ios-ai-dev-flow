@@ -110,18 +110,23 @@ public struct Task {
     return sha
   }
 
-  /// The risks of the task's configuration that its changes since origin/main show. Each risk's pattern reads
-  /// the paths changed, and the lines changed in Swift sources outside tests.
+  /// The risks of the task's configuration that its changes since origin/main show. A risk's pattern reads the
+  /// paths changed, and the lines changed in Swift sources outside tests. Its detectors read the counted lines in
+  /// each Kit's Sources/, and whether a hunk falls inside a public protocol there.
   public func detectedRisks(_ state: TaskState) throws -> [String] {
     let changes = try changes()
-    return state.config["risks"].fields.keys.sorted().filter { risk in
-      guard let pattern = state.config["risks"][risk]["detect"].string,
+    return try state.config["risks"].fields.keys.sorted().filter { risk in
+      let detect = state.config["risks"][risk]["detect"]
+      if let pattern = detect.string {
         let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
-      else {
-        return false
+        return regex?.firstMatch(in: changes, range: NSRange(changes.startIndex..., in: changes)) != nil
       }
-
-      return regex.firstMatch(in: changes, range: NSRange(changes.startIndex..., in: changes)) != nil
+      if let kits = detect["kits"].int, let lines = detect["lines"].int,
+        try kitLines().values.count(where: { $0 > lines }) >= kits
+      {
+        return true
+      }
+      return detect["publicProtocols"].bool == true && ChangedFiles(ctx)?.touchesPublicProtocol() == true
     }
   }
 
@@ -205,21 +210,25 @@ public struct Task {
 
   /// Sets a stage's status, as `task.sh stage <id> <status>` does, from the flow and a review too. S4's
   /// completion records the risks detected in the worktree, and the Swift changed with no test, which needs the
-  /// session's reason (`noTests`); S8's completion and PR's activation the candidate's diff and captures as they
-  /// are now, which the gate compares with what S6 recorded.
+  /// session's reason (`noTests`), and reads the paths changed, of which those a risk's own PR may not touch need
+  /// the session's reason too (`sharedPR`); S8's completion and PR's activation the candidate's diff and captures
+  /// as they are now, which the gate compares with what S6 recorded.
   public func stage(
     _ id: String, _ status: String, reason: String = "", candidate: String = "", noTests: String = "",
+    sharedPR: String = "",
   ) throws {
     try update { state in
       let completesS4 = state.isTicket && id == "S4" && status == "completed"
       let detected = completesS4 ? try detectedRisks(state) : []
       let untested = completesS4 ? try untestedSources() : []
+      let changed = completesS4 ? ChangedFiles(ctx)?.changedPaths() ?? [] : []
       let hashes =
         state.isTicket && ((id == "S8" && status == "completed") || (id == "PR" && status == "active"))
         ? material(state) : []
       try state.setStage(
         id, status, reason: reason, candidate: candidate, designSha: designSha(state), detected: detected,
-        head: headCommit(), material: hashes, untested: untested, noTests: noTests,
+        head: headCommit(), material: hashes, untested: untested, noTests: noTests, changed: changed,
+        sharedPR: sharedPR,
       )
     }
   }
@@ -322,6 +331,18 @@ public struct Task {
 
   // MARK: Internal
 
+  /// The counted lines the changes add to each Kit's Sources/, uncommitted and untracked ones included, as
+  /// pr-size.sh counts the worktree
+  func kitLines() throws -> [String: Int] {
+    var lines: [String: Int] = [:]
+    for file in try PRSizeCommand.counted(ctx, commit: "") {
+      if let kit = ChangedFiles.kit(of: file.path) {
+        lines[kit, default: 0] += file.added
+      }
+    }
+    return lines
+  }
+
   /// What follows the merge once S10 records it. The framework's merge is a version a project pins: tagged before
   /// the cleanup, which a tag that fails stops. Then the project's after-merge step.
   func afterMerge() throws {
@@ -393,6 +414,7 @@ public enum TaskCommand {
     var candidateOption = ""
     var by = ""
     var noUIReason = ""
+    var sharedPR = ""
     var noUI = false
     var noPreview = false
     var noTests = false
@@ -413,7 +435,8 @@ public enum TaskCommand {
         "--no-ui-reason",
         "--reason",
         "--release",
-        "--risk":
+        "--risk",
+        "--shared-pr":
         guard let value = rest.popFirst() else {
           throw Failure("\(argument) needs a value")
         }
@@ -437,6 +460,8 @@ public enum TaskCommand {
           fixes.append(value)
         case "--no-ui-reason":
           noUIReason = value
+        case "--shared-pr":
+          sharedPR = value
         default:
           by = value
         }
@@ -488,12 +513,19 @@ public enum TaskCommand {
           "--no-tests completes S4, saying why the change needs no test: stage S4 completed --no-tests --reason <why>"
         )
       }
+      if sharedPR.isEmpty == false, id != "S4" || status != "completed" {
+        throw Failure(
+          "--shared-pr completes S4, saying why a risk's own PR shares other paths: stage S4 completed --shared-pr <why>"
+        )
+      }
       // A release is validated before S11 completes; a merge is cleaned up after S10 is recorded, never
       // un-recorded by a cleanup that fails
       if id == "S11", status == "completed" {
         try task.step("validate-release", at: "S11")
       }
-      try task.stage(id, status, reason: reason, candidate: candidateOption, noTests: noTests ? reason : "")
+      try task.stage(
+        id, status, reason: reason, candidate: candidateOption, noTests: noTests ? reason : "", sharedPR: sharedPR,
+      )
       if id == "S10", status == "completed" {
         try task.afterMerge()
       }
@@ -716,6 +748,8 @@ public enum TaskCommand {
         )
       }
       try state.switchSettings(model: model, effort: effort, reason: reason)
+      // Javier's answer, which flow.sh's own record of an effort the session read isn't
+      state.answered()
       try task.save(state)
       task.show(state)
 
@@ -764,7 +798,9 @@ public enum TaskCommand {
       stage <id> <active|completed|skipped|blocked> [--reason <why>] [--candidate <commit>]
                                                Set a stage's status; skipped and blocked need a reason.
                                                S4 completes with a test for a change to Swift outside tests,
-                                               or with --no-tests --reason <why the change needs none>
+                                               or with --no-tests --reason <why the change needs none>, and
+                                               with changes only on the paths a risk the changes show may
+                                               touch in its own PR (ownPR), or --shared-pr <why the others land>
       back <id> --reason <why> [--fix <id>]... Return to an earlier stage, invalidating the later results. A fix
                                                addresses every finding that needs action, and the Low ones named
       back <S4|S5|S6> --by javier --reason <what Javier asked>
@@ -786,7 +822,8 @@ public enum TaskCommand {
                                                Record Javier granting a round of fixes past the two allowed
       rootcause <id> --reason <what you found> Record the root cause of a finding that survived two fixes
       wait start --reason <what's asked>       Record asking Javier in the chat, until his answer: wait end. The
-      wait end                                 timings count it as waiting on him
+      wait end                                 timings count it as waiting on him. flow.sh records its own stops
+                                               for his answer, and the command that records it ends the wait
       switch --model <id> [--effort <level>] --reason <why>
                                                Change the session's settings, only when Javier asks, or record
                                                the effort once the session reads it

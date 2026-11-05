@@ -1232,6 +1232,96 @@ status=$?
 expect "The summary is one line" test "$status" -eq 0 -a "$(wc -l <<< "$output" | tr -d ' ')" = "1" \
   -a -n "$(grep -F "S1 3m, S4 48m, S5 12m" <<< "$output")" -a -n "$(grep -F "3 check runs, 12m; 0s waiting on Javier" <<< "$output")"
 
+# A risk that lands in a PR of its own: S4 refuses the paths outside its ownPR, unless --shared-pr says why they
+# land with it. The sample config's schema lands with ModelKit's sources and tests, and the datasets.
+reset
+task start --model claude-opus-5-5 --effort high > /dev/null
+change ModelKit/Sources/ModelKit/Models/Goals/RaceGoal.swift '    @Attribute(.unique) var raceID: UUID'
+task classify design --risk schema --reason "A race goal's model" > /dev/null
+printf '# Design\nA RaceGoal model.\n' > "$TMP/design.md"
+task design "$TMP/design.md" > /dev/null
+task stage S2 completed > /dev/null
+task stage S3 active > /dev/null
+accept_design
+task stage S3 completed > /dev/null
+task approve schema --reason "Javier approved the RaceGoal model" > /dev/null
+task stage S4 active > /dev/null
+change ModelKit/Tests/ModelKitTests/RaceGoalTests.swift '// The race goal'
+change RaceKit/Sources/RaceKit/RaceView.swift 'struct RaceView {}'
+output="$(task stage S4 completed)"
+status=$?
+expect "A schema change lands in its own PR: S4 names the paths outside it, and the escape" test "$status" -eq 1 \
+  -a "$(state '.stages[3].status')" = "active" \
+  -a -n "$(grep -F "A PR with a SwiftData schema or migration change touches only its own paths, and these changes also touch RaceKit/Sources/RaceKit/RaceView.swift, RaceScreen.swift" <<< "$output")" \
+  -a -n "$(grep -F "Move them to another ticket, or say why they land together: stage S4 completed --shared-pr <why>" <<< "$output")"
+output="$(task stage S4 active --shared-pr "Its view")"
+status=$?
+expect "--shared-pr completes S4 only" test "$status" -eq 1 \
+  -a -n "$(grep -F -- "--shared-pr completes S4, saying why a risk's own PR shares other paths" <<< "$output")"
+output="$(task stage S4 completed --shared-pr "The view reads the new field, so it can't compile without it")"
+status=$?
+expect "--shared-pr records why on S4, with the risk and the paths, and the checklist shows it" test "$status" -eq 0 \
+  -a "$(state '.stages[3].sharedPR | "\(.risks | join(",")) \(.paths | index("RaceKit/Sources/RaceKit/RaceView.swift"))"')" = "schema 0" \
+  -a -n "$(grep -F "· shared PR: The view reads the new field, so it can't compile without it" <<< "$output")"
+
+# A risk whose logic the changes keep shares its PR, as a formatter's pass over the models and a view does
+reset
+task start --model claude-opus-5-5 --effort high > /dev/null
+change ModelKit/Sources/ModelKit/Models/Goals/RaceGoal.swift '    @Attribute(.unique) var raceID: UUID'
+change RaceKit/Sources/RaceKit/RaceView.swift 'struct RaceView {}'
+task classify routine --logic-unchanged schema --reason "A formatter's pass" > /dev/null
+task stage S4 active > /dev/null
+output="$(task stage S4 completed)"
+status=$?
+expect "A schema change whose logic is kept lands with other paths" test "$status" -eq 0 \
+  -a "$(state '.stages[3].sharedPR // "none"')" = "none"
+
+# More than the lines in each of enough Kits' sources shows a substantial change across several Kits. The sample
+# config takes 40 lines in 3 Kits, and these cases 3 in 2.
+reset
+configure '.risks.kits.detect = {kits: 2, lines: 3}'
+task start --model claude-opus-5-5 --effort high > /dev/null
+change AlphaKit/Sources/AlphaKit/Alpha.swift "$(printf 'let alpha%s = 1\n' 1 2 3 4)"
+change BetaKit/Sources/BetaKit/Beta.swift "$(printf 'let beta%s = 1\n' 1 2 3)"
+change BetaKit/Tests/BetaKitTests/BetaTests.swift "$(printf 'let test%s = 1\n' 1 2 3 4)"
+change Summit/Sources/Summit.swift "$(printf 'let app%s = 1\n' 1 2 3 4)"
+output="$(task classify routine --reason "Two Kits, one with three lines")"
+status=$?
+expect "Three lines in a second Kit, with its tests and the app's, aren't a substantial change" test "$status" -eq 0 \
+  -a "$(state '.classification.detected | length')" = "0"
+task back S1 --reason "One more line" > /dev/null
+change BetaKit/Sources/BetaKit/Beta.swift "$(printf 'let beta%s = 1\n' 1 2 3 4)"
+output="$(task classify routine --reason "Two Kits")"
+status=$?
+expect "Four lines in each of two Kits are" test "$status" -eq 1 \
+  -a -n "$(grep -F "The changes show a substantial change across several Kits, so classify with: --risk kits" <<< "$output")"
+output="$(task classify routine --logic-unchanged kits --reason "A rename across two Kits")"
+status=$?
+expect "--logic-unchanged applies to the Kits' detector" test "$status" -eq 0 \
+  -a "$(state '.classification.unchanged | join(",")')" = "kits"
+
+# A change inside a public protocol in a Kit's sources shows a change to a shared service contract
+reset
+task start --model claude-opus-5-5 --effort high > /dev/null
+change LedgerKit/Sources/LedgerKit/Ledger.swift "$(printf 'protocol Ledger {\n  func record()\n}')"
+output="$(task classify routine --reason "An internal protocol")"
+status=$?
+expect "An internal protocol is no shared contract" test "$status" -eq 0 -a "$(state '.classification.detected | length')" = "0"
+task stage S4 active > /dev/null
+change LedgerKit/Sources/LedgerKit/Ledger.swift "$(printf 'public protocol Ledger {\n  func record()\n}')"
+output="$(task stage S4 completed)"
+status=$?
+expect "A public protocol's requirements are a shared contract, which S4 refuses once left out" test "$status" -eq 1 \
+  -a -n "$(grep -F "a change to a shared service contract, which the classification left out" <<< "$output")"
+task back S1 --reason "It's public" > /dev/null
+output="$(task classify routine --reason "A public protocol")"
+status=$?
+expect "Classifying it routine names the risk" test "$status" -eq 1 \
+  -a -n "$(grep -F "The changes show a change to a shared service contract, so classify with: --risk contracts" <<< "$output")"
+output="$(task classify routine --logic-unchanged contracts --reason "Its doc comments only")"
+status=$?
+expect "--logic-unchanged applies to the protocols' detector" test "$status" -eq 0
+
 # The gates read the branch's changes since origin/main, so their cases run on a branch of their own, from a main
 # that has a view with previews, a source, and its test. gstate reads its task, and gates_task starts it again.
 git -C "$REPO" checkout --quiet -b gates-main origin/main

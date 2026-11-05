@@ -56,6 +56,9 @@ extension TaskState {
       if let none = stage["tests"]["none"].string {
         line += " · no tests: \(none)"
       }
+      if let shared = stage["sharedPR"]["reason"].string {
+        line += " · shared PR: \(shared)"
+      }
       let review = stage["review"]
       if review["design"] != .null {
         line +=

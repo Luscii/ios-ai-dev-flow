@@ -555,6 +555,14 @@ struct Review {
           "- S4 completed with no test added or changed, though the changes touch Swift outside tests (\(sources)). The session says why none is needed: \(none). Check that it holds, and report a finding for a test the change needs."
         )
       }
+      let shared = (try? state.stage("S4"))?["sharedPR"] ?? .null
+      if let why = shared["reason"].string {
+        let risks = state.titles(of: shared["risks"].elements.compactMap(\.string))
+        let paths = shared["paths"].elements.compactMap(\.string).joined(separator: ", ")
+        lines.append(
+          "- S4 completed with changes outside the paths \(risks) may touch in its own PR (\(paths)). The session says why they land together: \(why). Check that it holds, and report a finding for a change that belongs in another PR."
+        )
+      }
       lines.append(
         "- The project's steps, as this task's config has them and as they resolve in this worktree, then each run:"
       )

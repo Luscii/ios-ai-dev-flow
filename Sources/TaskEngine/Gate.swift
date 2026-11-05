@@ -3,7 +3,8 @@ import Foundation
 extension TaskState {
   /// What a ticket's stage needs before it takes a status: S1 completes by classifying, only a routine
   /// classification skips S2–S3, and S4 needs the design that S3 accepted, with the approvals its risks need, and
-  /// completes with a test for a change to Swift outside tests, or the session's reason for none.
+  /// completes with a test for a change to Swift outside tests, or the session's reason for none, and with
+  /// changes only on the paths a detected risk's own PR may touch, or the session's reason for the others.
   /// S5 needs every check passed on the commit the worktree holds (`head`, or "dirty" when it has changes), S6
   /// completes by recording the candidate, and S7 by a review of that candidate with nothing blocking, or
   /// the change Javier asked for. S8, the final gate, needs that review, checks, and material to still cover
@@ -11,7 +12,7 @@ extension TaskState {
   /// completes by publishing the candidate.
   public func gate(
     _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
-    material: [String], untested: [String] = [], noTests: String = "",
+    material: [String], untested: [String] = [], noTests: String = "", changed: [String] = [], sharedPR: String = "",
   ) throws {
     guard isTicket else {
       return
@@ -91,6 +92,12 @@ extension TaskState {
         if untested.isEmpty == false, noTests.isEmpty {
           throw TaskError(
             "The changes touch Swift outside tests (\(untested.prefix(5).joined(separator: ", "))) and no test. Add the tests the change needs, or say why it needs none: stage S4 completed --no-tests --reason <why>"
+          )
+        }
+        let shared = strays(detected: detected, changed: changed)
+        if shared.paths.isEmpty == false, sharedPR.isEmpty {
+          throw TaskError(
+            "A PR with \(titles(of: shared.risks)) touches only its own paths, and these changes also touch \(shared.paths.prefix(5).joined(separator: ", ")). Move them to another ticket, or say why they land together: stage S4 completed --shared-pr <why>"
           )
         }
       }
