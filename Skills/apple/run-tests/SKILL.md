@@ -1,6 +1,6 @@
 ---
 name: run-tests
-description: Run the project's tests (an app's AllTests scheme, or the checks a package configures), with recovery steps for stale workspace or mocks. Use when the developer says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run ModelKit tests", or after changes that need test verification.
+description: Run the project's tests (an app's AllTests scheme, or the checks a package configures), with recovery steps for stale workspace or mocks. Use when the developer says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run one Kit's tests", or after changes that need test verification.
 ---
 
 # Running the Tests
@@ -18,7 +18,7 @@ When `.dev/skills/run-tests.md` exists, read it too: the project's own additions
 Runs every test on its own "<name> Tests" simulator, which it creates on first use with the device type and runtime of the "<name>" simulator, `<name>` being the app's (`./Scripts/config.sh name`). Tests never shut down "<name>", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
 
 ```bash
-./Scripts/test.sh --kit ModelKit             # only ModelKit's tests; repeat --kit for more Kits
+./Scripts/test.sh --kit <Kit>                # only that Kit's tests; repeat --kit for more Kits
 ./Scripts/test.sh --mac                      # on the Mac, with no simulator, when the app ships there
 ./Scripts/test.sh --simulator "<simulator>"  # specific simulator
 ./Scripts/test.sh --device                   # auto-detect connected device

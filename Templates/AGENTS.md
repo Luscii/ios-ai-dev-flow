@@ -11,8 +11,7 @@ The hard rules:
   and one topic at a time in place of the skill's rounds, then a plan presented in the
   chat (never enter plan mode), then a spec (`writing-spec` skill), then tickets
   (`writing-tickets` skill), with the developer approving the plan and the ticket
-  breakdown. Bug fixes and chores skip this. A plan that changes what a screen
-  shows is designed with the `ux-design` skill.
+  breakdown. Bug fixes and chores skip this.
 - Never commit to `main`. Make each ticket's worktree with `./Scripts/wt.sh new
   <type>/<kebab-slug>`, which cuts the branch from `origin/main` under `.worktrees/`
   and sets the worktree up, and land it through a PR; `flow.sh start` refuses

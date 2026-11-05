@@ -16,11 +16,11 @@ When `.dev/skills/deploy-device.md` exists, read it too: the project's own addit
 ./Scripts/run.sh --device      # install + launch via devicectl
 ```
 
-Both scripts auto-detect the connected device. If auto-detection fails or multiple devices are connected, use the developer's iPhone explicitly:
+Both scripts auto-detect the connected device. If auto-detection fails or multiple devices are connected, pass the device's id, which `xcrun devicectl list devices` lists:
 
 ```bash
-./Scripts/build.sh --device 00008140-00025C662690801C
-./Scripts/run.sh --device 00008140-00025C662690801C
+./Scripts/build.sh --device <udid>
+./Scripts/run.sh --device <udid>
 ```
 
 - Configuration is `Dev-Debug`, bundle id `<bundleID>.dev`, scheme `<name> Dev`, with `<name>` and `<bundleID>` from `./Scripts/config.sh name` and `bundleID`.

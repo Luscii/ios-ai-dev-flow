@@ -1,7 +1,7 @@
 #!/bin/bash
 # Regression tests for install.sh, doctor.sh and config.sh: a project set up from an empty folder, run again
-# with nothing to change, checked behind its version, on a path override, with a dangling link, and its config
-# read by key
+# with nothing to change, checked behind its version, on a path override, with a dangling link and links to
+# skills no configured set holds, and its config read by key
 #
 # Usage: ./Scripts/tests/test-install.sh
 
@@ -406,6 +406,32 @@ expect "install refuses to replace a project's own skill" '[ "$status" -eq 1 ] \
   && grep -q ".agents/skills/opening-pr is the project'"'"'s own" <<< "$output"'
 rm -rf "$PROJECT/.agents/skills/opening-pr"
 
+# Links to skills no configured set holds: one a later version removed, in both agents' folders, and a set the
+# config no longer lists. doctor names each, and install removes them, keeping the project's own skill
+ln -s ../../.dev/framework/Skills/process/gone "$PROJECT/.agents/skills/gone"
+ln -s ../../.dev/framework/Skills/process/gone "$PROJECT/.claude/skills/gone"
+mkdir "$PROJECT/.agents/skills/own" && echo "# The project's own" > "$PROJECT/.agents/skills/own/SKILL.md"
+ln -s ../../.agents/skills/own "$PROJECT/.claude/skills/own"
+cp "$PROJECT/.dev/config.json" "$TMP/current.json"
+jq '.project.skills = ["process"]' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor names the links to skills no configured set holds, a removed skill's and a dropped set's" '[ "$status" -eq 1 ] \
+  && grep -qF ".agents/skills/gone links to a skill no configured set has at 1.2.0" <<< "$output" \
+  && grep -qF ".claude/skills/gone links to a skill" <<< "$output" \
+  && grep -qF ".claude/skills/bump-version links to a skill" <<< "$output" && ! grep -qF "skills/own" <<< "$output"'
+output="$(dev install)"
+status=$?
+expect "install removes them, saying so, and keeps the project's own skill" '[ "$status" -eq 0 ] \
+  && grep -qF ".agents/skills/gone removed: no configured set has it at 1.2.0" <<< "$output" \
+  && [ ! -L "$PROJECT/.agents/skills/gone" ] && [ ! -L "$PROJECT/.claude/skills/gone" ] \
+  && [ ! -L "$PROJECT/.agents/skills/bump-version" ] && [ ! -L "$PROJECT/.claude/skills/bump-version" ] \
+  && [ -f "$PROJECT/.agents/skills/own/SKILL.md" ] && [ -L "$PROJECT/.claude/skills/own" ] \
+  && [ -L "$PROJECT/.agents/skills/opening-pr" ]'
+cp "$TMP/current.json" "$PROJECT/.dev/config.json"
+rm -rf "$PROJECT/.agents/skills/own" "$PROJECT/.claude/skills/own"
+dev install > /dev/null
+
 # With no override, install resolves the pinned framework into the thin package's checkout and links that
 output="$(dev_pinned install)"
 status=$?
@@ -446,6 +472,8 @@ expect "and doctor passes it again" '[ "$status" -eq 0 ]'
 expect "config prints a project key" '[ "$(dev config name)" = "Summit" ]'
 expect "config prints a list one value per line" '[ "$(dev config platforms)" = "$(printf "ios\nwatchos")" ]'
 expect "config prints a path into the file" '[ "$(dev config size.target)" = "300" ]'
+expect "config prints the checks S5 runs, one name: command line each" \
+  '[ "$(dev config checks)" = "$(printf "check: ./Scripts/check.sh\nbuild: ./Scripts/build.sh\ntest: ./Scripts/test.sh")" ]'
 expect "config prints the vault as this clone's: DEV_FLOW_VAULT in its .dev/.env" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
 printf 'DEV_FLOW_VAULT="~/Notes/summit"\n' > "$PROJECT/.dev/.env"
 expect "config prints the file's vault from ~ with the home folder in its place" '[ "$(dev config vault)" = "$HOME/Notes/summit" ]'

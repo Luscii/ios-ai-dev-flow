@@ -11,9 +11,9 @@ The marketing version is hardcoded in **`Project.swift`, once in the project's s
 rg -n '"MARKETING_VERSION"' Project.swift
 ```
 
-The build number (`CURRENT_PROJECT_VERSION`) is auto-derived from the build timestamp (`yyyyMMddHHmm`) — **never bump it manually**.
+The build number (`CURRENT_PROJECT_VERSION`) follows the project's own rule, which `.dev/skills/bump-version.md` gives. When it gives none, leave the build number as it is and ask the developer before changing it.
 
-When `.dev/skills/bump-version.md` exists, read it too: the project's own additions to this skill, such as the targets that carry the version.
+When `.dev/skills/bump-version.md` exists, read it too: the project's own additions to this skill, such as the targets that carry the version, or how its build number is set.
 
 ## Steps
 
@@ -24,5 +24,5 @@ When `.dev/skills/bump-version.md` exists, read it too: the project's own additi
 
 ## Watch out
 
-- A version bump alone needs no schema/sync changes — but if the release includes SwiftData model changes, check the `swiftdata-models` skill for whether a schema version snapshot is required.
+- A version bump alone needs no schema/sync changes — but if the release includes SwiftData model changes, check the project's schema rules (its `swiftdata-models` skill, when it has one) for whether a schema version snapshot is required.
 - Commit message convention from history: `Bump marketing version to X.Y.Z` style, plain and factual.
