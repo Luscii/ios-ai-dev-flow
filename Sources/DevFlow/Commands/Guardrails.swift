@@ -98,12 +98,12 @@ public enum PreToolUseCommand {
 
         let options = flags(
           after: action, in: words, valued: valued[words[action]] ?? [],
-          letters: words[action] == "push" ? "o" : "mFCct",
+          letters: words[action] == "push" ? "o" : "mFCct", optional: words[action] == "push" ? "" : "Su",
         )
         // git takes an unambiguous prefix of a long option, so --no-veri is --no-verify
         let noVerify = options.contains { $0.count >= "--no-veri".count && "--no-verify".hasPrefix($0) }
         if noVerify && ["commit", "push"].contains(words[action])
-          || words[action] == "commit" && clustered("n", in: options, valued: "mFCct")
+          || words[action] == "commit" && clustered("n", in: options, valued: "mFCctSu")
         {
           return
             "--no-verify is the developer's way around the git hooks, not an agent's: fix what the hook refused, or ask the developer."
@@ -199,14 +199,18 @@ public enum PreToolUseCommand {
   /// The words after a subcommand, up to the `--` that ends its options, without the values of the options that
   /// take one: a message isn't a flag. In a run of short options, the first letter that takes a value takes the
   /// rest of the word, or the next word when it's the last
-  private static func flags(after index: Int, in words: [String], valued: Set<String>, letters: String) -> [String] {
+  private static func flags(
+    after index: Int, in words: [String], valued: Set<String>, letters: String, optional: String = "",
+  ) -> [String] {
     var flags: [String] = []
     var next = index + 1
     while next < words.count, words[next] != "--" {
       let word = words[next]
-      let letter = shortOptions(word) ? word.dropFirst().firstIndex { letters.contains($0) } : nil
+      // A letter whose value is optional takes only what's attached to it
+      let letter = shortOptions(word) ? word.dropFirst().firstIndex { (letters + optional).contains($0) } : nil
       flags.append(word)
-      next += valued.contains(word) || letter.map { word.index(after: $0) == word.endIndex } == true ? 2 : 1
+      let last = letter.map { letters.contains(word[$0]) && word.index(after: $0) == word.endIndex } == true
+      next += valued.contains(word) || last ? 2 : 1
     }
     return flags
   }
@@ -270,13 +274,27 @@ struct ShellCommands {
     var redirecting = false  // whether the next word is a redirection's target, which is no argument
     var depth = 0  // the parentheses open inside a $(…), whose `)` doesn't close it
     var cases = 0  // the case statements open inside it, whose patterns' `)` doesn't either
+    var patterns = false  // whether a case's patterns are being read: data, up to their `)`
+    var firstPattern = false  // whether none of them is read yet, where esac closes the case
     func endWord() {
       if let word {
         if redirecting {
           redirecting = false
+        } else if patterns {
+          if firstPattern, word == "esac" {
+            cases -= 1
+            patterns = false
+          }
+          firstPattern = false
         } else {
-          if words.allSatisfy(Self.reserved.contains) {
-            cases = max(0, cases + (word == "case" ? 1 : word == "esac" ? -1 : 0))
+          let lead = words.drop(while: Self.reserved.contains)
+          if lead.isEmpty, word == "case" {
+            cases += 1
+          } else if lead.isEmpty, word == "esac", cases > 0 {
+            cases -= 1
+          } else if word == "in", lead.count == 2, lead.first == "case" {
+            patterns = true
+            firstPattern = true
           }
           words.append(word)
         }
@@ -298,6 +316,26 @@ struct ShellCommands {
       }
       if text[index] == terminator, depth + cases == 0 {
         break
+      }
+      if patterns, "|()".contains(text[index]) {
+        // A pattern's alternatives, an optional opening parenthesis, and the one that ends them, the branch next
+        endWord()
+        if text[index] == ")" {
+          patterns = false
+          endCommand()
+        } else if text[index] == "(" {
+          firstPattern = false
+        }
+        index += 1
+        continue
+      }
+      if text[index] == ";", index + 1 < text.count, text[index + 1] == ";" || text[index + 1] == "&", cases > 0 {
+        // ;; ;& and ;;& end a case's branch, before its next patterns or its esac
+        endCommand()
+        index += text[index + 1] == ";" && index + 2 < text.count && text[index + 2] == "&" ? 3 : 2
+        patterns = true
+        firstPattern = true
+        continue
       }
 
       let next = index + 1 < text.count ? text[index + 1] : nil
@@ -489,7 +527,11 @@ struct ShellCommands {
     var quoted = false
     while index < text.count, " \t\n;&|()<>".contains(text[index]) == false {
       delimiter = delimiter ?? ""
-      if text[index] == "'" {
+      if text[index] == "$", index + 1 < text.count, text[index + 1] == "'" {
+        index += 2
+        delimiter? += ansiC()
+        quoted = true
+      } else if text[index] == "'" {
         let end = text[(index + 1)...].firstIndex(of: "'") ?? text.count
         delimiter? += String(text[(index + 1)..<end])
         index = end + 1

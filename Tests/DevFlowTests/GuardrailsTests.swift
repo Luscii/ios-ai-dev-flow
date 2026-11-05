@@ -85,6 +85,14 @@ struct GuardrailsTests {
     "$'\\147h' pr merge 13",
     "gh pr $'\\u006derge' 13",
     "echo `echo \\`gh pr merge 13\\``",
+    "echo \"$(case esac in x|esac) gh pr merge 13;; esac)\"",
+    "echo \"$(case x in (esac) true;; y) gh pr merge 13;; esac)\"",
+    "echo \"$(case x in x) true;;& esac)\"; gh pr merge 13",
+    "echo \"$(case x in x) true\nesac)\"; gh pr merge 13",
+    "cat <<$'EOF'\nbody\nEOF\ngh pr merge 13",
+    "git commit -St --no-verify",
+    "git commit -S --no-verify",
+    "git commit -anm x",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -143,6 +151,10 @@ struct GuardrailsTests {
     "echo $'gh pr merge'",
     "echo `echo '\\`gh pr merge\\`'`",
     "git commit -am'--no-verify'",
+    "echo \"$(case x in gh|pr) echo merge;; esac)\"",
+    "cat <<$'EOF'\n$(gh pr merge 1)\nEOF",
+    "git commit -Sname@example.com -m message",
+    "git commit -uno -m message",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
