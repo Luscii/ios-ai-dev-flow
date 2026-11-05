@@ -62,6 +62,18 @@ struct GuardrailsTests {
     "export PR_SIZE_OVERRIDE",
     "PR_SIZE_OVERRIDE+=x git push",
     "declare -x PR_SIZE_OVERRIDE=x",
+    "/usr/bin/env PR_SIZE_OVERRIDE=x ./Scripts/publish.sh",
+    "env -i -u HOME PR_SIZE_OVERRIDE=x git push",
+    "env -S 'PR_SIZE_OVERRIDE=x git push'",
+    "sqlite3 -nullvalue NULL ~/Library/Developer/CoreSimulator/x.sqlite",
+    "sqlite3 -lookaside 100 10 ~/Library/Developer/CoreSimulator/x.sqlite",
+    "sqlite3 --nullvalue NULL -- ~/Library/Developer/CoreSimulator/x.sqlite",
+    "cd -- ~/Library/Developer/CoreSimulator/Devices/X/data && sqlite3 store.sqlite",
+    "cd -P ~/Library/Developer/CoreSimulator/Devices/X/data; sqlite3 store.sqlite",
+    "echo \"$(case x in x) gh pr merge 13;; esac)\"",
+    "echo \"$(case x in (x) gh pr merge 13;; esac)\"",
+    "cat <<\"E\\\"OF\"\nhello\nE\"OF\ngh pr merge 13",
+    "cat <<EOF\nEO\\\nF\ngh pr merge 13",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -109,6 +121,13 @@ struct GuardrailsTests {
     "echo done > \"gh pr merge\"",
     "git push --no-v origin HEAD",
     "PR_SIZE_OVERRIDE_NOTE=x git push",
+    "env -u PR_SIZE_OVERRIDE git push",
+    "git commit -am '--no-verify'",
+    "gh pr review 13 -cb '--approve'",
+    "sqlite3 -nullvalue CoreSimulator ./scratch.db",
+    "cat <<''\ngh pr merge 1\n\necho ok",
+    "cat <<'EOF'\nEO\\\nF\ngh pr merge 1\nEOF",
+    "cat <<\"E\\\"OF\"\n$(gh pr merge 1)\nE\"OF",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)

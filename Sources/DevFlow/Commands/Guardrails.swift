@@ -31,8 +31,9 @@ public enum PreToolUseCommand {
   /// Why the flow denies an agent the command, or nil, from the simple commands it runs
   static func denial(of command: String) -> String? {
     let commands = ShellCommands(command).commands
-    // The folders a cd moves to, where a relative path sqlite3 opens lies
-    let folders = commands.filter { ["cd", "pushd"].contains($0[0]) }.compactMap { $0.dropFirst().first }
+    // The folders a cd moves to, past its options and --, where a relative path sqlite3 opens lies
+    let folders = commands.filter { ["cd", "pushd"].contains($0[0]) }
+      .compactMap { $0.dropFirst().first { $0.hasPrefix("-") == false } }
     return commands.lazy.compactMap { denial(of: $0, folders: folders) }.first
   }
 
@@ -68,7 +69,9 @@ public enum PreToolUseCommand {
           continue
         }
 
-        let options = flags(after: action, in: words, valued: ["-b", "--body", "-F", "--body-file", "-R", "--repo"])
+        let options = flags(
+          after: action, in: words, valued: ["-b", "--body", "-F", "--body-file", "-R", "--repo"], letters: "bFR",
+        )
         switch words[action] {
         case "merge":
           return "Only the developer merges a PR. Stop at S9 and tell them it's ready for their review."
@@ -93,7 +96,10 @@ public enum PreToolUseCommand {
           continue
         }
 
-        let options = flags(after: action, in: words, valued: valued[words[action]] ?? [])
+        let options = flags(
+          after: action, in: words, valued: valued[words[action]] ?? [],
+          letters: words[action] == "push" ? "o" : "mFCct",
+        )
         // git takes an unambiguous prefix of a long option, so --no-veri is --no-verify
         let noVerify = options.contains { $0.count >= "--no-veri".count && "--no-verify".hasPrefix($0) }
         if noVerify && ["commit", "push"].contains(words[action])
@@ -105,9 +111,7 @@ public enum PreToolUseCommand {
 
       case "sqlite3":
         // The database it opens, and for a relative one, the folders a cd moved to
-        let database =
-          subcommand(after: index, in: words, valued: ["-cmd", "-init", "-separator", "-newline"])
-          .map { words[$0] } ?? ""
+        let database = database(after: index, in: words)
         let paths = database.hasPrefix("/") || database.hasPrefix("~") ? [database] : [database] + folders
         if paths.contains(where: { $0.contains("CoreSimulator") || $0.contains("simctl") }) {
           return
@@ -128,11 +132,55 @@ public enum PreToolUseCommand {
     let name = { (word: String) in word.firstMatch(of: /^([A-Za-z_][A-Za-z0-9_]*)\+?=/).map { String($0.1) } }
     let start = words.drop { leading.contains($0) }
     let before = start.prefix { name($0) != nil }
-    let command = start.dropFirst(before.count).first ?? ""
-    let after =
-      ["export", "env", "declare", "typeset", "local", "readonly"].contains(command)
-      ? start.dropFirst(before.count + 1).filter { $0.hasPrefix("-") == false }.map { name($0) ?? $0 } : []
-    return before.compactMap(name) + after
+    var names = before.compactMap(name)
+    guard let command = start.dropFirst(before.count).first else {
+      return names
+    }
+
+    var arguments = start.dropFirst(before.count + 1)
+    switch command.split(separator: "/").last.map(String.init) ?? command {
+    case "env":
+      // Its assignments, up to the command it runs, past its options and their values: -u removes one
+      while let argument = arguments.first, argument.hasPrefix("-") || name(argument) != nil {
+        arguments = arguments.dropFirst()
+        if ["-S", "--split-string"].contains(argument), let split = arguments.first {
+          names += assigned(in: ["env"] + split.split(separator: " ").map(String.init))
+        }
+        if ["-u", "--unset", "-C", "--chdir", "-P", "-S", "--split-string"].contains(argument) {
+          arguments = arguments.dropFirst()
+        }
+        names += name(argument).map { [$0] } ?? []
+      }
+
+    case "declare",
+      "export",
+      "local",
+      "readonly",
+      "typeset":
+      names += arguments.filter { $0.hasPrefix("-") == false }.map { name($0) ?? $0 }
+
+    default:
+      break
+    }
+    return names
+  }
+
+  /// The database sqlite3 opens: its first operand, past its options, the values of those that take one or two,
+  /// and the `--` that ends them
+  private static func database(after index: Int, in words: [String]) -> String {
+    let one: Set = [
+      "alg", "cmd", "escape", "hexkey", "init", "key", "maxsize", "newline", "nonce", "nullvalue", "screenwidth",
+      "separator", "textkey", "vfs",
+    ]
+    var next = index + 1
+    while next < words.count, words[next].hasPrefix("-") {
+      let option = String(words[next].drop { $0 == "-" })
+      next += option.isEmpty ? 1 : ["lookaside", "pagecache"].contains(option) ? 3 : one.contains(option) ? 2 : 1
+      if option.isEmpty {
+        break
+      }
+    }
+    return next < words.count ? words[next] : ""
   }
 
   /// Whether a short option is among the words, alone or run together with others as getopt reads them: up to
@@ -145,13 +193,16 @@ public enum PreToolUseCommand {
   }
 
   /// The words after a subcommand, up to the `--` that ends its options, without the values of the options that
-  /// take one: a message isn't a flag
-  private static func flags(after index: Int, in words: [String], valued: Set<String>) -> [String] {
+  /// take one: a message isn't a flag. In a run of short options, the first letter that takes a value takes the
+  /// rest of the word, or the next word when it's the last
+  private static func flags(after index: Int, in words: [String], valued: Set<String>, letters: String) -> [String] {
     var flags: [String] = []
     var next = index + 1
     while next < words.count, words[next] != "--" {
-      flags.append(words[next])
-      next += valued.contains(words[next]) ? 2 : 1
+      let word = words[next]
+      let letter = word.wholeMatch(of: /-[A-Za-z]+/) == nil ? nil : word.dropFirst().firstIndex { letters.contains($0) }
+      flags.append(word)
+      next += valued.contains(word) || letter.map { word.index(after: $0) == word.endIndex } == true ? 2 : 1
     }
     return flags
   }
@@ -211,11 +262,15 @@ struct ShellCommands {
     var heredocs: [Heredoc] = []
     var redirecting = false  // whether the next word is a redirection's target, which is no argument
     var depth = 0  // the parentheses open inside a $(…), whose `)` doesn't close it
+    var cases = 0  // the case statements open inside it, whose patterns' `)` doesn't either
     func endWord() {
       if let word {
         if redirecting {
           redirecting = false
         } else {
+          if words.isEmpty {
+            cases = max(0, cases + (word == "case" ? 1 : word == "esac" ? -1 : 0))
+          }
           words.append(word)
         }
       }
@@ -229,7 +284,7 @@ struct ShellCommands {
       }
       words = []
     }
-    while index < text.count, text[index] != terminator || terminator == ")" && depth > 0 {
+    while index < text.count, text[index] != terminator || terminator == ")" && depth + cases > 0 {
       let next = index + 1 < text.count ? text[index + 1] : nil
       switch text[index] {
       case " ",
@@ -253,8 +308,10 @@ struct ShellCommands {
         ")",
         "&",
         "|":
-        if terminator == ")" {
-          depth += text[index] == "(" ? 1 : text[index] == ")" ? -1 : 0
+        if text[index] == "(" {
+          depth += 1
+        } else if text[index] == ")", depth > 0 {
+          depth -= 1
         }
         endCommand()
         index += 1
@@ -311,8 +368,8 @@ struct ShellCommands {
   }
 
   /// Reads double-quoted text, or an unquoted heredoc's body to its end, into the word: literal but for its
-  /// escapes and its substitutions
-  private mutating func readQuoted(into word: inout String, closing: Character?) {
+  /// escapes and, while it's run rather than only unquoted, as a heredoc's delimiter is, its substitutions
+  private mutating func readQuoted(into word: inout String, closing: Character?, running: Bool = true) {
     while index < text.count, text[index] != closing {
       let next = index + 1 < text.count ? text[index + 1] : nil
       switch text[index] {
@@ -322,8 +379,8 @@ struct ShellCommands {
         }
         index += 2
 
-      case "`",
-        "$" where next == "(":
+      case "`" where running,
+        "$" where next == "(" && running:
         word += substitution()
 
       default:
@@ -353,27 +410,34 @@ struct ShellCommands {
     while index < text.count, text[index] == " " || text[index] == "\t" {
       index += 1
     }
-    var delimiter = ""
+    var delimiter: String?
     var quoted = false
     while index < text.count, " \t\n;&|()<>".contains(text[index]) == false {
-      if text[index] == "'" || text[index] == "\"" {
-        let end = text[(index + 1)...].firstIndex(of: text[index]) ?? text.count
-        delimiter += String(text[(index + 1)..<end])
+      delimiter = delimiter ?? ""
+      if text[index] == "'" {
+        let end = text[(index + 1)...].firstIndex(of: "'") ?? text.count
+        delimiter? += String(text[(index + 1)..<end])
         index = end + 1
+        quoted = true
+      } else if text[index] == "\"" {
+        index += 1
+        var unquoted = ""
+        readQuoted(into: &unquoted, closing: "\"", running: false)
+        delimiter? += unquoted
         quoted = true
       } else if text[index] == "\\" {
         // An escaped character is the delimiter's own, a space or a ; included
         if index + 1 < text.count {
-          delimiter.append(text[index + 1])
+          delimiter?.append(text[index + 1])
         }
         index += 2
         quoted = true
       } else {
-        delimiter.append(text[index])
+        delimiter?.append(text[index])
         index += 1
       }
     }
-    return delimiter.isEmpty ? [] : [Heredoc(delimiter: delimiter, expands: quoted == false, stripsTabs: stripsTabs)]
+    return delimiter.map { [Heredoc(delimiter: $0, expands: quoted == false, stripsTabs: stripsTabs)] } ?? []
   }
 
   /// The bodies of the heredocs a line started, each to the line that is exactly its delimiter, after its
@@ -382,9 +446,11 @@ struct ShellCommands {
     for heredoc in heredocs {
       var body = ""
       while index < text.count {
-        let end = text[index...].firstIndex(of: "\n") ?? text.count
-        let line = String(text[index..<end])
-        index = min(end + 1, text.count)
+        var line = nextLine()
+        // An unquoted body's line continuations join its lines before its delimiter is matched
+        while heredoc.expands, line.reversed().prefix(while: { $0 == "\\" }).count % 2 == 1, index < text.count {
+          line = String(line.dropLast()) + nextLine()
+        }
         if (heredoc.stripsTabs ? String(line.drop { $0 == "\t" }) : line) == heredoc.delimiter {
           break
         }
@@ -394,5 +460,12 @@ struct ShellCommands {
         commands += ShellCommands(expanding: body).commands
       }
     }
+  }
+
+  /// The text up to the next newline, which it reads past
+  private mutating func nextLine() -> String {
+    let end = text[index...].firstIndex(of: "\n") ?? text.count
+    defer { index = min(end + 1, text.count) }
+    return String(text[index..<end])
   }
 }
