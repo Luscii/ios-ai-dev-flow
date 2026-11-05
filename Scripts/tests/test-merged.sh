@@ -12,10 +12,8 @@ TMP="$(cd "$TMP" && pwd -P)"
 failures=0
 # The tool the stand-ins' copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
-# Every start runs as Claude Code runs a session of its model, and the vault is the config's whole path until a
-# case says otherwise
+# Every start runs as Claude Code runs a session of its model
 export CLAUDECODE=1
-unset DEV_FLOW_VAULT
 mkdir -p "$TMP/bin" "$TMP/fake" "$TMP/after"
 
 # Stand-ins on the PATH. gh answers pr view --json with $TMP/fake/pr-<number>.json, through its --jq filter when
@@ -51,7 +49,8 @@ chmod +x "$TMP/bin/gh" "$TMP/bin/xcrun"
 export PATH="$TMP/bin:$PATH"
 
 # A stand-in project's main checkout with its scripts committed and a bare origin. Its .dev/ and .mcp.json are
-# files git ignores here, so each worktree gets its own config, and the agents' config doesn't dirty it
+# files git ignores here, so each worktree gets its own config, and the agents' config doesn't dirty it. Its
+# .dev/.env sets the vault, which every worktree reads there, until a case says otherwise
 MAIN="$TMP/summit-ios"
 git init --quiet -b main "$MAIN"
 mkdir -p "$MAIN/Scripts"
@@ -62,7 +61,8 @@ git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -
 git init --quiet --bare "$TMP/origin.git"
 git -C "$MAIN" remote add origin "$TMP/origin.git"
 git -C "$MAIN" push --quiet origin main
-jq --arg vault "$TMP/vault/summit" --arg after "$TMP/after-merge" '.project.vault = $vault | .sync = []
+mkdir -p "$MAIN/.dev" && echo "DEV_FLOW_VAULT=$TMP/vault/summit" > "$MAIN/.dev/.env"
+jq --arg after "$TMP/after-merge" '.sync = []
   | .steps.check = [{name: "build", command: "true"}] | .steps["after-merge"] = "bash \($after)"' \
   "$SCRIPTS/tests/config.json" > "$TMP/config.json"
 echo '{"summary": "The candidate", "code": {"summary": "The code", "findings": []},
@@ -326,15 +326,20 @@ expect "A backlog that can't be read is refused as such" \
 cp "$TMP/backlog.saved" "$BACKLOG"
 snapshot
 
-jq 'del(.project.vault)' "$TMP/config.json" > "$WT/.dev/config.json"
+mv "$MAIN/.dev/.env" "$TMP/env.saved"
 output="$(merged)"
 status=$?
-expect "A config that names no vault is refused" '[ "$status" -eq 1 ] && says "names no project.vault" && unchanged'
+expect "A clone without its vault file is refused, naming the line to write in the main checkout's" '[ "$status" -eq 1 ] \
+  && says "No vault is set for this clone: write DEV_FLOW_VAULT=<the folder of the project'"'"'s notes, from / or ~/> in $MAIN/.dev/.env, which git ignores" \
+  && unchanged'
 jq '.project.vault = "summit"' "$TMP/config.json" > "$WT/.dev/config.json"
-output="$(merged)"
+echo "DEV_FLOW_VAULT=$TMP/vault/summit" > "$WT/.dev/.env"
+output="$(export DEV_FLOW_VAULT="$TMP/vault"; merged)"
 status=$?
-expect "A vault under DEV_FLOW_VAULT while it isn't set is refused, saying how to set it" '[ "$status" -eq 1 ] \
-  && says "names summit, a folder under DEV_FLOW_VAULT, which this computer doesn" && says "export DEV_FLOW_VAULT=" && unchanged'
+expect "Nor does the worktree's own file, 1.6.0's DEV_FLOW_VAULT, or a folder name in the config stand in for it" \
+  '[ "$status" -eq 1 ] && says "No vault is set for this clone" && unchanged'
+rm "$WT/.dev/.env"
+mv "$TMP/env.saved" "$MAIN/.dev/.env"
 cp "$TMP/config.json" "$WT/.dev/config.json"
 
 xcode "$WT/Summit.xcworkspace"
@@ -376,13 +381,16 @@ expect "The worktree and its branch are removed, and the reminder to run /compac
 clean
 ready race-squash race-splits-01-screen 152
 merge squash
-jq '.project.vault = "summit"' "$TMP/config.json" > "$WT/.dev/config.json"
-output="$(export DEV_FLOW_VAULT="$TMP/vault"; merged)"
+jq --arg vault "$TMP/vault/summit" '.project.vault = $vault' "$TMP/config.json" > "$WT/.dev/config.json"
+mv "$MAIN/.dev/.env" "$TMP/env.saved"
+output="$(merged)"
 status=$?
+mv "$TMP/env.saved" "$MAIN/.dev/.env"
 comment="PR #152, merged as \`${MERGE:0:7}\`: 3 counted lines against the estimate of 250."
 expect "A squash merge counts the size pr-size gave at the PR's head, and its branch is deleted" \
   '[ "$status" -eq 0 ] && done_with race-splits-01-screen "$comment" && ticked race-splits-01-screen && gone'
-expect "The vault is found as the config's folder under DEV_FLOW_VAULT" 'ticked race-splits-01-screen'
+expect "The vault is found as the config's whole path without the file, as configs named it before 1.6.0" \
+  'ticked race-splits-01-screen'
 
 # A note without an estimate, and an Xcode status that can't be read
 clean
@@ -502,7 +510,7 @@ expect "A task in the main checkout is refused, with no worktree to remove" \
   '[ "$status" -eq 1 ] && says "This is the main checkout, so there" && [ "$(stage S10)" = "pending" ]'
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D feat/race-main
-rm -rf "$MAIN/.dev"
+rm -rf "$MAIN/.dev/config.json" "$MAIN/.dev/tasks"
 
 # In the framework's own repository, from here to the end: the merge that tags its changelog's version puts the
 # release on the ticket's task line, and pulls the main checkout's main from origin/main, whatever upstream it

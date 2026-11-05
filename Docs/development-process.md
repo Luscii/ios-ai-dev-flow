@@ -103,7 +103,7 @@ The developer often follows a session from the phone, through Remote Control. A 
 
 ## Tickets
 
-Work is tracked in the Obsidian vault, not on GitHub. The `writing-tickets` skill has the ticket and task-line formats.
+Work is tracked in the Obsidian vault, not on GitHub. The `writing-tickets` skill has the ticket and task-line formats. Each clone sets the folder of the project's notes in its main checkout's `.dev/.env`, which git ignores: `DEV_FLOW_VAULT=<the folder>`, a whole path from `/` or `~/`. Every worktree reads it there, `./Scripts/config.sh vault` prints it, and `dev doctor` warns when it's missing. A config's `project.vault` from before 1.6.0, a whole path, still reads without the file, and doctor warns to move it there.
 
 - One ticket is one PR, so tickets are sized at **150–300 counted lines** (see [Size limit](#size-limit)): 300 is the size target, and 150 the least a ticket should aim for. Every PR carries about an hour of fixed cost whatever its size: gates, screenshots, review, and waiting on the developer, so small PRs land far fewer lines an hour than bigger ones. So work in the same area, on the same screens or Kits, is combined into one ticket rather than left as several small ones. A ticket under 150 lines is fine only when it must land alone: a schema change, an urgent fix, or nothing else nearby. The room between 300 and the 500-line limit covers a PR that comes out bigger than its estimate.
 - Bug tickets on the same screen or Kit are bundled into one ticket. An unrelated bug, or an urgent one, lands alone. A same-area bundle reviews well, since the reviewer reads the area once and can see how the fixes interact. A bundle of unrelated fixes reviews worse, and reverting one would revert them all.
@@ -142,7 +142,7 @@ Each session works its ticket on the model and effort the developer selected for
 
 Each agent task runs in its own git worktree under `.worktrees/<branch-slug>`, with one branch per worktree. Agents never work in the main checkout, which stays on `main` for review and merging. Two kinds of agent work in another agent's worktree instead of their own. A reviewing agent works in the PR's worktree and changes nothing there (see [Review material](#review-material)). A `validate-ui` subagent works in the worktree of the agent that started it, so it builds and captures that ticket's changes as they are, uncommitted ones included.
 
-A new worktree is missing the files Git doesn't track, the ones the config's `sync` lists, such as the Config plists, `.env` files, seed data, and media, so it can't build until they're copied in, and the link `.dev/framework` its skills and this document reach the framework through. `wt.sh new` makes a ticket's worktree with all of it, from any checkout:
+A new worktree is missing the files Git doesn't track, the ones the config's `sync` lists, such as the Config plists, `.env` files, seed data, and media, so it can't build until they're copied in, and the link `.dev/framework` its skills and this document reach the framework through. The vault's `.dev/.env` isn't one of them, since a worktree reads its main checkout's. `wt.sh new` makes a ticket's worktree with all of it, from any checkout:
 
 ```bash
 ./Scripts/wt.sh new <type>/<kebab-slug>
@@ -253,6 +253,9 @@ When the project has datasets, a simulator check's test data comes from them: `.
 
 The dated decisions behind the rules above, newest first, kept here so the rules read as rules. Those before 2026-11-03 were made in the app the flow grew in, and are told without its names, PRs, Kits or screens.
 
+- **2026-11-05**: the vault moved into a file each clone keeps, `.dev/.env`, which git ignores, in dev-flow 1.7.0. After 1.6.0 merged, the developer asked: "Why a os env instead of a .env variable in the project, git ignored". The shell variable had to be exported where every agent's shell read it, and nothing in the repository showed it.
+  - The file holds the project's whole folder, and the main checkout's serves every worktree, so nothing is synced.
+  - 1.6.0's variable went with no fallback, since only dev-flow's own checkout had set it. A config's whole path, as configs named it before 1.6.0, still reads, so no project migrates.
 - **2026-11-05**: the flow became any developer's, on any computer, in dev-flow 1.6.0, at the developer's request: "the idea is that dev flow can be implemented by any developer on other computers".
   - "The developer" names the role in every message, doc and skill, the developer's choice over "engineer". The owner value `developer` replaced a person's name, which still reads as it, so no project migrates.
   - The vault became each computer's, since it can differ per computer: `DEV_FLOW_VAULT` names the folder a computer keeps its projects' notes under, and a project's config names its own folder under it. The developer first weighed keeping the whole path in the config, then chose the variable.

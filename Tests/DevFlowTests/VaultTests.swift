@@ -1,36 +1,78 @@
 @testable import DevFlow
 import Testing
 
-/// The vault on this computer: the config's folder under DEV_FLOW_VAULT, or a whole path, as configs named it
-/// before 1.6.0. Scripts/tests/test-install.sh and test-merged.sh run it through config and merged
+/// The vault in a clone: DEV_FLOW_VAULT in its main checkout's .dev/.env, or a whole path in the config, as
+/// configs named it before 1.6.0. Scripts/tests/test-install.sh and test-merged.sh run it through config, doctor
+/// and merged, from a worktree too
 struct VaultTests {
-  static func context(vault: String?, root: String?) -> Context {
+  /// A checkout outside any repository, with the vault file and the config's project.vault given
+  static func context(file: String?, vault: String? = nil, environment: [String: String] = [:]) -> Context {
     let fixture = Fixture()
     fixture.write(Project.configFile, vault.map { #"{"project": {"vault": "\#($0)"}}"# } ?? "{}")
-    var environment = ["HOME": "/Users/someone"]
-    environment["DEV_FLOW_VAULT"] = root
-    return Context(
-      root: fixture.root, scripts: "\(fixture.root)/Scripts", callerDirectory: fixture.root, environment: environment,
+    if let file {
+      fixture.write(".dev/.env", file)
+    }
+    return fixture.context.with(environment.merging(["HOME": "/Users/someone"]) { $1 })
+  }
+
+  @Test func `the file's DEV_FLOW_VAULT is the vault, with a leading ~ from HOME`() {
+    #expect(Self.context(file: "DEV_FLOW_VAULT=~/Notes/summit\n").vault == "/Users/someone/Notes/summit")
+    #expect(Self.context(file: "DEV_FLOW_VAULT=/Volumes/Notes/summit").vault == "/Volumes/Notes/summit")
+  }
+
+  @Test func `the file's other lines are skipped, the spaces and quotes around a value dropped, and the last wins`() {
+    let file = [
+      "# This clone's vault",
+      "OTHER=/Volumes/Elsewhere",
+      "DEV_FLOW_VAULT=/Volumes/Old",
+      #" DEV_FLOW_VAULT = "/Volumes/My Notes/summit" "#,
+      "# DEV_FLOW_VAULT=/Volumes/Commented",
+    ]
+    #expect(Self.context(file: file.joined(separator: "\n")).vault == "/Volumes/My Notes/summit")
+    #expect(Self.context(file: "DEV_FLOW_VAULT='~/Notes/summit'\r\n").vault == "/Users/someone/Notes/summit")
+  }
+
+  @Test func `a whole path in the config reads when the file doesn't set the vault, and the file's wins`() {
+    #expect(Self.context(file: nil, vault: "~/Notes/summit").vault == "/Users/someone/Notes/summit")
+    #expect(Self.context(file: "OTHER=1", vault: "/Volumes/Notes/summit").vault == "/Volumes/Notes/summit")
+    #expect(
+      Self.context(file: "DEV_FLOW_VAULT=/Volumes/Here", vault: "/Volumes/Notes/summit").vault == "/Volumes/Here"
     )
   }
 
-  @Test func `a folder reads under DEV_FLOW_VAULT, with its ~ from HOME`() {
-    #expect(Self.context(vault: "summit", root: "~/Notes").vault == "/Users/someone/Notes/summit")
-    #expect(Self.context(vault: "summit", root: "/Volumes/Notes").vault == "/Volumes/Notes/summit")
+  @Test func `no file, an empty or relative value, or a folder name in the config is no vault, naming the line`() {
+    let contexts = [
+      Self.context(file: nil),
+      Self.context(file: "DEV_FLOW_VAULT=\n"),
+      Self.context(file: "DEV_FLOW_VAULT=Notes/summit\n"),
+      Self.context(file: nil, vault: "summit"),
+    ]
+    for ctx in contexts {
+      #expect(ctx.vault == nil)
+      #expect(
+        ctx.vaultUnset
+          == "No vault is set for this clone: write DEV_FLOW_VAULT=<the folder of the project's notes, from / or ~/> in \(ctx.root)/.dev/.env, which git ignores"
+      )
+    }
   }
 
-  @Test func `a whole path reads whole, whatever DEV_FLOW_VAULT says`() {
-    #expect(Self.context(vault: "~/Notes/summit", root: "/Elsewhere").vault == "/Users/someone/Notes/summit")
-    #expect(Self.context(vault: "/Volumes/Notes/summit", root: nil).vault == "/Volumes/Notes/summit")
+  @Test func `the environment's DEV_FLOW_VAULT, 1.6.0's, isn't read`() {
+    #expect(Self.context(file: nil, vault: "summit", environment: ["DEV_FLOW_VAULT": "/Volumes/Notes"]).vault == nil)
   }
 
-  @Test func `a folder without DEV_FLOW_VAULT, or no vault at all, is none, and only the folder says why`() {
-    let unset = Self.context(vault: "summit", root: nil)
-    #expect(unset.vault == nil)
-    #expect(unset.vaultUnset?.contains("names summit, a folder under DEV_FLOW_VAULT, which this computer") == true)
-    #expect(Self.context(vault: "summit", root: "").vault == nil)
-    let none = Self.context(vault: nil, root: "/Volumes/Notes")
-    #expect(none.vault == nil)
-    #expect(none.vaultUnset == nil)
+  @Test func `a worktree reads its main checkout's file, not one of its own`() {
+    let fixture = Fixture()
+    fixture.repository()
+    let path = "\(fixture.root)/.worktrees/other"
+    fixture.git(["worktree", "add", "-q", "-b", "feat/other", path])
+    fixture.write(".dev/.env", "DEV_FLOW_VAULT=/Volumes/Notes/summit\n")
+    fixture.write(".worktrees/other/.dev/.env", "DEV_FLOW_VAULT=/Volumes/Elsewhere\n")
+    let main = fixture.context
+    let worktree = Context(
+      root: path, scripts: "\(path)/Scripts", callerDirectory: path, environment: main.environment,
+    )
+    #expect(worktree.vaultFile == "\(WorktreeCommand.physical(fixture.root))/.dev/.env")
+    #expect(worktree.vault == "/Volumes/Notes/summit")
+    #expect(main.vault == "/Volumes/Notes/summit")
   }
 }

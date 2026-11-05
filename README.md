@@ -16,7 +16,7 @@ The shared development flow behind the `dev` command: a ticket's stages (require
 
 ## A project
 
-A project depends on the package by exact tag through a thin `Scripts/Tool` package (`Templates/Tool/`) whose `dev` executable registers `Tool.commands + Apple.commands` and its own, and keeps its config in `.dev/config.json`: its name, bundle ids, platforms, size rules, sync allowlist, Kit layer rules, vault folder and skill sets, beside the review settings, checks, risks and checklists the flow reads. `dev install` sets the checkout up on the pinned version (shims, hooks, skills, the process doc, the templates and the `AGENTS.md` block), `dev doctor` checks it, and `dev config <key>` gives the skills the project's values. The task's state is saved in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`, all ignored by git. `DEV_FLOW_PATH=<folder>` builds the thin package against a folder of this repository instead of the tag, to try a change before it's tagged.
+A project depends on the package by exact tag through a thin `Scripts/Tool` package (`Templates/Tool/`) whose `dev` executable registers `Tool.commands + Apple.commands` and its own, and keeps its config in `.dev/config.json`: its name, bundle ids, platforms, size rules, sync allowlist, Kit layer rules and skill sets, beside the review settings, checks, risks and checklists the flow reads. `dev install` sets the checkout up on the pinned version (shims, hooks, skills, the process doc, the templates and the `AGENTS.md` block), `dev doctor` checks it, and `dev config <key>` gives the skills the project's values. Each clone sets the vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. The task's state is saved in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`, all ignored by git with `.dev/.env`. `DEV_FLOW_PATH=<folder>` builds the thin package against a folder of this repository instead of the tag, to try a change before it's tagged.
 
 ## A new computer
 
@@ -27,7 +27,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - `gh`, signed in: `gh auth login`.
 - The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's.
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
-- `DEV_FLOW_VAULT`, the folder this computer keeps its projects' notes under, such as `export DEV_FLOW_VAULT=~/Notes/projects`. Export it in `~/.zshenv`, the one file zsh reads for every shell, an agent's included. A project's `project.vault` names its own folder under it.
+- Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.
 
 ## Tests
 

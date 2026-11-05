@@ -7,6 +7,9 @@ Package.resolved
 .dev/tasks/
 .dev/review/
 
+# This clone's vault, DEV_FLOW_VAULT=<the folder of dev-flow's notes>, which every worktree reads here
+.dev/.env
+
 # Worktrees
 .worktrees/
 

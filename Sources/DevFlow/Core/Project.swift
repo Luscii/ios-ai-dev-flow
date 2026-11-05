@@ -4,9 +4,9 @@ import TaskEngine
 /// The project a checkout belongs to, from `.dev/config.json`: the names its app goes by (the target, the
 /// workspace, the schemes' prefix, the process, the simulators), its bundle identifiers, its platforms, the
 /// prefix of the variables its app reads at launch, where its one package is, what its size count leaves out,
-/// which files its worktrees need, where its Kit layer rules are, and its product folder in the vault. The
-/// one thing that differs between the repositories sharing the tool. A key the file leaves out takes the
-/// default below, and a checkout with no file is a plain Swift project.
+/// which files its worktrees need, and where its Kit layer rules are. The one thing that differs between the
+/// repositories sharing the tool. A key the file leaves out takes the default below, and a checkout with no
+/// file is a plain Swift project.
 public struct Project: Sendable {
   // MARK: Lifecycle
 
@@ -46,7 +46,8 @@ public struct Project: Sendable {
   public let packageAtRoot: Bool
   /// The prefix of the variables the app reads at launch, as <PREFIX>_DEVELOPMENT_FLAGS
   public let environmentPrefix: String
-  /// The product folder in the vault, with the specs, the tickets and the tasks
+  /// The product folder in the vault, with the specs, the tickets and the tasks, as configs named it before
+  /// 1.6.0: read only as a whole path, when the clone's .dev/.env doesn't set it (Context.vault)
   public let vault: String?
   /// The skill sets to install: process, apple
   public let skills: [String]

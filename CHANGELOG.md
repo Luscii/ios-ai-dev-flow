@@ -2,6 +2,16 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
 
+## 1.7.0
+
+The vault in a file each clone keeps, which git ignores, in place of 1.6.0's shell variable.
+
+- Each clone sets the folder of the project's notes in its main checkout's `.dev/.env`: `DEV_FLOW_VAULT=<the folder>`, a whole path from `/` or `~/`, with `~/` read from the home folder. Every worktree reads the main checkout's file, so nothing is synced and `wt new` is unchanged.
+- `config vault`, `merged` and `dev doctor` read it. With no vault, `config vault` exits 1 and `merged` records nothing, each naming the line to write and the file it goes in; `dev doctor` warns of it, and of a vault folder that doesn't exist on this computer.
+- `dev install` ignores `.dev/.env` in the `.dev/.gitignore` it writes.
+- 1.6.0's `DEV_FLOW_VAULT` in the environment, and a config's `project.vault` as a folder under it, no longer read. A `project.vault` that's a whole path, as configs named it before 1.6.0, still reads when the file doesn't set the vault, and `dev doctor` warns of any `project.vault` to move into the file. The template config no longer has the key.
+- Migration: none required. Run `./Scripts/dev install` after the bump, for `.dev/.gitignore` and the AGENTS.md block. Then write the vault's line in the main checkout's `.dev/.env` and remove `project.vault` from the config, which `dev doctor` warns of until then.
+
 ## 1.6.0
 
 A flow any developer runs on any computer: no person's or project's name, the vault each computer sets, what a new computer needs, and the rules an agent's memory held, in the repository. Nothing migrates.
