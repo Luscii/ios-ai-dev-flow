@@ -93,6 +93,11 @@ struct GuardrailsTests {
     "git commit -St --no-verify",
     "git commit -S --no-verify",
     "git commit -anm x",
+    "echo \"$(case esac in 'esac') gh pr merge 13;; esac)\"",
+    "echo \"$(case esac in \\\"esac\\\") gh pr merge 13;; esac)\"",
+    "echo \"$(case esac in e'sac') gh pr merge 13;; esac)\"",
+    "echo \"$(case esac in \\esac) gh pr merge 13;; esac)\"",
+    "echo \"$('case' x in x) true;; esac)\"; gh pr merge 13",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)

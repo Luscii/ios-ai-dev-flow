@@ -276,19 +276,23 @@ struct ShellCommands {
     var cases = 0  // the case statements open inside it, whose patterns' `)` doesn't either
     var patterns = false  // whether a case's patterns are being read: data, up to their `)`
     var firstPattern = false  // whether none of them is read yet, where esac closes the case
+    var quoted = false  // whether any of the word was quoted, escaped or substituted, which makes it no keyword
     func endWord() {
+      defer { quoted = false }
       if let word {
         if redirecting {
           redirecting = false
         } else if patterns {
-          if firstPattern, word == "esac" {
+          if firstPattern, word == "esac", quoted == false {
             cases -= 1
             patterns = false
           }
           firstPattern = false
         } else {
           let lead = words.drop(while: Self.reserved.contains)
-          if lead.isEmpty, word == "case" {
+          if quoted {
+            // A keyword's spelling, quoted, is a word like any other
+          } else if lead.isEmpty, word == "case" {
             cases += 1
           } else if lead.isEmpty, word == "esac", cases > 0 {
             cases -= 1
@@ -376,6 +380,7 @@ struct ShellCommands {
         // A line continuation joins the lines; another escaped character is itself
         if let next, next != "\n" {
           word = (word ?? "") + String(next)
+          quoted = true
         }
         index += 2
 
@@ -383,20 +388,24 @@ struct ShellCommands {
         let end = text[(index + 1)...].firstIndex(of: "'") ?? text.count
         word = (word ?? "") + String(text[(index + 1)..<end])
         index = end + 1
+        quoted = true
 
       case "\"":
         index += 1
-        var quoted = word ?? ""
-        readQuoted(into: &quoted, closing: "\"")
-        word = quoted
+        var text = word ?? ""
+        readQuoted(into: &text, closing: "\"")
+        word = text
+        quoted = true
 
       case "$" where next == "'":
         index += 2
         word = (word ?? "") + ansiC()
+        quoted = true
 
       case "`",
         "$" where next == "(":
         word = (word ?? "") + substitution()
+        quoted = true
 
       case "<" where next == "<" && (index + 2 < text.count && text[index + 2] == "<") == false:
         endWord()
