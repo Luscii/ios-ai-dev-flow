@@ -187,9 +187,13 @@ public enum PreToolUseCommand {
   /// the first letter that takes a value, which the rest of the word is
   private static func clustered(_ flag: Character, in options: [String], valued: String) -> Bool {
     options.contains { option in
-      option.wholeMatch(of: /-[A-Za-z]+/) != nil
-        && option.dropFirst().prefix { valued.contains($0) == false }.contains(flag)
+      shortOptions(option) && option.dropFirst().prefix { valued.contains($0) == false }.contains(flag)
     }
+  }
+
+  /// Whether a word is a run of short options: letters after one `-`, up to an attached value of any characters
+  private static func shortOptions(_ word: String) -> Bool {
+    word.count > 1 && word.hasPrefix("-") && word.hasPrefix("--") == false && word.dropFirst().first?.isLetter == true
   }
 
   /// The words after a subcommand, up to the `--` that ends its options, without the values of the options that
@@ -200,7 +204,7 @@ public enum PreToolUseCommand {
     var next = index + 1
     while next < words.count, words[next] != "--" {
       let word = words[next]
-      let letter = word.wholeMatch(of: /-[A-Za-z]+/) == nil ? nil : word.dropFirst().firstIndex { letters.contains($0) }
+      let letter = shortOptions(word) ? word.dropFirst().firstIndex { letters.contains($0) } : nil
       flags.append(word)
       next += valued.contains(word) || letter.map { word.index(after: $0) == word.endIndex } == true ? 2 : 1
     }
@@ -252,6 +256,9 @@ struct ShellCommands {
     let stripsTabs: Bool
   }
 
+  /// The reserved words that can lead a command, before a case or a name
+  private static let reserved: Set = ["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time"]
+
   private let text: [Character]
   private var index = 0
 
@@ -268,7 +275,7 @@ struct ShellCommands {
         if redirecting {
           redirecting = false
         } else {
-          if words.isEmpty {
+          if words.allSatisfy(Self.reserved.contains) {
             cases = max(0, cases + (word == "case" ? 1 : word == "esac" ? -1 : 0))
           }
           words.append(word)
@@ -284,7 +291,15 @@ struct ShellCommands {
       }
       words = []
     }
-    while index < text.count, text[index] != terminator || terminator == ")" && depth + cases > 0 {
+    while index < text.count {
+      // A pending esac closes its case before the parenthesis after it is read
+      if text[index] == ")", terminator == ")" {
+        endWord()
+      }
+      if text[index] == terminator, depth + cases == 0 {
+        break
+      }
+
       let next = index + 1 < text.count ? text[index + 1] : nil
       switch text[index] {
       case " ",
@@ -336,6 +351,10 @@ struct ShellCommands {
         var quoted = word ?? ""
         readQuoted(into: &quoted, closing: "\"")
         word = quoted
+
+      case "$" where next == "'":
+        index += 2
+        word = (word ?? "") + ansiC()
 
       case "`",
         "$" where next == "(":
@@ -391,13 +410,69 @@ struct ShellCommands {
     index += 1
   }
 
-  /// A command substitution, `$(…)` or backticks, whose commands are read as the line's: its text, for its word
+  /// A command substitution, `$(…)` or backticks, whose commands are read as the line's: its text, for its word.
+  /// A backtick's program is its text without the backslashes before `$`, a backtick or a backslash, so a nested
+  /// one is read in its turn
   private mutating func substitution() -> String {
     let start = index
-    let backtick = text[index] == "`"
-    index += backtick ? 1 : 2
-    parse(until: backtick ? "`" : ")")
+    guard text[index] == "`" else {
+      index += 2
+      parse(until: ")")
+      return String(text[start..<min(index, text.count)])
+    }
+
+    index += 1
+    var program = ""
+    while index < text.count, text[index] != "`" {
+      if text[index] == "\\", index + 1 < text.count {
+        program += "$`\\".contains(text[index + 1]) ? String(text[index + 1]) : "\\\(text[index + 1])"
+        index += 2
+      } else {
+        program.append(text[index])
+        index += 1
+      }
+    }
+    index += 1
+    commands += ShellCommands(program).commands
     return String(text[start..<min(index, text.count)])
+  }
+
+  /// An ANSI-C quoted string's text, `$'…'`, with its escapes decoded: a letter's, and a byte or a character in
+  /// octal or hex
+  private mutating func ansiC() -> String {
+    let letters: [Character: String] = [
+      "n": "\n", "t": "\t", "r": "\r", "a": "\u{07}", "b": "\u{08}", "e": "\u{1B}", "E": "\u{1B}", "f": "\u{0C}",
+      "v": "\u{0B}",
+    ]
+    var out = ""
+    while index < text.count, text[index] != "'" {
+      guard text[index] == "\\", index + 1 < text.count else {
+        out.append(text[index])
+        index += 1
+        continue
+      }
+
+      let escaped = text[index + 1]
+      index += 2
+      let width: [Character: Int] = ["x": 2, "u": 4, "U": 8]
+      if let decoded = letters[escaped] {
+        out += decoded
+      } else if width[escaped] != nil || ("0"..."7").contains(escaped) {
+        let octal = width[escaped] == nil
+        var digits = octal ? String(escaped) : ""
+        while index < text.count, digits.count < (width[escaped] ?? 3),
+          octal ? ("0"..."7").contains(text[index]) : text[index].isHexDigit
+        {
+          digits.append(text[index])
+          index += 1
+        }
+        out += UInt32(digits, radix: octal ? 8 : 16).flatMap(UnicodeScalar.init).map { String(Character($0)) } ?? ""
+      } else {
+        out.append(escaped)
+      }
+    }
+    index += 1
+    return out
   }
 
   /// A heredoc's operator and its delimiter, whose body starts on the next line

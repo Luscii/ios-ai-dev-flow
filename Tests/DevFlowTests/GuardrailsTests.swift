@@ -74,6 +74,17 @@ struct GuardrailsTests {
     "echo \"$(case x in (x) gh pr merge 13;; esac)\"",
     "cat <<\"E\\\"OF\"\nhello\nE\"OF\ngh pr merge 13",
     "cat <<EOF\nEO\\\nF\ngh pr merge 13",
+    "echo \"$(case x in x) true;; esac)\"; gh pr merge 13",
+    "echo \"$(if true; then case x in x) gh pr merge 13;; esac; fi)\"",
+    "git commit -nm'fix #123'",
+    "git commit -nmfix-123",
+    "gh pr review 13 -ab'Looks good'",
+    "git push $'--no-verify'",
+    "$'gh' pr merge 13",
+    "$'\\x67h' pr merge 13",
+    "$'\\147h' pr merge 13",
+    "gh pr $'\\u006derge' 13",
+    "echo `echo \\`gh pr merge 13\\``",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -128,6 +139,10 @@ struct GuardrailsTests {
     "cat <<''\ngh pr merge 1\n\necho ok",
     "cat <<'EOF'\nEO\\\nF\ngh pr merge 1\nEOF",
     "cat <<\"E\\\"OF\"\n$(gh pr merge 1)\nE\"OF",
+    "echo \"$(case x in x) true;; esac)\"; git status",
+    "echo $'gh pr merge'",
+    "echo `echo '\\`gh pr merge\\`'`",
+    "git commit -am'--no-verify'",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
