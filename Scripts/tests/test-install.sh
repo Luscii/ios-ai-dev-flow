@@ -234,6 +234,17 @@ output="$(dev install)"
 status=$?
 expect "install stops at hooks Claude wouldn't read" '[ "$status" -eq 1 ] && grep -qF "$unreadable" <<< "$output" \
   && [ ! -e "$PROJECT/Scripts/flow.sh" ]'
+git -C "$PROJECT" checkout --quiet .claude/settings.json
+# Settings that turn every hook off, the guard's included, stop install with the project's settings as they were
+jq '.disableAllHooks = true' "$PROJECT/.claude/settings.json" > "$TMP/settings.json" && cp "$TMP/settings.json" "$PROJECT/.claude/settings.json"
+disabled=".claude/settings.json sets disableAllHooks, which turns off every hook, the agents' guardrails included: remove it, then install again"
+output="$(dev install)"
+status=$?
+expect "install stops at settings that turn every hook off, writing nothing" '[ "$status" -eq 1 ] \
+  && grep -qF "$disabled" <<< "$output" && [ ! -e "$PROJECT/Scripts/flow.sh" ] && cmp -s "$TMP/settings.json" "$PROJECT/.claude/settings.json"'
+output="$(dev doctor)"
+status=$?
+expect "and doctor names them" '[ "$status" -eq 1 ] && grep -qF "$disabled" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .
 
 # A project with no Claude settings gets the file with the hook alone

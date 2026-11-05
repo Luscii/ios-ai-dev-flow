@@ -238,12 +238,20 @@ struct GuardrailsTests {
     #expect(Setup.guarded(["hooks": ["PreToolUse": [entry]]]) == nil)
   }
 
-  @Test(arguments: [
-    ["matcher": "Read", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
-    ["matcher": "Bas", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
-    ["matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "async": true]]],
-    ["matcher": "Bash", "hooks": [["type": "command", "command": "./Scripts/dev pre-tool-use"]]],
-  ] as [JSON])
+  @Test(
+    arguments: [
+      ["matcher": "Read", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
+      ["matcher": "Bas", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
+      ["matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "async": true]]],
+      [
+        "matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "asyncRewake": true]],
+      ],
+      [
+        "matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "if": "Bash(git *)"]],
+      ],
+      ["matcher": "Bash", "hooks": [["type": "command", "command": "./Scripts/dev pre-tool-use"]]],
+    ] as [JSON]
+  )
   func `the guard's command elsewhere leaves the guard to add beside it`(entry: JSON) {
     let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]])
     #expect(guarded?["hooks"]["PreToolUse"].array?.count == 2)

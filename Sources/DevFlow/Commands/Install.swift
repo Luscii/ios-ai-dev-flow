@@ -229,7 +229,7 @@ struct Setup {
   let block: String
 
   /// The settings with the guardrails' hook after the project's own, or nil when they run it already: a
-  /// synchronous command hook under a matcher that covers Bash
+  /// synchronous command hook with no `if` condition, under a matcher that covers Bash
   static func guarded(_ settings: JSON) -> JSON? {
     let entries = settings["hooks"]["PreToolUse"].array ?? []
     let covered = entries.contains { entry in
@@ -237,7 +237,8 @@ struct Setup {
       let bash = ["", "*"].contains(matcher) || (try? Regex(matcher)).map { "Bash".wholeMatch(of: $0) != nil } == true
       return bash
         && (entry["hooks"].array ?? []).contains {
-          $0["type"].string == "command" && $0["async"].bool != true && $0["command"].string == guardCommand
+          $0["type"].string == "command" && $0["async"].bool != true && $0["asyncRewake"].bool != true
+            && $0["if"].isNull && $0["command"].string == guardCommand
         }
     }
     guard covered == false else {
@@ -344,7 +345,7 @@ struct Setup {
   }
 
   /// The project's Claude settings with the guardrails' hook, and whether that changed them. Settings Claude
-  /// Code couldn't read throw, since the hook can't be added to them
+  /// Code couldn't read throw, since the hook can't be added to them, and so do settings that turn every hook off
   func settings() throws -> (text: String, changed: Bool) {
     let path = "\(ctx.root)/\(Self.settingsFile)"
     var settings = JSON.object([:])
@@ -359,6 +360,11 @@ struct Setup {
       }
 
       settings = read
+    }
+    if settings["disableAllHooks"].bool == true {
+      throw Failure(
+        "\(Self.settingsFile) sets disableAllHooks, which turns off every hook, the agents' guardrails included: remove it, then install again"
+      )
     }
     guard let guarded = Self.guarded(settings) else {
       return ("", false)
