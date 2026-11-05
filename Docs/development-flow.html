@@ -259,8 +259,8 @@
         <div class="id">S10</div>
         <div class="body">
           <div class="title"><h3>Merge</h3><span class="pill">user</span></div>
-          <p>Only the user merges. Recording the merge completes their review, runs the project's cleanup, and in the framework's own repository tags the merge with the version its changelog names. The ticket is then marked done.</p>
-          <dl><dt>Project step</dt><dd class="plug"><code>after-merge</code></dd><dt>Command</dt><dd><code>task.sh stage S10 completed</code></dd></dl>
+          <p>Only the user merges. <code>merged.sh</code> first checks the merge on GitHub and <code>origin/main</code>, the branch, and that Xcode doesn't have the worktree's workspace open. Then it records the merge, which completes their review, tags the framework's own merge with the version its changelog names, and runs the project's cleanup. It marks the ticket done with its counted size against its estimate, and removes the worktree and its branch.</p>
+          <dl><dt>Project step</dt><dd class="plug"><code>after-merge</code></dd><dt>Command</dt><dd><code>merged.sh</code></dd></dl>
         </div>
       </article>
       <article class="stage session" id="s11">

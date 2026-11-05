@@ -1,0 +1,159 @@
+@testable import DevFlow
+import Foundation
+import TaskEngine
+import Testing
+
+/// What merged reads and writes without git or GitHub: Xcode's open workspaces in the shape Xcode 27.2 declares,
+/// the merge's date, and the ticket's records in the vault. The checks and steps on a real worktree are in
+/// Scripts/tests/test-merged.sh.
+struct MergedTests {
+  // MARK: Internal
+
+  @Test func `a server that isn't running has nothing open, and one with none lists none`() {
+    #expect(Merged.openWorkspaces(.object(["running": .bool(false)])) == [])
+    #expect(Merged.openWorkspaces(Self.status([])) == [])
+  }
+
+  @Test func `each open workspace is its WorkspaceStatus's path`() {
+    let status = Self.status([
+      Self.workspace("/Code/summit/.worktrees/race-splits/Summit.xcworkspace"),
+      .object(["displayName": .string("Summit"), "path": .string("/Code/summit/Summit.xcworkspace")]),
+    ])
+    #expect(
+      Merged.openWorkspaces(status) == [
+        "/Code/summit/.worktrees/race-splits/Summit.xcworkspace", "/Code/summit/Summit.xcworkspace",
+      ]
+    )
+  }
+
+  @Test(arguments: [
+    JSON.string("/Code/summit/Summit.xcworkspace"),
+    .object(["displayName": .string("Summit")]),
+    .object(["displayName": .string("Summit"), "path": .string("Summit.xcworkspace")]),
+    .object(["displayName": .string("Summit"), "path": .int(1)]),
+  ])
+  func `an entry of another shape leaves the status unreadable, never closed`(entry: JSON) {
+    #expect(Merged.openWorkspaces(Self.status([Self.workspace("/Code/summit/Summit.xcworkspace"), entry])) == nil)
+  }
+
+  @Test func `a running server without the list, or with something else in its place, is unreadable`() {
+    #expect(Merged.openWorkspaces(.object(["running": .bool(true)])) == nil)
+    #expect(Merged.openWorkspaces(.object(["running": .bool(true), "openWorkspaces": .object([:])])) == nil)
+    #expect(Merged.openWorkspaces(.null) == nil)
+  }
+
+  @Test func `the merge's date is the day its time falls on here`() throws {
+    #expect(try Merged.date("2026-11-04T20:11:59Z", in: #require(TimeZone(identifier: "Asia/Tokyo"))) == "2026-11-05")
+    #expect(try Merged.date("2026-11-04T20:11:59Z", in: #require(TimeZone(identifier: "UTC"))) == "2026-11-04")
+    #expect(
+      try Merged.date("2026-11-04T00:30:00Z", in: #require(TimeZone(identifier: "America/New_York"))) == "2026-11-03"
+    )
+    #expect(Merged.date("yesterday") == nil)
+  }
+
+  @Test func `the backlog is the vault folder's tasks note, with a leading ~ expanded`() {
+    #expect(Merged.backlog("/Vault/product/summit") == "/Vault/product/summit/summit-tasks.md")
+    #expect(Merged.backlog("~/Vault/summit") == NSString(string: "~/Vault/summit/summit-tasks.md").expandingTildeInPath)
+    #expect(Merged.backlog(nil) == nil)
+    #expect(Merged.backlog("") == nil)
+    #expect(Merged.name("/Vault/product/summit/issues/race-splits-01-screen.md") == "race-splits-01-screen")
+  }
+
+  @Test func `an open task line is ticked, with the date at its end and its trailing spaces dropped`() throws {
+    let ticked = try #require(Merged.tick(Self.backlog, note: "race-splits-01-screen", date: "2026-11-04"))
+    var expected = Self.lines
+    expected[3] = "- [x] Feature: Race splits [[race-splits-01-screen]] ⏫ 🆔 rs-01 ⛔ rl-01 ✅ 2026-11-04"
+    #expect(ticked == expected.joined(separator: "\n") + "\n")
+  }
+
+  @Test func `a ticked line is left as it is, and an alias link is the note's`() throws {
+    #expect(Merged.tick(Self.backlog, note: "race-list-01-rows", date: "2026-11-04") == Self.backlog)
+    let ticked = try #require(Merged.tick(Self.backlog, note: "race-splits-02-export", date: "2026-11-04"))
+    #expect(
+      ticked.contains("- [x] Feature: Splits export [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01 ✅ 2026-11-04")
+    )
+  }
+
+  @Test func `only the first task line that links the note changes, indent kept, and no other kind of line`() throws {
+    let ticked = try #require(Merged.tick(Self.backlog, note: "race-splits-03-share", date: "2026-11-04"))
+    let lines = ticked.components(separatedBy: "\n")
+    #expect(lines[5] == Self.lines[5])
+    #expect(lines[6] == "  - [x] Feature: Share [[race-splits-03-share]] 🆔 rs-03 ✅ 2026-11-04")
+    #expect(lines[7] == Self.lines[7])
+  }
+
+  @Test func `a name that another note's starts with, or no line at all, is no task line`() throws {
+    #expect(Merged.tick(Self.backlog, note: "race", date: "2026-11-04") == nil)
+    #expect(Merged.tick(Self.backlog, note: "race-splits-09-none", date: "2026-11-04") == nil)
+    let ticked = try #require(Merged.tick(Self.backlog, note: "races", date: "2026-11-04"))
+    #expect(ticked.components(separatedBy: "\n")[8] == "- [x] Feature: Races [[races]] 🆔 r-01 ✅ 2026-11-04")
+  }
+
+  @Test func `the estimate is the frontmatter's whole number`() {
+    #expect(Merged.estimate(Self.note(estimate: "250")) == 250)
+    #expect(Merged.estimate(Self.note(estimate: nil)) == nil)
+    #expect(Merged.estimate(Self.note(estimate: "~250")) == nil)
+    #expect(Merged.estimate(Self.note(estimate: nil) + "estimate: 250\n") == nil)
+  }
+
+  @Test func `the note is done, with the comment under its Comments, and a status in its body left alone`() {
+    let done = Merged.done(Self.note(estimate: "250"), comment: Self.comment, marker: Self.marker)
+    #expect(done.hasPrefix("---\ndate: 2026-11-03\ntype: task\nstatus: done\nestimate: 250\n"))
+    #expect(done.contains("ready-for-agent") == false)
+    #expect(done.contains("\nstatus: in the body\n"))
+    #expect(done.hasSuffix("## Comments\n\n\(Self.comment)\n"))
+  }
+
+  @Test func `a note done already keeps its one comment`() {
+    let done = Merged.done(Self.note(estimate: "250"), comment: Self.comment, marker: Self.marker)
+    #expect(Merged.done(done, comment: Self.comment, marker: Self.marker) == done)
+  }
+
+  @Test func `a note without Comments gets them, and one without a last newline gets it`() {
+    let done = Merged.done(Self.note(estimate: nil, comments: false), comment: Self.comment, marker: Self.marker)
+    #expect(done.hasSuffix("status: in the body\n\n## Comments\n\n\(Self.comment)\n"))
+    let bare = Merged.done(
+      "---\nstatus: ready-for-agent\n---\n\n# Race splits", comment: Self.comment, marker: Self.marker,
+    )
+    #expect(bare == "---\nstatus: done\n---\n\n# Race splits\n\n## Comments\n\n\(Self.comment)\n")
+  }
+
+  // MARK: Private
+
+  private static let marker = "PR #151, merged as"
+  private static let comment =
+    "### 2026-11-04 — Merged\n\nPR #151, merged as `abc1234`: 3 counted lines against the estimate of 250."
+
+  /// A backlog with a ticked line, an open one with trailing spaces, an alias link, a link outside a task line,
+  /// an indented task line and a second one for the same note, and a note whose name another's starts with
+  private static let lines = [
+    "## Tasks",
+    "",
+    "- [x] Feature: Race list [[race-list-01-rows]] ⏫ 🆔 rl-01 ✅ 2026-11-01",
+    "- [ ] Feature: Race splits [[race-splits-01-screen]] ⏫ 🆔 rs-01 ⛔ rl-01  ",
+    "- [ ] Feature: Splits export [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01",
+    "See [[race-splits-03-share]] for the share sheet.",
+    "  - [ ] Feature: Share [[race-splits-03-share]] 🆔 rs-03",
+    "- [ ] Feature: Share again [[race-splits-03-share]] 🆔 rs-03b",
+    "- [ ] Feature: Races [[races]] 🆔 r-01",
+  ]
+  private static let backlog = lines.joined(separator: "\n") + "\n"
+
+  private static func status(_ entries: [JSON]) -> JSON {
+    .object(["running": .bool(true), "openWorkspaces": .array(entries), "permission": .object([:])])
+  }
+
+  /// An entry as Xcode 27.2's WorkspaceStatus encodes it
+  private static func workspace(_ path: String) -> JSON {
+    .object([
+      "displayName": .string("Summit"), "path": .string(path), "activeSchemeName": .string("Summit Dev"),
+      "activityText": .string("Indexing"),
+    ])
+  }
+
+  private static func note(estimate: String?, comments: Bool = true) -> String {
+    let estimate = estimate.map { "estimate: \($0)\n" } ?? ""
+    return "---\ndate: 2026-11-03\ntype: task\nstatus: ready-for-agent\n\(estimate)source-project: summit\n---\n\n"
+      + "# Race splits\n\n## What to build\n\nThe splits.\nstatus: in the body\n" + (comments ? "\n## Comments\n" : "")
+  }
+}

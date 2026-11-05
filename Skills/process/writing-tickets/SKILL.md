@@ -46,6 +46,7 @@ date: YYYY-MM-DD
 tags: [<folder>, issue]
 type: task
 status: ready-for-agent
+estimate: <counted lines>
 source-project: <folder>
 spec: "[[<spec-note-name>]]"
 ---
@@ -68,6 +69,8 @@ Spec: [[<spec-note-name>]]
 
 ## Comments
 ```
+
+`estimate:` is the ticket's estimate in counted lines, a whole number, from the breakdown the user approved in step 1. `merged.sh` sets the PR's counted size against it when the PR merges.
 
 Mention the flag in "What to build" when the ticket works behind one.
 
@@ -95,7 +98,7 @@ Append one line per ticket to `## Tasks` in `<folder>-tasks.md`, inside its rele
 
 To bring written tickets up to the 150–300-line range, propose the combined breakdown in chat as in step 1, with the tickets each new one replaces, and wait for approval. Then:
 
-- Write one new note per combined ticket, carrying every acceptance criterion and comment of the notes it replaces, and give it its own task line and `🆔`.
+- Write one new note per combined ticket, carrying every acceptance criterion and comment of the notes it replaces, with the combined estimate as its `estimate:`, and give it its own task line and `🆔`.
 - Set each replaced note's `status:` to `superseded`, add `Superseded by [[<new-note>]].` under its title, and remove its task line.
 - Point every `⛔` that named a replaced id at the new id, including the release and launch lines.
 
@@ -105,4 +108,4 @@ To bring written tickets up to the 150–300-line range, propose the combined br
 - **Fetching a ticket**: open the issue note (the task line links to it) and the spec it names. The user normally names the ticket or pastes its task line.
 - **Progress**: append decisions and findings under `## Comments` as `### YYYY-MM-DD — <topic>`.
 - **Too big**: if a ticket's estimate comes out over 300, or the work heads past 500, stop and propose a split before writing more code.
-- **Done**: when the user says the PR merged, mark its ticket done right away. Tick the task line and append `✅ YYYY-MM-DD` with the merge date, since the Tasks plugin only stamps boxes ticked inside Obsidian. Then set the note's `status:` to `done`. A PR without a ticket needs nothing. Never move done items to the archive yourself.
+- **Done**: when the user says the PR merged, `./Scripts/merged.sh` in its worktree marks its ticket done right away. It ticks the task line and appends `✅ YYYY-MM-DD` with the merge date, since the Tasks plugin only stamps boxes ticked inside Obsidian. It sets the note's `status:` to `done`, and appends the PR's counted size against the note's `estimate:` to its Comments. A PR without a ticket needs nothing. Never move done items to the archive yourself.

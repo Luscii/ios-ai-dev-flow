@@ -80,7 +80,14 @@ enum Framework {
       throw Failure("This task has no PR, so there's no merge to tag")
     }
 
-    if ctx.capture(["git", "ls-remote", "--tags", "origin", "refs/tags/\(version)"]).text.isEmpty == false {
+    let remote = ctx.capture(["git", "ls-remote", "--tags", "origin", "refs/tags/\(version)"])
+    guard remote.succeeded else {
+      throw Failure(
+        "Couldn't read origin's tags, so whether \(version) is tagged isn't known: record the merge again once origin answers. \(remote.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+      )
+    }
+
+    if remote.text.isEmpty == false {
       Log.info("\(version) is tagged already; the changelog names no new version")
       return
     }
@@ -97,13 +104,22 @@ enum Framework {
     }
 
     let commit = parts[1]
+    // A tag a run made here before its push failed is pushed now; a tag of another commit is refused
+    let local = ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\(version)^{commit}"])
+    if let local, local != commit {
+      throw Failure(
+        "\(version) is tagged here on \(local.prefix(7)), not on PR #\(number)'s merge \(commit.prefix(7)): delete that tag (git tag -d \(version)), then record the merge again"
+      )
+    }
     guard ctx.gitOutput(["fetch", "--quiet", "origin", "main"], errorOutput: .terminal).succeeded,
-      ctx.gitOutput(["tag", version, commit], errorOutput: .terminal).succeeded
+      local != nil || ctx.gitOutput(["tag", version, commit], errorOutput: .terminal).succeeded
     else {
       throw Failure("Couldn't tag \(commit) as \(version)")
     }
     guard ctx.gitOutput(["push", "--quiet", "origin", version], errorOutput: .terminal).succeeded else {
-      throw Failure("\(version) is tagged locally but not pushed. Push it: git push origin \(version)")
+      throw Failure(
+        "\(version) is tagged here but not pushed: record the merge again, which pushes it, or push it: git push origin \(version)"
+      )
     }
 
     Log.success("Tagged PR #\(number)'s merge \(commit.prefix(7)) as \(version) and pushed it")

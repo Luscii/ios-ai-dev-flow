@@ -1,0 +1,499 @@
+#!/bin/bash
+# Regression tests for merged.sh: what follows Javier's merge of a task's PR, checked before anything changes
+#
+# Usage: ./Scripts/tests/test-merged.sh
+
+set -uo pipefail
+
+SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+TMP="$(cd "$TMP" && pwd -P)"
+failures=0
+# The tool the stand-ins' copies of the scripts run, built once here
+export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# Every start runs as Claude Code runs a session of its model
+export CLAUDECODE=1
+mkdir -p "$TMP/bin" "$TMP/fake" "$TMP/after"
+
+# Stand-ins on the PATH. gh answers pr view --json with $TMP/fake/pr-<number>.json, and without it fails as gh does
+# for a PR it can't find. xcrun answers mcp-server status with $TMP/fake/status.json, and without it fails as xcrun
+# does for a utility an older Xcode lacks.
+cat > "$TMP/bin/gh" <<STUB
+#!/bin/bash
+if [ ! -e "$TMP/fake/pr-\$3.json" ]; then
+  echo "GraphQL: Could not resolve to a PullRequest with the number of \$3. (repository.pullRequest)" >&2
+  exit 1
+fi
+cat "$TMP/fake/pr-\$3.json"
+STUB
+cat > "$TMP/bin/xcrun" <<STUB
+#!/bin/bash
+if [ ! -e "$TMP/fake/status.json" ]; then
+  echo "xcrun: error: unable to find utility \"mcp-server\", not a developer tool or in PATH" >&2
+  exit 72
+fi
+cat "$TMP/fake/status.json"
+STUB
+# The project's after-merge step: it keeps the task's state as S10 left it, logs where it ran, and fails on demand
+cat > "$TMP/after-merge" <<STUB
+cp .dev/tasks/*.json "$TMP/after/"
+echo "after-merge in \$(pwd -P)" >> "$TMP/after/calls.log"
+[ ! -e "$TMP/fake/fail-after-merge" ]
+STUB
+chmod +x "$TMP/bin/gh" "$TMP/bin/xcrun"
+export PATH="$TMP/bin:$PATH"
+
+# A stand-in project's main checkout with its scripts committed and a bare origin. Its .dev/ and .mcp.json are
+# files git ignores here, so each worktree gets its own config, and the agents' config doesn't dirty it
+MAIN="$TMP/summit-ios"
+git init --quiet -b main "$MAIN"
+mkdir -p "$MAIN/Scripts"
+cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/merged.sh" "$SCRIPTS/pr-size.sh" "$MAIN/Scripts/"
+printf '.dev/\n.mcp.json\n' > "$MAIN/.gitignore"
+git -C "$MAIN" add -A
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Summit"
+git init --quiet --bare "$TMP/origin.git"
+git -C "$MAIN" remote add origin "$TMP/origin.git"
+git -C "$MAIN" push --quiet origin main
+jq --arg vault "$TMP/vault/summit" --arg after "$TMP/after-merge" '.project.vault = $vault | .sync = []
+  | .steps.check = [{name: "build", command: "true"}] | .steps["after-merge"] = "bash \($after)"' \
+  "$SCRIPTS/tests/config.json" > "$TMP/config.json"
+echo '{"summary": "The candidate", "code": {"summary": "The code", "findings": []},
+  "ui": {"summary": "The UI", "findings": []}, "earlier": [], "questions": []}' > "$TMP/answer.json"
+
+pass() {
+  echo "ok:   $1"
+}
+
+fail() {
+  echo "FAIL: $1"
+  echo "$2" | sed 's/^/    /'
+  failures=$((failures + 1))
+}
+
+# expect <name> <condition>: passes when the condition, a command line, holds, and shows the last output otherwise
+expect() {
+  if eval "$2"; then
+    pass "$1"
+  else
+    fail "$1" "exit $status
+$output"
+  fi
+}
+
+says() {
+  grep -qF -- "$1" <<< "$output"
+}
+
+# The vault's stand-in: the backlog the config's vault names, and two tickets' notes with their estimates
+ticket() {
+  {
+    printf '%s\n' "---" "date: 2026-11-03" "tags: [summit, issue]" "type: task" "status: ready-for-agent"
+    [ -z "${2:-}" ] || echo "estimate: $2"
+    printf '%s\n' "source-project: summit" "---" "" "# Race splits" "" "## What to build" "" "The splits." "" "## Comments"
+  } > "$TMP/vault/summit/issues/$1.md"
+}
+vault() {
+  rm -rf "$TMP/vault" && mkdir -p "$TMP/vault/summit/issues"
+  printf '%s\n' "# Summit Tasks" "" "## Tasks" "" \
+    "- [x] Feature: Race list [[race-list-01-rows]] ⏫ 🆔 rl-01 ✅ 2026-11-01" \
+    "- [ ] Feature: Race splits [[race-splits-01-screen]] ⏫ 🆔 rs-01 ⛔ rl-01" \
+    "- [ ] Feature: Splits export [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01" \
+    > "$TMP/vault/summit/summit-tasks.md"
+  ticket race-splits-01-screen 250
+  ticket race-splits-02-export 200
+}
+BACKLOG="$TMP/vault/summit/summit-tasks.md"
+
+# clean: no worktree or branch left by the case before, a fresh vault, and no stand-in answers
+clean() {
+  local worktree branch
+  for worktree in "$MAIN/.worktrees"/*; do
+    [ ! -d "$worktree" ] || git -C "$MAIN" worktree remove --force --force "$worktree"
+  done
+  git -C "$MAIN" worktree prune
+  for branch in $(git -C "$MAIN" for-each-ref --format='%(refname:short)' refs/heads/feat/); do
+    git -C "$MAIN" branch --quiet -D "$branch"
+  done
+  rm -rf "$TMP/fake" "$TMP/after" && mkdir -p "$TMP/fake" "$TMP/after"
+  vault
+}
+
+# t <args...>: the worktree's task.sh, which a case's setup needs to pass
+t() {
+  (cd "$WT" && ./Scripts/task.sh "$@" > "$TMP/setup.out" 2>&1) || {
+    echo "Setup failed: task.sh $*"
+    cat "$TMP/setup.out"
+    exit 1
+  }
+}
+
+# ready <slug> [note] [number]: a ticket's worktree on feat/<slug>, fresh from origin/main as wt new makes it, its
+# task started on the note ("" for none) and taken to Javier's review: a counted change and its test, files of their
+# own in each case so a slug used again still changes something, the checks, the candidate, the review, the final
+# gate, and PR <number> published. SIZE is pr-size's count of its head.
+CHANGES=0
+ready() {
+  SLUG="$1"
+  WT="$MAIN/.worktrees/$1"
+  NUMBER="${3:-151}"
+  git -C "$MAIN" fetch --quiet origin main
+  git -C "$MAIN" worktree add --quiet -b "feat/$1" "$WT" origin/main
+  mkdir -p "$WT/.dev" "$WT/Summit" "$WT/SummitTests"
+  cp "$TMP/config.json" "$WT/.dev/config.json"
+  t start --model claude-opus-5-5 --effort high
+  local note="${2-race-splits-01-screen}"
+  jq --arg note "${note:+$TMP/vault/summit/issues/$note.md}" '.ticket = $note' "$(state_file)" > "$TMP/state.json"
+  mv "$TMP/state.json" "$(state_file)"
+  t classify routine --reason "Splits on an established screen"
+  CHANGES=$((CHANGES + 1))
+  printf 'struct RaceSplits {\n  let laps: [Int]\n}\n' > "$WT/Summit/$1-$CHANGES.swift"
+  echo "// The splits' tests" > "$WT/SummitTests/$1-${CHANGES}Tests.swift"
+  git -C "$WT" add -A
+  git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Splits of $1"
+  t stage S4 active
+  t stage S4 completed
+  t stage S5 active
+  t check
+  t stage S5 completed
+  t stage S6 active
+  t candidate --no-ui --reason "Only the model changed"
+  t stage S7 active
+  t reviewed 1 1 "$TMP/answer.json"
+  t stage S7 completed
+  t stage S8 active
+  t stage S8 completed
+  t stage PR active
+  t published "$NUMBER" "https://github.com/summit/summit-ios/pull/$NUMBER"
+  t stage S9 active
+  SIZE="$(cd "$WT" && ./Scripts/pr-size.sh 2>&1 | grep -o 'PR size: [0-9]*' | grep -o '[0-9]*$')"
+}
+
+state_file() {
+  echo "$WT/.dev/tasks/feat-$SLUG.json"
+}
+
+stage() {
+  jq -r --arg id "$1" '.stages[] | select(.id == $id) | .status' "$(state_file)"
+}
+
+# answer <state> [merge commit] [head]: what gh says of the PR
+answer() {
+  jq -n --arg state "$1" --arg merge "${2:-}" --arg head "${3:-}" '{state: $state,
+    mergeCommit: (if $merge == "" then null else {oid: $merge} end),
+    mergedAt: (if $state == "MERGED" then "2026-11-04T12:00:00Z" else null end), headRefOid: $head}' \
+    > "$TMP/fake/pr-$NUMBER.json"
+}
+
+# merge [squash]: the PR merged on origin's main as GitHub merges it, with a merge commit or squashed, and gh saying so
+merge() {
+  local head
+  head="$(git -C "$WT" rev-parse HEAD)"
+  git -C "$MAIN" fetch --quiet origin main
+  git -C "$MAIN" merge --quiet --ff-only origin/main
+  if [ "${1:-}" = squash ]; then
+    git -C "$MAIN" merge --quiet --squash "feat/$SLUG" > /dev/null
+    git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Splits of $SLUG (#$NUMBER)"
+  else
+    git -C "$MAIN" -c user.name=Test -c user.email=test@example.com merge --quiet --no-ff \
+      -m "Merge pull request #$NUMBER from summit/feat/$SLUG" "feat/$SLUG"
+  fi
+  git -C "$MAIN" push --quiet origin main
+  MERGE="$(git -C "$MAIN" rev-parse HEAD)"
+  answer MERGED "$MERGE" "$head"
+}
+
+# xcode [workspace]...: Xcode's MCP server running with those workspaces open, as Xcode 27.2's WorkspaceStatus
+# encodes them, and the project's agents given its server
+xcode() {
+  echo '{"mcpServers": {"xcode": {"command": "xcrun", "args": ["mcpbridge"]}}}' > "$WT/.mcp.json"
+  jq -n --arg main "$MAIN" '{openWorkspaces: [$ARGS.positional[] | {displayName: "Summit", path: .,
+    activeSchemeName: "Summit Dev"}], permission: {enabled: true, permittedFolders: [{id: "1", subtreeRoot: $main}]},
+    running: true}' --args "$@" > "$TMP/fake/status.json"
+}
+
+merged() {
+  (cd "${1:-$WT}" && ./Scripts/merged.sh 2>&1)
+}
+
+# snapshot, untouched: the vault's files, the backlog when there is one, as the last snapshot saw them
+snapshot() {
+  cat "$BACKLOG" "$TMP/vault/summit/issues/"*.md > "$TMP/vault.before" 2> /dev/null
+}
+
+untouched() {
+  { cat "$BACKLOG" "$TMP/vault/summit/issues/"*.md 2> /dev/null || true; } | cmp -s - "$TMP/vault.before"
+}
+
+# unchanged: nothing recorded: S10 still pending, the vault untouched, and the worktree and its branch there
+unchanged() {
+  [ "$(stage S10)" = "pending" ] && untouched && [ -d "$WT" ] \
+    && git -C "$MAIN" rev-parse --verify --quiet "refs/heads/feat/$SLUG" > /dev/null
+}
+
+# gone: the worktree and its branch removed from the main checkout
+gone() {
+  [ ! -e "$WT" ] && ! git -C "$MAIN" rev-parse --verify --quiet "refs/heads/feat/$SLUG" > /dev/null \
+    && ! git -C "$MAIN" worktree list | grep -qF "$WT"
+}
+
+# ticked <note>: its task line ticked, with one stamp, the merge's date, at its end
+ticked() {
+  local line
+  line="$(grep -F "[[$1" "$BACKLOG")"
+  [[ "$line" == "- [x] "*" ✅ 2026-11-04" ]] && [ "$(grep -o '✅' <<< "$line" | wc -l | tr -d ' ')" = "1" ]
+}
+
+# done_with <note> <comment>: the note's status done, and the comment its Comments' one merge
+done_with() {
+  local file="$TMP/vault/summit/issues/$1.md"
+  grep -qx "status: done" "$file" && ! grep -q "ready-for-agent" "$file" && grep -qxF -- "$2" "$file" \
+    && [ "$(grep -c '^### 2026-11-04 — Merged$' "$file")" = "1" ]
+}
+
+# The refusals, on one worktree: a refusal changes nothing, so each case starts where the one before left it
+clean
+ready race-splits
+snapshot
+
+cp "$(state_file)" "$TMP/saved.json"
+jq 'del(.pr)' "$TMP/saved.json" > "$(state_file)"
+output="$(merged)"
+status=$?
+expect "A task with no PR has no merge to record" '[ "$status" -eq 1 ] && says "This task has no PR" && unchanged'
+cp "$TMP/saved.json" "$(state_file)"
+
+answer OPEN
+output="$(merged)"
+status=$?
+expect "A PR GitHub shows open waits on Javier, exit 2, with nothing changed" \
+  '[ "$status" -eq 2 ] && says "merged on GitHub (OPEN): run merged.sh once Javier merges it" && unchanged'
+rm "$TMP/fake/pr-151.json"
+output="$(merged)"
+status=$?
+expect "A PR gh can't find is refused with gh's own error" \
+  '[ "$status" -eq 2 ] && says "Could not resolve to a PullRequest with the number of 151" && unchanged'
+
+# A merge commit that isn't on origin/main, as a stale fetch or another PR's answer gives
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com merge --quiet --no-ff -m "Merged here only" \
+  feat/race-splits
+answer MERGED "$(git -C "$MAIN" rev-parse HEAD)" "$(git -C "$WT" rev-parse HEAD)"
+output="$(merged)"
+status=$?
+expect "A merge commit missing from origin/main is refused" \
+  '[ "$status" -eq 1 ] && says "on origin/main as fetched now: run merged.sh again once it fetches" && unchanged'
+git -C "$MAIN" checkout --quiet -B main origin/main
+
+# From here on the PR is merged on origin's main, as GitHub merges it
+merge
+cp "$TMP/fake/pr-151.json" "$TMP/merged-answer.json"
+
+echo "// One more" >> "$WT/Summit/race-splits-$CHANGES.swift"
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -am "After the PR"
+output="$(merged)"
+status=$?
+expect "A commit after the PR's head is in no PR, so the branch is kept" \
+  '[ "$status" -eq 1 ] && says "but PR #151 merged" && says "Ask Javier what becomes of them" && unchanged'
+git -C "$WT" checkout --quiet -B feat/race-splits HEAD~1
+
+echo "// A draft" > "$WT/Summit/Draft.swift"
+output="$(merged)"
+status=$?
+expect "A change no commit holds is named, since removing the worktree would lose it" \
+  '[ "$status" -eq 1 ] && says "which removing it would lose: ?? Summit/Draft.swift" && unchanged'
+rm "$WT/Summit/Draft.swift"
+
+cp "$BACKLOG" "$TMP/backlog.saved"
+grep -v "race-splits-01-screen" "$TMP/backlog.saved" > "$BACKLOG"
+snapshot
+output="$(merged)"
+status=$?
+expect "A backlog without the ticket's task line is refused" \
+  '[ "$status" -eq 1 ] && says "links [[race-splits-01-screen]], so the ticket can" && unchanged'
+rm "$BACKLOG"
+snapshot
+output="$(merged)"
+status=$?
+expect "A backlog that can't be read is refused as such" \
+  '[ "$status" -eq 1 ] && says "backlog can" && says "be read: $BACKLOG" && [ ! -e "$BACKLOG" ] && unchanged'
+cp "$TMP/backlog.saved" "$BACKLOG"
+snapshot
+
+jq 'del(.project.vault)' "$TMP/config.json" > "$WT/.dev/config.json"
+output="$(merged)"
+status=$?
+expect "A config that names no vault is refused" '[ "$status" -eq 1 ] && says "names no project.vault" && unchanged'
+cp "$TMP/config.json" "$WT/.dev/config.json"
+
+xcode "$WT/Summit.xcworkspace"
+output="$(merged)"
+status=$?
+expect "Xcode with the worktree's workspace open is refused, naming XcodeCloseWorkspace" \
+  '[ "$status" -eq 1 ] && says "Xcode has $WT/Summit.xcworkspace open, the worktree" \
+    && says "close it with XcodeCloseWorkspace, then run merged.sh again" && unchanged'
+
+answer OPEN
+echo "// A draft" > "$WT/Summit/Draft.swift"
+output="$(merged)"
+status=$?
+expect "Every problem is named at once" '[ "$status" -eq 2 ] && says "Nothing was recorded:" \
+  && says "merged on GitHub (OPEN)" && says "?? Summit/Draft.swift" && says "Xcode has $WT/Summit.xcworkspace open" \
+  && unchanged'
+rm "$WT/Summit/Draft.swift"
+cp "$TMP/merged-answer.json" "$TMP/fake/pr-151.json"
+
+# The whole sequence on a merge commit, with another checkout's workspace open in Xcode
+xcode "$MAIN/Summit.xcworkspace"
+output="$(merged)"
+status=$?
+expect "The merge is recorded, completing Javier's review, and after-merge runs in the worktree" \
+  '[ "$status" -eq 0 ] && [ "$(jq -r "[.stages[] | select(.id == \"S9\" or .id == \"S10\") | .status] | join(\" \")" \
+    "$TMP/after/feat-race-splits.json")" = "completed completed" ] && grep -qxF "after-merge in $WT" "$TMP/after/calls.log"'
+expect "The ticket's task line is ticked with the merge's date, and no other line changes" \
+  'ticked race-splits-01-screen && grep -qxF -- "- [x] Feature: Race list [[race-list-01-rows]] ⏫ 🆔 rl-01 ✅ 2026-11-01" "$BACKLOG" \
+    && grep -qxF -- "- [ ] Feature: Splits export [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01" "$BACKLOG"'
+comment="PR #151, merged as \`${MERGE:0:7}\`: $SIZE counted lines against the estimate of 250."
+expect "The note is done, with the PR's counted size against its estimate, the count pr-size gave" \
+  '[ "$SIZE" = "3" ] && done_with race-splits-01-screen "$comment"'
+expect "The worktree and its branch are removed, and the reminder to run /compact comes last" \
+  'gone && says "its ticket is done, and its worktree and branch are removed" \
+    && [ "$(tail -n 1 <<< "$output")" = "End your reply by asking Javier to run /compact, so the next ticket starts from a short context." ]'
+
+# A squash merge leaves the branch's own commits off main, and counts the same
+clean
+ready race-squash race-splits-01-screen 152
+merge squash
+output="$(merged)"
+status=$?
+comment="PR #152, merged as \`${MERGE:0:7}\`: 3 counted lines against the estimate of 250."
+expect "A squash merge counts the size pr-size gave at the PR's head, and its branch is deleted" \
+  '[ "$status" -eq 0 ] && done_with race-splits-01-screen "$comment" && ticked race-splits-01-screen && gone'
+
+# A note without an estimate, and an Xcode status that can't be read
+clean
+ticket race-splits-02-export
+ready race-export race-splits-02-export 153
+merge
+echo '{"mcpServers": {"xcode": {"command": "xcrun", "args": ["mcpbridge"]}}}' > "$WT/.mcp.json"
+output="$(merged)"
+status=$?
+comment="PR #153, merged as \`${MERGE:0:7}\`: 3 counted lines. The ticket gives no estimate (\`estimate:\` in its frontmatter)."
+expect "A status that can't be read warns, and the merge goes on" \
+  '[ "$status" -eq 0 ] && says "Close it with XcodeCloseWorkspace if it does." && gone'
+expect "A note without an estimate gets the size alone, saying so" \
+  'done_with race-splits-02-export "$comment" && ticked race-splits-02-export'
+
+# A chore that started without a ticket leaves the vault alone
+clean
+ready chore-splits "" 154
+merge
+snapshot
+output="$(merged)"
+status=$?
+expect "A task without a ticket marks nothing in the vault" \
+  '[ "$status" -eq 0 ] && says "No ticket to mark done" && untouched && gone'
+
+# A step that fails stops there; the run after the fix redoes what's done without doing it twice
+clean
+ready race-splits
+merge
+snapshot
+touch "$TMP/fake/fail-after-merge"
+output="$(merged)"
+status=$?
+expect "An after-merge that fails stops before the vault, with the merge recorded and the worktree kept" \
+  '[ "$status" -eq 1 ] && says "after-merge at S10 exited with 1" && [ "$(stage S10)" = "completed" ] && untouched \
+    && [ -d "$WT" ]'
+rm "$TMP/fake/fail-after-merge"
+output="$(merged)"
+status=$?
+expect "The run after it finishes" '[ "$status" -eq 0 ] && ticked race-splits-01-screen && gone'
+
+clean
+ready race-splits
+merge
+git -C "$MAIN" worktree lock "$WT"
+output="$(merged)"
+status=$?
+expect "A worktree git won't remove stops the run, with the ticket done and the worktree kept" \
+  '[ "$status" -eq 1 ] && says "once fixed, run merged.sh again" && ticked race-splits-01-screen && [ -d "$WT" ]'
+git -C "$MAIN" worktree unlock "$WT"
+output="$(merged)"
+status=$?
+comment="PR #151, merged as \`${MERGE:0:7}\`: 3 counted lines against the estimate of 250."
+expect "The run after it removes the worktree, with one stamp on the line and one comment on the note" \
+  '[ "$status" -eq 0 ] && ticked race-splits-01-screen && done_with race-splits-01-screen "$comment" && gone'
+
+# Two tickets merged at once in two worktrees: each run waits for the repository's lock, so neither writes over
+# the other's tick
+clean
+ready race-splits race-splits-01-screen 151
+merge
+FIRST_WT="$WT"
+ready race-export race-splits-02-export 152
+merge
+SECOND_WT="$WT"
+snapshot
+LOCK="$MAIN/.git/dev-flow-merged.lock"
+perl -MFcntl=:flock -e 'open(my $fh, ">>", $ARGV[0]) or die; flock($fh, LOCK_EX) or die; truncate($fh, 0);
+  syswrite($fh, "$$\n"); sleep 30' "$LOCK" &
+HOLDER=$!
+for _ in $(seq 50); do
+  [ "$(cat "$LOCK" 2> /dev/null)" = "$HOLDER" ] && break
+  sleep 0.1
+done
+(cd "$FIRST_WT" && exec ./Scripts/merged.sh > "$TMP/first.out" 2>&1) &
+FIRST=$!
+(cd "$SECOND_WT" && exec ./Scripts/merged.sh > "$TMP/second.out" 2>&1) &
+SECOND=$!
+for _ in $(seq 100); do
+  grep -q "Waiting for merged in another worktree (process $HOLDER)" "$TMP/first.out" \
+    && grep -q "Waiting for merged in another worktree (process $HOLDER)" "$TMP/second.out" && break
+  sleep 0.1
+done
+output="$(cat "$TMP/first.out" "$TMP/second.out")"
+status=0
+expect "Both runs wait for the lock the other holds, having changed nothing" \
+  '[ "$(grep -c "Waiting for merged in another worktree (process $HOLDER)" <<< "$output")" = "2" ] && untouched \
+    && [ -d "$FIRST_WT" ] && [ -d "$SECOND_WT" ]'
+kill "$HOLDER"
+wait "$HOLDER" 2> /dev/null
+wait "$FIRST"
+first=$?
+wait "$SECOND"
+second=$?
+output="$(cat "$TMP/first.out" "$TMP/second.out")"
+status="$first $second"
+expect "Once it's released, each runs in turn, and both tickets end ticked once and done" \
+  '[ "$status" = "0 0" ] && ticked race-splits-01-screen && ticked race-splits-02-export \
+    && grep -qx "status: done" "$TMP/vault/summit/issues/race-splits-01-screen.md" \
+    && grep -qx "status: done" "$TMP/vault/summit/issues/race-splits-02-export.md" \
+    && [ ! -e "$FIRST_WT" ] && [ ! -e "$SECOND_WT" ]'
+
+# The main checkout has no worktree to remove
+clean
+WT="$MAIN"
+SLUG="race-main"
+NUMBER=155
+git -C "$MAIN" checkout --quiet -b feat/race-main origin/main
+mkdir -p "$MAIN/.dev" && cp "$TMP/config.json" "$MAIN/.dev/config.json"
+t start --model claude-opus-5-5 --effort high
+jq '.pr = {number: 155, url: "https://github.com/summit/summit-ios/pull/155"} | .ticket = ""' "$(state_file)" \
+  > "$TMP/state.json" && mv "$TMP/state.json" "$(state_file)"
+answer MERGED "$(git -C "$MAIN" rev-parse origin/main)" "$(git -C "$MAIN" rev-parse HEAD)"
+output="$(merged "$MAIN")"
+status=$?
+expect "A task in the main checkout is refused, with no worktree to remove" \
+  '[ "$status" -eq 1 ] && says "This is the main checkout, so there" && [ "$(stage S10)" = "pending" ]'
+git -C "$MAIN" checkout --quiet main
+git -C "$MAIN" branch --quiet -D feat/race-main
+rm -rf "$MAIN/.dev"
+
+echo
+if [ "$failures" -eq 0 ]; then
+  echo "All merged tests passed."
+else
+  echo "$failures merged test(s) failed."
+  exit 1
+fi

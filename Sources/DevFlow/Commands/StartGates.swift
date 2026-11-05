@@ -65,6 +65,23 @@ enum StartGates {
     return folders.count == entries.count ? folders : nil
   }
 
+  /// Whether the project's agents use Xcode's MCP server: its .mcp.json or .codex/config.toml names mcpbridge
+  static func usesXcode(_ ctx: Context) -> Bool {
+    [".mcp.json", ".codex/config.toml"].contains {
+      ((try? String(contentsOfFile: "\(ctx.root)/\($0)", encoding: .utf8)) ?? "").contains("mcpbridge")
+    }
+  }
+
+  /// Xcode's MCP server status, or nil when it can't be read
+  static func xcodeStatus(_ ctx: Context) -> JSON? {
+    let status = ctx.capture(["xcrun", "mcp-server", "status", "--format", "json"], errorOutput: .discard)
+    guard status.succeeded else {
+      return nil
+    }
+
+    return try? JSONDecoder().decode(JSON.self, from: Data(status.stdout.utf8))
+  }
+
   /// Whether a folder is one of these, or under one of them by whole path components
   static func permits(_ folders: [String], _ folder: String) -> Bool {
     let target = "\(WorktreeCommand.physical(folder))/"
@@ -115,18 +132,10 @@ enum StartGates {
   /// that can't be read is a warning, as Javier decided on 2026-11-04: refusing would stop every start whenever
   /// Xcode changes its output.
   private static func xcodeProblem(_ ctx: Context) -> String? {
-    let configs = [".mcp.json", ".codex/config.toml"].compactMap {
-      try? String(contentsOfFile: "\(ctx.root)/\($0)", encoding: .utf8)
-    }
-    guard configs.contains(where: { $0.contains("mcpbridge") }), let main = try? WorktreeCommand.mainCheckout(ctx)
-    else {
+    guard usesXcode(ctx), let main = try? WorktreeCommand.mainCheckout(ctx) else {
       return nil
     }
-
-    let status = ctx.capture(["xcrun", "mcp-server", "status", "--format", "json"], errorOutput: .discard)
-    guard status.succeeded, let json = try? JSONDecoder().decode(JSON.self, from: Data(status.stdout.utf8)),
-      let folders = permittedFolders(json)
-    else {
+    guard let folders = xcodeStatus(ctx).flatMap(permittedFolders) else {
       Log.warning("Xcode's MCP server status couldn't be read, so whether it permits \(main) wasn't checked. Say so.")
       return nil
     }

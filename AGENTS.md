@@ -92,11 +92,13 @@ hard rules:
   `task.sh wait start --reason <what's asked>` before asking, and `task.sh wait
   end` once they answer. Push a notification to the user's phone when waiting on
   them, if you have a push tool.
-- When the user says a PR merged, record it (`task.sh stage S10 completed`), which
-  tags the merge commit with the version `CHANGELOG.md` names first and pushes the
-  tag, once per version: a PR that releases renames Unreleased to its version. Then
-  mark its ticket done in the vault (`writing-tickets` skill), remove the worktree
-  and local branch, and end your reply by asking the user to run `/compact`.
+- When the user says a PR merged, run `./Scripts/merged.sh` in its worktree. It
+  checks the merge on GitHub and `origin/main` first, then records S10, which tags
+  the merge commit with the version `CHANGELOG.md` names first and pushes the tag,
+  once per version: a PR that releases renames Unreleased to its version. Then it
+  marks the ticket done in the vault, with its counted size against its estimate,
+  and removes the worktree and local branch. End your reply by asking the user to
+  run `/compact`.
 - The generic skills (`Skills/process/`, `Skills/apple/`) and the process doc carry
   no project's values: a skill reads them through `./Scripts/config.sh <key>` and
   `./Scripts/simulators.sh`, and a project's specifics from its `.dev/datasets.md`,
@@ -124,6 +126,7 @@ swift test                   # Run the Swift suites; the S5 check
 ./Scripts/review.sh          # Have the other family review this task's design or candidate (flow.sh runs it)
 ./Scripts/evidence.sh        # Keep a task's captures (unused here: nothing is visual)
 ./Scripts/publish.sh         # Open or update the PR once the final local gate passes
+./Scripts/merged.sh          # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed
 ./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
 ./Scripts/setup-hooks.sh     # Install the git hooks (pre-push: size limit, force-push guard)
 ./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start Claude in it

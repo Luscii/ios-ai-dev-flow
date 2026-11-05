@@ -43,6 +43,10 @@ public enum Tool {
       name: "publish", summary: "Open or update the PR once the final local gate passes", run: PublishCommand.run,
     ),
     Command(
+      name: "merged", summary: "Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed",
+      run: MergedCommand.run,
+    ),
+    Command(
       name: "mark-viewed", summary: "Tick a PR's uncounted files as viewed on GitHub (publish runs it)",
       run: MarkViewedCommand.run,
     ),
