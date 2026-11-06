@@ -729,6 +729,29 @@ output="$(task candidate)"
 status=$?
 expect "Only an image the step leaves is a capture" test "$status" -eq 1 \
   -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
+cat > "$TMP/steps/verify-ui-uncaptioned" <<EOF
+#!/bin/bash
+printf "shot" > "\$DEV_FLOW_CAPTURES/previews/row.png"
+printf "shot" > "\$DEV_FLOW_CAPTURES/simulator/home.png"
+echo '{"home.png": "Home"}' > "\$DEV_FLOW_CAPTURES/captions.json"
+EOF
+with_verify_ui "\"bash $TMP/steps/verify-ui-uncaptioned\""
+output="$(task candidate)"
+status=$?
+expect "An image captions.json doesn't caption refuses the candidate, naming it, with nothing taken in" test "$status" -eq 1 \
+  -a -n "$(grep -F "captions.json gives no caption to previews/row.png, so none of verify-ui's captures was taken in" <<< "$output")" \
+  -a "$(state '.candidates // [] | length')" = "0" -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
+cat > "$TMP/steps/verify-ui-tiff" <<EOF
+#!/bin/bash
+printf "shot" > "\$DEV_FLOW_CAPTURES/simulator/home.tiff"
+echo '{"home.tiff": "Home"}' > "\$DEV_FLOW_CAPTURES/captions.json"
+EOF
+with_verify_ui "\"bash $TMP/steps/verify-ui-tiff\""
+output="$(task candidate)"
+status=$?
+expect "An image a browser doesn't show refuses the candidate, naming it, with nothing taken in" test "$status" -eq 1 \
+  -a -n "$(grep -F "verify-ui left simulator/home.tiff, which a browser doesn't show, so none of its captures was taken in" <<< "$output")" \
+  -a "$(state '.candidates // [] | length')" = "0" -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
 with_verify_ui "\"git -C $REPO -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m Moved\""
 output="$(task candidate)"
 status=$?
@@ -749,7 +772,8 @@ output="$(task candidate)"
 status=$?
 expect "A project with no verify-ui step is refused the candidate, with the fix named" test "$status" -eq 1 \
   -a -n "$(grep -F "This project has no verify-ui step. Give steps.verify-ui in .dev/config.json" <<< "$output")"
-printf '#!/bin/bash\nprintf "shot" > "$DEV_FLOW_CAPTURES/previews/row.png"\n' > "$REPO/Scripts/verify-ui.sh"
+printf '#!/bin/bash\nprintf "shot" > "$DEV_FLOW_CAPTURES/previews/row.png"\necho %s > "$DEV_FLOW_CAPTURES/captions.json"\n' \
+  "'{\"row.png\": \"The row\"}'" > "$REPO/Scripts/verify-ui.sh"
 chmod +x "$REPO/Scripts/verify-ui.sh"
 output="$(task candidate)"
 status=$?
@@ -763,13 +787,36 @@ expect "A verify-ui that's neither a command nor a skip is refused" test "$statu
   -a -n "$(grep -F "steps.verify-ui in .dev/config.json is neither a command nor" <<< "$output")"
 with_verify_ui '{skip: "The session verifies the UI itself"}'
 printf "shot" > "$TMP/shot.png"
-"$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" > /dev/null 2>&1
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Home" > /dev/null 2>&1
 output="$(task candidate)"
 status=$?
 expect "A skipped verify-ui records its reason, and the agent's captures are the candidate's" test "$status" -eq 0 \
   -a "$(state '.candidates[0].ui | "\(.captures | length) \(.step.source) \(.step.reason)"')" = "1 skip The session verifies the UI itself" \
   -a "$(state '.steps[-1] | "\(.status) \(.reason)"')" = "skipped The session verifies the UI itself" \
   -a -n "$(grep -F "verify-ui skipped: The session verifies the UI itself" <<< "$output")"
+# A capture an earlier version kept, as HEIC or without a caption, stays behind, said, and alone it's no capture
+with_verify_ui '{skip: "The session verifies the UI itself"}'
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Home" > /dev/null 2>&1
+EVIDENCE="$REPO/.dev/tasks/chore-race-screen/evidence"
+printf "shot" > "$EVIDENCE/2-old.heic"
+printf "shot" > "$EVIDENCE/3-old.png"
+jq '. + [(.[0] | .id = 2 | .file = "2-old.heic"), (.[0] | .id = 3 | .file = "3-old.png" | .caption = "")]' \
+  "$EVIDENCE/evidence.json" > "$TMP/evidence.json" && mv "$TMP/evidence.json" "$EVIDENCE/evidence.json"
+output="$(task candidate)"
+status=$?
+expect "A capture the page can't show stays behind, saying why, and the others are the candidate's" test "$status" -eq 0 \
+  -a "$(state '[.candidates[0].ui.captures[].id] | map(tostring) | join(" ")')" = "1" \
+  -a -n "$(grep -F "2-old.heic stays behind, since a browser doesn't show it" <<< "$output")" \
+  -a -n "$(grep -F "3-old.png stays behind, since it has no caption" <<< "$output")"
+with_verify_ui '{skip: "The session verifies the UI itself"}'
+mkdir -p "$EVIDENCE"
+printf "shot" > "$EVIDENCE/1-old.heic"
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Home" > /dev/null 2>&1
+jq '.[0].file = "1-old.heic"' "$EVIDENCE/evidence.json" > "$TMP/evidence.json" && mv "$TMP/evidence.json" "$EVIDENCE/evidence.json"
+output="$(task candidate)"
+status=$?
+expect "With none the page can show, the candidate has no capture" test "$status" -eq 1 \
+  -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
 # Back to the candidate the review cases below continue from
 reset
 at_s6
@@ -1171,7 +1218,7 @@ expect "The rounds the developer grants don't reset the count" test "$(state '.s
 reset
 at_s6
 printf 'old' > "$TMP/before.png"
-"$REPO/Scripts/evidence.sh" add preview "$TMP/before.png" --sources RaceScreen.swift > /dev/null
+"$REPO/Scripts/evidence.sh" add preview "$TMP/before.png" --caption "The race screen" --sources RaceScreen.swift > /dev/null
 commit RaceScreen.swift "// a fix after the capture"
 output="$(task candidate)"
 status=$?

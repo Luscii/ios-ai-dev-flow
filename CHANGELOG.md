@@ -2,6 +2,16 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, the `.dev/` layout, or a removed skill) a major one, with a `dev migrate` step. A migration that must run on the version before, such as copying a removed skill while its link still resolves, is written out in its version's entry instead, as commands to run before the bump.
 
+## 2.2.0
+
+The captures' page for any agent: the flow writes the page of a visual change's captures, and an agent without an Artifact tool opens it locally.
+
+- `publish.sh` writes a visual candidate's captures' page, `.dev/review/<PR number>/index.html`, from the captures the candidate recorded: previews first, each image a file of its own under `captures/`, labelled with its caption, which is also its alt text, and its capture id. The page is self-contained and works in light and dark at a phone's width, so any browser opens it and Claude publishes it as an Artifact as it is. Each publish writes it afresh, so it never shows an earlier candidate's captures, and a candidate that changes no screen leaves none. Publish prints its path.
+- `--artifact` is gone, with the check that the agent's page showed every image in its folder: no agent writes the page.
+- Every capture has a caption, its label on the page, and is a PNG, JPEG, GIF or WebP, which every browser shows: `evidence.sh add` refuses one without `--caption`, or a HEIC or TIFF, and `task.sh candidate` refuses a candidate whose `verify-ui` step leaves an image that `captions.json` doesn't caption, or one in another format, taking none of its captures in. A capture an earlier version kept without either stays behind when a candidate is recorded, named with how to keep it again.
+- The `opening-pr` and `validate-ui` skills, the process doc and the AGENTS.md block say what the developer gets: the page as an Artifact when the agent has an Artifact tool, as Claude does, and otherwise opened locally, with its path. It never goes on the PR.
+- No project migrates: no config key, `.dev/` layout or skill changes. An agent that still passes `--artifact` gets `Unknown option: --artifact`, and the skills that come with this version no longer give it.
+
 ## 2.1.0
 
 A reviewer from any family: a family can be any model's, reviewing through Claude Code, Codex or a project's script, and the reviewer can be of the session's own family when the config says why.

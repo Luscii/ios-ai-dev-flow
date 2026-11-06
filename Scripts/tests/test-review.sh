@@ -700,7 +700,7 @@ task stage S6 active > /dev/null
 output="$(task candidate)"
 status=$?
 expect "Captures of the old candidate don't cover the fix" test "$status" -eq 1 -a -n "$(grep -F "No UI capture shows ${FIXED:0:7}" <<< "$output")"
-"$REPO/Scripts/evidence.sh" add simulator "$TMP/after.png" > /dev/null
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/after.png" --caption "The race screen, fixed" > /dev/null
 task candidate > /dev/null
 task stage S7 active > /dev/null
 output="$(review_from other resume 1)"

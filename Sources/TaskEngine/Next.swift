@@ -100,7 +100,7 @@ extension TaskState {
       if id == "PR" {
         return turn(
           "session", "PR",
-          "Open the PR: publish.sh --title <title> --body <filled-in template> [--screenshot <capture id>]... --ticket <note> [--artifact <folder>]",
+          "Open the PR: publish.sh --title <title> --body <filled-in template> [--screenshot <capture id>]... --ticket <note>",
         )
       }
       if id == "S10" {

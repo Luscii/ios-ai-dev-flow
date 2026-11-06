@@ -46,6 +46,8 @@ For a visual change, take the screenshots of each changed screen and state once 
 ./Scripts/evidence.sh add preview <image>... --caption "<what it shows>"
 ```
 
+The caption labels each capture on the captures' page and gives its alt text on the PR, so say what it shows, and in a PR with several fixes, which fix. Images that show different things go in calls of their own.
+
 Then record the candidate: `./Scripts/task.sh candidate`, or `task.sh candidate --no-ui --reason <why>` when nothing a screen shows changed. When the changes match the project's `ui.detect`, `--no-ui` also needs `--no-ui-reason <what keeps every screen the same>`. A visual candidate needs a preview capture naming each changed Swift file with `#Preview` as its source (`evidence.sh add preview <image> --sources <file>`), or `--no-preview --reason <why its previews can't show the change>`.
 
 ## 5. Fix what the review finds (S7–S8)
@@ -65,19 +67,19 @@ Settle any open question before the PR exists, such as a decision the ticket did
 
 ```bash
 ./Scripts/publish.sh --title "<Imperative sentence describing the outcome>" --body <filled-template> \
-  [--screenshot <capture id>[#<alt text>]]... [--artifact <artifact-folder>]
+  [--screenshot <capture id>[#<alt text>]]...
 ```
 
 - **Title**: a plain imperative sentence, like the history on `main` ("Show the saved filter when the list reopens"). No `feat:` prefix and no trailing period, which `publish.sh` refuses. It becomes the squash commit subject.
 - **Body**: copy `.github/pull_request_template.md`, fill in every section, and delete the HTML comments. It becomes the squash commit body. Paste the `pr-size.sh` count into Size, and name the ticket note under Ticket. `publish.sh` refuses a body that misses a section or keeps a comment, whose Size isn't the count, whose Ticket isn't the task's note (None for a chore), whose Schema change or Flags disagree with the classification and the diff, or that links an Artifact or mentions an agent. After a fix changes the count, pass the body again with its new Size. When the PR lands several fixes, as a bundle of same-area bugs does, give each one its own section under What changed. Each should also be its own commit, so the reviewer can step through them. `publish.sh` adds the Local review section: the candidate, its checks, where the task's time went, the review's outcomes, and each finding fixed, decided, or deferred.
 - **Screenshots**: for a visual change, pick the captures that show it best (`evidence.sh list --candidate <commit>` lists their ids), with alt text. gh attaches them to the PR, and they're never committed.
-- **Artifact**: for a visual change, publish an Artifact with every screenshot, each labelled with what it shows, and in a PR with several fixes, which fix it shows. Keep the screenshots as separate image files with alt text, not embedded data, and pass its folder as `--artifact` on every publish of a visual candidate: `publish.sh` refuses one without it, or whose `index.html` leaves out an image in the folder. Never add the artifact to the PR: not in its body, its comments, or the repository.
+- **The captures' page**: for a visual change, `publish.sh` writes a page of every capture of the candidate, each labelled with its caption, and prints its path. Present it to the developer after every publish of a visual candidate. When you have an Artifact tool, as Claude does, publish the page as an Artifact, with its images under `captures/` as its files, to the same Artifact each time. Codex has none: open the page locally (`open <path>`) and give the developer its path. Never add the page to the PR: not in its body, its comments, or the repository.
 
-`publish.sh` runs the final gate again, pushes, opens the PR, copies the ticket and the artifact to `.dev/review/<PR number>/`, and ticks what the size doesn't count as viewed (`mark-viewed.sh`). Run it again for every later push: it updates the same PR, keeps the screenshots it shows of the same candidate unless `--screenshot` names new ones, and returns the task to the PR stage itself once the developer's review had started.
+`publish.sh` runs the final gate again, pushes, opens the PR, copies the ticket to `.dev/review/<PR number>/`, writes a visual candidate's captures' page there, and ticks what the size doesn't count as viewed (`mark-viewed.sh`). Run it again for every later push: it updates the same PR, keeps the screenshots it shows of the same candidate unless `--screenshot` names new ones, and returns the task to the PR stage itself once the developer's review had started.
 
 ## 8. The developer's review (S9) and stop
 
-Report the PR URL, the Artifact's link for a visual change, what was verified, and what the review found and what you fixed. [Notify](#notifications) the developer that the PR is ready for review. Then stop:
+Report the PR URL, for a visual change the Artifact's link or the page's path, what was verified, and what the review found and what you fixed. [Notify](#notifications) the developer that the PR is ready for review. Then stop:
 
 - When the developer asks for changes that are exactly what they asked, record them with `task.sh back S4 --by developer --reason <what the developer asked>`, and take them through steps 3, 4 and 7: the checks run, a visual change gets new captures, and the candidate passes S7 without the reviewer, since the developer reviews it again on the same PR, whose report says the candidate wasn't independently reviewed. A change that goes further than what they asked is recorded with `task.sh back S4 --reason <why>` and goes through step 5 too, with a `targeted` recheck. When the developer approves, record it: `task.sh stage S9 completed --reason <what the developer approved>`.
 - Never merge, approve, or enable auto-merge. Only the developer merges.

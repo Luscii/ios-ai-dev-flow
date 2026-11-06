@@ -104,7 +104,7 @@ enum PublishLint {
     for link in ["claude.ai/artifact", "claude.ai/code/artifact"]
     where text.range(of: link, options: .caseInsensitive) != nil {
       problems.append(
-        "The body links an Artifact (\(link)), which never goes on the PR: --artifact copies it for the reviewer"
+        "The body links an Artifact (\(link)), which never goes on the PR: publish leaves the captures' page for the reviewer"
       )
     }
     for mention in ["@claude", "@codex"] where text.range(of: mention, options: .caseInsensitive) != nil {
@@ -125,25 +125,6 @@ enum PublishLint {
     return text.replacingOccurrences(
       of: "@(claude|codex)", with: "$1", options: [.regularExpression, .caseInsensitive],
     )
-  }
-
-  /// The image files under the artifact's folder that its index.html doesn't reference by their path in the
-  /// folder, as is or percent-encoded
-  static func artifact(_ folder: String) -> [String] {
-    guard let index = try? String(contentsOfFile: "\(folder)/index.html", encoding: .utf8) else {
-      return ["The artifact's folder has no index.html: \(folder)"]
-    }
-
-    let images = ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"]
-    let files = (FileManager.default.enumerator(atPath: folder)?.allObjects as? [String]) ?? []
-    let missing = files.filter { images.contains(($0 as NSString).pathExtension.lowercased()) }.sorted().filter {
-      index.contains($0) == false
-        && index.contains($0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0) == false
-    }
-    if missing.isEmpty {
-      return []
-    }
-    return ["The artifact's index.html doesn't show \(missing.joined(separator: ", ")), which its folder holds"]
   }
 
   /// The names of the cases DevelopmentFlag's declaration has in the source, none when it doesn't declare it:
