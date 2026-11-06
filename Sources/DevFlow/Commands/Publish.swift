@@ -393,6 +393,10 @@ public enum PublishCommand {
       "",
     ]
     let reviewer = "\(who["model"].string ?? "") at \(who["effort"].string ?? "")"
+    if let reason = who["reason"].string {
+      lines.append("**Same-family reviewer**, as the config allows: \(sentence(reason))")
+      lines.append("")
+    }
     if directed != .null {
       lines.append(
         "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: \(sentence(directed["reason"].string ?? ""))"

@@ -13,7 +13,7 @@ failures=0
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
-# the tool runs every script from the root of its own checkout. Like the repository, it ignores .dev/tasks/.
+# the tool runs every script from the root of its own checkout. Like a project, it ignores .dev/tasks/ and .dev/.env.
 REPO="$TMP/worktree"
 git init --quiet -b chore/race-screen "$REPO"
 REPO="$(cd "$REPO" && pwd -P)"
@@ -23,7 +23,7 @@ cp "$SCRIPTS/dev" "$SCRIPTS/review.sh" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh"
 # Checks that pass at once, instead of the project's build and tests
 mkdir -p "$REPO/.dev"
 jq '.steps.check |= map(.command = "true")' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
-echo ".dev/tasks/" > "$REPO/.gitignore"
+printf '.dev/tasks/\n.dev/.env\n' > "$REPO/.gitignore"
 echo "struct RaceScreen {}" > "$REPO/RaceScreen.swift"
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Start"
@@ -97,6 +97,19 @@ served="\$(cat "$TMP/fake/served")"
     permission_denials: [\$denied[] | {tool_name: .}]}'
 exit "\$(cat "$TMP/fake/exit")"
 EOF
+# A project's review script, a third family's: it logs what it got, answers in the result file, and names the
+# session $TMP/fake/session holds, if any
+cat > "$TMP/bin/review-other" <<EOF
+#!/bin/bash
+{ echo "review-other | dir=\$(pwd -P) | CLAUDECODE=\${CLAUDECODE:-unset} | args=\$*"
+  echo "model=\$DEV_FLOW_REVIEW_MODEL effort=\$DEV_FLOW_REVIEW_EFFORT session=\$DEV_FLOW_REVIEW_SESSION"
+  echo "schema=\$(basename "\$DEV_FLOW_REVIEW_SCHEMA") result=\$(basename "\$DEV_FLOW_REVIEW_RESULT")"
+  printf '%s\n' "\$DEV_FLOW_REVIEW_PROMPT" | head -1; } > "$TMP/calls.log"
+[ -s "$TMP/fake/edit" ] && echo "// edited" >> "$REPO/\$(cat "$TMP/fake/edit")"
+cat "$TMP/fake/answer" > "\$DEV_FLOW_REVIEW_RESULT"
+[ -s "$TMP/fake/session" ] && echo "session: \$(cat "$TMP/fake/session")"
+exit "\$(cat "$TMP/fake/exit")"
+EOF
 chmod +x "$TMP/bin/"*
 
 fake() {
@@ -124,7 +137,7 @@ code_result() {
 # shell and on the branch as wt new left it, at origin/main's head, with the branch's work back on it afterwards, a
 # clean worktree, and reviewers that answer a code review with one Low finding
 reset() {
-  rm -rf "$REPO/.dev/tasks" "$TMP/calls.log"
+  rm -rf "$REPO/.dev/tasks" "$REPO/.dev/.env" "$TMP/calls.log"
   git -C "$REPO" checkout --quiet -- .
   git -C "$REPO" clean --quiet -fd
   code_result "[$(code_finding Low)]"
@@ -134,6 +147,7 @@ reset() {
   : > "$TMP/fake/wait"
   : > "$TMP/fake/delay"
   : > "$TMP/fake/listing"
+  : > "$TMP/fake/session"
   fake error false
   fake reached true
   : > "$TMP/fake/served"
@@ -143,24 +157,37 @@ reset() {
     work="$(git -C "$REPO" rev-parse HEAD)"
     git -C "$REPO" checkout --quiet -B chore/race-screen origin/main
     if [[ "$1" == claude-* ]]; then
-      CLAUDECODE=1 "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
+      env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
     else
-      env -u CLAUDECODE "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
+      env -u CLAUDECODE CODEX_THREAD_ID=thread-test PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start --model "$1" \
+        --effort "$2" > /dev/null
     fi
     git -C "$REPO" checkout --quiet -B chore/race-screen "$work"
   fi
 }
 
 # review_from <claude|other> <args...>: runs the stand-in's review.sh from Claude Code (which sets
-# CLAUDECODE) or from any other shell
+# CLAUDECODE) or from a shell no family's CLI runs
 review_from() {
   local shell="$1"
   shift
   if [ "$shell" = "claude" ]; then
-    env CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/review.sh" "$@" 2>&1
+    env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/review.sh" "$@" 2>&1
   else
-    env -u CLAUDECODE PATH="$TMP/bin:$PATH" "$REPO/Scripts/review.sh" "$@" 2>&1
+    env -u CLAUDECODE -u CODEX_THREAD_ID PATH="$TMP/bin:$PATH" "$REPO/Scripts/review.sh" "$@" 2>&1
   fi
+}
+
+# reviewed_as <family> <model> [reason]: the started task's reviewer made this one, as a config naming it and the
+# command .dev/.env gives its family would have saved it: a third family's reviewing through review-other, the
+# stand-in for a project's script, or claude's reviewing its own family's work with the config's reason
+reviewed_as() {
+  jq --arg family "$1" --arg model "$2" --arg reason "${3:-}" --arg command "$TMP/bin/review-other --profile \"work account\"" '
+    .config.families.other = {modelPrefix: "other-", efforts: ["high"], reviewer: {model: "claude-opus-5-5", effort: "high"}}
+    | .config.families.claude.reviewer = ({model: $model, effort: "high"} + (if $reason == "" then {} else {reason: $reason} end))
+    | .reviewer = ({family: $family, model: $model, effort: "high"} + (if $reason == "" then {} else {reason: $reason} end))
+    | .reviewCommand = (if $family == "other" then $command else "claude" end)' \
+    "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 }
 
 state() {
@@ -488,8 +515,8 @@ expect "The design it sent back still needs a revision" test "$status" -eq 1 -a 
 reset gpt-6.1-sol high
 output="$(review_from claude code)"
 status=$?
-expect "A Claude session can't review a task a GPT session owns" test "$status" -eq 1 \
-  -a ! -e "$TMP/calls.log" -a "$(grep -c "This is a Claude session" <<< "$output")" = "1"
+expect "A Claude session can't review a task a GPT session owns" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a "$(grep -c "CLAUDECODE is set, so the claude family's CLI runs this session, but a gpt-6.1-sol session owns this task" <<< "$output")" = "1"
 
 # Claude runs on another model than asked: a failure, never a silent substitute
 reset gpt-6.1-sol high
@@ -843,7 +870,8 @@ reset claude-opus-5-5 high
 mkdir -p "$TMP/nobin"
 output="$(env CLAUDECODE=1 PATH="$TMP/nobin:/usr/bin:/bin" "$REPO/Scripts/review.sh" code 2>&1)"
 status=$?
-expect "A missing reviewer tool is refused" test "$status" -eq 1 -a "$(grep -c "'codex' not found" <<< "$output")" = "1"
+expect "A missing reviewer tool is refused" test "$status" -eq 1 \
+  -a "$(grep -c "codex isn't installed or can't run here, so no gpt-6.1-sol review can run" <<< "$output")" = "1"
 for args in "design" "code --context $TMP/missing.md" "resume 4" "resume"; do
   # shellcheck disable=SC2086
   output="$(review_from claude $args)"
@@ -888,6 +916,82 @@ grep -qxF -- "- Changed files with previews, each named as the source of a previ
   && grep -qxF -- "- Changed files with previews that no preview capture names: RaceRow.swift. The session says why their previews can't show the change: Its previews have no splits. Check that the captures above still show what they change." "$HANDOFF"
 expect "The handoff says which changed files with previews the preview captures cover, and why the rest have none" test $? -eq 0
 
+# A third family reviews through a project's script, the command .dev/.env gave its family and the task saved: the
+# review's inputs in its environment, from the worktree's root, with the command's own quoting, and no owner's variable
+reset claude-opus-5-5 high
+reviewed_as other other-2
+at_s7
+code_result "[]"
+fake session other-7
+fake exit 1
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A third family's script reviews with the review's inputs, and a failed run keeps the session it named" \
+  test "$status" -eq 1 -a -n "$(grep -F "exited with 1" <<< "$output")" \
+  -a "$(sed -n 1p "$TMP/calls.log")" = "review-other | dir=$REPO | CLAUDECODE=unset | args=--profile work account" \
+  -a "$(sed -n 2p "$TMP/calls.log")" = "model=other-2 effort=high session=" \
+  -a "$(sed -n 3p "$TMP/calls.log")" = "schema=code-review.schema.json result=run-1.md" \
+  -a -n "$(sed -n 4p "$TMP/calls.log" | grep -F "You're the independent code reviewer")" \
+  -a "$(state '.reviews[0].session')" = "other-7" -a "$(state '.reviews[0].cli')" = "$TMP/bin/review-other --profile \"work account\""
+# The task keeps the command it saved, whatever .dev/.env says later, and the script's session continues
+echo "DEV_FLOW_REVIEW_OTHER=/usr/bin/false" > "$REPO/.dev/.env"
+fake exit 0
+output="$(review_from claude resume 1 --context "$TMP/ticket.md")"
+status=$?
+expect "A resumed script review continues its session, through the command the task saved" test "$status" -eq 0 \
+  -a "$(sed -n 2p "$TMP/calls.log")" = "model=other-2 effort=high session=other-7" \
+  -a "$(state '(.stages[] | select(.id == "S7")).review.code.outcome')" = "accepted"
+# A script that names no session leaves none to continue, so a recheck is a new review
+reset claude-opus-5-5 high
+reviewed_as other other-2
+at_s7
+fake exit 1
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+output="$(review_from claude resume 1)"
+status=$?
+expect "A script review that named no session can't be resumed" test "$status" -eq 1 -a "$(state '.reviews[0].session')" = "null" \
+  -a -n "$(grep -F "never started a reviewer session to resume" <<< "$output")"
+# The run's checks hold for a script as for the adapters
+reset claude-opus-5-5 high
+reviewed_as other other-2
+at_s7
+fake answer '{"summary": "Not the shape"}'
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A script's answer out of the schema's shape fails the run" test "$status" -eq 1 \
+  -a -n "$(grep -F "isn't the code review's result" <<< "$output")"
+code_result "[]"
+fake edit RaceScreen.swift
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A script that edits the worktree fails the run" test "$status" -eq 1 \
+  -a -n "$(grep -F "It changed the worktree" <<< "$output")"
+# A task 2.0.0 started has no saved command, and keeps its family's built-in: codex, whatever .dev/.env says
+reset claude-opus-5-5 high
+jq 'del(.reviewCommand)' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
+  && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+at_s7
+code_result "[]"
+fake exit 1
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+echo "DEV_FLOW_REVIEW_GPT=$TMP/bin/review-other" > "$REPO/.dev/.env"
+fake exit 0
+output="$(review_from claude resume 1 --context "$TMP/ticket.md")"
+status=$?
+expect "A task started before 2.1.0 resumes its codex review through codex after .dev/.env names a script" \
+  test "$status" -eq 0 -a "$(sed -n 1p "$TMP/calls.log" | cut -d' ' -f1)" = "codex" -a "$(sed -n 3p "$TMP/calls.log")" = "resume"
+# A reviewer of the session's own family, with the config's reason: the handoff says so
+reset claude-opus-5-5 high
+reviewed_as claude claude-opus-5-5 "Only Claude is set up here"
+at_s7
+code_result "[]"
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+grep -qxF -- "- You're of the session's own family, which the config allows since: Only Claude is set up here" \
+  "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
+handoff=$?
+expect "A same-family review runs, and its handoff gives the config's reason" test "$status" -eq 0 -a "$handoff" -eq 0 \
+  -a "$(sed -n 1p "$TMP/calls.log" | cut -d' ' -f1)" = "claude" -a -n "$(grep -xF "claude-opus-5-5" "$TMP/calls.log")"
 echo ""
 if [ "$failures" -eq 0 ]; then
   echo "All review tests passed"

@@ -12,6 +12,11 @@ trap 'rm -rf "$TMP"' EXIT
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell
+mkdir -p "$TMP/agents" && printf '#!/bin/bash\n' | tee "$TMP/agents/codex" > "$TMP/agents/claude"
+chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
+export PATH="$TMP/agents:$PATH"
+unset CODEX_THREAD_ID
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
 # the tool runs every script from the root of its own checkout, and a bare repository as its origin
@@ -249,6 +254,16 @@ output="$(publish --title "Publish the review package" --body "$TMP/template.md"
 status=$?
 expect "A check failing after the final gate stops the publication" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "test didn't pass" <<< "$output")"
+
+# A review by the session's own family says so in the report, with the config's reason the review's reviewer carries
+reset
+to_s8 "[]" "[]" --no-ui
+jq '.reviews[0].reviewer.reason = "Only Claude is set up here"' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
+  && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "The report names a reviewer of the session's own family, with the config's reason" test "$status" -eq 0 \
+  && has "**Same-family reviewer**, as the config allows: Only Claude is set up here." "$TMP/fake/body.md"
 
 # A candidate whose review the developer skipped passes S8 and is published, with the report saying so
 reset

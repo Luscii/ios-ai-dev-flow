@@ -25,7 +25,7 @@ public enum Tool {
   /// project adds the platform's and its own: Tool.main(arguments, commands: Tool.commands + Apple.commands)
   public static let commands: [Command] = [
     Command(
-      name: "flow", summary: "Advance this worktree's task through its stages, with the other family's reviews",
+      name: "flow", summary: "Advance this worktree's task through its stages, with its reviews",
       run: FlowCommand.run,
     ),
     Command(
@@ -33,7 +33,7 @@ public enum Tool {
       run: TaskCommand.run,
     ),
     Command(
-      name: "review", summary: "Have the other family review this task's design or candidate", run: ReviewCommand.run,
+      name: "review", summary: "Have the task's reviewer check its design or candidate", run: ReviewCommand.run,
     ),
     Command(
       name: "evidence", summary: "Keep a task's preview and simulator captures with the source each shows",

@@ -2,9 +2,10 @@ import Foundation
 import TaskEngine
 
 /// What `task start` refuses to start a task without, every problem at once with its fix: a model of the family
-/// whose shell runs the session and, for a ticket, a branch named `<type>/<kebab-slug>` on a worktree fresh from
-/// origin/main, with the files the config syncs, and Xcode's permission for the main checkout when the project's
-/// agents use Xcode's MCP server. `wt new` makes such a worktree. See "Handoffs" in Docs/development-process.md.
+/// whose CLI runs the session's shell and, for a ticket, a reviewer this computer can run, a branch named
+/// `<type>/<kebab-slug>` on a worktree fresh from origin/main, with the files the config syncs, and Xcode's
+/// permission for the main checkout when the project's agents use Xcode's MCP server. `wt new` makes such a
+/// worktree. See "Handoffs" in Docs/development-process.md.
 enum StartGates {
   // MARK: Internal
 
@@ -16,9 +17,7 @@ enum StartGates {
   static func problems(model: String, branch: String?, config: JSON, ctx: Context) -> (
     problems: [String], developer: Bool,
   ) {
-    let prefix = config["families"]["claude"]["modelPrefix"].string ?? "claude-"
-    let claudeCode = ctx.environment["CLAUDECODE"].map { $0.isEmpty == false } ?? false
-    var problems = [familyProblem(model: model, claudeCode: claudeCode, prefix: prefix)]
+    var problems = [familyProblem(model: model, config: config, ctx: ctx)]
     guard let branch else {
       return (problems.compactMap(\.self), false)
     }
@@ -29,7 +28,7 @@ enum StartGates {
       )
     }
     let xcode = xcodeProblem(ctx)
-    problems += [baseProblem(ctx), syncProblem(ctx), xcode]
+    problems += [reviewProblem(model: model, config: config, ctx: ctx), baseProblem(ctx), syncProblem(ctx), xcode]
     return (problems.compactMap(\.self), xcode != nil)
   }
 
@@ -43,16 +42,43 @@ enum StartGates {
     return (parts[0], parts[1])
   }
 
-  /// Why the model can't be the session's, from whether Claude Code runs the shell, which sets CLAUDECODE
-  static func familyProblem(model: String, claudeCode: Bool, prefix: String) -> String? {
-    switch (model.hasPrefix(prefix), claudeCode) {
-    case (true, false):
-      "CLAUDECODE isn't set, so Claude Code doesn't run this session, but \(model) is a Claude model: start with the session's own model"
-    case (false, true):
-      "CLAUDECODE is set, so Claude Code runs this session, but \(model) isn't a Claude model: start with the session's own model"
-    default:
-      nil
+  /// Why the model can't be the session's, from the variables the families' CLIs set in the shell, as this computer
+  /// names them (Agents): no other family's may be set, and the model's own family's has to be, so this computer
+  /// names one. A model of no family is the engine's to name.
+  static func familyProblem(model: String, config: JSON, ctx: Context) -> String? {
+    guard let family = TaskState.family(of: model, in: config) else {
+      return nil
     }
+
+    let running = Agents.running(config, ctx: ctx)
+    if let other = running.first(where: { $0.family != family }) {
+      return
+        "\(other.variable) is set, so the \(other.family) family's CLI runs this session, but \(model) is a \(family) model: start with the session's own model"
+    }
+    guard let own = Agents.shell(of: family, ctx: ctx) else {
+      return
+        "This computer names no variable the \(family) family's CLI sets in its shell, so nothing shows it runs this session: set \(Agents.key("SHELL", family))=<variable> in \(ctx.vaultFile)"
+    }
+
+    if running.isEmpty {
+      return
+        "\(own) isn't set, so the \(family) family's CLI doesn't run this session, but \(model) is a \(family) model: start with the session's own model"
+    }
+    return nil
+  }
+
+  /// Why the reviewer the config gives the model's family can't review here: this computer has no review command
+  /// for its family, or one that can't run. A config the engine can't resolve is the engine's to name.
+  static func reviewProblem(model: String, config: JSON, ctx: Context) -> String? {
+    guard let reviewer = try? TaskState.resolve(model: model, effort: nil, in: config).reviewer else {
+      return nil
+    }
+    guard let command = Agents.review(of: reviewer.family, ctx: ctx) else {
+      return
+        "No command reviews as \(reviewer.model) on this computer: set \(Agents.key("REVIEW", reviewer.family))=<command> in \(ctx.vaultFile)"
+    }
+
+    return Agents.unavailable(command, ctx: ctx).map { "\($0), so no \(reviewer.model) review can run at S3 or S7" }
   }
 
   /// The folders Xcode's MCP server status permits, or nil when it isn't the shape Xcode answered on 2026-11-04:

@@ -3,10 +3,11 @@ import TaskEngine
 
 // MARK: - ReviewCommand
 
-/// review.sh: the other model family's review of this task, with the settings the task saved: an architecture
-/// review of its design, or a code review of its candidate. The reviewer runs locally, through codex exec or
-/// claude -p, read-only, in this worktree, and reads a handoff: the task, its checklist, and copies of each
-/// context file. Exit 0 means only that the reviewer answered. Tests: Scripts/tests/test-review.sh
+/// review.sh: the reviewer's review of this task, with the settings the task saved: an architecture review of
+/// its design, or a code review of its candidate. The reviewer runs locally, through this computer's review
+/// command for its family (Agents): codex exec or claude -p, read-only, or a project's script, in this worktree,
+/// and reads a handoff: the task, its checklist, and copies of each context file. Exit 0 means only that the
+/// reviewer answered. Tests: Scripts/tests/test-review.sh
 public enum ReviewCommand {
   // MARK: Public
 
@@ -73,9 +74,10 @@ public enum ReviewCommand {
     Usage: review.sh <architecture|code> [--context <file>]... [--coverage <targeted|full> --reason <why>]
            review.sh resume <review id> [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
-    Starts the reviewer that this worktree's task saved, from the other model family, in this worktree,
-    and waits for its answer. The reviewer reads a handoff with the task, its checklist, and copies of
-    each --context file: the spec, the ticket, decisions, earlier findings. It changes nothing.
+    Starts the reviewer that this worktree's task saved, through the review command it saved for its
+    family, in this worktree, and waits for its answer. The reviewer reads a handoff with the task, its
+    checklist, and copies of each --context file: the spec, the ticket, decisions, earlier findings. It
+    changes nothing.
     A code review covers the candidate that task.sh candidate recorded, while S7 is active, and the
     worktree has to hold exactly that commit.
     resume continues an interrupted review in the reviewer's own session, or rechecks it after fixes.
@@ -103,23 +105,26 @@ struct Review {
     // The task's saved settings choose the reviewer, not the shell this runs in
     reviewer = try state.savedReviewer()
     session = state.json["session"]
-    if let claudeCode = ctx.environment["CLAUDECODE"], claudeCode.isEmpty == false, session["family"].string != "claude"
-    {
+    let owner = session["family"].string
+    if let other = Agents.running(state.config, ctx: ctx).first(where: { $0.family != owner }) {
       throw Failure(
-        "This is a Claude session, but a \(session["model"].string ?? "") session owns this task. If the developer moved it to Claude, record that first: task.sh switch --model <id> --effort <level> --reason <why>"
+        "\(other.variable) is set, so the \(other.family) family's CLI runs this session, but a \(session["model"].string ?? "") session owns this task. If the developer moved it, record that first: task.sh switch --model <id> --effort <level> --reason <why>"
       )
     }
     model = reviewer["model"].string ?? ""
     effort = reviewer["effort"].string ?? ""
-    switch reviewer["family"].string {
-    case "claude":
-      cli = "claude"
-    case "gpt":
-      cli = "codex"
-    default:
-      throw Failure("No command-line tool reviews as \(model)")
+    // The command the task saved at its start, or the built-in its family had for a task started before 2.1.0
+    let family = reviewer["family"].string ?? ""
+    guard let saved = state.json["reviewCommand"].string ?? Agents.builtIn[family]?.review else {
+      throw Failure(
+        "No command reviews as \(model) on this computer: set \(Agents.key("REVIEW", family))=<command> in \(ctx.vaultFile)"
+      )
     }
-    try ctx.requireCommand(cli)
+
+    if let why = Agents.unavailable(saved, ctx: ctx) {
+      throw Failure("\(why), so no \(model) review can run")
+    }
+    cli = saved
 
     var type = command
     var record = JSON.null
@@ -199,6 +204,13 @@ struct Review {
       guard record["reviewer"] == reviewer else {
         throw Failure(
           "The task's reviewer changed since review \(given). Start a new review: review.sh \(record["type"].string ?? "")"
+        )
+      }
+
+      // A session continues only in the command that started it
+      guard record["cli"].string == cli else {
+        throw Failure(
+          "The review command changed since review \(given), from \(record["cli"].string ?? "") to \(cli). Start a new review: review.sh \(type)"
         )
       }
       guard let ref = record["session"].string, ref.isEmpty == false else {
@@ -513,7 +525,7 @@ struct Review {
     )
   }
 
-  /// The handoff is everything the reviewer knows about the task: the two families share no memory
+  /// The handoff is everything the reviewer knows about the task: it shares no memory with the session
   func writeHandoff(to path: String, since: String) throws {
     let state = try task.load()
     var lines: [String] = []
@@ -528,6 +540,9 @@ struct Review {
       session["effort"].string.map { "\(sessionModel) at \($0) effort" }
       ?? "\(sessionModel), at an effort it could not read"
     lines.append("  \(works), and makes every fix.")
+    if let reason = reviewer["reason"].string {
+      lines.append("- You're of the session's own family, which the config allows since: \(reason)")
+    }
     lines.append("")
     lines.append("## Checklist")
     lines.append("")
@@ -656,11 +671,12 @@ struct Review {
     try (lines.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
   }
 
-  /// The reviewer's command line: each tool gets the reviewer's model and effort, read-only access, and no way
-  /// to ask for more. Neither reaches Xcode or any other MCP server: the session captures the previews, and a
-  /// reviewer judges them. Codex keeps its plugins' servers through an empty `mcp_servers` override, and refuses
-  /// an override of a server no config file defines, so its plugins are switched off and each server its
-  /// config files still list is disabled by name, as its listing shows them.
+  /// The reviewer's command line: each adapter gets the reviewer's model and effort, read-only access, and no way
+  /// to ask for more, and a project's script the same inputs in its environment, keeping the rest itself. Neither
+  /// adapter reaches Xcode or any other MCP server: the session captures the previews, and a reviewer judges them.
+  /// Codex keeps its plugins' servers through an empty `mcp_servers` override, and refuses an override of a server
+  /// no config file defines, so its plugins are switched off and each server its config files still list is
+  /// disabled by name, as its listing shows them.
   func reviewerArguments(handoff: String, schema: String, environment: [String: String]) throws -> [String] {
     var prompt =
       if run == 1 {
@@ -693,6 +709,16 @@ struct Review {
       } else if coverage == "full" {
         prompt += "\nReview the whole candidate again, not only what changed since the last one reviewed."
       }
+    }
+    // A project's script runs as a step does, with the review's inputs as the contract in "Reviews" in
+    // Docs/development-process.md names them
+    if Agents.adapters.contains(cli) == false {
+      return [
+        "env", "DEV_FLOW_REVIEW_PROMPT=\(prompt)", "DEV_FLOW_REVIEW_MODEL=\(model)", "DEV_FLOW_REVIEW_EFFORT=\(effort)",
+        "DEV_FLOW_REVIEW_SCHEMA=\(schema)", "DEV_FLOW_REVIEW_RESULT=\(resultPath)",
+        "DEV_FLOW_REVIEW_SESSION=\(sessionRef)",
+        "bash", "-c", cli,
+      ]
     }
     if cli == "codex" {
       var arguments = ["codex", "exec"]
@@ -836,6 +862,12 @@ struct Review {
       if ref.isEmpty {
         ref = sessionRef
       }
+    } else if Agents.adapters.contains(cli) == false {
+      // A script names its session on a line of its own, the last one counting, or keeps the one it was given
+      let named = ((try? String(contentsOfFile: outPath, encoding: .utf8)) ?? "").split(separator: "\n").last {
+        $0.hasPrefix("session: ")
+      }
+      ref = named.map { String($0.dropFirst("session: ".count)) } ?? sessionRef
     } else if answer["modelUsage"].fields.isEmpty == false {
       reached = true
       ref = answer["session_id"].string ?? ""

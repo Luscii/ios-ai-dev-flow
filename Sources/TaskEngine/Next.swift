@@ -10,7 +10,8 @@ extension TaskState {
     func step(_ stage: String, _ step: String) -> JSON {
       ["actor": "flow", "stage": .string(stage), "step": .string(step)]
     }
-    // A review continues the reviewer session of the last one of its type, while the task has the same reviewer.
+    // A review continues the reviewer session of the last one of its type, while the task has the same reviewer and
+    // review command.
     // One whose last two runs failed the same way starts afresh: a resumed reviewer repeats the answer that failed
     func review(_ stage: String, _ type: String) -> JSON {
       var result = step(stage, "review")
@@ -25,7 +26,9 @@ extension TaskState {
         result["afresh"] = .string(
           "review \(last["id"].int ?? 0)'s last two runs failed the same way: \(runs.last?["reason"].string ?? "")"
         )
-      } else if let last, last["reviewer"] == json["reviewer"], last["session"] != .null {
+      } else if let last, last["reviewer"] == json["reviewer"], last["session"] != .null,
+        json["reviewCommand"] == .null || last["cli"] == json["reviewCommand"]
+      {
         result["resume"] = last["id"]
       } else {
         result["resume"] = .null

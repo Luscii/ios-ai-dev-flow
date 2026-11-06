@@ -139,10 +139,19 @@ public struct Context: Sendable {
     return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
   }
 
+  // MARK: Internal
+
+  /// A line of this clone's .dev/.env, the vault's file, or nil when it's missing or empty: how this computer
+  /// runs a family's models, for one (Agents)
+  func setting(_ name: String) -> String? {
+    Self.setting(name, in: vaultFile).flatMap { $0.isEmpty ? nil : $0 }
+  }
+
   // MARK: Private
 
-  /// The last value a file of NAME=value lines gives the name, with the spaces and quotes around it dropped.
-  /// Other lines, comments among them, don't name it. Nil when the file is missing or never names it
+  /// The last value a file of NAME=value lines gives the name, with the spaces around it and one matching pair of
+  /// outer quotes dropped, so a command keeps its own quoting. Other lines, comments among them, don't name it. Nil
+  /// when the file is missing or never names it
   private static func setting(_ name: String, in file: String) -> String? {
     let text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
     return text.components(separatedBy: .newlines)
@@ -152,7 +161,11 @@ public struct Context: Sendable {
           return nil
         }
 
-        return parts[1].trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'")))
+        let value = parts[1].trimmingCharacters(in: .whitespaces)
+        if value.count > 1, let quote = value.first, "\"'".contains(quote), value.last == quote {
+          return String(value.dropFirst().dropLast())
+        }
+        return value
       }
       .last
   }

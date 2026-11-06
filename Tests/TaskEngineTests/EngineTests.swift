@@ -77,6 +77,68 @@ struct SettingsTests {
       try TaskState.resolve(model: "gemini-3", effort: "high", in: config)
     }
   }
+
+  @Test func `a reviewer of the session's own family needs the config's reason, which it carries`() throws {
+    var own = config
+    own["families"]["claude"]["reviewer"] = ["model": "claude-opus-5-5", "effort": "high"]
+    #expect(
+      throws: TaskError(
+        "A claude session's reviewer, claude-opus-5-5, is of its own family: give its reason in .dev/config.json, or a reviewer of another family"
+      )
+    ) {
+      try TaskState.resolve(model: "claude-opus-5-5", effort: "max", in: own)
+    }
+    own["families"]["claude"]["reviewer"]["reason"] = "Only Claude is set up for this project"
+    let reviewer = try TaskState.resolve(model: "claude-opus-5-5", effort: "max", in: own).reviewer
+    #expect(reviewer.reason == "Only Claude is set up for this project")
+    #expect(reviewer.json["reason"] == "Only Claude is set up for this project")
+    let state = try TaskState.start(
+      task: "chore-race-screen", kind: "ticket", branch: "chore/race-screen", model: "claude-opus-5-5", effort: "max",
+      config: own, now: "2026-11-06T10:00:00Z",
+    )
+    #expect(try state.savedReviewer() == reviewer.json)
+    #expect(
+      state.show().contains(
+        "Reviewer: claude-opus-5-5 at high, of the session's own family: Only Claude is set up for this project."
+      )
+    )
+  }
+
+  @Test func `a reason on another family's reviewer isn't saved, and a reviewer saved without one still follows`()
+    throws
+  {
+    var given = config
+    given["families"]["claude"]["reviewer"]["reason"] = "Not needed"
+    let reviewer = try TaskState.resolve(model: "claude-opus-5-5", effort: "max", in: given).reviewer
+    #expect(reviewer.reason == nil)
+    #expect(reviewer.json["reason"] == .null)
+    // A task 2.0.0 saved, whose reviewer has no reason key
+    let state = try started()
+    #expect(state.json["reviewer"].fields.keys.sorted() == ["effort", "family", "model"])
+    #expect(try state.savedReviewer() == state.json["reviewer"])
+  }
+}
+
+// MARK: - ReviewCommandTests
+
+/// A review continues its reviewer's session only through the command the task keeps, and a task started before
+/// 2.1.0 keeps none, so its reviews continue as they did
+struct ReviewCommandTests {
+  static func resumed(cli: String, command: JSON) throws -> JSON {
+    var state = try GateTests.atS7()
+    state.json["reviewCommand"] = command
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: cli, session: "thread-7")
+    return try state.next(designSha: "missing", head: "abc1234def", coverageGiven: false, changed: [])
+  }
+
+  @Test func `a review continues through the task's command, and a switch to another starts a new one`() throws {
+    #expect(try Self.resumed(cli: "codex", command: "codex")["resume"] == 1)
+    #expect(try Self.resumed(cli: "codex", command: "./Scripts/review-gpt.sh")["resume"] == .null)
+  }
+
+  @Test func `a task started before 2.1.0 continues its review as it did`() throws {
+    #expect(try Self.resumed(cli: "codex", command: .null)["resume"] == 1)
+  }
 }
 
 // MARK: - GateTests

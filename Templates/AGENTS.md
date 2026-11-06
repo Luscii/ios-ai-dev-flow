@@ -45,7 +45,8 @@ The hard rules:
 - Design, implementation, fixes, and UI validation run on the session's own model
   and effort, and so does every subagent you start (Claude's Agent tool: leave
   `model` unset and pass the session's `effort` when you know it). Only reviews run
-  on the other family, with the reviewer `.dev/config.json` sets. A task keeps the
+  on the reviewer `.dev/config.json` sets, of another family unless its reason
+  says why the session's own. A task keeps the
   settings it started with.
 - A PR's size counts only added lines of logic and infrastructure: hand-written
   Swift, scripts, build and tool config, and the development process. Tests, demo
@@ -63,7 +64,7 @@ The hard rules:
   skills share in `.dev/datasets.md` and `.dev/platforms.md`. A skill only this
   project has stays a folder of its own in `.agents/skills`.
 {{apple}}
-- Before the PR, the other family reviews the work locally: `flow.sh` hands a risky
+- Before the PR, the reviewer reviews the work locally: `flow.sh` hands a risky
   task's design to it at S3, and the committed candidate, with its checks and
   captures, at S7. Ask the developer any open question first. When the final gate (S8)
   passes, open the PR without waiting to be asked, with `./Scripts/publish.sh`

@@ -263,8 +263,8 @@ rm -r "$TMP/vaults/summit"
 output="$(dev doctor)"
 status=$?
 expect "doctor warns of the reviewers' tools signed out and a vault folder this computer lacks, and passes" '[ "$status" -eq 0 ] \
-  && grep -q "codex isn.t installed or signed in, and it reviews a Claude session.s work: codex login" <<< "$output" \
-  && grep -q "claude isn.t installed or signed in, and it reviews a Codex session.s work: claude auth login" <<< "$output" \
+  && grep -q "codex isn.t installed or signed in, and it reviews claude sessions. work: codex login" <<< "$output" \
+  && grep -q "claude isn.t installed or signed in, and it reviews gpt sessions. work: claude auth login" <<< "$output" \
   && ! grep -q "gh isn.t installed\|mise isn.t installed" <<< "$output" \
   && grep -q "The vault folder $TMP/vaults/summit doesn.t exist on this computer: check DEV_FLOW_VAULT in $PROJECT/.dev/.env" <<< "$output"'
 rm "$TMP/cli/codex.out" "$TMP/cli/claude.out"
@@ -343,8 +343,33 @@ output="$(dev doctor)"
 status=$?
 expect "doctor names a reviewer of no family, and one of its own" '[ "$status" -eq 1 ] \
   && grep -q ".dev/config.json'"'"'s gpt reviewer gemini-3 is of no family: no modelPrefix starts it" <<< "$output" \
-  && grep -q ".dev/config.json'"'"'s claude reviewer claude-opus-5-5 is of its own family; a review runs on the other one" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s claude reviewer claude-opus-5-5 is of its own family: give its reason, or a reviewer of another family" <<< "$output" \
   && grep -q "2 problem(s)" <<< "$output"'
+jq '.families.claude.reviewer.reason = "Only Claude is set up here"' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+  && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor takes a reviewer of its own family with the config's reason" '[ "$status" -eq 1 ] \
+  && ! grep -q "is of its own family" <<< "$output" && grep -q "1 problem(s)" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .
+# A reviewer of a third family needs this computer's review command for it, and only the commands the reviewers use
+# are checked: no codex sign-in when no reviewer is a GPT model
+jq '.families.other = {modelPrefix: "other-", efforts: ["high"], reviewer: {model: "claude-opus-5-5", effort: "high"}}
+  | .families.claude.reviewer = {model: "other-2", effort: "high"}' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+  && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+touch "$TMP/cli/codex.out"
+output="$(dev doctor)"
+status=$?
+expect "doctor warns of a reviewer's family this computer has no review command for, naming its line" '[ "$status" -eq 0 ] \
+  && grep -q "No command on this computer reviews as the other family.s models, and it reviews claude sessions. work: set DEV_FLOW_REVIEW_OTHER=<command> in $PROJECT/.dev/.env" <<< "$output" \
+  && ! grep -q "codex isn.t installed" <<< "$output"'
+cp "$PROJECT/.dev/.env" "$TMP/env.kept" && echo "DEV_FLOW_REVIEW_OTHER=./Scripts/missing-review.sh" >> "$PROJECT/.dev/.env"
+output="$(dev doctor)"
+status=$?
+expect "doctor warns of a review command that can't run" '[ "$status" -eq 0 ] \
+  && grep -q "./Scripts/missing-review.sh isn.t installed or can.t run here, and it reviews claude sessions. work: see DEV_FLOW_REVIEW_OTHER in $PROJECT/.dev/.env" <<< "$output"'
+mv "$TMP/env.kept" "$PROJECT/.dev/.env"
+rm "$TMP/cli/codex.out"
 git -C "$PROJECT" checkout --quiet .
 
 # The steps: a skip needs its reason, a configured command has to run, and a project with platforms has

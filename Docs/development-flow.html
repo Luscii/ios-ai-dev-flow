@@ -118,7 +118,7 @@
     <p class="lede">One flow for every project: a ticket passes the same stages, gates and reviews everywhere. What differs from project to project, how it builds, tests, verifies its screens, cleans up and ships, the project supplies as its own scripts, and the flow calls them at the stage each belongs to.</p>
     <div class="legend">
       <span><i class="dot session"></i> the session, the agent working the ticket</span>
-      <span><i class="dot reviewer"></i> the reviewer, a model of the other family</span>
+      <span><i class="dot reviewer"></i> the reviewer, a model of another family unless the config says why the session's own</span>
       <span><i class="dot developer"></i> the developer</span>
       <span><i class="dot step"></i> a step the project supplies</span>
     </div>
@@ -195,7 +195,7 @@
         <div class="id">S3</div>
         <div class="body">
           <div class="title"><h3>Independent architecture review</h3><span class="pill">reviewer</span></div>
-          <p>The other family reviews the design: findings with a severity, and questions only the developer can answer, which block the stage until answered. A Critical or High finding sends the task back to S2, so S4 always follows a review of the design it implements.</p>
+          <p>The reviewer reviews the design: findings with a severity, and questions only the developer can answer, which block the stage until answered. A Critical or High finding sends the task back to S2, so S4 always follows a review of the design it implements.</p>
           <dl><dt>Runs</dt><dd><code>flow.sh</code> hands the design over through <code>review.sh architecture</code></dd></dl>
         </div>
       </article>
@@ -227,7 +227,7 @@
         <div class="id">S7</div>
         <div class="body">
           <div class="title"><h3>Independent local review</h3><span class="pill">reviewer</span></div>
-          <p>The other family reviews the candidate's code and, when it applies, its captures. Findings keep their ids across rechecks. Critical and High are fixed; Medium unless the developer accepts the risk; Low waits. A fix goes back to S4 as a new candidate the reviewer rechecks. Two rounds run without the developer; a third needs their say.</p>
+          <p>The reviewer reviews the candidate's code and, when it applies, its captures. Findings keep their ids across rechecks. Critical and High are fixed; Medium unless the developer accepts the risk; Low waits. A fix goes back to S4 as a new candidate the reviewer rechecks. Two rounds run without the developer; a third needs their say.</p>
           <dl><dt>Runs</dt><dd><code>flow.sh</code>, through <code>review.sh code</code> and <code>review.sh resume</code></dd></dl>
         </div>
       </article>
@@ -289,7 +289,7 @@
         <h3>Two model families</h3>
         <ul>
           <li>The session works every stage it owns on its own model and effort, saved when the task starts. A task keeps the settings it started with.</li>
-          <li>Only reviews run on the other family, with the reviewer the config names for the session's family.</li>
+          <li>Only reviews run on the reviewer the config names for the session's family.</li>
           <li>The two families share no memory: the reviewer gets a handoff with everything it needs, the project's steps and skips included.</li>
         </ul>
       </div>

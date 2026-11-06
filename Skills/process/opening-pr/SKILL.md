@@ -1,6 +1,6 @@
 ---
 name: opening-pr
-description: The stages every change passes before it becomes a pull request — conflict check, the local checks and size limit, UI validation and its captures, the review candidate, the other family's local review and fixing what it finds, the final gate, the developer's input on open questions, publishing the PR with its report and screenshots, the developer's review — and stopping after the PR is open. Use when the developer says "open a PR", "create a pull request", "ship it", "push this", "send it for review", "I'm done with the ticket", or whenever a branch's work is finished and needs to land on main.
+description: The stages every change passes before it becomes a pull request — conflict check, the local checks and size limit, UI validation and its captures, the review candidate, the reviewer's local review and fixing what it finds, the final gate, the developer's input on open questions, publishing the PR with its report and screenshots, the developer's review — and stopping after the PR is open. Use when the developer says "open a PR", "create a pull request", "ship it", "push this", "send it for review", "I'm done with the ticket", or whenever a branch's work is finished and needs to land on main.
 ---
 
 # Opening a PR
@@ -50,7 +50,7 @@ Then record the candidate: `./Scripts/task.sh candidate`, or `task.sh candidate 
 
 ## 5. Fix what the review finds (S7–S8)
 
-`flow.sh` hands the candidate to the other family's reviewer and records its code and UI/UX outcomes. Go through its findings:
+`flow.sh` hands the candidate to the task's reviewer and records its code and UI/UX outcomes. Go through its findings:
 
 1. **Decide.** Critical and High are fixed. Medium is fixed, unless the developer accepts its risk. Low can wait without asking the developer, and the PR's report lists it. Before rejecting a finding, accepting a risk, or a fix beyond the ticket, ask the developer, wait ([recording the wait](#waiting-on-the-developer)), and record the answer with `task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>`.
 2. **Fix** with `task.sh back S4 --reason <why>` (`--fix <id>` for a Low one you fix too), commit, and complete S4. A finding whose fix changes the design goes back to S2 instead (S1 for a routine task), so its architecture review comes before it's built: `flow.sh` names the stage. The fix returns through the checks and a new candidate, with new captures if it changes what a screen shows. `flow.sh` gives its recheck targeted coverage when the fix touches only the files the findings name, and full otherwise; say otherwise with `flow.sh --coverage <targeted|full> --reason <why>` when you know better.

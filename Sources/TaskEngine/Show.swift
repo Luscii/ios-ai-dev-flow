@@ -8,7 +8,8 @@ extension TaskState {
     let session = Settings(json["session"])?.at ?? ""
     let reviewer = Settings(json["reviewer"])?.at ?? ""
     lines.append("\(json["task"].string ?? "") (\(kind), started \(json["created"].string ?? ""))")
-    lines.append("Session: \(session). Reviewer: \(reviewer).")
+    let reason = json["reviewer"]["reason"].string.map { ", of the session's own family: \($0)" } ?? ""
+    lines.append("Session: \(session). Reviewer: \(reviewer)\(reason).")
     let classification = json["classification"]
     if classification != .null {
       var line = "Classification: \(classification["design"].bool == true ? "design" : "routine")"

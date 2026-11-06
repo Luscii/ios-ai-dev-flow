@@ -83,6 +83,13 @@ done
     session_id: \$session, modelUsage: {(\$model): {}}, permission_denials: []}'
 exit "\$(cat "$TMP/fake/exit")"
 EOF
+# A project's review script, as .dev/.env names one for a family: it answers in the result file the flow gives it
+cat > "$TMP/bin/review-gpt" <<EOF
+#!/bin/bash
+echo "== review-gpt" >> "$TMP/calls.log"
+cat "$TMP/fake/answer" > "\$DEV_FLOW_REVIEW_RESULT"
+exit "\$(cat "$TMP/fake/exit")"
+EOF
 # A fake gh for publish.sh, so nothing reaches GitHub: it answers the PR's head and an empty file list, which
 # publish.sh's mark-viewed step asks for
 cat > "$TMP/bin/gh" <<EOF
@@ -129,7 +136,8 @@ design_answer() {
 
 # reset: no saved task, a clean worktree, and reviewers that accept a code review at once
 reset() {
-  rm -rf "$REPO/.dev/tasks" "$TMP/calls.log" "$TMP/checks.log" "$TMP/gh.log" "$TMP/fake/fail-"* "$TMP/fake/wait-"*
+  rm -rf "$REPO/.dev/tasks" "$REPO/.dev/.env" "$TMP/calls.log" "$TMP/checks.log" "$TMP/gh.log" "$TMP/fake/fail-"* \
+    "$TMP/fake/wait-"*
   git -C "$REPO" checkout --quiet -B chore/race-screen origin/main
   git -C "$REPO" clean --quiet -fd -e Scripts
   # The branch changes a test, so S4's tests gate passes, except where a case takes it out
@@ -142,7 +150,7 @@ reset() {
 }
 
 # flow_from <claude|other> <args...>: runs the stand-in's flow.sh from Claude Code (which sets CLAUDECODE) or
-# from any other shell. A start runs as wt new leaves a worktree, with the branch at origin/main's head, and the
+# from Codex (which sets CODEX_THREAD_ID), the other family's CLI. A start runs as wt new leaves a worktree, with the branch at origin/main's head, and the
 # branch's work is back on it afterwards. CLAUDE_EFFORT is the one a case sets in claude_effort, never this
 # session's own
 claude_effort=""
@@ -155,11 +163,11 @@ flow_from() {
     git -C "$REPO" checkout --quiet -B "$branch" origin/main
   fi
   if [ "$shell" = "claude" ]; then
-    (cd "$REPO" && env -u CLAUDE_EFFORT ${claude_effort:+CLAUDE_EFFORT="$claude_effort"} CLAUDECODE=1 \
+    (cd "$REPO" && env -u CODEX_THREAD_ID -u CLAUDE_EFFORT ${claude_effort:+CLAUDE_EFFORT="$claude_effort"} CLAUDECODE=1 \
       PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
   else
     (cd "$REPO" && env -u CLAUDECODE -u CLAUDE_EFFORT ${claude_effort:+CLAUDE_EFFORT="$claude_effort"} \
-      PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
+      CODEX_THREAD_ID=thread-test PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
   fi
   status=$?
   if [ -n "$branch" ]; then
@@ -400,7 +408,7 @@ task stage S4 completed > /dev/null
 flow_from claude > /dev/null
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake wait 30
-(cd "$REPO" && exec env CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > /dev/null 2>&1) &
+(cd "$REPO" && exec env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > /dev/null 2>&1) &
 RUNNER=$!
 for _ in $(seq 50); do
   [ "$(grep -c "^== codex" "$TMP/calls.log")" = "2" ] && break
@@ -429,7 +437,7 @@ task stage S4 completed > /dev/null
 flow_from claude > /dev/null
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake wait 30
-(cd "$REPO" && exec env CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > /dev/null 2>&1) &
+(cd "$REPO" && exec env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > /dev/null 2>&1) &
 RUNNER=$!
 for _ in $(seq 50); do
   [ "$(grep -c "^== codex" "$TMP/calls.log")" = "4" ] && break
@@ -549,7 +557,7 @@ flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --conte
 to_s6 claude
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake wait 30
-(cd "$REPO" && exec env CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > "$TMP/interrupted.out" 2>&1) &
+(cd "$REPO" && exec env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > "$TMP/interrupted.out" 2>&1) &
 RUNNER=$!
 for _ in $(seq 50); do
   grep -q "^== codex" "$TMP/calls.log" 2> /dev/null && break
@@ -572,6 +580,23 @@ expect "The next run resumes the interrupted review, and S8 passes" test "$statu
 grep -qxF "thread-7" "$TMP/calls.log"
 expect "It continues the same reviewer thread" test $? -eq 0
 
+# A switch reads the review command again, and one that changed starts a new review, since the last one's session
+# is another command's
+reset
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+to_s6 claude
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+fake exit 1
+flow_from claude > /dev/null
+echo "DEV_FLOW_REVIEW_GPT=$TMP/bin/review-gpt" > "$REPO/.dev/.env"
+task switch --model claude-opus-5-5 --effort max --reason "The developer asked for max" > /dev/null
+fake exit 0
+output="$(flow_from claude)"
+status=$?
+expect "After a switch to another review command, the next review is a new one, through it" test "$status" -eq 0 \
+  -a "$(state '.reviews | length')" = "2" -a "$(state '.reviews[0].cli')" = "codex" \
+  -a "$(state '.reviews[1].cli')" = "$TMP/bin/review-gpt" -a "$(grep -c "^== review-gpt" "$TMP/calls.log")" = "1"
+
 # A failed check or review leaves an honest status, and the next run picks up from it
 reset
 flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
@@ -580,7 +605,7 @@ flow_from claude > /dev/null
 commit "// the splits"
 task stage S4 completed > /dev/null
 touch "$TMP/fake/wait-check"
-(cd "$REPO" && exec env CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > "$TMP/interrupted.out" 2>&1) &
+(cd "$REPO" && exec env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > "$TMP/interrupted.out" 2>&1) &
 RUNNER=$!
 for _ in $(seq 50); do
   grep -q "^check$" "$TMP/checks.log" 2> /dev/null && break

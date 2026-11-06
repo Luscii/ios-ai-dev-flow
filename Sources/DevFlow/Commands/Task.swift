@@ -181,7 +181,8 @@ public struct Task {
     return files.map { Shell.sha256(of: $0) ?? "missing" }
   }
 
-  /// Saves a new task: the session's settings, the reviewer's, the configuration as it is, and the checklist
+  /// Saves a new task: the session's settings, the reviewer's with the command this computer reviews as its family
+  /// with, the configuration as it is, and the checklist
   public func start(model: String, effort: String) throws -> TaskState {
     if exists {
       let created = (try? JSON.read(file: URL(fileURLWithPath: statePath)))?["created"].string ?? ""
@@ -201,9 +202,10 @@ public struct Task {
         code: gates.developer ? 2 : 1,
       )
     }
-    let state = try TaskState.start(
+    var state = try TaskState.start(
       task: name, kind: kind, branch: branch, model: model, effort: effort, config: config, now: Shell.now(),
     )
+    state.json["reviewCommand"] = reviewCommand(state)
     try save(state)
     return state
   }
@@ -330,6 +332,11 @@ public struct Task {
   }
 
   // MARK: Internal
+
+  /// The command this computer reviews as the task's reviewer with, which the task keeps (Agents), or null
+  func reviewCommand(_ state: TaskState) -> JSON {
+    Agents.review(of: state.json["reviewer"]["family"].string ?? "", ctx: ctx).map { .string($0) } ?? .null
+  }
 
   /// The counted lines the changes add to each Kit's Sources/, uncommitted and untracked ones included, as
   /// pr-size.sh counts the worktree
@@ -749,6 +756,8 @@ public enum TaskCommand {
         )
       }
       try state.switchSettings(model: model, effort: effort, reason: reason)
+      // The reviewer's command is read again with the reviewer, which is how a task takes a changed one
+      state.json["reviewCommand"] = task.reviewCommand(state)
       // The developer's answer, which flow.sh's own record of an effort the session read isn't
       state.answered()
       try task.save(state)
