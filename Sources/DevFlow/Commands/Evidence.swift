@@ -59,6 +59,9 @@ public enum EvidenceCommand {
       guard positional.count >= 2 else {
         throw Failure("Give the images to keep")
       }
+      guard caption.isEmpty == false else {
+        throw Failure("Give what the images show: --caption <text>, their label on the captures' page")
+      }
 
       let images = positional.dropFirst().map(ctx.absolute)
       for image in images {
@@ -132,10 +135,10 @@ public enum EvidenceCommand {
     Usage: evidence.sh <command> [options]
 
     Commands:
-      add <preview|simulator> <image>... [--caption <text>] [--sources <path>...]
+      add <preview|simulator> <image>... --caption <text> [--sources <path>...]
                                      Keep captures of this worktree as it is now, right after taking them,
-                                     with the files or folders whose source renders what they show,
-                                     from the worktree's root
+                                     with what they show, their label on the captures' page, and the
+                                     files or folders whose source renders it, from the worktree's root
       list [--candidate <commit>]    List the captures, each current or exploratory for the candidate
                                      (the worktree as it is now by default); exits 1 when none is current
 
@@ -152,8 +155,8 @@ public enum EvidenceCommand {
   /// Whether a capture shows the source of a tree: the tree it was taken of, or a later one whose changes
   /// touch none of the sources it names
   /// Takes in what a verify-ui step left in its captures folder: each image under previews/ and simulator/, with
-  /// the caption captions.json ({"<file>": "<text>"}) gives it, as a capture of the worktree's source now. Returns
-  /// how many.
+  /// the caption captions.json ({"<file>": "<text>"}) gives it, as a capture of the worktree's source now, and none
+  /// when an image has no caption. Returns how many.
   static func take(from folder: String, ctx: Context) throws -> Int {
     let captions = (try? JSON.read(file: URL(fileURLWithPath: "\(folder)/captions.json"))) ?? .null
     var images: [(String, String, String)] = []
@@ -165,6 +168,13 @@ public enum EvidenceCommand {
           ("\(folder)/\(sub)/\(file)", kind, captions[file].string ?? captions["\(sub)/\(file)"].string ?? "")
         )
       }
+    }
+    // Every capture has its caption, its label on the captures' page
+    let uncaptioned = images.filter(\.2.isEmpty).map { String($0.0.dropFirst(folder.count + 1)) }
+    if uncaptioned.isEmpty == false {
+      throw Failure(
+        "captions.json gives no caption to \(uncaptioned.joined(separator: ", ")), so none of verify-ui's captures was taken in"
+      )
     }
     try keep(images, sources: [], ctx: ctx)
     return images.count
@@ -208,6 +218,74 @@ public enum EvidenceCommand {
 
     let directory = "\(ctx.root)/\(Task.folder)/\(branch.replacing("/", with: "-"))/evidence"
     return (branch, directory, "\(directory)/evidence.json")
+  }
+
+  /// The captures' page a visual candidate's PR gets: each capture the candidate recorded, previews first, its
+  /// image a file of its own under captures/ with its caption as label and alt text, so a model can read the page
+  /// and open the images. Self-contained, in light and dark and at a phone's width, so any browser opens it and
+  /// Claude publishes it as an Artifact as it is. It replaces the folder's earlier page. Returns its path.
+  static func page(_ captures: [JSON], title: String, summary: String, in folder: String) throws -> String {
+    try? FileManager.default.removeItem(atPath: "\(folder)/captures")
+    try FileManager.default.createDirectory(atPath: "\(folder)/captures", withIntermediateDirectories: true)
+    var sections = ""
+    for (kind, heading) in [("preview", "Previews"), ("simulator", "Simulator")] {
+      let figures = try captures.filter { $0["kind"].string == kind }.map { capture in
+        let id = capture["id"].int ?? 0
+        let copy = capture["copy"].string ?? ""
+        let image = "captures/\(id).\((copy as NSString).pathExtension)"
+        try FileManager.default.copyItem(atPath: copy, toPath: "\(folder)/\(image)")
+        let caption = escaped(capture["caption"].string ?? "")
+        return
+          "<figure><img src=\"\(image)\" alt=\"\(caption)\"><figcaption>\(caption) <span>· capture \(id)</span></figcaption></figure>"
+      }
+      if figures.isEmpty == false {
+        sections += "<h2>\(heading)</h2>\n<div class=\"grid\">\n\(figures.joined(separator: "\n"))\n</div>\n"
+      }
+    }
+    let dark = "--background: #000000; --text: #f5f5f7; --secondary: #98989d; --card: #1c1c1e; --border: #38383a;"
+    let page = """
+      <!doctype html>
+      <html lang="en">
+      <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>\(escaped(title))</title>
+      <style>
+      :root { --background: #ffffff; --text: #1d1d1f; --secondary: #6e6e73; --card: #f5f5f7; --border: #d2d2d7; }
+      @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { \(dark) } }
+      :root[data-theme="dark"] { \(dark) }
+      body { margin: 0; padding: 24px 16px; background: var(--background); color: var(--text);
+        font: 16px/1.5 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+      main { max-width: 1200px; margin: 0 auto; }
+      h1 { font-size: 1.5rem; margin: 0 0 4px; }
+      h2 { font-size: 1.125rem; margin: 32px 0 12px; }
+      p { margin: 0; color: var(--secondary); }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+      figure { margin: 0; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+      img { display: block; width: 100%; height: auto; border-radius: 8px; }
+      figcaption { margin-top: 8px; font-size: 0.9375rem; }
+      figcaption span { color: var(--secondary); }
+      </style>
+      </head>
+      <body>
+      <main>
+      <h1>\(escaped(title))</h1>
+      <p>\(escaped(summary))</p>
+      \(sections)</main>
+      </body>
+      </html>
+
+      """
+    try page.write(toFile: "\(folder)/index.html", atomically: true, encoding: .utf8)
+    return "\(folder)/index.html"
+  }
+
+  /// Text as HTML shows it, in an element or an attribute
+  static func escaped(_ text: String) -> String {
+    text.replacing("&", with: "&amp;")
+      .replacing("<", with: "&lt;")
+      .replacing(">", with: "&gt;")
+      .replacing("\"", with: "&quot;")
   }
 
   static func shows(_ capture: JSON, tree: String, ctx: Context) -> Bool {

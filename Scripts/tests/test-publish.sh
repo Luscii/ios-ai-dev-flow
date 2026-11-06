@@ -85,10 +85,6 @@ EOF
 chmod +x "$TMP/bin/gh"
 
 printf 'not a screenshot\n' > "$TMP/after.png"
-# The Artifact a visual candidate gives the reviewer: a page showing every screenshot in its folder
-mkdir -p "$TMP/artifact"
-printf 'not a screenshot\n' > "$TMP/artifact/race.png"
-printf '<img src="race.png" alt="The race screen">\n' > "$TMP/artifact/index.html"
 
 task() {
   "$REPO/Scripts/task.sh" "$@" 2>&1
@@ -296,7 +292,7 @@ reset
 to_s8 "[$(finding Low)]" "[]" --no-ui
 COMMIT="$(git -C "$REPO" rev-parse HEAD)"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" \
-  --ticket "$TMP/template.md" --artifact "$TMP/fake/../artifact")"
+  --ticket "$TMP/template.md")"
 status=$?
 expect "A current candidate opens its PR" test "$status" -eq 0 \
   -a "$(grep -c "^pr create --base main --head chore/race-screen --title Publish the review package" "$TMP/calls.log")" = "1"
@@ -313,7 +309,9 @@ expect "UI/UX that doesn't apply says why" has "- UI/UX: not applicable. Only th
 expect "A deferred Low finding is reported" \
   has "- F1 Low, code, \`RaceScreen.swift:1\`: The splits re-sort on every render. Deferred: Sort them on load." "$TMP/fake/body.md"
 expect "The uncounted files are ticked as viewed" test "$(cat "$TMP/viewed.log")" = "151"
-expect "The ticket and artifact are left for the reviewer" test -f "$REPO/.dev/review/151/ticket.md" -a -f "$REPO/.dev/review/151/index.html"
+expect "The ticket is left for the reviewer, and a candidate with no UI gets no captures' page" \
+  test -f "$REPO/.dev/review/151/ticket.md" -a ! -e "$REPO/.dev/review/151/index.html" \
+  -a -z "$(grep -F "captures' page" <<< "$output")"
 expect "Nothing is attached for a candidate with no UI" test ! -e "$TMP/attached.log"
 
 expect "A body without an attribution ends with the report" test "$(tail -n 1 "$TMP/fake/body.md")" = "<!-- local-review:end -->"
@@ -407,17 +405,17 @@ git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$REBASED"
 # A UI candidate needs its screenshots chosen from its own captures
 reset
 to_s8 "[]"
-output="$(publish --title "Publish the review package" --body "$TMP/template.md" --artifact "$TMP/artifact")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "A UI candidate without screenshots is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "Choose its screenshots: --screenshot <capture id>" <<< "$output")"
-output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot 7 --artifact "$TMP/artifact")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot 7)"
 status=$?
 expect "A capture that isn't of the candidate is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "Capture 7 doesn't show candidate 1" <<< "$output")"
 touch "$TMP/fake/no-attach"
 CAPTURE="$(state '.candidates[0].ui.captures[0].id')"
-output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE" --artifact "$TMP/artifact")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE")"
 status=$?
 expect "A gh that can't attach images is refused before anything is pushed" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "gh version 2.86.0 (2026-01-21) can't attach images" <<< "$output")" \
@@ -425,17 +423,23 @@ expect "A gh that can't attach images is refused before anything is pushed" test
 rm "$TMP/fake/no-attach"
 
 # Screenshots are uploaded with their captions as alt text, and the body refers to them by the same names
-output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE" --artifact "$TMP/artifact")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE")"
 status=$?
 expect "A screenshot is attached with its caption as alt text" test "$status" -eq 0 \
   -a "$(cat "$TMP/attached.log")" = "screenshot-$CAPTURE.png#The race screen after, in dark mode"
 expect "The body refers to the screenshot gh uploads" has "![The race screen after, in dark mode](screenshot-$CAPTURE.png)" "$TMP/fake/body.md"
 expect "The UI/UX outcome is reported" has "- UI/UX: accepted. The race screen reads well." "$TMP/fake/body.md"
+PAGE="$REPO/.dev/review/151/index.html"
+expect "The captures' page shows each capture of the candidate, with its caption as label and alt text" \
+  has "<img src=\"captures/$CAPTURE.png\" alt=\"The race screen [after], in dark mode\"><figcaption>The race screen [after], in dark mode <span>" "$PAGE"
+expect "Its images are the candidate's captures, files of their own beside it" \
+  test "$(cat "$REPO/.dev/review/151/captures/$CAPTURE.png")" = "not a screenshot"
+expect "Publish prints the page's path, for the developer" test -n "$(grep -F "Its captures' page: $PAGE." <<< "$output")"
 
 # An update of the same candidate keeps the screenshots the PR shows, and once the developer's review started it
 # returns to the PR stage itself
 task stage S9 active > /dev/null
-output="$(publish --body "$TMP/rewritten.md" --artifact "$TMP/artifact")"
+output="$(publish --body "$TMP/rewritten.md")"
 status=$?
 expect "An update without --screenshot keeps the PR's screenshots of the candidate" test "$status" -eq 0 \
   -a "$(wc -l < "$TMP/attached.log" | tr -d ' ')" = "1" -a -n "$(grep -F "keeps the screenshots it shows of candidate 1" <<< "$output")"
@@ -444,18 +448,38 @@ expect "And the rewritten sections" has "The body, rewritten." "$TMP/fake/body.m
 expect "The developer's review is returned to the PR stage, which completes again" \
   test "$(state '[.stages[] | select(.id == "PR" or .id == "S9") | .status] | join(" ")')" = "completed pending" \
   -a "$(state '.stages[] | select(.id == "S9") | .history | length')" = "1"
-output="$(publish --screenshot "$CAPTURE#The race screen, again" --artifact "$TMP/artifact")"
+output="$(publish --screenshot "$CAPTURE#The race screen, again")"
 status=$?
 expect "A new --screenshot replaces them" test "$status" -eq 0 \
   -a "$(tail -1 "$TMP/attached.log")" = "screenshot-$CAPTURE.png#The race screen, again" \
   -a "$(grep -c '^!\[' "$TMP/fake/body.md")" = "1"
+
+# A later candidate's page replaces the earlier one's, and a candidate that changes no screen leaves none
+task stage S9 active > /dev/null
+task back S4 --reason "The developer asked for the splits on the race screen" > /dev/null
+to_s8 "[]"
+FIXED="$(state '.candidates[-1].ui.captures[0].id')"
+sized
+output="$(publish --screenshot "$FIXED")"
+status=$?
+expect "A new candidate's page shows its captures, and none of the earlier one's" test "$status" -eq 0 \
+  -a "$FIXED" != "$CAPTURE" -a -f "$REPO/.dev/review/151/captures/$FIXED.png" \
+  -a ! -e "$REPO/.dev/review/151/captures/$CAPTURE.png" -a -z "$(grep -F "captures/$CAPTURE.png" "$PAGE")"
+task stage S9 active > /dev/null
+task back S4 --reason "The developer asked for the store's sort only" > /dev/null
+to_s8 "[]" "[]" --no-ui
+sized
+output="$(publish)"
+status=$?
+expect "A candidate that changes no screen leaves no captures' page" test "$status" -eq 0 \
+  -a ! -e "$PAGE" -a ! -e "$REPO/.dev/review/151/captures"
 
 # An upload that fails still saves the PR, without completing its stage, and the next run updates it
 reset
 to_s8 "[]"
 touch "$TMP/fake/attach-fails"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE#The race screen" \
-  --ticket "$TMP/template.md" --artifact "$TMP/artifact")"
+  --ticket "$TMP/template.md")"
 status=$?
 expect "A failed upload saves the PR and leaves its stage active" test "$status" -eq 1 \
   -a "$(state '"\(.pr.number) \(.stages[] | select(.id == "PR") | .status)"')" = "151 active" \
@@ -463,7 +487,7 @@ expect "A failed upload saves the PR and leaves its stage active" test "$status"
 expect "A failed upload still ticks the viewed files and leaves the review material" \
   test "$(cat "$TMP/viewed.log")" = "151" -a -f "$REPO/.dev/review/151/ticket.md"
 rm "$TMP/fake/attach-fails"
-output="$(publish --screenshot "$CAPTURE#The race screen" --artifact "$TMP/artifact")"
+output="$(publish --screenshot "$CAPTURE#The race screen")"
 status=$?
 expect "Running it again updates that PR" test "$status" -eq 0 \
   -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(grep -c "^pr edit 151" "$TMP/calls.log")" = "1" \
@@ -580,16 +604,12 @@ refused "A task with no ticket names none" "write None" --title "Publish the rev
 refused "And takes no --ticket" "started with --no-ticket" --title "Publish the review package" --body "$TMP/template.md" \
   --ticket "$TMP/race-splits-01.md"
 
-# A visual candidate gives the reviewer its Artifact, whose page shows every screenshot in its folder
+# The captures' page is the flow's, so no agent gives its own
 reset
 to_s8 "[]"
 CAPTURE="$(state '.candidates[0].ui.captures[0].id')"
-refused "A visual candidate without --artifact is refused" "--artifact <folder>" --title "Publish the review package" \
-  --body "$TMP/template.md" --screenshot "$CAPTURE"
-cp -R "$TMP/artifact" "$TMP/partial"
-printf 'not a screenshot\n' > "$TMP/partial/light mode.png"
-refused "An artifact whose page leaves out a screenshot in its folder is refused, naming it" "doesn't show light mode.png" \
-  --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE" --artifact "$TMP/partial"
+refused "An agent's own page is refused" "Unknown option: --artifact" --title "Publish the review package" \
+  --body "$TMP/template.md" --screenshot "$CAPTURE" --artifact "$TMP"
 
 # Flags names a DevelopmentFlag case the diff adds or removes
 reset

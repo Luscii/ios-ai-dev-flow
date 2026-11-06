@@ -15,12 +15,10 @@ public enum PublishCommand {
     var title = ""
     var body = ""
     var ticket = ""
-    var artifact = ""
     var screenshots: [String] = []
     while let argument = rest.popFirst() {
       switch argument {
-      case "--artifact",
-        "--body",
+      case "--body",
         "--screenshot",
         "--ticket",
         "--title":
@@ -35,10 +33,8 @@ public enum PublishCommand {
           body = ctx.absolute(value)
         case "--screenshot":
           screenshots.append(value)
-        case "--ticket":
-          ticket = ctx.absolute(value)
         default:
-          artifact = ctx.absolute(value)
+          ticket = ctx.absolute(value)
         }
 
       default:
@@ -72,8 +68,8 @@ public enum PublishCommand {
     if body.isEmpty == false, ctx.fileExists(body) == false {
       throw Failure("No body file \(body)")
     }
-    // The ticket is the one the task started with. The title, the artifact and the ticket are checked before
-    // anything changes, an adopted PR's own title included.
+    // The ticket is the one the task started with. The title and the ticket are checked before anything changes,
+    // an adopted PR's own title included.
     let recorded = state.ticket
     let resolved = { (path: String) in (path as NSString).resolvingSymlinksInPath }
     if let recorded, ticket.isEmpty == false, resolved(ticket) != resolved(recorded) {
@@ -94,14 +90,6 @@ public enum PublishCommand {
       }
 
       problems += PublishLint.title(current.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-    if candidate["ui"]["applies"].bool == true, artifact.isEmpty {
-      problems.append(
-        "Candidate \(candidateID) changes what a screen shows: give the reviewer its Artifact, --artifact <folder>"
-      )
-    }
-    if artifact.isEmpty == false {
-      problems += PublishLint.artifact(artifact)
     }
     try refuse(problems)
     // A branch that doesn't merge cleanly into origin/main is neither pushed nor published
@@ -283,16 +271,27 @@ public enum PublishCommand {
     try task.update { try $0.published(number: Int(pr) ?? 0, url: url, complete: published.succeeded) }
 
     try MarkViewedCommand.run([pr], ctx: ctx)
-    if ticket.isEmpty == false || artifact.isEmpty == false {
-      let review = "\(ctx.root)/\(Project.folder)/review/\(pr)"
+    // The captures' page is the candidate's: an earlier candidate's goes, and only one that changes a screen gets
+    // its own, for the developer and the PR's reviewer
+    let review = "\(ctx.root)/\(Project.folder)/review/\(pr)"
+    try? FileManager.default.removeItem(atPath: "\(review)/index.html")
+    try? FileManager.default.removeItem(atPath: "\(review)/captures")
+    let visual = candidate["ui"]["applies"].bool == true
+    if ticket.isEmpty == false || visual {
       try FileManager.default.createDirectory(atPath: review, withIntermediateDirectories: true)
-      if ticket.isEmpty == false {
-        try? FileManager.default.removeItem(atPath: "\(review)/ticket.md")
-        try FileManager.default.copyItem(atPath: ticket, toPath: "\(review)/ticket.md")
-      }
-      if artifact.isEmpty == false {
-        try copyContents(of: artifact, to: review)
-      }
+    }
+    if ticket.isEmpty == false {
+      try? FileManager.default.removeItem(atPath: "\(review)/ticket.md")
+      try FileManager.default.copyItem(atPath: ticket, toPath: "\(review)/ticket.md")
+    }
+    var page = ""
+    if visual {
+      page = try EvidenceCommand.page(
+        candidate["ui"]["captures"].elements, title: "PR #\(pr) captures",
+        summary:
+          "Candidate \(candidateID), \(commit.prefix(7)): every capture its local review judged. The PR shows the ones chosen for it.",
+        in: review,
+      )
     }
     if published.succeeded == false {
       throw Failure("PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it.")
@@ -300,6 +299,11 @@ public enum PublishCommand {
     Log.success(
       "Candidate \(candidateID) is PR #\(pr): \(url). The developer reviews it next (S9), and only the developer merges."
     )
+    if page.isEmpty == false {
+      Log.info(
+        "Its captures' page: \(page). Present it to the developer as an Artifact, or open it locally and give them its path. It never goes on the PR."
+      )
+    }
     try Log.write(task.load().show())
   }
 
@@ -311,7 +315,7 @@ public enum PublishCommand {
 
   static let usage = """
     Usage: publish.sh [--title <title>] [--body <file>] [--screenshot <capture id>[#<alt text>]]...
-                      [--ticket <note>] [--artifact <folder>]
+                      [--ticket <note>]
 
     Publishes the candidate S8 passed: pushes the branch, then opens its PR with --title and --body, the
     filled-in PR template, or updates the PR the task already has, or the branch's open PR when the task
@@ -320,17 +324,17 @@ public enum PublishCommand {
     the captures named with --screenshot, uploaded to GitHub with their captions, or the text after #, as
     alt text; an update keeps the ones the PR shows of the same candidate unless --screenshot names new
     ones. An update once the developer's review started returns the task to the PR stage itself. Then it ticks
-    the uncounted files as viewed, and copies the ticket and the artifact's folder for the reviewer to
-    .dev/review/<PR number>/. The artifact never goes on the PR.
+    the uncounted files as viewed, copies the ticket for the reviewer to .dev/review/<PR number>/, and for a UI
+    candidate writes there the captures' page, every capture with its caption, and prints its path. The page
+    never goes on the PR.
 
     It refuses, before anything is pushed: a title with a type prefix (feat:) or a trailing period, the given
     one or the PR's own; a body missing a heading of the PR template, keeping an HTML comment, linking an
     Artifact, or mentioning @claude or @codex; a Size other than pr-size's count; a Ticket that doesn't name
     the note the task started with, or isn't None for --no-ticket; a Schema change that isn't No or Yes as
     the classification's schema risk says; a Flags that says None while the diff adds or removes a
-    DevelopmentFlag case, or names one while it neither does nor changes a line calling isEnabled(; and a
-    visual candidate without --artifact, whose index.html shows every image in its folder. --ticket defaults
-    to the task's ticket.
+    DevelopmentFlag case, or names one while it neither does nor changes a line calling isEnabled(. --ticket
+    defaults to the task's ticket.
 
     Options:
       -h, --help    Show this help message
@@ -474,29 +478,6 @@ public enum PublishCommand {
 
     return regex.matches(in: output, range: NSRange(output.startIndex..., in: output)).last.flatMap {
       Range($0.range, in: output).map { String(output[$0]) }
-    }
-  }
-
-  /// cp -R source/. destination/: the folder's contents, over what's there
-  static func copyContents(of source: String, to destination: String) throws {
-    guard let enumerator = FileManager.default.enumerator(atPath: source) else {
-      return
-    }
-
-    while let path = enumerator.nextObject() as? String {
-      let from = "\(source)/\(path)"
-      let to = "\(destination)/\(path)"
-      var isDirectory: ObjCBool = false
-      FileManager.default.fileExists(atPath: from, isDirectory: &isDirectory)
-      if isDirectory.boolValue {
-        try FileManager.default.createDirectory(atPath: to, withIntermediateDirectories: true)
-      } else {
-        try FileManager.default.createDirectory(
-          atPath: (to as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
-        )
-        try? FileManager.default.removeItem(atPath: to)
-        try FileManager.default.copyItem(atPath: from, toPath: to)
-      }
     }
   }
 }

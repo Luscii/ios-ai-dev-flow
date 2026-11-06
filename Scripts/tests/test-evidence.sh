@@ -70,6 +70,12 @@ expect "Previews are kept, from paths relative to where the script runs" test "$
   -a "$(jq -r '.[0].head' "$EVIDENCE/evidence.json")" = "$(git -C "$REPO" rev-parse HEAD)"
 expect "Keeping them leaves git's index untouched" test -z "$(git -C "$REPO" diff --cached --name-only)"
 
+# A capture says what it shows, its label on the captures' page, or nothing is kept
+output="$(evidence add simulator "$TMP/shots/race-dark.png")"
+status=$?
+expect "A capture without a caption is refused, and nothing is kept" test "$status" -ne 0 \
+  -a "$(jq length "$EVIDENCE/evidence.json")" -eq 2 -a -n "$(grep -F "Give what the images show: --caption <text>" <<< "$output")"
+
 # Committed as they were, the captures are current for that candidate
 CANDIDATE="$(commit "Add the splits")"
 output="$(evidence list --candidate "$CANDIDATE")"
@@ -87,7 +93,7 @@ status=$?
 expect "Captures taken before a later change are exploratory, and none current fails" test $? -eq 0
 
 # A simulator screenshot of the new candidate is current for it, and the old previews stay exploratory
-output="$(evidence add simulator "$TMP/shots/race-dark.png")"
+output="$(evidence add simulator "$TMP/shots/race-dark.png" --caption "Race screen, dark")"
 output="$(evidence list --candidate "$NEXT")"
 status=$?
 [ "$status" -eq 0 ] && [ "$(grep -c "^current" <<< "$output")" -eq 1 ] \
@@ -109,7 +115,7 @@ expect "With the worktree back at the candidate, its capture is current again" t
 # A worktree git can't read: nothing is kept, and nothing is current for it
 echo "struct RaceScreen { let total = 0 }" > "$REPO/RaceScreen.swift"
 chmod 000 "$REPO/RaceScreen.swift"
-output="$(evidence add preview "$TMP/shots/race-light.png")"
+output="$(evidence add preview "$TMP/shots/race-light.png" --caption "Race screen")"
 status=$?
 [ "$status" -ne 0 ] && [ "$(jq length "$EVIDENCE/evidence.json")" -eq 3 ] && [ ! -f "$EVIDENCE/4-race-light.png" ] \
   && grep -q "no capture was kept" <<< "$output"

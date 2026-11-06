@@ -171,37 +171,6 @@ struct PublishLintForbiddenTests {
   }
 }
 
-// MARK: - PublishLintArtifactTests
-
-struct PublishLintArtifactTests {
-  @Test func `every image in the folder is on the page, as is or percent-encoded`() {
-    let fixture = Fixture()
-    fixture.write("artifact/index.html", #"<img src="race.png"><img src="shots/dark%20mode.jpg">"#)
-    fixture.write("artifact/race.png", "")
-    fixture.write("artifact/shots/dark mode.jpg", "")
-    fixture.write("artifact/notes.txt", "")
-    #expect(PublishLint.artifact("\(fixture.root)/artifact") == [])
-  }
-
-  @Test func `an image the page doesn't show is refused, naming it`() {
-    let fixture = Fixture()
-    fixture.write("artifact/index.html", #"<img src="race.png">"#)
-    fixture.write("artifact/race.png", "")
-    fixture.write("artifact/light.PNG", "")
-    #expect(
-      PublishLint.artifact("\(fixture.root)/artifact") == [
-        "The artifact's index.html doesn't show light.PNG, which its folder holds"
-      ]
-    )
-  }
-
-  @Test func `a folder without index_html is refused`() {
-    let fixture = Fixture()
-    fixture.write("artifact/race.png", "")
-    #expect(PublishLint.artifact("\(fixture.root)/artifact").count == 1)
-  }
-}
-
 // MARK: - FlagCasesTests
 
 struct FlagCasesTests {

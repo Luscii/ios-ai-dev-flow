@@ -20,8 +20,10 @@
   simulator check stood in. A change is visual when anything a screen shows
   changes; when unsure, treat it as visual. Check its screenshots against the
   `ux-design` skill's audit checklist, keep them as the candidate's captures
-  (`evidence.sh`), and once the PR is open, present them to the developer in an Artifact
-  that never goes on the PR.
+  (`evidence.sh`), each captioned with what it shows, and once the PR is open, present
+  the page of them `publish.sh` writes to the developer: as an Artifact when you have
+  an Artifact tool, as Claude does, and otherwise opened locally, with its path. The
+  page never goes on the PR.
 - When the project has datasets (`.dev/datasets.md`), a simulator check's test data
   comes from one (`validate-ui` skill): when a check needs rows no recipe has, the
   same PR adds or extends a recipe and lists it there, and leaves no hand-made rows.
