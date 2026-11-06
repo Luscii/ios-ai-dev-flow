@@ -41,12 +41,45 @@ enum Agents {
     }
   }
 
-  /// Why the review command can't run here, or nil: an adapter's CLI isn't on PATH, or a script's program, its
-  /// first word as bash reads it, quotes and escapes removed, isn't executable, from the worktree's root when it
-  /// names a path
+  /// Why the review command can't run here, or nil: an adapter's CLI isn't on PATH, or a script's program isn't
+  /// executable, from the worktree's root when it names a path
   static func unavailable(_ command: String, ctx: Context) -> String? {
-    let program = ShellCommands(command).commands.first?.first ?? command
+    let program = program(of: command, home: ctx.home)
     let path = program.contains("/") && program.hasPrefix("/") == false ? "\(ctx.root)/\(program)" : program
     return ctx.which(path) == nil ? "\(program) isn't installed or can't run here" : nil
+  }
+
+  /// The program a command runs, its first word as bash reads it: quotes and escapes removed, and a leading ~/
+  /// from HOME. The rest isn't read, so a substitution in an argument can't stand in for it
+  static func program(of command: String, home: String) -> String {
+    let characters = Array(command.drop { $0 == " " || $0 == "\t" })
+    var word = ""
+    var quote: Character?
+    var index = 0
+    while index < characters.count {
+      let character = characters[index]
+      index += 1
+      if character == "\\", quote != "'", index < characters.count {
+        // In double quotes, a backslash escapes only what they'd otherwise read
+        if quote == "\"", "$`\"\\".contains(characters[index]) == false {
+          word.append(character)
+        }
+        word.append(characters[index])
+        index += 1
+      } else if let open = quote {
+        if character == open {
+          quote = nil
+        } else {
+          word.append(character)
+        }
+      } else if character == "'" || character == "\"" {
+        quote = character
+      } else if character == " " || character == "\t" {
+        break
+      } else {
+        word.append(character)
+      }
+    }
+    return word.hasPrefix("~/") ? home + word.dropFirst() : word
   }
 }

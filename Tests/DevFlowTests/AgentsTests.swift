@@ -90,5 +90,24 @@ struct AgentsTests {
     #expect(
       Agents.unavailable("./Scripts/missing.sh", ctx: path) == "./Scripts/missing.sh isn't installed or can't run here"
     )
+    // A substitution in an argument is no program, and a path from ~/ reads from HOME
+    #expect(
+      Agents.unavailable(#"./Scripts/missing.sh --profile "$(printf work)""#, ctx: path)
+        == "./Scripts/missing.sh isn't installed or can't run here"
+    )
+    #expect(Agents.unavailable("~/Scripts/review-other.sh", ctx: path.with(["HOME": fixture.root])) == nil)
+  }
+
+  @Test func `a command's program is its first word as bash reads it`() {
+    #expect(
+      Agents.program(of: #"  "./my \"review\".sh" --profile work"#, home: "/Users/someone") == #"./my "review".sh"#
+    )
+    #expect(Agents.program(of: #"./a\ b.sh"#, home: "/Users/someone") == "./a b.sh")
+    #expect(Agents.program(of: #"'./it'"'"'s.sh' x"#, home: "/Users/someone") == "./it's.sh")
+    #expect(Agents.program(of: #""a\b" x"#, home: "/Users/someone") == #"a\b"#)
+    #expect(
+      Agents.program(of: "~/bin/review.sh --profile work", home: "/Users/someone") == "/Users/someone/bin/review.sh"
+    )
+    #expect(Agents.program(of: "codex", home: "/Users/someone") == "codex")
   }
 }
