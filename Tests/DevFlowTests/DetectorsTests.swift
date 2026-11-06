@@ -88,6 +88,22 @@ struct DetectorsTests {
       {
         items.first
       }
+
+      public static func result() -> Result<
+        String,
+        Error
+      > {
+        fatalError()
+      }
+
+      public static func items<C: Collection>(_ c: C) -> some
+        Sequence
+      where
+        C.Element ==
+        Int
+      {
+        c
+      }
     }
 
     public struct Ledger {}
@@ -428,8 +444,8 @@ struct DetectorsTests {
     let api = ChangedFiles.signatures(in: Self.api)
     #expect(
       api.ranges == [
-        4...4, 5...5, 15...19, 23...25, 32...32, 34...34, 36...38, 42...46, 51...51, 53...53, 54...54, 60...60,
-        61...61, 62...62,
+        4...4, 5...5, 15...19, 23...25, 32...32, 34...34, 36...38, 42...46, 50...53, 57...62, 67...67, 69...69,
+        70...70, 76...76, 77...77, 78...78,
       ]
     )
     #expect(api.enums == ["TaskCommand", "Steps.Resolution"])
@@ -489,8 +505,15 @@ struct DetectorsTests {
     #expect(try changed("    String\n", "    Int\n"))
     #expect(try changed("    T: Equatable,\n", "    T: Comparable,\n"))
     #expect(try changed("    T: Hashable\n", "    T: Codable\n"))
+    // A generic return type's arguments across lines, its closing angle bracket, an opaque type after a trailing
+    // some, and a same-type constraint after a trailing ==
+    #expect(try changed("    String,\n", "    Int,\n"))
+    #expect(try changed("  > {\n", "  >? {\n"))
+    #expect(try changed("    Sequence\n", "    Collection\n"))
+    #expect(try changed("    Int\n", "    String\n"))
     // The body below the signature is the implementation's
     #expect(try changed("    items.first\n", "    items.last\n") == false)
+    #expect(try changed("    fatalError()\n", "    fatalError(\"unused\")\n") == false)
   }
 
   @Test func `an attribute inserted above an existing public declaration shows it, wherever the hunks fall`() throws {

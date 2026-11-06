@@ -189,6 +189,7 @@ public struct ChangedFiles {
     var attributes = Int?.none
     var depth = 0
     var brackets = 0
+    var angles = 0
     var string = false
     var comment = false
     for (index, line) in lines.enumerated() {
@@ -210,7 +211,7 @@ public struct ChangedFiles {
       let trimmed = code.trimmingCharacters(in: .whitespaces)
       let scope = scopes.last.flatMap { $0.depth == depth ? $0 : nil }
       if open == nil, attributes == nil {
-        brackets = 0
+        (brackets, angles) = (0, 0)
       }
       // A line inside a signature, or inside an attribute's brackets, goes on with it
       if open == nil, attributes == nil || brackets <= 0 {
@@ -270,9 +271,15 @@ public struct ChangedFiles {
       }
       let following = index + 1 < lines.count ? Self.code(lines[index + 1]).trimmingCharacters(in: .whitespaces) : ""
       let goesOn = ["{", "->", "throws", "rethrows", "async", "where"].contains { following.hasPrefix($0) }
+      // A signature's generic arguments across lines, its arrow's > aside, keep it open as its brackets do
+      if open != nil {
+        let marks = code.replacing("->", with: "")
+        angles += marks.count(where: { $0 == "<" }) - marks.count(where: { $0 == ">" })
+      }
       // A line that leaves its return type, its constraints or its inheritance unfinished goes on below too
-      let unfinished = code.trimmingCharacters(in: .whitespaces).contains(#/(->|,|:|&|\bwhere)$/#)
-      if let signature = open, body || (brackets <= 0 && goesOn == false && unfinished == false) {
+      let unfinished = code.trimmingCharacters(in: .whitespaces).contains(#/(->|,|:|&|==|\bwhere|\bsome|\bany)$/#)
+      let closed = brackets <= 0 && angles <= 0 && goesOn == false && unfinished == false
+      if let signature = open, body || closed {
         found.ranges.append((signature.start + 1)...(index + 1))
         if let type = signature.type {
           found.cases.append(((signature.start + 1)...(index + 1), type))
