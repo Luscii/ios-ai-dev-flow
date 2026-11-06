@@ -13,7 +13,11 @@
 - A SwiftData schema change gets its own PR, and only after the developer approves the
   model design. Where the config's `schema` risk lists its `ownPR`, S4 refuses a
   change on other paths unless `--shared-pr <why>` says why it lands with it.
-- A plan that changes what a screen shows is designed with the `ux-design` skill.
+- What a screen shows follows Apple's Human Interface Guidelines and the patterns of
+  Apple's own apps: a plan that changes it is designed with the `ux-design` skill,
+  and a choice that differs from Apple's (a custom control, a third-party library, a
+  pattern no Apple app uses) states a reason that outweighs keeping it up through
+  every OS release, in the plan and the spec, or in the PR without one.
 - Check a UI change in its previews first, rendered through Xcode's MCP server from
   the worktree's workspace, and go to the simulator only for what previews can't
   show (`validate-ui` skill). If previews are unavailable, say so and which
@@ -34,3 +38,7 @@
   step, `./Scripts/clean-derived.sh` in an app, deletes the worktree's DerivedData
   and simulators.
 - Never build for or deploy to a real device unless the developer explicitly asks.
+- A release archives a clean `main` commit and, after its App Store upload, tags that
+  commit `v<version>` and pushes the tag; the `release-notes` skill starts from the
+  previous tag. S12 is the developer's: the upload, and watching the release once
+  it's out.

@@ -9,7 +9,7 @@ The shared development flow behind the `dev` command: a ticket's stages (require
 - `Sources/DevFlowApple`: the Apple platform's commands: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources, the shims (`./Scripts/<command>.sh`), the git hooks, and the bash suites in `tests/`.
-- `Templates/`: a project's starting `.dev/config.json` and thin `Tool/` package, the review schemas as documents, the PR template, the agents' MCP configs, and the dev-flow block of `AGENTS.md`.
+- `Templates/`: a project's starting `.dev/config.json` and thin `Tool/` package, the PR template, the dev-flow block of `AGENTS.md`, Codex's guardrails hook, and Xcode's MCP server for both agents of a project with the `apple` set, which install merges among the project's own entries.
 - `Skills/`: the generic skills, in two sets a project's config picks from: `process`, for every project, and `apple`, for an Apple app. They read a project's values through `dev config` and its specifics from its `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`.
 - `Docs/development-process.md`: the rules of the flow and the reasons for them, which every project links as its own `Docs/development-process.md`.
 - `Docs/development-flow.html`: the flow on one page: the stages, who owns each, what each gate refuses, and where a project's own steps are called. Open it in a browser.
@@ -26,6 +26,8 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - `mise` (`brew install mise`), which installs the tools a project pins.
 - `gh`, signed in: `gh auth login`.
 - The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's by default. A family another CLI runs needs its two lines in the main checkout's `.dev/.env`, `DEV_FLOW_SHELL_<FAMILY>` and `DEV_FLOW_REVIEW_<FAMILY>` (see Reviews in `Docs/development-process.md`).
+- What a reviewer's CLI needs beyond the clean environment a review runs it in, such as a proxy or its config folder: the variables' names in the main checkout's `.dev/.env`, `DEV_FLOW_REVIEWER_ENV="HTTPS_PROXY NO_PROXY CODEX_HOME"`, separated by spaces or commas. `dev doctor` checks the reviewers' sign-in with them.
+- The CLI `wt.sh` starts a picked worktree's session in, when it isn't Claude Code: `DEV_FLOW_SESSION=<command>` in the main checkout's `.dev/.env`, such as `DEV_FLOW_SESSION=codex`, run with `bash -c` in the worktree, with the session's name in `DEV_FLOW_SESSION_NAME`.
 - Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use`. Codex runs no project hook until you do, and asks again after the hook's entry changes. Claude Code runs it from the project's settings.
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.

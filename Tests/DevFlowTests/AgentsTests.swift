@@ -67,6 +67,18 @@ struct AgentsTests {
     #expect(Agents.running(Self.families, ctx: ctx.with(["CODEX_THREAD_ID": "", "OTHER_CLI": nil])).isEmpty)
   }
 
+  @Test func `the session's effort is the one its built-in CLI gives, while that CLI runs the shell`() {
+    let (_, claude) = Self.context(["CLAUDECODE": "1", "CLAUDE_EFFORT": "xhigh"])
+    #expect(Agents.effort(ctx: claude) == "xhigh")
+    let (_, codex) = Self.context(["CODEX_THREAD_ID": "thread-7", "CLAUDE_EFFORT": "xhigh"])
+    #expect(Agents.effort(ctx: codex) == nil)
+    // A computer that runs the claude family through another CLI reads none of Claude Code's variables for it
+    let (_, other) = Self.context(
+      env: "DEV_FLOW_SHELL_CLAUDE=OTHER_CLI", ["OTHER_CLI": "1", "CLAUDECODE": "1", "CLAUDE_EFFORT": "xhigh"],
+    )
+    #expect(Agents.effort(ctx: other) == nil)
+  }
+
   @Test func `a command runs when its program does: an adapter on PATH, or a script from the worktree's root`() {
     let (fixture, ctx) = Self.context()
     fixture.write("bin/codex", "#!/bin/bash\n")

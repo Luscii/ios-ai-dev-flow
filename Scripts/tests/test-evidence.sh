@@ -153,6 +153,19 @@ status=$?
 expect "A capture whose sources a later change touched is exploratory" test "$status" -eq 1 \
   -a "$(grep -c "^current" <<< "$output")" -eq 0
 
+# A capture the session drops, such as one taken before the fix, keeps its entry, its image and why, and is no
+# candidate's from then on: with the current ones of a candidate dropped, it has none
+output="$(evidence drop 3 4 --reason "Taken before the fix")"
+status=$?
+expect "Captures are dropped with their reason, keeping their entries and images" test "$status" -eq 0 \
+  -a "$(jq -r '[.[2,3].dropped.reason] | unique | join(",")' "$EVIDENCE/evidence.json")" = "Taken before the fix" \
+  -a "$(jq length "$EVIDENCE/evidence.json")" -eq 4 -a -f "$EVIDENCE/3-race-dark.png"
+output="$(evidence list --candidate "$NEXT")"
+status=$?
+expect "A dropped capture is listed as dropped, with why, and current no more" test "$status" -eq 1 \
+  -a -n "$(grep "^dropped .*3-race-dark.png .*(dropped, since Taken before the fix)" <<< "$output")" \
+  -a "$(grep -c "^current" <<< "$output")" -eq 0
+
 # A list joined with newlines, as zsh passes an unquoted $list, is refused rather than read as one path
 output="$(evidence add simulator "$TMP/shots/race-light.png" --caption "Both" --sources "$(printf 'RaceScreen.swift\nRaceSplits.swift')")"
 status=$?
@@ -163,7 +176,7 @@ expect "An argument of several lines is refused, and says how to pass them" test
 # Refusals
 for args in "add" "add screenshot $TMP/shots/race-dark.png" "add preview" "add preview $TMP/shots/missing.png" \
   "add preview $TMP/shots/race-dark.png --sources" "add preview $TMP/shots/race-dark.png --sources Missing.swift" \
-  "list --candidate 0000000"; do
+  "list --candidate 0000000" "drop" "drop 3" "drop 99 --reason x"; do
   # shellcheck disable=SC2086
   output="$(evidence $args)"
   status=$?

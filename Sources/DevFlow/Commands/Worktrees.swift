@@ -19,7 +19,8 @@ public enum SetupHooksCommand {
 
 // MARK: - WorktreeCommand
 
-/// wt.sh: make a ticket's worktree (new), or pick one, name the session, and start Claude in it
+/// wt.sh: make a ticket's worktree (new), or pick one, name the session, and start it there: Claude Code, or the
+/// CLI the main checkout's .dev/.env names
 public enum WorktreeCommand {
   // MARK: Public
 
@@ -71,8 +72,12 @@ public enum WorktreeCommand {
 
     let name = typed.isEmpty ? selected : typed
     FileManager.default.changeCurrentDirectoryPath(destination)
-    Log.write("→ claude --name \"\(name)\"  (\(destination))")
-    throw Exit(Shell.exec(["claude", "--name", name], environment: ctx.environment))
+    // The CLI this computer starts its sessions in: Claude Code, unless the main checkout's .dev/.env names another
+    let command = ctx.setting("DEV_FLOW_SESSION") ?? #"claude --name "$DEV_FLOW_SESSION_NAME""#
+    Log.write("→ \(command), with DEV_FLOW_SESSION_NAME=\"\(name)\"  (\(destination))")
+    throw Exit(
+      Shell.exec(["bash", "-c", command], environment: ctx.with(["DEV_FLOW_SESSION_NAME": name]).environment)
+    )
   }
 
   // MARK: Internal
@@ -81,8 +86,10 @@ public enum WorktreeCommand {
     Usage: wt.sh [worktree]
            wt.sh new <type>/<slug>
 
-    Pick a worktree under .worktrees/, name the session, and run `claude --name <name>` in it. The name shows
-    in the session picker and terminal title. Exit claude to return to where you were.
+    Pick a worktree under .worktrees/, name the session, and start it there: `claude --name <name>`, or the
+    command DEV_FLOW_SESSION=<command> gives in the main checkout's .dev/.env, run with bash -c and the name in
+    DEV_FLOW_SESSION_NAME, such as codex. Claude Code shows the name in its session picker and terminal title.
+    Exit the session to return to where you were.
 
     new makes a ticket's worktree, from any checkout: it fetches origin/main, adds .worktrees/<slug> on a new
     branch <type>/<slug> from it, copies in the files the config's sync lists, runs the worktree's install.sh

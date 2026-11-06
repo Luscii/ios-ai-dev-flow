@@ -15,6 +15,7 @@ public enum EvidenceCommand {
     var rest = arguments.dropFirst()[...]
     var caption = ""
     var candidate = ""
+    var reason = ""
     var positional: [String] = []
     var sources: [String] = []
     while let argument = rest.popFirst() {
@@ -29,13 +30,16 @@ public enum EvidenceCommand {
         }
 
       case "--candidate",
-        "--caption":
+        "--caption",
+        "--reason":
         guard let value = rest.popFirst() else {
           throw Failure("\(argument) needs a value")
         }
 
         if argument == "--caption" {
           caption = value
+        } else if argument == "--reason" {
+          reason = value
         } else {
           candidate = value
         }
@@ -113,23 +117,47 @@ public enum EvidenceCommand {
       let manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
       var current = 0
       for capture in manifest.elements {
-        let isCurrent = shows(capture, tree: wanted, ctx: ctx)
+        // A capture the session dropped is in no candidate recorded since, whatever source it shows
+        let dropped = capture["dropped"] != .null
+        let isCurrent = dropped == false && shows(capture, tree: wanted, ctx: ctx)
         if isCurrent {
           current += 1
         }
-        var line =
-          "\(isCurrent ? "current    " : "exploratory")  \(capture["kind"].string ?? "")  \(capture["file"].string ?? "")"
+        let status = dropped ? "dropped    " : (isCurrent ? "current    " : "exploratory")
+        var line = "\(status)  \(capture["kind"].string ?? "")  \(capture["file"].string ?? "")"
         if let caption = capture["caption"].string, caption.isEmpty == false {
           line += "  \(caption)"
         }
         if isCurrent, capture["tree"].string != wanted {
           line += "  (taken earlier, and its sources haven't changed since)"
         }
+        if dropped {
+          line += "  (dropped, since \(capture["dropped"]["reason"].string ?? ""))"
+        }
         Log.write(line)
       }
       if current == 0 {
         throw Failure("No capture shows \(subject)")
       }
+
+    case "drop":
+      guard positional.isEmpty == false, reason.isEmpty == false else {
+        throw Failure("Give the captures to drop, by id, and why: evidence.sh drop <id>... --reason <why>")
+      }
+
+      // Each keeps its entry and its image, so the ids stay, and dropping one again replaces its reason
+      var manifest = (try? JSON.read(file: URL(fileURLWithPath: manifestPath))) ?? .null
+      for id in positional {
+        guard let index = manifest.elements.firstIndex(where: { id == "\($0["id"].int ?? 0)" }) else {
+          throw Failure("No capture \(id) is kept for \(branch). See: evidence.sh list")
+        }
+
+        manifest[index]["dropped"] = ["reason": .string(reason), "at": .string(Shell.now())]
+      }
+      try manifest.text().write(toFile: manifestPath, atomically: true, encoding: .utf8)
+      Log.write(
+        "Dropped capture \(positional.joined(separator: ", ")), since \(reason). No candidate recorded from now on has it, and the reviewer sees why; one recorded already keeps its own copy"
+      )
 
     default:
       throw Failure("Unknown command: \(command). See: evidence.sh --help")
@@ -148,7 +176,12 @@ public enum EvidenceCommand {
                                      captures' page, and the files or folders whose source renders it,
                                      from the worktree's root
       list [--candidate <commit>]    List the captures, each current or exploratory for the candidate
-                                     (the worktree as it is now by default); exits 1 when none is current
+                                     (the worktree as it is now by default), or dropped; exits 1 when none
+                                     is current
+      drop <id>... --reason <why>    Leave captures out of every candidate recorded from now on, such as one
+                                     an earlier version kept without a caption or in a format a browser
+                                     doesn't show, keeping each with its id, its image and why, which the
+                                     reviewer sees
 
     A capture is current when the source it shows, uncommitted changes included, is the candidate's, or
     when it names its sources and none of them changed between the two.

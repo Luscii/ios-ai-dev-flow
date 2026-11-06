@@ -667,23 +667,25 @@ public enum TaskCommand {
         step = try verifyUI(commit: commit, tree: tree, task: task, state: &state, ctx: ctx)
       }
       // Only captures of this commit's source count, from evidence.sh: of exactly its tree, or of an earlier
-      // one whose changes since touch none of the sources they name. Exploratory ones stay behind.
+      // one whose changes since touch none of the sources they name. Exploratory ones stay behind, and so do the
+      // ones the session dropped, which the candidate records for the reviewer.
       var captures: [JSON] = []
+      var dropped: [JSON] = []
       if noUI == false, let manifest = try? JSON.read(file: URL(fileURLWithPath: "\(evidenceDir)/evidence.json")) {
-        captures = manifest.elements.filter { EvidenceCommand.shows($0, tree: tree, ctx: ctx) }
+        let shown = manifest.elements.filter { EvidenceCommand.shows($0, tree: tree, ctx: ctx) }
+        captures = shown.filter { $0["dropped"] == .null }
+        dropped = shown.filter { $0["dropped"] != .null }
       }
-      // One kept before every capture needed a caption and a format a browser shows stays behind, said, since the
-      // captures' page couldn't show it, and refusing it would leave the task no way on: nothing removes a capture
-      captures = captures.filter { capture in
-        let file = capture["file"].string ?? ""
-        if EvidenceCommand.unshown([file]).isEmpty == false {
-          Log.warning("\(file) stays behind, since a browser doesn't show it: keep it again as PNG, JPEG, GIF or WebP")
-        } else if (capture["caption"].string ?? "").isEmpty {
-          Log.warning("\(file) stays behind, since it has no caption: keep it again with --caption <what it shows>")
-        } else {
-          return true
-        }
-        return false
+      // One an earlier version kept without a caption, or in a format a browser doesn't show, which the captures'
+      // page couldn't show, refuses the candidate until the session keeps it again or drops it
+      let unshowable = captures.filter {
+        EvidenceCommand.unshown([$0["file"].string ?? ""]).isEmpty == false || ($0["caption"].string ?? "").isEmpty
+      }
+      if unshowable.isEmpty == false {
+        let named = unshowable.lazy.map { "\($0["id"].int ?? 0) (\($0["file"].string ?? ""))" }.joined(separator: ", ")
+        throw Failure(
+          "The captures' page can't show capture \(named) of this commit, which an earlier version kept without a caption or in a format a browser doesn't show. Keep it again if the candidate needs it, as PNG, JPEG, GIF or WebP with --caption <what it shows>, then drop it: evidence.sh drop <id>... --reason <why>"
+        )
       }
       if noUI == false, captures.isEmpty {
         throw Failure(
@@ -716,7 +718,7 @@ public enum TaskCommand {
         id: id, commit: commit, base: base, tree: tree, diff: "\(dir)/changes.diff", diffSha: diffSha, captures: copied,
         noUI: noUI, reason: reason.isEmpty ? noUIReason : reason, step: step,
         detected: noUI ? task.detectedUI(state) : [], override: noUIReason, previewed: noUI ? [] : previewed,
-        noPreview: noPreview ? reason : "",
+        noPreview: noPreview ? reason : "", dropped: dropped,
       )
       try task.save(state)
       task.show(state)

@@ -46,7 +46,7 @@ For a visual change, take the screenshots of each changed screen and state once 
 ./Scripts/evidence.sh add preview <image>... --caption "<what it shows>"
 ```
 
-The caption labels each capture on the captures' page and gives its alt text on the PR, so say what it shows, and in a PR with several fixes, which fix. Images that show different things go in calls of their own.
+The caption labels each capture on the captures' page and gives its alt text on the PR, so say what it shows, and in a PR with several fixes, which fix. Images that show different things go in calls of their own. A capture of this source that shouldn't be the candidate's, such as one an earlier version kept without a caption, which the candidate refuses, is left out with `./Scripts/evidence.sh drop <id>... --reason <why>`, and the reviewer sees why.
 
 Then record the candidate: `./Scripts/task.sh candidate`, or `task.sh candidate --no-ui --reason <why>` when nothing a screen shows changed. When the changes match the project's `ui.detect`, `--no-ui` also needs `--no-ui-reason <what keeps every screen the same>`. A visual candidate needs a preview capture naming each changed Swift file that declares a preview, a line that starts with `#Preview`, as its source (`evidence.sh add preview <image> --sources <file>`), or `--no-preview --reason <why its previews can't show the change>`.
 

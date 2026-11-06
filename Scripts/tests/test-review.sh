@@ -50,11 +50,16 @@ cat > "$TMP/bin/codex" <<EOF
 # The MCP listing, with the plugins off: one server a config file defines, and one already disabled; a warning
 # on stderr beside the JSON, as a PATH alias draws, must not stop it
 if [[ " \$* " == *" mcp list "* ]]; then
-  # A listing the test fails or garbles, and one that names the owning session's server when its CODEX_HOME leaks
+  # A listing the test fails or garbles, and one that names the server of the config CODEX_HOME holds when it reaches
+  # the listing, disabled once the override is given
   if [ "\$(cat "$TMP/fake/listing")" = "fail" ]; then echo "listing failed" >&2; exit 1; fi
   if [ "\$(cat "$TMP/fake/listing")" = "warn" ]; then echo "warning: a PATH alias shadows codex" >&2
   elif [ -s "$TMP/fake/listing" ]; then cat "$TMP/fake/listing"; exit 0; fi
-  if [ -n "\${CODEX_HOME:-}" ]; then echo '[{"name": "owner", "enabled": true}]'; exit 0; fi
+  if [ -n "\${CODEX_HOME:-}" ]; then
+    if grep -q -- "mcp_servers.owner.enabled=false" <<< "\$*"; then echo '[{"name": "owner", "enabled": false}]'
+    else echo '[{"name": "owner", "enabled": true}]'; fi
+    exit 0
+  fi
   if grep -q -- "mcp_servers.xcode.enabled=false" <<< "\$*"; then echo '[{"name": "xcode", "enabled": false}, {"name": "off", "enabled": false}]'
   else echo '[{"name": "xcode", "enabled": true}, {"name": "off", "enabled": false}]'; fi
   exit 0
@@ -240,6 +245,12 @@ called() {
   grep -qxF -- "$1" "$TMP/calls.log" 2> /dev/null
 }
 
+# copy_of <file>: the name of a context file's copy in a review's folder, the first 8 hex digits of its path's hash
+# before its own name
+copy_of() {
+  echo "$(printf '%s' "$1" | shasum -a 256 | cut -c1-8)-$(basename "$1")"
+}
+
 pass() {
   echo "ok:   $1"
 }
@@ -277,6 +288,12 @@ expect "A Claude session's review goes to GPT-6.1 Sol High through codex" test "
   && called '--disable' && called 'plugins' && called 'mcp_servers.xcode.enabled=false' && ! called 'mcp_servers.off.enabled=false' \
   && ! grep -qE "claude-opus|xhigh|danger" "$TMP/calls.log"
 expect "Codex gets GPT-6.1 Sol at high, read-only, without Xcode, with none of the session's settings" test $? -eq 0
+# A project with neither Docs/vision.md nor the ux-design skill: AGENTS.md's Vision and the guidelines it names
+grep -qF "acceptance criteria in the context and the project's vision in the Vision section of AGENTS.md." "$TMP/calls.log" \
+  && grep -qF "against the design guidelines AGENTS.md names, and the project's vision in the Vision section" "$TMP/calls.log" \
+  && grep -qF "(a module boundary, stored data, or a shared contract)" "$TMP/calls.log" \
+  && ! grep -qE "Docs/vision.md|Kit boundaries" "$TMP/calls.log"
+expect "The code review names AGENTS.md's vision and design guidelines, where the project has neither file" test $? -eq 0
 expect "The answer comes back with how the run ended" grep -q "The struct is empty" <<< "$output"
 grep -q "Review 1 (code, run 1, by gpt-6.1-sol at high): answered. Candidate 1: code accepted, UI/UX not-applicable." <<< "$output" \
   && called "--output-schema" && called "$REPO/.dev/tasks/chore-race-screen/reviews/1/code-review.schema.json"
@@ -301,9 +318,9 @@ expect "The session keeps Opus 5.5 High after the review" test \
 HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 grep -qF "$REPO, on branch chore/race-screen, at commit $CANDIDATE" "$HANDOFF" \
   && grep -q "^# The code review of chore-race-screen" "$HANDOFF" && grep -q "S1  Requirements" "$HANDOFF" \
-  && grep -qxF -- "- .dev/tasks/chore-race-screen/reviews/1/context/spec.md" "$HANDOFF" \
-  && grep -qxF -- "- .dev/tasks/chore-race-screen/reviews/1/context/ticket.md" "$HANDOFF" \
-  && cmp -s "$TMP/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/1/context/ticket.md" \
+  && grep -qxF -- "- .dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/spec.md")" "$HANDOFF" \
+  && grep -qxF -- "- .dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/ticket.md")" "$HANDOFF" \
+  && cmp -s "$TMP/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/ticket.md")" \
   && grep -qF "Read .dev/tasks/chore-race-screen/reviews/1/handoff.md first" "$TMP/calls.log" \
   && grep -q "change no file" "$TMP/calls.log" && grep -q "acceptance criteria in the context" "$TMP/calls.log" \
   && grep -qxF -- "- The candidate to review, candidate 1: commit $CANDIDATE. Any other candidate is history." "$HANDOFF" \
@@ -320,7 +337,7 @@ code_result "[$(code_finding Low "" F1)]" '[]' '[]' '[{"id": "F1", "status": "re
 output="$(review_from claude resume 1 --context "$TMP/ticket.md")"
 status=$?
 called "resume" && called "thread-7" && grep -qF "Read .dev/tasks/chore-race-screen/reviews/1/handoff.md again" "$TMP/calls.log" \
-  && cmp -s "$TMP/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/1/context/ticket.md"
+  && cmp -s "$TMP/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/ticket.md")"
 expect "Resuming continues the reviewer's session with the updated context" test $? -eq 0 -a "$status" -eq 0 \
   -a "$(state '.reviews[0].runs | length')" = "2" -a "$(state '.reviews | length')" = "1" \
   -a "$(state '.findings | map("\(.id) \(.status) \(.attempts)") | join(", ")')" = "F1 open 0"
@@ -372,6 +389,10 @@ expect "A GPT session's review goes to Opus 5.5 High through claude, with readin
   -a "$status" -eq 0 -a "$(head -1 "$TMP/calls.log")" = "claude | dir=$REPO | CLAUDECODE=unset" \
   -a "$(state '.reviews[0].type')" = "architecture"
 expect "The architecture review asks about the design" grep -q "technical design" "$TMP/calls.log"
+grep -qF "the approach, module boundaries, data and its storage, shared contracts, and risks" "$TMP/calls.log" \
+  && grep -qF "the code it touches, and the project's vision in the Vision section of AGENTS.md." "$TMP/calls.log" \
+  && ! grep -qE "Docs/vision.md|Kit boundaries" "$TMP/calls.log"
+expect "It weighs any project's module boundaries, against AGENTS.md's vision where there's no Docs/vision.md" test $? -eq 0
 output="$(review_from other resume 1)"
 expect "Resuming a claude review resumes its session" test "$(grep -A1 -xF -- --resume "$TMP/calls.log" | tail -1)" = "$SESSION_ID"
 
@@ -578,6 +599,16 @@ output="$(CODEX_HOME="$TMP/owner" review_from claude code --context "$TMP/ticket
 status=$?
 expect "The listing runs in the reviewer's environment, not the owning session's" test "$status" -eq 0 \
   -a "$(grep -c "mcp_servers.owner.enabled=false" "$TMP/calls.log")" = "0" && called 'mcp_servers.xcode.enabled=false'
+# A variable DEV_FLOW_REVIEWER_ENV names in the main checkout's .dev/.env reaches the reviewer and its listing, as the
+# config folder a computer's Codex reads, and nothing else of the session's does
+reset claude-opus-5-5 high
+at_s7
+echo "DEV_FLOW_REVIEWER_ENV=CODEX_HOME" > "$REPO/.dev/.env"
+output="$(CODEX_HOME="$TMP/owner" review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A variable DEV_FLOW_REVIEWER_ENV names reaches the reviewer's listing, which disables its server" \
+  test "$status" -eq 0 -a "$(head -1 "$TMP/calls.log")" = "codex | dir=$REPO | CLAUDECODE=unset" \
+  && called 'mcp_servers.owner.enabled=false'
 reset claude-opus-5-5 high
 at_s7
 fake listing warn
@@ -658,14 +689,19 @@ output="$(review_from claude code)"
 status=$?
 expect "A code review needs the ticket" test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F "acceptance criteria" <<< "$output")"
 
-# A candidate that changes a screen: the reviewer judges its captures, never an exploratory one, against the
-# HIG, and the code and the UI/UX get separate outcomes
+# A candidate that changes a screen, in a project with its Docs/vision.md and the ux-design skill: the reviewer
+# judges its captures, never an exploratory one, against the HIG, and the code and the UI/UX get separate outcomes
 reset gpt-6.1-sol high
 printf 'before' > "$TMP/before.png"
 echo "// work in progress" >> "$REPO/RaceScreen.swift"
 "$REPO/Scripts/evidence.sh" add preview "$TMP/before.png" --caption "Before the fix" > /dev/null
 git -C "$REPO" checkout --quiet -- .
 printf 'after' > "$TMP/after.png"
+# Git ignores both files, so the worktree stays the candidate
+printf 'Docs/vision.md\n.agents/\n' >> "$REPO/.git/info/exclude"
+mkdir -p "$REPO/Docs" "$REPO/.agents/skills/ux-design"
+echo "# Vision" > "$REPO/Docs/vision.md"
+echo "# UX design" > "$REPO/.agents/skills/ux-design/SKILL.md"
 at_s7 "$TMP/after.png"
 code_result "[$(code_finding High "The splits overlap")]" "[$(code_finding Medium "The title is truncated")]"
 output="$(review_from other code --context "$TMP/ticket.md")"
@@ -674,8 +710,10 @@ HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 grep -qxF -- "- UI/UX applies. The captures of the candidate, each of exactly its source unless it says it was taken earlier:" "$HANDOFF" \
   && grep -qxF -- "  - simulator: .dev/tasks/chore-race-screen/candidates/1/evidence/2-after.png, The race screen" "$HANDOFF" \
   && ! grep -q "before.png" "$HANDOFF" && called "--json-schema" && called "$(cat "$REPO/.dev/tasks/chore-race-screen/reviews/1/code-review.schema.json")" \
-  && grep -q "Apple's Human Interface Guidelines and the audit checklist" "$TMP/calls.log"
-expect "The reviewer judges the candidate's captures only, against the HIG" test $? -eq 0
+  && grep -qF "against Apple's Human Interface Guidelines and the audit checklist in .agents/skills/ux-design/SKILL.md." "$TMP/calls.log" \
+  && grep -qF "acceptance criteria in the context and the project's vision in Docs/vision.md." "$TMP/calls.log"
+expect "The reviewer judges the candidate's captures only, against the HIG, and the code against Docs/vision.md" test $? -eq 0
+rm -rf "$REPO/Docs" "$REPO/.agents"
 expect "The code and the UI/UX get separate outcomes" test "$status" -eq 0 \
   -a "$(state '.stages[6].review | "\(.code.outcome) \(.ui.outcome) \(.ui.medium)"')" = "changes-required accepted 1" \
   -a -n "$(grep -F "Candidate 1: code changes-required, UI/UX accepted" <<< "$output")"
@@ -915,6 +953,30 @@ review_from claude code --context "$TMP/ticket.md" > /dev/null
 grep -qxF -- "- Changed files with previews, each named as the source of a preview capture above: RaceSplits.swift" "$HANDOFF" \
   && grep -qxF -- "- Changed files with previews that no preview capture names: RaceRow.swift. The session says why their previews can't show the change: Its previews have no splits. Check that the captures above still show what they change." "$HANDOFF"
 expect "The handoff says which changed files with previews the preview captures cover, and why the rest have none" test $? -eq 0
+# A capture of the candidate's source the session dropped: the handoff names its kept image and caption, and why
+reset claude-opus-5-5 high
+printf "old" > "$TMP/old.png"
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/old.png" --caption "The race screen, before the fix" > /dev/null
+"$REPO/Scripts/evidence.sh" drop 1 --reason "Taken before the fix" > /dev/null
+at_s7 "$TMP/splits.png"
+code_result "[]"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+grep -qxF -- "  - simulator: .dev/tasks/chore-race-screen/candidates/1/evidence/2-splits.png, The race screen" "$HANDOFF" \
+  && grep -qxF -- "- Captures of this source the session dropped from the candidate's: capture 1 (.dev/tasks/chore-race-screen/evidence/1-old.png, The race screen, before the fix), since Taken before the fix. Check that the captures above show what they did, and report a finding for one the review needs." "$HANDOFF"
+expect "The handoff names each capture of the source the session dropped, with its image and why" test $? -eq 0
+
+# Two context files of one name keep a copy each, by a hash of each one's path, and the handoff lists both
+reset claude-opus-5-5 high
+at_s7
+mkdir -p "$TMP/a" "$TMP/b"
+printf '# Notes a\n' > "$TMP/a/notes.md"
+printf '# Notes b\n' > "$TMP/b/notes.md"
+review_from claude code --context "$TMP/a/notes.md" --context "$TMP/b/notes.md" > /dev/null
+CONTEXT=".dev/tasks/chore-race-screen/reviews/1/context"
+grep -qxF -- "- $CONTEXT/$(copy_of "$TMP/a/notes.md")" "$HANDOFF" && grep -qxF -- "- $CONTEXT/$(copy_of "$TMP/b/notes.md")" "$HANDOFF" \
+  && cmp -s "$TMP/a/notes.md" "$REPO/$CONTEXT/$(copy_of "$TMP/a/notes.md")" \
+  && cmp -s "$TMP/b/notes.md" "$REPO/$CONTEXT/$(copy_of "$TMP/b/notes.md")"
+expect "Two context files of one name keep a copy each, and the handoff lists both" test $? -eq 0
 
 # A third family reviews through a project's script, the command .dev/.env gave its family and the task saved: the
 # review's inputs in its environment, from the worktree's root, with the command's own quoting, and no owner's variable

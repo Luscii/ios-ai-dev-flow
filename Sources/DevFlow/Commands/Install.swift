@@ -134,7 +134,9 @@ enum Framework {
 
 /// What `dev install` writes into a project and `dev doctor` checks, from the framework's files the checkout
 /// runs on: the link to them, the bootstrap, the shims and the hooks as copies, the skills and the process doc as
-/// links through that link, the PR template and the agents' MCP configs as copies, and the block of AGENTS.md
+/// links through that link, the PR template as a copy, the block of AGENTS.md, and the flow's entries among the
+/// project's own in the agents' configs: the guardrails' hook in Claude's settings and in Codex's block of
+/// .codex/config.toml, and for the Apple set Xcode's MCP server in .mcp.json and in that block
 struct Setup {
   // MARK: Lifecycle
 
@@ -142,6 +144,8 @@ struct Setup {
     self.ctx = ctx
     self.framework = framework
     version = try Framework.version(at: framework)
+    // The Apple set: the block's Apple rules, and Xcode's MCP server for both agents
+    let apple = ctx.project.skills.contains("apple")
     let read = { (file: String) throws -> String in
       guard let content = try? String(contentsOfFile: "\(framework)/\(file)", encoding: .utf8) else {
         throw Failure("The framework at \(framework) has no \(file)")
@@ -183,21 +187,23 @@ struct Setup {
     try items += [
       .link("Docs/development-process.md", target: "../.dev/framework/Docs/development-process.md"),
       .file(".github/pull_request_template.md", content: read("Templates/pull_request_template.md")),
-      .file(".mcp.json", content: read("Templates/mcp.json")),
-      .file(".codex/config.toml", content: read("Templates/codex-config.toml")),
     ]
     self.items = items
+    let servers = apple ? try read("Templates/mcp-apple.json") : "{}"
+    mcpServers = try JSONDecoder().decode(JSON.self, from: Data(servers.utf8))["mcpServers"].fields
+    codexXcode = apple ? try read("Templates/codex-apple.toml") : ""
+    codexHook = try read("Templates/codex-config.toml")
     let width = commands.map(\.name.count).max() ?? 0
     let table = commands.map {
       "./Scripts/\($0.name).sh".padding(toLength: width + 13, withPad: " ", startingAt: 0) + "# \($0.summary)"
     }
-    // The Apple rules go to a project with the Apple commands; the checks are the project's own
-    let apple = commands.contains { $0.name == "build" } ? try read("Templates/AGENTS-apple.md") : ""
+    // The Apple rules go to a project with the Apple set; the checks are the project's own
+    let appleRules = apple ? try read("Templates/AGENTS-apple.md") : ""
     let config = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))) ?? .null
     let checks = ((try? Steps.checks(config)) ?? []).compactMap { $0["command"].string }.map { "`\($0)`" }
     let rules = try read("Templates/AGENTS.md")
       .replacing("{{commands}}", with: table.joined(separator: "\n"))
-      .replacing("{{apple}}\n", with: apple)
+      .replacing("{{apple}}\n", with: appleRules)
       .replacing("{{checks}}", with: checks.joined(separator: ", "))
       .replacing("{{target}}", with: "\(ctx.project.sizeTarget)")
       .replacing("{{limit}}", with: "\(ctx.project.sizeLimit)")
@@ -224,6 +230,8 @@ struct Setup {
   static let opening = "<!-- dev-flow"
   static let closing = "<!-- /dev-flow -->"
   static let settingsFile = ".claude/settings.json"
+  static let mcpFile = ".mcp.json"
+  static let codexFile = ".codex/config.toml"
   /// The agents' guardrails, as Claude Code runs them before each shell command
   static let guardCommand = "\"$CLAUDE_PROJECT_DIR\"/Scripts/dev pre-tool-use"
 
@@ -233,6 +241,17 @@ struct Setup {
   let items: [Item]
   /// The block of AGENTS.md, markers included: the hard rules and the commands table of this version
   let block: String
+  /// The servers .mcp.json gets among the project's own: Xcode's for the Apple set, and none otherwise
+  let mcpServers: [String: JSON]
+  /// Codex's block, in two pieces: Xcode's tables for the Apple set, empty otherwise, and the guardrails' hook
+  let codexXcode: String
+  let codexHook: String
+
+  /// The block of .codex/config.toml, its markers AGENTS.md's inside a TOML comment
+  var codexBlock: String {
+    "# \(Self.opening) \(version) -->\n"
+      + [codexXcode, codexHook].filter { $0.isEmpty == false }.joined(separator: "\n") + "# \(Self.closing)"
+  }
 
   /// The settings with the guardrails' hook after the project's own, or nil when they run it already: a
   /// synchronous command hook with no `if` condition, under a matcher that covers Bash
@@ -334,15 +353,61 @@ struct Setup {
     }
   }
 
-  /// AGENTS.md with its block replaced, or added at the end, and whether that changed it
-  func agents() -> (text: String, changed: Bool) {
-    let existing = (try? String(contentsOfFile: "\(ctx.root)/AGENTS.md", encoding: .utf8)) ?? ""
-    guard let range = blockRange(in: existing) else {
+  /// A project's file with the flow's block replaced, or added at the end after the project's own lines, and
+  /// whether that changed it: AGENTS.md's block, or Codex's, whose markers follow a TOML comment's `# `
+  func merged(_ file: String, _ block: String, marker: String = "") -> (text: String, changed: Bool) {
+    let existing = (try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? ""
+    guard let range = blockRange(in: existing, marker: marker) else {
       let separator = existing.isEmpty || existing.hasSuffix("\n\n") ? "" : (existing.hasSuffix("\n") ? "\n" : "\n\n")
       return (existing + separator + block + "\n", true)
     }
 
     return (existing.replacingCharacters(in: range, with: block), existing[range] != block)
+  }
+
+  /// The project's .mcp.json with the framework's servers set among its own, and whether that changed it, for the
+  /// Apple set: a server of the framework's name is replaced. A file that isn't a JSON object, or whose mcpServers
+  /// isn't one, throws, since the servers can't be added to it. Without the Apple set nothing is read or written
+  func mcp() throws -> (text: String, changed: Bool) {
+    guard mcpServers.isEmpty == false else {
+      return ("", false)
+    }
+
+    let path = "\(ctx.root)/\(Self.mcpFile)"
+    var config = JSON.object([:])
+    if FileManager.default.fileExists(atPath: path) {
+      guard let read = try? JSON.read(file: URL(fileURLWithPath: path)), read.object != nil,
+        read["mcpServers"].isNull || read["mcpServers"].object != nil
+      else {
+        throw Failure(
+          "\(Self.mcpFile) isn't a JSON object with its mcpServers an object, so Xcode's MCP server can't be added to it: fix it, then install again"
+        )
+      }
+
+      config = read
+    }
+    let servers = config["mcpServers"].fields.merging(mcpServers) { _, framework in framework }
+    guard JSON.object(servers) != config["mcpServers"] else {
+      return ("", false)
+    }
+
+    config["mcpServers"] = .object(servers)
+    return try (config.text() + "\n", true)
+  }
+
+  /// The project's .codex/config.toml with the flow's block, and whether that changed it. The flow's entries
+  /// outside the block, as versions before 3.0.0 wrote the whole file, throw: TOML refuses a table defined twice,
+  /// and the hook would run twice. A table the block doesn't define, as Xcode's without the Apple set, is the
+  /// project's
+  func codexConfig() throws -> (text: String, changed: Bool) {
+    let merged = merged(Self.codexFile, codexBlock, marker: "# ")
+    let outside = merged.text.replacing(codexBlock, with: "")
+    if (["pre-tool-use"] + (codexXcode.isEmpty ? [] : ["[mcp_servers.xcode]"])).contains(where: outside.contains) {
+      throw Failure(
+        "\(Self.codexFile) has the flow's entries outside its dev-flow block, as versions before 3.0.0 wrote the whole file: remove them, or the file when nothing else in it is the project's, then install again"
+      )
+    }
+    return merged
   }
 
   /// What's wrong with the project's block, or nil
@@ -403,11 +468,29 @@ struct Setup {
     }
   }
 
+  /// What's wrong with the flow's entries in .mcp.json and .codex/config.toml: a file install can't merge them
+  /// into, by its reason, or one it would change
+  func mergeProblems() -> [String] {
+    let merges: [(problem: String, merge: () throws -> (text: String, changed: Bool))] = [
+      (
+        "\(Self.mcpFile) doesn't give the agents Xcode's MCP server, as version \(version) does for the apple set", mcp,
+      ),
+      ("\(Self.codexFile) has no dev-flow block, or not version \(version)'s", codexConfig),
+    ]
+    return merges.compactMap { problem, merge in
+      do {
+        return try merge().changed ? "\(problem): run ./Scripts/dev install" : nil
+      } catch {
+        return "\(error)"
+      }
+    }
+  }
+
   // MARK: Private
 
-  private func blockRange(in text: String) -> Range<String.Index>? {
-    guard let start = text.range(of: Self.opening),
-      let end = text.range(of: Self.closing, range: start.upperBound..<text.endIndex)
+  private func blockRange(in text: String, marker: String = "") -> Range<String.Index>? {
+    guard let start = text.range(of: marker + Self.opening),
+      let end = text.range(of: marker + Self.closing, range: start.upperBound..<text.endIndex)
     else {
       return nil
     }
@@ -419,9 +502,10 @@ struct Setup {
 // MARK: - InstallCommand
 
 /// install.sh: sets a project up on the framework it runs on, and again after a version bump: the link to the
-/// framework, the bootstrap and the shims, the hooks, the skills and the process doc, the PR template, the
-/// agents' MCP configs, the Claude hook among the project's settings, and the block of AGENTS.md. Everything
-/// outside the block and the hook is the project's. A second run changes nothing.
+/// framework, the bootstrap and the shims, the hooks, the skills and the process doc, the PR template, the block
+/// of AGENTS.md, and the flow's entries among the project's own: the Claude hook in its settings, Codex's block of
+/// .codex/config.toml, and for the Apple set Xcode's MCP server in .mcp.json. Everything outside the blocks and
+/// those entries is the project's. A second run changes nothing.
 public enum InstallCommand {
   // MARK: Public
 
@@ -430,8 +514,9 @@ public enum InstallCommand {
       throw Usage.show(usage)
     }
     let setup = try Setup(ctx, framework: framework(ctx))
-    // Read before anything is written, so settings it can't read leave the project as it was
+    // Read before anything is written, so a file it can't merge into leaves the project as it was
     let settings = try setup.settings()
+    let merges = try [(Setup.mcpFile, setup.mcp()), (Setup.codexFile, setup.codexConfig())]
     var written: [String] = []
     for item in setup.items {
       if let path = try setup.write(item) {
@@ -451,7 +536,7 @@ public enum InstallCommand {
 
       written.append("core.hooksPath = \(hooks)")
     }
-    let agents = setup.agents()
+    let agents = setup.merged("AGENTS.md", setup.block)
     if agents.changed {
       try agents.text.write(toFile: "\(ctx.root)/AGENTS.md", atomically: true, encoding: .utf8)
       written.append("AGENTS.md (the dev-flow \(setup.version) block)")
@@ -460,6 +545,14 @@ public enum InstallCommand {
       try FileManager.default.createDirectory(atPath: "\(ctx.root)/.claude", withIntermediateDirectories: true)
       try settings.text.write(toFile: "\(ctx.root)/\(Setup.settingsFile)", atomically: true, encoding: .utf8)
       written.append("\(Setup.settingsFile) (the agents' guardrails)")
+    }
+    for (file, merge) in merges where merge.changed {
+      let path = "\(ctx.root)/\(file)"
+      try FileManager.default.createDirectory(
+        atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+      )
+      try merge.text.write(toFile: path, atomically: true, encoding: .utf8)
+      written.append("\(file) (the flow's entries)")
     }
     if written.isEmpty {
       Log.success("The project is set up for dev-flow \(setup.version); nothing to change")
@@ -479,10 +572,11 @@ public enum InstallCommand {
     Sets the project up on the framework its thin package pins, or on the folder DEV_FLOW_PATH names: the
     link .dev/framework to the framework's files, the bootstrap and the shims in Scripts/, the git hooks, the
     skills of the configured sets into .agents/skills and .claude/skills, where it removes its links to any
-    skill they no longer hold, Docs/development-process.md, the PR template, .mcp.json, .codex/config.toml
-    with the agents' guardrails hook, the same hook among the project's own settings in .claude/settings.json,
-    and the dev-flow block of AGENTS.md between its markers.
-    Everything outside the markers and the hook is the project's. Running it again changes nothing.
+    skill they no longer hold, Docs/development-process.md, the PR template, the dev-flow block of AGENTS.md
+    between its markers, and the flow's entries among the project's own: the agents' guardrails hook in
+    .claude/settings.json and in the dev-flow block of .codex/config.toml, and, when project.skills lists
+    apple, Xcode's MCP server in .mcp.json and in that block.
+    Everything outside the markers and those entries is the project's. Running it again changes nothing.
     """
 
   /// The framework's files to set the project up on: the override, this checkout when it's the framework, or
@@ -558,6 +652,7 @@ public enum DoctorCommand {
     if let problem = setup.settingsProblem() {
       problems.append(problem)
     }
+    problems += setup.mergeProblems()
     if let latest = Framework.latestTag(of: framework, ctx) {
       let note = latest == setup.version ? "the latest" : "the latest tag is \(latest)"
       Log.info("dev-flow \(setup.version), \(note)")
@@ -582,22 +677,33 @@ public enum DoctorCommand {
     Checks the project's setup against the framework version it runs on, and exits 1 naming each problem: a
     missing shim, hooks not installed, an invalid or incomplete config, a missing or dangling skill or doc link,
     a link to a skill no configured set holds, an AGENTS.md block missing or of another version, a PR template
-    or MCP config differing from the version's, Claude's settings without the guardrails' hook.
+    differing from the version's, Claude's settings without the guardrails' hook, a .codex/config.toml without
+    the version's block or with the flow's entries outside it, and, for the apple set, a .mcp.json without
+    Xcode's MCP server.
     It reports the version against the latest tag, and a path override in use. It warns of what this computer
     lacks for the flow: mise, gh, the review command of each family the reviewers are of, signed in for codex and
-    claude, the vault the main checkout's .dev/.env sets and its folder, and Xcode's permission when the
-    project's agents use its MCP server. It also warns of a stage owned by the developer's role before 1.6.0,
-    and of a project.vault in the config, which .dev/.env holds now.
+    claude where a reviewer runs, in the environment DEV_FLOW_REVIEWER_ENV adds to, the vault the main
+    checkout's .dev/.env sets and its folder, and Xcode's permission when the project's agents use its MCP
+    server. It also warns of a stage owned by the developer's role before 1.6.0, and of a project.vault in the
+    config, which .dev/.env holds now.
     """
 
   /// What this computer lacks for the flow that doctor can check, as the README's "A new computer" lists it:
   /// warnings, since dev install fixes none of them
   static func computerWarnings(_ ctx: Context) -> [String] {
-    var tools: [(command: [String], fix: String)] = [
-      (["mise", "--version"], "mise isn't installed, and it installs the tools a project pins: brew install mise"),
-      (["gh", "auth", "status"], "gh isn't installed or signed in, or GitHub can't be reached: gh auth login"),
+    var tools: [(command: [String], fix: String, ctx: Context)] = [
+      (
+        ["mise", "--version"], "mise isn't installed, and it installs the tools a project pins: brew install mise", ctx,
+      ),
+      (["gh", "auth", "status"], "gh isn't installed or signed in, or GitHub can't be reached: gh auth login", ctx),
     ]
-    // The review command of each family the config's reviewers are of, as this computer runs it (Agents)
+    // The review command of each family the config's reviewers are of, as this computer runs it (Agents), signed in
+    // in the environment a review runs it in
+    let reviewer = Context(
+      root: ctx.root, scripts: ctx.scripts, callerDirectory: ctx.callerDirectory, environment: Review.environment(ctx),
+    )
+    let needs =
+      "or name what its sign-in needs, such as its config folder, in DEV_FLOW_REVIEWER_ENV in \(ctx.vaultFile)"
     var reviews: [String] = []
     let config = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))) ?? .null
     let reviewed = Dictionary(grouping: config["families"].fields.keys.sorted()) {
@@ -612,11 +718,20 @@ public enum DoctorCommand {
         )
 
       case "codex":
-        tools.append((["codex", "login", "status"], "codex isn't installed or signed in, and \(whose): codex login"))
+        tools.append(
+          (
+            ["codex", "login", "status"],
+            "codex isn't installed or signed in where a reviewer runs, and \(whose): codex login, \(needs)", reviewer,
+          )
+        )
 
       case "claude":
         tools.append(
-          (["claude", "auth", "status"], "claude isn't installed or signed in, and \(whose): claude auth login")
+          (
+            ["claude", "auth", "status"],
+            "claude isn't installed or signed in where a reviewer runs, and \(whose): claude auth login, \(needs)",
+            reviewer,
+          )
         )
 
       case let command?:
@@ -626,7 +741,7 @@ public enum DoctorCommand {
       }
     }
     var warnings = tools.filter { tool in
-      let result = ctx.capture(tool.command, errorOutput: .discard)
+      let result = tool.ctx.capture(tool.command, errorOutput: .discard)
       // claude's status is JSON, whose loggedIn says it whatever the exit status
       let json =
         tool.command[0] == "claude" ? try? JSONDecoder().decode(JSON.self, from: Data(result.stdout.utf8)) : nil

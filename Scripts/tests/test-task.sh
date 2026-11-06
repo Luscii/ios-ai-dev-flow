@@ -909,7 +909,8 @@ expect "A skipped verify-ui records its reason, and the agent's captures are the
   -a "$(state '.candidates[0].ui | "\(.captures | length) \(.step.source) \(.step.reason)"')" = "1 skip The session verifies the UI itself" \
   -a "$(state '.steps[-1] | "\(.status) \(.reason)"')" = "skipped The session verifies the UI itself" \
   -a -n "$(grep -F "verify-ui skipped: The session verifies the UI itself" <<< "$output")"
-# A capture an earlier version kept, as HEIC or without a caption, stays behind, said, and alone it's no capture
+# A capture an earlier version kept, as HEIC or without a caption, refuses the candidate, naming each, until the
+# session drops it, which the candidate records for the reviewer; alone, once dropped, it leaves no capture
 with_verify_ui '{skip: "The session verifies the UI itself"}'
 "$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Home" > /dev/null 2>&1
 EVIDENCE="$REPO/.dev/tasks/chore-race-screen/evidence"
@@ -919,10 +920,17 @@ jq '. + [(.[0] | .id = 2 | .file = "2-old.heic"), (.[0] | .id = 3 | .file = "3-o
   "$EVIDENCE/evidence.json" > "$TMP/evidence.json" && mv "$TMP/evidence.json" "$EVIDENCE/evidence.json"
 output="$(task candidate)"
 status=$?
-expect "A capture the page can't show stays behind, saying why, and the others are the candidate's" test "$status" -eq 0 \
+expect "A capture the page can't show refuses the candidate, naming each and how to drop it" test "$status" -eq 1 \
+  -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "The captures' page can't show capture 2 (2-old.heic), 3 (3-old.png) of this commit" <<< "$output")" \
+  -a -n "$(grep -F "then drop it: evidence.sh drop <id>... --reason <why>" <<< "$output")"
+"$REPO/Scripts/evidence.sh" drop 2 3 --reason "Kept before captions" > /dev/null 2>&1
+output="$(task candidate)"
+status=$?
+expect "Once they're dropped, the others are the candidate's, and it records the dropped ones" test "$status" -eq 0 \
   -a "$(state '[.candidates[0].ui.captures[].id] | map(tostring) | join(" ")')" = "1" \
-  -a -n "$(grep -F "2-old.heic stays behind, since a browser doesn't show it" <<< "$output")" \
-  -a -n "$(grep -F "3-old.png stays behind, since it has no caption" <<< "$output")"
+  -a "$(state '[.candidates[0].ui.dropped[] | "\(.id) \(.dropped.reason)"] | join(", ")')" \
+  = "2 Kept before captions, 3 Kept before captions"
 with_verify_ui '{skip: "The session verifies the UI itself"}'
 mkdir -p "$EVIDENCE"
 printf "shot" > "$EVIDENCE/1-old.heic"
@@ -930,7 +938,13 @@ printf "shot" > "$EVIDENCE/1-old.heic"
 jq '.[0].file = "1-old.heic"' "$EVIDENCE/evidence.json" > "$TMP/evidence.json" && mv "$TMP/evidence.json" "$EVIDENCE/evidence.json"
 output="$(task candidate)"
 status=$?
-expect "With none the page can show, the candidate has no capture" test "$status" -eq 1 \
+expect "With only one the page can't show, the refusal names it" test "$status" -eq 1 \
+  -a -n "$(grep -F "can't show capture 1 (1-old.heic) of this commit" <<< "$output")" \
+  -a "$(state '.candidates // [] | length')" = "0"
+"$REPO/Scripts/evidence.sh" drop 1 --reason "Kept before captions" > /dev/null 2>&1
+output="$(task candidate)"
+status=$?
+expect "and once it's dropped, the candidate has no capture" test "$status" -eq 1 \
   -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
 # Back to the candidate the review cases below continue from
 reset

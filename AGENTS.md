@@ -156,7 +156,7 @@ swift test                   # Run the Swift suites; the S5 check
 ./Scripts/merged.sh          # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed
 ./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
 ./Scripts/setup-hooks.sh     # Install the git hooks (pre-commit: no commit on main; pre-push: main, publish's pushes, size limit)
-./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start Claude in it
+./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start a session in it
 ./Scripts/install.sh         # Set a project up on the framework: shims, hooks, skills, doc, templates, AGENTS.md
 ./Scripts/doctor.sh          # Check a project's setup against the framework version it runs on
 ./Scripts/config.sh          # Print a value of .dev/config.json: config <key>

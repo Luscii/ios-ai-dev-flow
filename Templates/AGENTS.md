@@ -73,8 +73,8 @@ The hard rules:
   developer reviews the PR (S9), and only the developer merges.
 - When you're asked to review a PR, work in the PR's own worktree, read its
   `.dev/review/<PR number>/` first, check the diff against the project's vision and
-  a visual change against the Human Interface Guidelines, change nothing, push
-  nothing, and post your findings as comments on the PR.
+  a visual change against its design guidelines, change nothing, push nothing, and
+  post your findings as comments on the PR.
 - Fix the local review's findings without waiting to be asked: Critical and High
   always, Medium unless the developer accepts its risk. Low ones wait, listed in the
   report. Ask the developer before rejecting a finding, accepting a risk, or a fix

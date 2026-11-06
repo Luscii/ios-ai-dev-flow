@@ -77,7 +77,7 @@ public enum Tool {
       run: SetupHooksCommand.run,
     ),
     Command(
-      name: "wt", summary: "Make a ticket's worktree from origin/main (new), or pick one and start Claude in it",
+      name: "wt", summary: "Make a ticket's worktree from origin/main (new), or pick one and start a session in it",
       run: WorktreeCommand.run,
     ),
     Command(

@@ -205,6 +205,12 @@ runs() {
   grep -c "^$1$" "$TMP/checks.log" 2> /dev/null || true
 }
 
+# copy_of <file>: the name of a context file's copy in a review's folder, the first 8 hex digits of its path's hash
+# before its own name
+copy_of() {
+  echo "$(printf '%s' "$1" | shasum -a 256 | cut -c1-8)-$(basename "$1")"
+}
+
 pass() {
   echo "ok:   $1"
 }
@@ -246,9 +252,8 @@ expect "Start shows the checklist and stops at S1, the session's" test "$status"
 says "[>] S1  Requirements and risk assessment · session: claude-opus-5-5 at high" \
   && says "Next: S1 Requirements and risk assessment · session: claude-opus-5-5 at high" && says "task.sh classify"
 expect "Start says who works the active stage, and what's next" test $? -eq 0
-says ".mcp.json doesn't give its agent Xcode's MCP server" && says ".codex/config.toml doesn't give its agent"
-expect "Start reports that neither family can render previews from this worktree" test $? -eq 0
-expect "Start finds that this gh attaches screenshots" test -z "$(grep -F "can't attach screenshots" <<< "$output")"
+! says "MCP" && ! says "attach screenshots"
+expect "Start warns of nothing Xcode's MCP server needs, since the project's agents don't use it" test $? -eq 0
 expect "Start keeps the context for every review" test "$(state '.context[0]')" = "$TMP/ticket.md"
 
 task classify routine --reason "A fix on an established pattern" > /dev/null
@@ -280,7 +285,7 @@ expect "The candidate goes to GPT-6.1 Sol at high, and once accepted S7 and S8 c
   -a "$(head -2 "$TMP/calls.log" | tail -1)" = "exec" -a "$(state '.stages[6].status')" = "completed" \
   -a "$(state '.stages[7].status')" = "completed"
 grep -qxF "gpt-6.1-sol" "$TMP/calls.log" && grep -qxF 'model_reasoning_effort="high"' "$TMP/calls.log" \
-  && grep -q "context/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
+  && grep -qF "context/$(copy_of "$TMP/ticket.md")" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 expect "The reviewer runs as GPT-6.1 Sol at high and reads the saved context" test $? -eq 0
 says "Handing S7 Independent local review to the reviewer: gpt-6.1-sol at high" && says "Open the PR: publish.sh"
 expect "The handoff is shown, and the first PR is the session's to open" test $? -eq 0
@@ -543,7 +548,7 @@ expect "The third run is a new review, which passes the candidate" test "$status
   -a "$(state '.reviews | length')" = "2" -a "$(grep -cx "resume" "$TMP/calls.log")" = "1" \
   -a "$(state '.stages[7].status')" = "completed"
 says "in a new review, since review 1's last two runs failed the same way: Its answer isn't the code review's result" \
-  && grep -q "context/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/2/handoff.md"
+  && grep -qF "context/$(copy_of "$TMP/ticket.md")" "$REPO/.dev/tasks/chore-race-screen/reviews/2/handoff.md"
 expect "It says why the review starts afresh, and the new review reads the saved context" test $? -eq 0
 
 # A review run by hand, with no --context, gets the context the task saved too
@@ -555,7 +560,7 @@ task stage S7 active > /dev/null
 output="$(cd "$REPO" && env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/review.sh code 2>&1)"
 status=$?
 expect "A review run by hand reads the context the task saved, with no --context" test "$status" -eq 0 \
-  -a -n "$(grep -F ".dev/tasks/chore-race-screen/reviews/1/context/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md")"
+  -a -n "$(grep -F ".dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/ticket.md")" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md")"
 
 # What only the developer decides stops the flow: a question, and a fix beyond the ticket
 
@@ -707,6 +712,29 @@ expect "A task 2.2.0 took past S4 goes back through S4 once, recording its tree,
   test "$status" -eq 0 -a "$(state '.stages[3].history | length')" = "1" \
   -a "$(state '.stages[3].tree')" = "$(git -C "$REPO" rev-parse 'HEAD^{tree}')" \
   -a "$(state '.stages[5].status')" = "active" -a "$(runs test)" = "1"
+
+# Where the project's agents use Xcode's MCP server, the start checks what the stages need from this Mac: with a
+# .mcp.json naming it, an xcrun that finds the bridge and permits the checkout, and a gh that attaches, only Codex's
+# config, which doesn't name it, is warned of
+mkdir -p "$TMP/xcode"
+cat > "$TMP/xcode/xcrun" <<EOF
+#!/bin/bash
+case "\$*" in
+  "--find mcpbridge") echo /usr/bin/mcpbridge ;;
+  "mcp-server status --format json")
+    echo '{"openWorkspaces": [], "permission": {"enabled": true, "permittedFolders": [{"id": "A", "subtreeRoot": "$REPO"}]}, "running": true}' ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$TMP/xcode/xcrun"
+reset
+printf '{"mcpServers": {"xcode": {"type": "stdio", "command": "xcrun", "args": ["mcpbridge"]}}}\n' > "$REPO/.mcp.json"
+output="$(export PATH="$TMP/xcode:$PATH"; flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md")"
+status=$?
+[ "$status" -eq 0 ] && says ".codex/config.toml doesn't give its agent Xcode's MCP server" && ! says ".mcp.json doesn't give" \
+  && ! says "Xcode has no MCP bridge" && ! says "attach screenshots"
+expect "Where the agents use Xcode's MCP server, the start warns of what this Mac and the configs lack for it" test $? -eq 0
+rm "$REPO/.mcp.json"
 
 # A start waits for the runner holding the worktree's lock, so it can't overwrite the task that runner advances
 reset

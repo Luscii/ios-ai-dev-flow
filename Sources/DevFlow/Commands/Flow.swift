@@ -114,9 +114,9 @@ public enum FlowCommand {
           "Give the reviewers a chore's short note with its why and what done looks like: --context <file>"
         )
       }
-      // Claude Code gives its session's effort in CLAUDE_EFFORT, so a start without --effort needn't remember it
-      if effort.isEmpty, ctx.environment["CLAUDECODE"]?.isEmpty == false {
-        effort = ctx.environment["CLAUDE_EFFORT"] ?? ""
+      // The effort the session's CLI gives in its shell (Agents), so a start without --effort needn't remember it
+      if effort.isEmpty {
+        effort = Agents.effort(ctx: ctx) ?? ""
       }
       _ = try task.start(model: model, effort: effort)
       try task.update { state in
@@ -163,9 +163,10 @@ public enum FlowCommand {
       )
     }
 
-    // What the stages need from this Mac, beyond the reviewer's command, which the start refused without. Previews
-    // or screenshots that can't be attached are reported, so the session says which check stood in.
-    if starting {
+    // What the stages need from this Mac, where the project's agents use Xcode's MCP server, beyond the reviewer's
+    // command, which the start refused without. Previews or screenshots that can't be attached are reported, so the
+    // session says which check stood in.
+    if starting, StartGates.usesXcode(ctx) {
       if ctx.capture(["xcrun", "--find", "mcpbridge"], errorOutput: .discard).succeeded == false {
         Log.warning(
           "Xcode has no MCP bridge (xcrun mcpbridge), so no preview renders. Say so, and which simulator check stands in."

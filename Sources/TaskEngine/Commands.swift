@@ -427,11 +427,12 @@ extension TaskState {
   /// Completes S6: records this commit as the review candidate, with its diff, its checks, and the captures. A
   /// candidate without UI whose changes ui.detect matched (`detected`) needs what keeps the screen the same
   /// (`override`); a visual one, a preview capture naming each changed file with previews (`previewed`) as its
-  /// source, or why none can (`noPreview`)
+  /// source, or why none can (`noPreview`), and it keeps the captures of its source the session dropped
+  /// (`dropped`), for the reviewer
   public mutating func recordCandidate(
     id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
     reason: String, step: JSON = .null, detected: [String] = [], override: String = "", previewed: [String] = [],
-    noPreview: String = "",
+    noPreview: String = "", dropped: [JSON] = [],
   ) throws {
     let stamp = JSON.string(now)
     guard isTicket, stageStatus("S6") == "active" else {
@@ -475,6 +476,9 @@ extension TaskState {
         "files": .array(previewed.map { .string($0) }), "uncovered": .array(uncovered.map { .string($0) }),
         "reason": uncovered.isEmpty ? .null : .string(noPreview),
       ]
+    }
+    if noUI == false, dropped.isEmpty == false {
+      ui["dropped"] = .array(dropped)
     }
     json["candidates"].append([
       "id": .int(id), "commit": .string(commit), "base": .string(base), "tree": .string(tree), "diff": .string(diff),
