@@ -67,6 +67,13 @@ public enum EvidenceCommand {
       for image in images {
         try ctx.requireFile(image)
       }
+      let unshown = Self.unshown(images).map { ($0 as NSString).lastPathComponent }
+      guard unshown.isEmpty else {
+        throw Failure(
+          "A browser doesn't show \(unshown.joined(separator: ", ")), so the captures' page couldn't either. Keep PNG, JPEG, GIF or WebP: sips -s format png <image> --out <copy>.png converts one"
+        )
+      }
+
       // Each source by its path in the worktree, as git names it, given from the worktree's root
       let paths = try sources.map { source -> String in
         let path = source.hasPrefix("/") ? source : "\(ctx.root)/\(source)"
@@ -137,8 +144,9 @@ public enum EvidenceCommand {
     Commands:
       add <preview|simulator> <image>... --caption <text> [--sources <path>...]
                                      Keep captures of this worktree as it is now, right after taking them,
-                                     with what they show, their label on the captures' page, and the
-                                     files or folders whose source renders it, from the worktree's root
+                                     as PNG, JPEG, GIF or WebP, with what they show, their label on the
+                                     captures' page, and the files or folders whose source renders it,
+                                     from the worktree's root
       list [--candidate <commit>]    List the captures, each current or exploratory for the candidate
                                      (the worktree as it is now by default); exits 1 when none is current
 
@@ -151,12 +159,14 @@ public enum EvidenceCommand {
     """
 
   static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff"]
+  /// The images every browser shows, and so the captures' page: a capture is one of them
+  static let shownExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
 
   /// Whether a capture shows the source of a tree: the tree it was taken of, or a later one whose changes
   /// touch none of the sources it names
   /// Takes in what a verify-ui step left in its captures folder: each image under previews/ and simulator/, with
   /// the caption captions.json ({"<file>": "<text>"}) gives it, as a capture of the worktree's source now, and none
-  /// when an image has no caption. Returns how many.
+  /// when an image has no caption or is one a browser doesn't show. Returns how many.
   static func take(from folder: String, ctx: Context) throws -> Int {
     let captions = (try? JSON.read(file: URL(fileURLWithPath: "\(folder)/captions.json"))) ?? .null
     var images: [(String, String, String)] = []
@@ -169,7 +179,13 @@ public enum EvidenceCommand {
         )
       }
     }
-    // Every capture has its caption, its label on the captures' page
+    // Every capture is an image a browser shows, with its caption, its label on the captures' page
+    let unshown = Self.unshown(images.map(\.0)).map { String($0.dropFirst(folder.count + 1)) }
+    if unshown.isEmpty == false {
+      throw Failure(
+        "verify-ui left \(unshown.joined(separator: ", ")), which a browser doesn't show, so none of its captures was taken in. Write PNG, JPEG, GIF or WebP"
+      )
+    }
     let uncaptioned = images.filter(\.2.isEmpty).map { String($0.0.dropFirst(folder.count + 1)) }
     if uncaptioned.isEmpty == false {
       throw Failure(
@@ -278,6 +294,11 @@ public enum EvidenceCommand {
       """
     try page.write(toFile: "\(folder)/index.html", atomically: true, encoding: .utf8)
     return "\(folder)/index.html"
+  }
+
+  /// The images among the paths that a browser doesn't show, which the captures' page couldn't either
+  static func unshown(_ paths: [String]) -> [String] {
+    paths.filter { shownExtensions.contains(($0 as NSString).pathExtension.lowercased()) == false }
   }
 
   /// Text as HTML shows it, in an element or an attribute

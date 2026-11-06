@@ -741,6 +741,17 @@ status=$?
 expect "An image captions.json doesn't caption refuses the candidate, naming it, with nothing taken in" test "$status" -eq 1 \
   -a -n "$(grep -F "captions.json gives no caption to previews/row.png, so none of verify-ui's captures was taken in" <<< "$output")" \
   -a "$(state '.candidates // [] | length')" = "0" -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
+cat > "$TMP/steps/verify-ui-tiff" <<EOF
+#!/bin/bash
+printf "shot" > "\$DEV_FLOW_CAPTURES/simulator/home.tiff"
+echo '{"home.tiff": "Home"}' > "\$DEV_FLOW_CAPTURES/captions.json"
+EOF
+with_verify_ui "\"bash $TMP/steps/verify-ui-tiff\""
+output="$(task candidate)"
+status=$?
+expect "An image a browser doesn't show refuses the candidate, naming it, with nothing taken in" test "$status" -eq 1 \
+  -a -n "$(grep -F "verify-ui left simulator/home.tiff, which a browser doesn't show, so none of its captures was taken in" <<< "$output")" \
+  -a "$(state '.candidates // [] | length')" = "0" -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
 with_verify_ui "\"git -C $REPO -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m Moved\""
 output="$(task candidate)"
 status=$?

@@ -75,6 +75,11 @@ output="$(evidence add simulator "$TMP/shots/race-dark.png")"
 status=$?
 expect "A capture without a caption is refused, and nothing is kept" test "$status" -ne 0 \
   -a "$(jq length "$EVIDENCE/evidence.json")" -eq 2 -a -n "$(grep -F "Give what the images show: --caption <text>" <<< "$output")"
+printf 'heic' > "$TMP/shots/race.heic"
+output="$(evidence add simulator "$TMP/shots/race.heic" --caption "Race screen")"
+status=$?
+expect "A capture a browser doesn't show is refused, naming it, and nothing is kept" test "$status" -ne 0 \
+  -a "$(jq length "$EVIDENCE/evidence.json")" -eq 2 -a -n "$(grep -F "A browser doesn't show race.heic" <<< "$output")"
 
 # Committed as they were, the captures are current for that candidate
 CANDIDATE="$(commit "Add the splits")"
