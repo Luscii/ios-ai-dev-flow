@@ -288,7 +288,7 @@ jq '.reviews[0].reviewer.reason = "Only Claude is set up here"' "$REPO/.dev/task
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "The report names a reviewer of the session's own family, with the config's reason" test "$status" -eq 0 \
-  && has "**Same-family reviewer**, as the config allows: Only Claude is set up here." "$TMP/fake/body.md"
+  -a -n "$(grep -F "**Same-family reviewer**, as the config allows: Only Claude is set up here." "$TMP/fake/body.md")"
 
 # A task that started without the agents' hook says so in the report, with the session's reason
 reset
@@ -664,7 +664,7 @@ task stage S8 completed > /dev/null
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "A report quoting a mention and a comment is published" test "$status" -eq 0 \
-  && has "Ask Claude, as &lt;!-- this --> says." "$TMP/fake/body.md"
+  -a -n "$(grep -F "Ask Claude, as &lt;!-- this --> says." "$TMP/fake/body.md")"
 expect "With neither left in the body" test -z "$(grep -iF "@claude" "$TMP/fake/body.md")" \
   -a "$(grep -c "<!--" "$TMP/fake/body.md")" = "2"
 
