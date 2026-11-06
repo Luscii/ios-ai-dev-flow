@@ -129,7 +129,10 @@ hard rules:
 - Every change that a project will see goes in `CHANGELOG.md` under Unreleased: a
   stricter gate, or an optional config key whose absence keeps the old behavior, is
   a minor version; a change a project must migrate (a renamed, removed or required
-  config key, or the `.dev/` layout) a major one with a `dev migrate` step.
+  config key, the `.dev/` layout, or a removed skill) a major one with a `dev migrate`
+  step. A migration that must run on the version before, such as copying a removed
+  skill while its link still resolves, is written out in the changelog instead, as
+  commands to run before the bump.
 
 ## Commands
 

@@ -1,6 +1,6 @@
 # Changelog
 
-Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
+Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, the `.dev/` layout, or a removed skill) a major one, with a `dev migrate` step. A migration that must run on the version before, such as copying a removed skill while its link still resolves, is written out in its version's entry instead, as commands to run before the bump.
 
 ## 2.0.0
 
