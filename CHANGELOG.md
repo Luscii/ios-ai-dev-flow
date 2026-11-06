@@ -1,6 +1,35 @@
 # Changelog
 
-Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, or the `.dev/` layout) a major one, with a `dev migrate` step.
+Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, the `.dev/` layout, or a removed skill) a major one, with a `dev migrate` step. A migration that must run on the version before, such as copying a removed skill while its link still resolves, is written out in its version's entry instead, as commands to run before the bump.
+
+## 2.0.0
+
+Skills any project can use: the skills that assume one app's architecture leave the framework, and the ones that stay carry no app's names.
+
+- The ten skills built on the Kit architecture are no longer dev-flow's, since the flow runs none of them and a project's layout stays in the project. They are `adding-view`, `adding-service`, `adding-preview`, `adding-mocked-protocol`, `dependency-injection` and `package-folder-structure` from `process`, and `adding-kit-package`, `swiftdata-models`, `localization` and `adding-feature-flag` from `apple`. A project that uses them keeps its own copies.
+- `run-tests`, `ux-design` and `validate-ui` move from `process` to `apple`. `process` holds what every project uses: `opening-pr`, `roadmap`, `sync-worktrees`, `writing-spec` and `writing-tickets`.
+- The skills that stay name no app:
+  - neutral examples replace the original app's;
+  - `roadmap` has no premium marker, and `bump-version` no timestamp build number;
+  - `deploy-device` says `<udid>` in place of a device's id;
+  - `opening-pr` and `writing-tickets` read the size target and limit from the config, and `opening-pr` reads the checks from it too, in place of an app's list;
+  - a skill that names one outside its set says what to do without it.
+- `config.sh checks` prints the checks S5 runs, `steps.check`, one `name: command` line each, as `opening-pr` and `run-tests` tell agents to run it. Before, it exited 1 in every project.
+- `dev install` removes its links to skills no configured set holds, whether a later version removed the skill or the config no longer lists its set, and says which. `dev doctor` names them.
+- The process doc and the AGENTS.md block name the removed skills as the project's own, when it has them. The block's rule that a plan changing a screen is designed with `ux-design` moves to its Apple rules.
+- `test-skills.sh` fails on the Kits, types and lint rules of the original app's architecture, on a device's id, and on a skill that names one outside its set with nothing to do without it.
+- Migration: a project that uses any of the ten keeps them as its own skills. Before the bump, while the links still resolve, copy each one in place of its links, from the project's root:
+
+  ```bash
+  for skill in adding-feature-flag adding-kit-package adding-mocked-protocol adding-preview adding-service \
+    adding-view dependency-injection localization package-folder-structure swiftdata-models; do
+    [ -L ".agents/skills/$skill" ] || continue
+    rm ".agents/skills/$skill" && cp -R .dev/framework/Skills/*/"$skill" ".agents/skills/$skill"
+    ln -sfn "../../.agents/skills/$skill" ".claude/skills/$skill"
+  done
+  ```
+
+  Then bump the pin and run `./Scripts/dev install`. It leaves the copies alone, moves the links of `run-tests`, `ux-design` and `validate-ui` into the `apple` set, and removes the links of any skill the sets no longer hold. The copies still read the project's `.dev/skills/<skill>.md` notes, which can also be folded into them. A project that lists only `process` adds `apple` to `project.skills` to keep `run-tests`, `ux-design` and `validate-ui`. There's no `dev migrate` step, since the copies come from the version before, which the bump replaces. A project that uses none of the ten needs nothing more than the install.
 
 ## 1.9.0
 

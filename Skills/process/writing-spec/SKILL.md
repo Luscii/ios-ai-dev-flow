@@ -7,7 +7,7 @@ description: Turn an approved plan for a new feature into a spec note in the Obs
 
 A new feature moves from idea to code in five steps (see `Docs/development-process.md`):
 
-1. Grill the idea with the `grilling` skill.
+1. Grill the idea with the `grilling` skill, or without it by asking the developer about each open decision, one question at a time.
 2. Plan it in the chat, without entering plan mode.
 3. Write the spec with this skill.
 4. Split the spec into tickets with `writing-tickets`.
@@ -58,7 +58,7 @@ The links name the hub note and the roadmap note without their `.md`. The roadma
   - the development flag and the entry points it gates
   - interfaces
   - trade-offs, and rejected alternatives with the reason each was rejected
-  - every choice that differs from Apple's (a custom control, a third-party library, a pattern no Apple app uses), with the reason it outweighs the long-term cost (`Docs/vision.md`)
+  - every choice that differs from Apple's (a custom control, a third-party library, a pattern no Apple app uses), with the reason it outweighs the long-term cost (`Docs/vision.md`, when the project has one)
 
   This section is where decisions are recorded; there are no separate ADRs. Name modules and types, not file paths or line numbers.
 - **Testing Decisions**: which behaviors get tested and at what level, including the flag's gate tests.

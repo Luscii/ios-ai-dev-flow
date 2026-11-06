@@ -1,7 +1,8 @@
 #!/bin/bash
 # Regression tests for the generic skills and the process doc: the two sets hold the skills they name, each
-# skill is named after its folder and reads the project's notes for it, none carries a project's values, and
-# every link in them resolves from a project that dev install set up on them
+# skill is named after its folder and reads the project's notes for it, none carries a project's values or one
+# app architecture's names, one outside its set is named with what to do without it, and every link in them
+# resolves from a project that dev install set up on them
 #
 # Usage: ./Scripts/tests/test-skills.sh
 
@@ -38,9 +39,9 @@ expect() {
 
 # The sets and their skills, as the spec names them
 output="$(ls "$REPO/Skills/process" | tr '\n' ' ')"
-expect "the process set holds its skills" '[ "$output" = "adding-mocked-protocol adding-preview adding-service adding-view dependency-injection opening-pr package-folder-structure roadmap run-tests sync-worktrees ux-design validate-ui writing-spec writing-tickets " ]'
+expect "the process set holds its skills" '[ "$output" = "opening-pr roadmap sync-worktrees writing-spec writing-tickets " ]'
 output="$(ls "$REPO/Skills/apple" | tr '\n' ' ')"
-expect "the apple set holds its skills" '[ "$output" = "adding-feature-flag adding-kit-package bump-version deploy-device localization release-notes swiftdata-models " ]'
+expect "the apple set holds its skills" '[ "$output" = "bump-version deploy-device release-notes run-tests ux-design validate-ui " ]'
 
 # Each skill is named after its folder, says when to use it, and reads the project's notes for it
 output=""
@@ -58,6 +59,34 @@ expect "each skill is named after its folder and reads its notes" '[ -z "$output
 output="$(grep -rn -i -E 'hatilustudio|Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]' \
   "$REPO/Skills" "$REPO/Docs/development-process.md")"
 expect "no skill, and nothing in the doc, names a project's values" '[ -z "$output" ]'
+
+# No app architecture's names, since each project keeps the skills of its own: the Kits, types and lint rules
+# of the one the skills came from. And no device's id, an iPhone's or a simulator's
+kits='(Analytics|Bootstrap|Config|Container|Design|ErrorTracker|FeatureFlag|Localization|Model|ModelPreview|TestSupport)Kit'
+types='AppInitializer|DataStoring|DesignAnimation|DevelopmentFlag|EmptyStateView|LocalDataStore|Registrable|ServiceContainer'
+rules='data_store_outside_services|explicit_kit_import_access|model_context_outside_data_store|service_container_in_tests|singleton_outside_container'
+ids='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
+output="$(grep -rn -E "\b($kits|$types)\b|$rules|$ids" "$REPO/Skills")"
+expect "no skill names one app architecture's Kits, types or lint rules, or a device's id" '[ -z "$output" ]'
+
+# A skill names one of another set, or of none, such as a computer's own, only with what to do without it: a
+# line that names it says so. Each set installs without the others
+output="$(python3 -I - "$REPO/Skills" <<'PY'
+import os, re, sys
+
+root = sys.argv[1]
+fallback = re.compile(r"without|otherwise|when (it|the project|the computer) (has|doesn't)", re.I)
+for kind in sorted(os.listdir(root)):
+    own = set(os.listdir(os.path.join(root, kind)))
+    for skill in sorted(own):
+        lines = open(os.path.join(root, kind, skill, "SKILL.md"), encoding="utf-8").read().split("\n")
+        named = {name for line in lines for name in re.findall(r"`([a-z][a-z0-9-]+)` skill", line)}
+        for name in sorted(named - own):
+            if not any(f"`{name}` skill" in line and fallback.search(line) for line in lines):
+                print(f"{kind}/{skill} names {name}, outside its set, with nothing to do without it")
+PY
+)"
+expect "a skill names one outside its set only with what to do without it" '[ -z "$output" ]'
 
 # A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a
 # project with its own vision and AGENTS.md, set up on it by install
@@ -77,7 +106,7 @@ echo "# App" > "$PROJECT/AGENTS.md"
 output="$(cd "$PROJECT" && DEV_FLOW_PATH="$FW" ./Scripts/dev install 2>&1)"
 status=$?
 expect "install sets the project up on the real skills" '[ "$status" -eq 0 ] \
-  && [ "$(ls "$PROJECT/.agents/skills" | wc -l | tr -d " ")" = 21 ] && [ "$(ls "$PROJECT/.claude/skills" | wc -l | tr -d " ")" = 21 ] \
+  && [ "$(ls "$PROJECT/.agents/skills" | wc -l | tr -d " ")" = 11 ] && [ "$(ls "$PROJECT/.claude/skills" | wc -l | tr -d " ")" = 11 ] \
   && [ -f "$PROJECT/.claude/skills/roadmap/SKILL.md" ] && [ -f "$PROJECT/Docs/development-process.md" ]'
 
 # Every link in the skills and the doc, read where the project has them: a relative path from the file's

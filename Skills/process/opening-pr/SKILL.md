@@ -9,6 +9,8 @@ The rules behind these steps are in `Docs/development-process.md` ("Task progres
 
 When `.dev/skills/opening-pr.md` exists, read it too: the project's own additions to these steps, such as a check it runs by hand.
 
+The UI steps below use the apple set's `validate-ui` skill and its `ux-design` skill. A project without that set checks its screens as `.dev/skills/opening-pr.md` says: when it doesn't say, ask the developer how, and write their answer there in the same PR.
+
 ## 1. Check the branch
 
 - The branch is `<type>/<kebab-slug>` (`feat`, `fix`, `chore`, `refactor`, `docs`, `test`), cut from `origin/main`, and not stacked on another unmerged branch.
@@ -26,17 +28,11 @@ Rebase only when `merge-tree` reports a conflict; squash merge doesn't need an u
 
 ## 3. Pass the checks (S4–S5)
 
-Commit the implementation with its tests and complete S4 (`./Scripts/task.sh stage S4 completed`). A change to Swift outside tests with no test added or changed is refused: add the tests it needs, or say why it needs none with `--no-tests --reason <why>`. `flow.sh` then runs the checks `.dev/config.json` lists (`./Scripts/config.sh checks`) on that commit, and reruns only the ones that haven't passed on it. An app's are:
+Commit the implementation with its tests and complete S4 (`./Scripts/task.sh stage S4 completed`). A change to Swift outside tests with no test added or changed is refused: add the tests it needs, or say why it needs none with `--no-tests --reason <why>`. `flow.sh` then runs the checks `.dev/config.json` lists on that commit, which `./Scripts/config.sh checks` prints, and reruns only the ones that haven't passed on it.
 
-```bash
-./Scripts/check.sh    # SwiftGen, Sourcery, format, lint, Kit dependencies, the script tests when Scripts/ changed, and the PR size limit
-./Scripts/build.sh    # Build the app for the simulator
-./Scripts/test.sh     # AllTests
-```
+Every check must pass on the commit. A check that changes the sources doesn't pass: commit what it regenerated or reformatted, and `flow.sh` checks the new commit. With the Apple commands, `test.sh` runs only the test bundles and never compiles the app or its extensions, which `build.sh` does, and `test.sh --kit <Kit>` is only for runs while iterating.
 
-Every check must pass on the commit. In an app, `test.sh` runs only the Kits' test bundles and never compiles the app or its extensions; `build.sh` does. A check that changes the sources doesn't pass: commit what `check.sh` regenerated or reformatted, and `flow.sh` checks the new commit. `test.sh --kit <Kit>` is only for runs while iterating.
-
-- **Over 300 counted lines**: fine up to 500, the hard limit, since 300 is the target for estimates and a PR often lands bigger. Only logic and infrastructure count, the development process's files included: tests, demo fixtures, generated files, localizations, other docs, and assets don't. Don't squeeze code to get under a number. Over 500, split the work. Going past 500 is the developer's decision and their push: give them the command to run themselves, `PR_SIZE_OVERRIDE="<reason>" ./Scripts/publish.sh …`, since only the developer sets the override and the agents' hook denies it in a command.
+- **Over the size target** (`./Scripts/config.sh size.target`): fine up to the hard limit (`size.limit`), since the target is for estimates and a PR often lands bigger. Only logic and infrastructure count, the development process's files included: tests, demo fixtures, generated files, localizations, other docs, and assets don't. Don't squeeze code to get under a number. Over the limit, split the work. Going past it is the developer's decision and their push: give them the command to run themselves, `PR_SIZE_OVERRIDE="<reason>" ./Scripts/publish.sh …`, since only the developer sets the override and the agents' hook denies it in a command.
 - **UI change**: verify it with the `validate-ui` skill: its components' previews first, through Xcode's MCP server, then in the simulator what previews can't show, in a subagent on the session's model and effort, as that skill describes, with the relevant flags on (`./Scripts/run.sh --flag <name>`). Check both flag states.
 
 ## 4. Record the candidate (S6)
@@ -72,7 +68,7 @@ Settle any open question before the PR exists, such as a decision the ticket did
   [--screenshot <capture id>[#<alt text>]]... [--artifact <artifact-folder>]
 ```
 
-- **Title**: a plain imperative sentence, like the history on `main` ("Keep event names as typed in the race form"). No `feat:` prefix and no trailing period, which `publish.sh` refuses. It becomes the squash commit subject.
+- **Title**: a plain imperative sentence, like the history on `main` ("Show the saved filter when the list reopens"). No `feat:` prefix and no trailing period, which `publish.sh` refuses. It becomes the squash commit subject.
 - **Body**: copy `.github/pull_request_template.md`, fill in every section, and delete the HTML comments. It becomes the squash commit body. Paste the `pr-size.sh` count into Size, and name the ticket note under Ticket. `publish.sh` refuses a body that misses a section or keeps a comment, whose Size isn't the count, whose Ticket isn't the task's note (None for a chore), whose Schema change or Flags disagree with the classification and the diff, or that links an Artifact or mentions an agent. After a fix changes the count, pass the body again with its new Size. When the PR lands several fixes, as a bundle of same-area bugs does, give each one its own section under What changed. Each should also be its own commit, so the reviewer can step through them. `publish.sh` adds the Local review section: the candidate, its checks, where the task's time went, the review's outcomes, and each finding fixed, decided, or deferred.
 - **Screenshots**: for a visual change, pick the captures that show it best (`evidence.sh list --candidate <commit>` lists their ids), with alt text. gh attaches them to the PR, and they're never committed.
 - **Artifact**: for a visual change, publish an Artifact with every screenshot, each labelled with what it shows, and in a PR with several fixes, which fix it shows. Keep the screenshots as separate image files with alt text, not embedded data, and pass its folder as `--artifact` on every publish of a visual candidate: `publish.sh` refuses one without it, or whose `index.html` leaves out an image in the folder. Never add the artifact to the PR: not in its body, its comments, or the repository.

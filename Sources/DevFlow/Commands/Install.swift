@@ -315,6 +315,19 @@ struct Setup {
     }
   }
 
+  /// The framework's skill links the project has that no configured set holds at this version: a skill a later
+  /// version removed, or one of a set the config no longer lists
+  func staleSkills() -> [String] {
+    let current = Set(items.map(\.path))
+    return [".agents/skills", ".claude/skills"].flatMap { home in
+      let names = (try? FileManager.default.contentsOfDirectory(atPath: "\(ctx.root)/\(home)")) ?? []
+      return names.sorted().map { "\(home)/\($0)" }.filter { path in
+        let target = try? FileManager.default.destinationOfSymbolicLink(atPath: "\(ctx.root)/\(path)")
+        return current.contains(path) == false && target?.hasPrefix("../../.dev/framework/Skills/") == true
+      }
+    }
+  }
+
   /// AGENTS.md with its block replaced, or added at the end, and whether that changed it
   func agents() -> (text: String, changed: Bool) {
     let existing = (try? String(contentsOfFile: "\(ctx.root)/AGENTS.md", encoding: .utf8)) ?? ""
@@ -419,6 +432,11 @@ public enum InstallCommand {
         written.append(path)
       }
     }
+    // Install made these links, so a skill the sets no longer hold leaves with its own
+    for path in setup.staleSkills() {
+      try FileManager.default.removeItem(atPath: "\(ctx.root)/\(path)")
+      written.append("\(path) removed: no configured set has it at \(setup.version)")
+    }
     let hooks = "Scripts/hooks"
     if ctx.git(["config", "core.hooksPath"]) != hooks {
       guard ctx.gitOutput(["config", "core.hooksPath", hooks], errorOutput: .terminal).succeeded else {
@@ -454,9 +472,10 @@ public enum InstallCommand {
 
     Sets the project up on the framework its thin package pins, or on the folder DEV_FLOW_PATH names: the
     link .dev/framework to the framework's files, the bootstrap and the shims in Scripts/, the git hooks, the
-    skills of the configured sets into .agents/skills and .claude/skills, Docs/development-process.md, the
-    PR template, .mcp.json, .codex/config.toml with the agents' guardrails hook, the same hook among the
-    project's own settings in .claude/settings.json, and the dev-flow block of AGENTS.md between its markers.
+    skills of the configured sets into .agents/skills and .claude/skills, where it removes its links to any
+    skill they no longer hold, Docs/development-process.md, the PR template, .mcp.json, .codex/config.toml
+    with the agents' guardrails hook, the same hook among the project's own settings in .claude/settings.json,
+    and the dev-flow block of AGENTS.md between its markers.
     Everything outside the markers and the hook is the project's. Running it again changes nothing.
     """
 
@@ -513,6 +532,10 @@ public enum DoctorCommand {
       problems.append(stale)
     }
     problems += setup.items.compactMap(setup.problem)
+    problems += setup.staleSkills().map {
+      "\($0) links to a skill no configured set has at \(setup.version): ./Scripts/dev install removes it, and a "
+        + "project that still uses the skill keeps a copy of its own there"
+    }
     if ctx.git(["config", "core.hooksPath"]) != "Scripts/hooks" {
       problems.append("The git hooks aren't installed: core.hooksPath isn't Scripts/hooks")
     }
@@ -552,8 +575,8 @@ public enum DoctorCommand {
 
     Checks the project's setup against the framework version it runs on, and exits 1 naming each problem: a
     missing shim, hooks not installed, an invalid or incomplete config, a missing or dangling skill or doc link,
-    an AGENTS.md block missing or of another version, a PR template or MCP config differing from the version's,
-    Claude's settings without the guardrails' hook.
+    a link to a skill no configured set holds, an AGENTS.md block missing or of another version, a PR template
+    or MCP config differing from the version's, Claude's settings without the guardrails' hook.
     It reports the version against the latest tag, and a path override in use. It warns of what this computer
     lacks for the flow: mise, gh, codex and claude signed in, the vault the main checkout's .dev/.env sets and
     its folder, and Xcode's permission when the project's agents use its MCP server. It also warns of a stage
@@ -745,6 +768,13 @@ public enum ConfigCommand {
     }
 
     let json = try JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
+    // The checks S5 runs, one line each, as the skills read them
+    if key == "checks" {
+      let lines = try Steps.checks(json).map { "\($0["name"].string ?? ""): \($0["command"].string ?? "")" }
+      Log.write(lines.joined(separator: "\n"))
+      return
+    }
+
     var value = json["project"][key]
     // The vault is this clone's: DEV_FLOW_VAULT in the main checkout's .dev/.env, or a whole path the config names
     if key == "vault" {
@@ -780,8 +810,9 @@ public enum ConfigCommand {
 
     Prints a value of .dev/config.json: a key of the project (name, bundleID, platforms, vault, skills...),
     or a path into the file (size.target). A list prints one value per line, and a path that starts with ~
-    prints with the home folder in its place. The vault prints as this clone's folder: DEV_FLOW_VAULT in the
-    main checkout's .dev/.env, or else a whole path the config names. Exits 1 for a key the file lacks, and for
-    the vault when neither sets it.
+    prints with the home folder in its place. checks prints the checks S5 runs, steps.check, one line of
+    name: command each. The vault prints as this clone's folder: DEV_FLOW_VAULT in the main checkout's
+    .dev/.env, or else a whole path the config names. Exits 1 for a key the file lacks, and for the vault when
+    neither sets it.
     """
 }

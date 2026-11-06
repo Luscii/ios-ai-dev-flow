@@ -28,12 +28,12 @@ Wait for the developer to approve the breakdown before writing anything.
 
 Size and shape rules (from `Docs/development-process.md`):
 
-- **One ticket is one PR, at 150–300 lines**: estimate 150 to 300 added lines of logic and infrastructure: hand-written Swift, scripts, build and tool config, and the development process's files (AGENTS.md, `Docs/development-process.md`, the skills, and the PR template). Tests, demo fixtures (what the config's `size.uncounted` leaves out, such as datasets and the previews' sample data), generated files, localizations, other docs, and assets don't count. Split anything estimated over 300. Code moved into a new type or file counts every moved line as added, so estimate a refactor at the size of what it moves. Estimate from a measured draft rather than a guess: sketch the change, or measure what it touches, and count every added line, comments and blank lines included, as `pr-size.sh` does. A line that changes a word counts whole.
- A PR may still come out bigger than its estimate, up to the 500-line limit. Below 150, combine the ticket with work in the same area (the same screens or Kits), since every PR carries about an hour of fixed cost whatever its size. A ticket under 150 is fine only when it must land alone: a schema change, an urgent fix, or nothing else nearby.
+- **One ticket is one PR, at 150 lines up to the size target**: estimate from 150 added lines of logic and infrastructure up to the target, which `./Scripts/config.sh size.target` prints: hand-written Swift, scripts, build and tool config, and the development process's files (AGENTS.md, `Docs/development-process.md`, the skills, and the PR template). Tests, demo fixtures (what the config's `size.uncounted` leaves out, such as datasets and the previews' sample data), generated files, localizations, other docs, and assets don't count. Split anything estimated over the target. Code moved into a new type or file counts every moved line as added, so estimate a refactor at the size of what it moves. Estimate from a measured draft rather than a guess: sketch the change, or measure what it touches, and count every added line, comments and blank lines included, as `pr-size.sh` does. A line that changes a word counts whole.
+ A PR may still come out bigger than its estimate, up to the limit, `./Scripts/config.sh size.limit`. Below 150, combine the ticket with work in the same area (the same screens or Kits), since every PR carries about an hour of fixed cost whatever its size. A ticket under 150 is fine only when it must land alone: a schema change, an urgent fix, or nothing else nearby.
 - **Bugs**: bugs on the same screen or Kit share one ticket. When you write a bug ticket and an open one covers the same screen or Kit, add the new bug to it instead. An unrelated bug, or an urgent one, gets its own ticket.
 - **Slices are independently mergeable**: each one builds, passes tests, and leaves `main` releasable.
-- **Flags**: if the feature's user-facing work spans more than one ticket, the first ticket that needs it adds the feature's `DevelopmentFlag`, and its user-facing tickets work behind that flag. The last ticket is "Launch \<feature\>", which deletes the flag.
-- **Schema changes**: each SwiftData schema change gets its own ticket, which lands early and is final on merge.
+- **Flags**: if the feature's user-facing work spans more than one ticket, the first ticket that needs it adds the feature's development flag, and its user-facing tickets work behind that flag. The last ticket is "Launch \<feature\>", which deletes the flag.
+- **Schema changes**: each change to the schema of the app's stored data, such as a SwiftData model's, gets its own ticket, which lands early and is final on merge.
 - **Test data**: when the project has datasets (`.dev/datasets.md` lists them), a simulator check's rows come from one. A ticket whose check needs rows no recipe has names the recipe it adds or extends. Recipes are demo fixtures, so they don't count toward its estimate.
 
 ## 2. Write the ticket notes
@@ -74,11 +74,11 @@ Spec: [[<spec-note-name>]]
 
 Mention the flag in "What to build" when the ticket works behind one.
 
-A visual ticket's criteria say how it's validated: the text sizes, devices and appearances to check, for each item. They always include the default text size for a layout change, since a layout fixed for large sizes can regress there. The `validate-ui` skill builds the simulator check's matrix from these criteria.
+A visual ticket's criteria say how it's validated: the text sizes, devices and appearances to check, for each item. They always include the default text size for a layout change, since a layout fixed for large sizes can regress there. With the apple set, its `validate-ui` skill builds the simulator check's matrix from these criteria. Without it, the screens are checked as `.dev/skills/opening-pr.md` says, against each criterion as written.
 
 **Findings from an audit**, such as a simulator pass over a screen, are triaged before they're written into a ticket:
 
-- Check each against the Human Interface Guidelines with the `ux-design` skill. Standard iOS behavior, such as a floating button over content at rest or the system navigation bar truncating its subtitle, isn't a finding. Leave it out, or name it as checked and left as it is.
+- Check each against the design rules: the Human Interface Guidelines with the apple set's `ux-design` skill when the project has it, the Guidelines themselves in an Apple app without it, and the project's own rules in another app. Standard iOS behavior, such as a floating button over content at rest or the system navigation bar truncating its subtitle, isn't a finding. Leave it out, or name it as checked and left as it is.
 - Verify each on the simulator as the ticket will describe it, so the ticket names the screen, the state and what breaks, and a fix can start from the code.
 - Copy the screenshots a ticket cites into `issues/attachments/<ticket-note>/` in the vault, and link them from the note. A worktree's `.dev/review/` and `.dev/tasks/` are deleted with it.
 
@@ -96,7 +96,7 @@ Append one line per ticket to `## Tasks` in `<folder>-tasks.md`, inside its rele
 
 ## Combining written tickets
 
-To bring written tickets up to the 150–300-line range, propose the combined breakdown in chat as in step 1, with the tickets each new one replaces, and wait for approval. Then:
+To bring written tickets up to the range of step 1, from 150 lines to the size target, propose the combined breakdown in chat as in step 1, with the tickets each new one replaces, and wait for approval. Then:
 
 - Write one new note per combined ticket, carrying every acceptance criterion and comment of the notes it replaces, with the combined estimate as its `estimate:`, and give it its own task line and `🆔`.
 - Set each replaced note's `status:` to `superseded`, add `Superseded by [[<new-note>]].` under its title, and remove its task line.
@@ -107,5 +107,5 @@ To bring written tickets up to the 150–300-line range, propose the combined br
 - **Next ticket**: the frontier is the open task lines whose `⛔` ids are all checked. Work top to bottom within it.
 - **Fetching a ticket**: open the issue note (the task line links to it) and the spec it names. The developer normally names the ticket or pastes its task line.
 - **Progress**: append decisions and findings under `## Comments` as `### YYYY-MM-DD — <topic>`.
-- **Too big**: if a ticket's estimate comes out over 300, or the work heads past 500, stop and propose a split before writing more code.
+- **Too big**: if a ticket's estimate comes out over the size target, or the work heads past the limit, stop and propose a split before writing more code.
 - **Done**: when the developer says the PR merged, `./Scripts/merged.sh` in its worktree marks its ticket done right away. It ticks the task line and appends `✅ YYYY-MM-DD` with the merge date, since the Tasks plugin only stamps boxes ticked inside Obsidian. It sets the note's `status:` to `done`, and appends the PR's counted size against the note's `estimate:` to its Comments. A PR without a ticket needs nothing. Never move done items to the archive yourself.

@@ -123,11 +123,16 @@ hard rules:
   no project's values: a skill reads them through `./Scripts/config.sh <key>` and
   `./Scripts/simulators.sh`, and a project's specifics from its `.dev/datasets.md`,
   `.dev/platforms.md` and `.dev/skills/<skill>.md`, saying what to do when one is
-  absent. `Scripts/tests/test-skills.sh` checks them.
+  absent. They assume no app's architecture either: a skill for one, such as the
+  layout of its packages, is each project's own. A skill names one outside its set
+  only with what to do without it. `Scripts/tests/test-skills.sh` checks them.
 - Every change that a project will see goes in `CHANGELOG.md` under Unreleased: a
   stricter gate, or an optional config key whose absence keeps the old behavior, is
   a minor version; a change a project must migrate (a renamed, removed or required
-  config key, or the `.dev/` layout) a major one with a `dev migrate` step.
+  config key, the `.dev/` layout, or a removed skill) a major one with a `dev migrate`
+  step. A migration that must run on the version before, such as copying a removed
+  skill while its link still resolves, is written out in the changelog instead, as
+  commands to run before the bump.
 
 ## Commands
 
