@@ -1,6 +1,6 @@
 # dev-flow
 
-The shared development flow behind the `dev` command: a ticket's stages (requirements and risk, a design and its review when the task is risky, implementation, the local checks, the review candidate, the other model family's review, the final gate, the PR, the developer's review, the merge), the gates that make each step deterministic, and the generic skills and process doc the coding agents follow. Every project on it pins a version, so a rule or a gate added here reaches each one on its next version bump.
+The shared development flow behind the `dev` command: a ticket's stages (requirements and risk, a design and its review when the task is risky, implementation, the local checks, the review candidate, the reviewer's review, the final gate, the PR, the developer's review, the merge), the gates that make each step deterministic, and the generic skills and process doc the coding agents follow. Every project on it pins a version, so a rule or a gate added here reaches each one on its next version bump.
 
 ## Layout
 
@@ -25,7 +25,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - Xcode, for an Apple project, with its MCP server permitted to serve the main checkout: `sudo xcrun mcp-server allow-folder <main checkout> --always`.
 - `mise` (`brew install mise`), which installs the tools a project pins.
 - `gh`, signed in: `gh auth login`.
-- The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's.
+- The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's by default. A family another CLI runs needs its two lines in the main checkout's `.dev/.env`, `DEV_FLOW_SHELL_<FAMILY>` and `DEV_FLOW_REVIEW_<FAMILY>` (see Reviews in `Docs/development-process.md`).
 - Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use`. Codex runs no project hook until you do, and asks again after the hook's entry changes. Claude Code runs it from the project's settings.
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.

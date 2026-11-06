@@ -11,6 +11,11 @@ trap 'rm -rf "$TMP"' EXIT
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell
+mkdir -p "$TMP/agents" && printf '#!/bin/bash\n' | tee "$TMP/agents/codex" > "$TMP/agents/claude"
+chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
+export PATH="$TMP/agents:$PATH"
+unset CODEX_THREAD_ID
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
 # the tool runs every script from the root of its own checkout
@@ -114,7 +119,8 @@ accept_design() {
 
 # task <args...>: the stand-in's task.sh. Its start runs as wt new leaves a worktree, with the branch at
 # origin/main's head and its work back on it afterwards, and from a session of the model's family: Claude Code's,
-# which sets CLAUDECODE, for a Claude model. The start's own refusals are at the end, through start_from.
+# which sets CLAUDECODE, for a Claude model, Codex's, which sets CODEX_THREAD_ID, for a GPT one, and for an other-
+# model the CLI .dev/.env names, which sets OTHER_CLI. The start's own refusals are at the end, through start_from.
 task() {
   if [ "${1:-}" != "start" ]; then
     "$REPO/Scripts/task.sh" "$@" 2>&1
@@ -125,9 +131,11 @@ task() {
   work="$(git -C "$REPO" rev-parse HEAD)"
   git -C "$REPO" checkout --quiet -B "$branch" origin/main
   if [[ " $* " == *" --model claude-"* ]]; then
-    CLAUDECODE=1 "$REPO/Scripts/task.sh" "$@" 2>&1
+    env -u CODEX_THREAD_ID CLAUDECODE=1 "$REPO/Scripts/task.sh" "$@" 2>&1
+  elif [[ " $* " == *" --model other-"* ]]; then
+    env -u CLAUDECODE -u CODEX_THREAD_ID OTHER_CLI=1 "$REPO/Scripts/task.sh" "$@" 2>&1
   else
-    env -u CLAUDECODE "$REPO/Scripts/task.sh" "$@" 2>&1
+    env -u CLAUDECODE CODEX_THREAD_ID=thread-test "$REPO/Scripts/task.sh" "$@" 2>&1
   fi
   status=$?
   git -C "$REPO" checkout --quiet -B "$branch" "$work"
@@ -238,8 +246,51 @@ reset
 refused "A model in no family is refused" "model gemini-3 is in no family" --model gemini-3 --effort high
 refused "An effort the family lacks is refused" "gpt models have no max effort" --model gpt-6.1-sol --effort max
 configure '.families.claude.reviewer = {model: "claude-opus-5-5", effort: "high"}'
-refused "A reviewer from the session's own family is refused" "needs a reviewer from the other family" \
+refused "A reviewer of the session's own family without the config's reason is refused" \
+  "claude-opus-5-5, is of its own family: give its reason in .dev/config.json, or a reviewer of another family" \
   --model claude-opus-5-5 --effort high
+configure '.families.claude.reviewer.reason = "Only Claude is set up here"'
+output="$(task start --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A reviewer of the session's own family starts with the config's reason, which the task saves and shows" \
+  test "$status" -eq 0 -a "$(state '.reviewer.reason')" = "Only Claude is set up here" \
+  -a "$(state '.reviewCommand')" = "claude" \
+  -a -n "$(grep -F "Reviewer: claude-opus-5-5 at high, of the session's own family: Only Claude is set up here." <<< "$output")"
+# A third family, whose CLI .dev/.env names on this computer: its shell's variable, and the script it reviews with
+reset
+configure '.families.other = {modelPrefix: "other-", efforts: ["high"], reviewer: {model: "claude-opus-5-5", effort: "high"}}
+  | .families.claude.reviewer = {model: "other-2", effort: "high"}'
+refused "A ticket whose reviewer this computer has no review command for is refused, naming its line" \
+  "No command reviews as other-2 on this computer: set DEV_FLOW_REVIEW_OTHER=<command> in $REPO/.dev/.env" \
+  --model claude-opus-5-5 --effort high
+echo "DEV_FLOW_REVIEW_OTHER=./Scripts/missing-review.sh" > "$REPO/.dev/.env"
+refused "A ticket whose reviewer's command can't run is refused" \
+  "./Scripts/missing-review.sh isn't installed or can't run here, so no other-2 review can run at S3 or S7" \
+  --model claude-opus-5-5 --effort high
+printf '#!/bin/bash\n' > "$TMP/review-other.sh" && chmod +x "$TMP/review-other.sh"
+cp "$TMP/review-other.sh" "$TMP/review-other-2.sh"
+echo "DEV_FLOW_REVIEW_OTHER='$TMP/review-other.sh --profile \"work account\"'" > "$REPO/.dev/.env"
+output="$(task start --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A task saves the review command this computer gives its reviewer's family, with its own quoting" \
+  test "$status" -eq 0 -a "$(state '.reviewCommand')" = "$TMP/review-other.sh --profile \"work account\""
+echo "DEV_FLOW_REVIEW_OTHER=$TMP/review-other-2.sh" > "$REPO/.dev/.env"
+task status > /dev/null
+before="$(state '.reviewCommand')"
+output="$(task switch --model claude-opus-5-5 --effort max --reason "The developer asked for max")"
+status=$?
+expect "The task keeps its command after an edit, and a switch reads it again with the reviewer" \
+  test "$status" -eq 0 -a "$before" = "$TMP/review-other.sh --profile \"work account\"" \
+  -a "$(state '.reviewCommand')" = "$TMP/review-other-2.sh"
+reset
+configure '.families.other = {modelPrefix: "other-", efforts: ["high"], reviewer: {model: "claude-opus-5-5", effort: "high"}}'
+refused "A family this computer names no shell variable for is refused, naming its line" \
+  "set DEV_FLOW_SHELL_OTHER=<variable> in $REPO/.dev/.env" --model other-2 --effort high
+echo "DEV_FLOW_SHELL_OTHER=OTHER_CLI" > "$REPO/.dev/.env"
+output="$(task start --model other-2 --effort high)"
+status=$?
+expect "A family .dev/.env names starts from its CLI's shell" test "$status" -eq 0 \
+  -a "$(state '.session | "\(.family) \(.model)"')" = "other other-2" -a "$(state '.reviewCommand')" = "claude"
 reset
 configure 'del(.families.claude.reviewer)'
 refused "A family with no reviewer is refused" "no reviewer for claude sessions" --model claude-opus-5-5 --effort high
@@ -1505,9 +1556,9 @@ start_from() {
   local shell="$1"
   shift
   if [ "$shell" = "claude" ]; then
-    env CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start "$@" 2>&1
+    env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start "$@" 2>&1
   else
-    env -u CLAUDECODE PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start "$@" 2>&1
+    env -u CLAUDECODE -u CODEX_THREAD_ID PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start "$@" 2>&1
   fi
 }
 # A fake xcrun: Xcode's MCP server status, what $TMP/fake/xcode holds, with the exit code $TMP/fake/xcode-exit gives
@@ -1530,11 +1581,11 @@ xcode_permits() {
 output="$(start_from claude --model gpt-6.1-sol --effort high)"
 status=$?
 expect "A start from Claude Code with another family's model is refused, and saves nothing" test "$status" -eq 1 \
-  -a ! -e "$START" -a -n "$(grep -F "CLAUDECODE is set, so Claude Code runs this session, but gpt-6.1-sol isn't a Claude model" <<< "$output")"
+  -a ! -e "$START" -a -n "$(grep -F "CLAUDECODE is set, so the claude family's CLI runs this session, but gpt-6.1-sol is a gpt model" <<< "$output")"
 output="$(start_from other --model claude-opus-5-5 --effort high)"
 status=$?
 expect "A start from another shell with a Claude model is refused" test "$status" -eq 1 -a ! -e "$START" \
-  -a -n "$(grep -F "CLAUDECODE isn't set, so Claude Code doesn't run this session" <<< "$output")"
+  -a -n "$(grep -F "CLAUDECODE isn't set, so the claude family's CLI doesn't run this session" <<< "$output")"
 
 git -C "$REPO" checkout --quiet -b start-gates origin/main
 output="$(start_from claude --model claude-opus-5-5 --effort high)"

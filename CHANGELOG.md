@@ -2,6 +2,19 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, the `.dev/` layout, or a removed skill) a major one, with a `dev migrate` step. A migration that must run on the version before, such as copying a removed skill while its link still resolves, is written out in its version's entry instead, as commands to run before the bump.
 
+## 2.1.0
+
+A reviewer from any family: a family can be any model's, reviewing through Claude Code, Codex or a project's script, and the reviewer can be of the session's own family when the config says why.
+
+- How a computer runs a family's models is its own, as the vault is: built in, Claude Code for `claude` (its shell sets `CLAUDECODE`, and it reviews with `claude -p`) and Codex for `gpt` (`CODEX_THREAD_ID`, `codex exec`). For a family another CLI runs, the main checkout's `.dev/.env` gives `DEV_FLOW_SHELL_<FAMILY>=<variable>` and `DEV_FLOW_REVIEW_<FAMILY>=<command>`, the family's name in capitals.
+- A review command other than `claude` and `codex` is a project's script, run with `bash -c` from the worktree's root, in a clean environment: it gets the review in `DEV_FLOW_REVIEW_PROMPT`, `_MODEL`, `_EFFORT`, `_SCHEMA`, `_RESULT` and `_SESSION`, writes its answer to the result file, and may print `session: <id>` for a later run to continue. Its answer is checked as the adapters' are. "Reviews" in the process doc has the contract.
+- A task saves the review command at its start, as `reviewCommand`, and `task.sh switch` reads it again with the reviewer. A task started before 2.1.0 keeps its family's built-in. A review continues its reviewer's session only through the command that started it.
+- A reviewer of the session's own family, the same model included, needs `reason` beside its model and effort in the config. The task saves it, and the checklist, the reviewer's handoff and the PR's Local review section show it. Before, the engine and doctor refused one.
+- `task start`, and so `flow start`, checks the session's shell for any family: another family's variable set, or the model's own family's missing or unset, is refused, naming the `.dev/.env` line when this computer names none. A GPT model now needs the `CODEX_THREAD_ID` Codex sets, where any shell without `CLAUDECODE` passed before. For a ticket it also refuses, before saving anything, a reviewer this computer has no command for, or one that can't run, which `flow start` checked only after saving.
+- `.dev/.env`'s values lose one matching pair of outer quotes, and keep any other, so a command keeps its own quoting. Before, every quote at either end went.
+- `dev doctor` takes a same-family reviewer with its reason, and warns only of the review commands the config's reviewers use: an adapter signed out, a script that can't run, or a family with none on this computer.
+- The docs, the AGENTS.md block, the skills and the commands' summaries say "the reviewer" where they said "the other family".
+
 ## 2.0.0
 
 Skills any project can use: the skills that assume one app's architecture leave the framework, and the ones that stay carry no app's names.

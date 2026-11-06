@@ -100,6 +100,7 @@ public struct Settings: Equatable {
     self.family = family
     self.model = model
     effort = json["effort"].string
+    reason = json["reason"].string
   }
 
   public init(family: String, model: String, effort: String?) {
@@ -113,9 +114,17 @@ public struct Settings: Equatable {
   public var family: String
   public var model: String
   public var effort: String?
+  /// Why a reviewer is of the session's own family, which the config gives; nil for a reviewer of another family
+  public var reason: String?
 
   public var json: JSON {
-    ["family": .string(family), "model": .string(model), "effort": effort.map { .string($0) } ?? .null]
+    var json: JSON = [
+      "family": .string(family), "model": .string(model), "effort": effort.map { .string($0) } ?? .null,
+    ]
+    if let reason {
+      json["reason"] = .string(reason)
+    }
+    return json
   }
 
   /// The model with its effort, as the checklist shows them
@@ -242,7 +251,7 @@ public struct TaskState {
     return Settings(family: family, model: model, effort: effort)
   }
 
-  /// The session's settings and its reviewer's, from the other family
+  /// The session's settings and its reviewer's: of another family, or of the session's own with the config's reason
   public static func resolve(model: String?, effort: String?, in config: JSON) throws -> (
     session: Settings, reviewer: Settings,
   ) {
@@ -259,9 +268,15 @@ public struct TaskState {
       throw TaskError("The reviewer's model or effort is missing in .dev/config.json")
     }
 
-    let reviewer = try settings(model: reviewerModel, effort: reviewerEffort, who: "The reviewer's", in: config)
+    var reviewer = try settings(model: reviewerModel, effort: reviewerEffort, who: "The reviewer's", in: config)
     if reviewer.family == session.family {
-      throw TaskError("A \(session.family) session needs a reviewer from the other family")
+      guard let reason = configured["reason"].string, reason.isEmpty == false else {
+        throw TaskError(
+          "A \(session.family) session's reviewer, \(reviewerModel), is of its own family: give its reason in .dev/config.json, or a reviewer of another family"
+        )
+      }
+
+      reviewer.reason = reason
     }
     return (session, reviewer)
   }

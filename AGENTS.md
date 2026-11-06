@@ -79,8 +79,8 @@ hard rules:
   detached worktree at `origin/main`, records its findings in the ticket's
   Comments, and proposes fix tickets for the developer's approval.
 - Design, implementation, fixes and every subagent run on the session's own model
-  and effort. Only reviews run on the other family, with the reviewer
-  `.dev/config.json` sets.
+  and effort. Only reviews run on the reviewer `.dev/config.json` sets, of
+  another family unless its reason says why the session's own.
 - A PR's size counts only added lines of logic and infrastructure: Swift, scripts,
   tool config, and the development process: `AGENTS.md`, `Docs/development-process.md`
   and the generic skills in `Skills/`. Tests, the templates, other docs, and
@@ -90,7 +90,7 @@ hard rules:
   the push themselves: the agents' hook denies it in a command.
 - Nothing here is visual: a candidate is recorded with `task.sh candidate --no-ui
   --reason <why>`, and the reviewer judges the code, the suites and the docs.
-- Before the PR, the other family reviews the work locally: `flow.sh` hands a risky
+- Before the PR, the reviewer reviews the work locally: `flow.sh` hands a risky
   task's design to it at S3, and the committed candidate at S7. Ask the developer any
   open question first. When the final gate (S8) passes, open the PR without waiting
   to be asked, with `./Scripts/publish.sh` (`opening-pr` skill), which every later
@@ -146,9 +146,9 @@ swift test                   # Run the Swift suites; the S5 check
 ./Scripts/suites.sh          # Run the bash suites in Scripts/tests/ and the Swift suites; the S5 check
 ./Scripts/format.sh          # SwiftFormat + Apple swift-format
 ./Scripts/pr-size.sh         # Added lines of logic and infrastructure vs the 300-line target (fails above 500)
-./Scripts/flow.sh            # Advance this worktree's task through its stages, with the other family's reviews
+./Scripts/flow.sh            # Advance this worktree's task through its stages, with its reviews
 ./Scripts/task.sh            # A task's checklist, checks, candidate, findings and decisions
-./Scripts/review.sh          # Have the other family review this task's design or candidate (flow.sh runs it)
+./Scripts/review.sh          # Have the task's reviewer check its design or candidate (flow.sh runs it)
 ./Scripts/evidence.sh        # Keep a task's captures (unused here: nothing is visual)
 ./Scripts/publish.sh         # Open or update the PR once the final local gate passes
 ./Scripts/merged.sh          # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed

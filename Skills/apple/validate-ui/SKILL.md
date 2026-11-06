@@ -20,7 +20,7 @@ Check a UI change in its previews first, and go to the simulator only for what p
 | Each language the app ships in | Screens that read a dataset's rows, and anything that needs services wired up |
 | Empty, filled and error states a preview defines | The app on the other platforms it ships on, and what one saves for another |
 
-A visual change still reaches the developer as screenshots of each changed screen, on its PR and in an Artifact, once the other family's local review has judged them (see the `opening-pr` skill, or the process doc's Task progress, in `Docs/development-process.md`, when the project doesn't install it). Previews settle the components first, so the simulator pass needs fewer rounds.
+A visual change still reaches the developer as screenshots of each changed screen, on its PR and in an Artifact, once the local review has judged them (see the `opening-pr` skill, or the process doc's Task progress, in `Docs/development-process.md`, when the project doesn't install it). Previews settle the components first, so the simulator pass needs fewer rounds.
 
 The project's names come from its config: `./Scripts/config.sh name` is the app's name, which names the workspace (`<name>.xcworkspace`), the schemes (`<name> Dev`), the process and the simulators, and `./Scripts/config.sh bundleID` is the Prod bundle id, which a Dev build ends with `.dev`. Below, `<name>` and `<bundleID>` stand for them. Two files of the project's own add what's specific to it: `.dev/datasets.md`, its test data (see Test data), and `.dev/platforms.md`, its platforms beyond the iPhone (see Other platforms). When `.dev/skills/validate-ui.md` exists, read it too: the project's own additions to this skill, such as a permission prompt a check meets.
 

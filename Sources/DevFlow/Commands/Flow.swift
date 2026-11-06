@@ -2,7 +2,7 @@ import Foundation
 import TaskEngine
 
 /// flow.sh: this worktree's task through its stages: each step that needs no one, the design and the candidate
-/// handed to the other family's reviewer, and a stop at the session's next turn or at what only the developer decides.
+/// handed to the task's reviewer, and a stop at the session's next turn or at what only the developer decides.
 /// The session that owns the task runs it, and keeps its own model and effort for everything it does. See
 /// "Task progress" in Docs/development-process.md. Tests: Scripts/tests/test-flow.sh
 public enum FlowCommand {
@@ -164,16 +164,9 @@ public enum FlowCommand {
       )
     }
 
-    // What the stages need from this Mac, for either family. A missing reviewer stops the task. Previews or
-    // screenshots that can't be attached are reported, so the session says which check stood in.
+    // What the stages need from this Mac, beyond the reviewer's command, which the start refused without. Previews
+    // or screenshots that can't be attached are reported, so the session says which check stood in.
     if starting {
-      let cli = state.json["reviewer"]["family"].string == "claude" ? "claude" : "codex"
-      guard ctx.which(cli) != nil else {
-        throw Failure(
-          "\(cli) isn't installed, so no \(state.json["reviewer"]["model"].string ?? "") review can run at S3 or S7"
-        )
-      }
-
       if ctx.capture(["xcrun", "--find", "mcpbridge"], errorOutput: .discard).succeeded == false {
         Log.warning(
           "Xcode has no MCP bridge (xcrun mcpbridge), so no preview renders. Say so, and which simulator check stands in."
@@ -356,7 +349,7 @@ public enum FlowCommand {
     keeps the ticket and the --context files (the spec, decisions) for every review, and checks the tools the
     stages need. Then, and on every later run, it takes each step
     that needs no one: it activates the next stage, runs the checks that haven't passed on this commit,
-    completes a stage whose gate passes, and has the other family review the design at S3 and the
+    completes a stage whose gate passes, and has the reviewer review the design at S3 and the
     candidate at S7, or continues a review that was interrupted. It stops at the session's turn, such as
     the implementation, the candidate, or publishing, and at what only the developer decides, and says what's next.
     --model and --effort, when given, have to be the settings the task saved. The effort is given when the

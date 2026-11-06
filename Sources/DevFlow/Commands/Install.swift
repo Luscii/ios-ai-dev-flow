@@ -578,26 +578,47 @@ public enum DoctorCommand {
     a link to a skill no configured set holds, an AGENTS.md block missing or of another version, a PR template
     or MCP config differing from the version's, Claude's settings without the guardrails' hook.
     It reports the version against the latest tag, and a path override in use. It warns of what this computer
-    lacks for the flow: mise, gh, codex and claude signed in, the vault the main checkout's .dev/.env sets and
-    its folder, and Xcode's permission when the project's agents use its MCP server. It also warns of a stage
-    owned by the developer's role before 1.6.0, and of a project.vault in the config, which .dev/.env holds now.
+    lacks for the flow: mise, gh, the review command of each family the reviewers are of, signed in for codex and
+    claude, the vault the main checkout's .dev/.env sets and its folder, and Xcode's permission when the
+    project's agents use its MCP server. It also warns of a stage owned by the developer's role before 1.6.0,
+    and of a project.vault in the config, which .dev/.env holds now.
     """
 
   /// What this computer lacks for the flow that doctor can check, as the README's "A new computer" lists it:
   /// warnings, since dev install fixes none of them
   static func computerWarnings(_ ctx: Context) -> [String] {
-    let tools: [(command: [String], fix: String)] = [
+    var tools: [(command: [String], fix: String)] = [
       (["mise", "--version"], "mise isn't installed, and it installs the tools a project pins: brew install mise"),
       (["gh", "auth", "status"], "gh isn't installed or signed in, or GitHub can't be reached: gh auth login"),
-      (
-        ["codex", "login", "status"],
-        "codex isn't installed or signed in, and it reviews a Claude session's work: codex login",
-      ),
-      (
-        ["claude", "auth", "status"],
-        "claude isn't installed or signed in, and it reviews a Codex session's work: claude auth login",
-      ),
     ]
+    // The review command of each family the config's reviewers are of, as this computer runs it (Agents)
+    var reviews: [String] = []
+    let config = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))) ?? .null
+    let reviewed = Dictionary(grouping: config["families"].fields.keys.sorted()) {
+      TaskState.family(of: config["families"][$0]["reviewer"]["model"].string ?? "", in: config) ?? ""
+    }
+    for (family, sessions) in reviewed.sorted(by: { $0.key < $1.key }) where family.isEmpty == false {
+      let whose = "it reviews \(sessions.joined(separator: " and ")) sessions' work"
+      switch Agents.review(of: family, ctx: ctx) {
+      case nil:
+        reviews.append(
+          "No command on this computer reviews as the \(family) family's models, and \(whose): set \(Agents.key("REVIEW", family))=<command> in \(ctx.vaultFile)"
+        )
+
+      case "codex":
+        tools.append((["codex", "login", "status"], "codex isn't installed or signed in, and \(whose): codex login"))
+
+      case "claude":
+        tools.append(
+          (["claude", "auth", "status"], "claude isn't installed or signed in, and \(whose): claude auth login")
+        )
+
+      case let command?:
+        if let why = Agents.unavailable(command, ctx: ctx) {
+          reviews.append("\(why), and \(whose): see \(Agents.key("REVIEW", family)) in \(ctx.vaultFile)")
+        }
+      }
+    }
     var warnings = tools.filter { tool in
       let result = ctx.capture(tool.command, errorOutput: .discard)
       // claude's status is JSON, whose loggedIn says it whatever the exit status
@@ -606,6 +627,7 @@ public enum DoctorCommand {
       return result.succeeded == false || json.map { $0["loggedIn"].bool != true } == true
     }
     .map(\.fix)
+    warnings += reviews
     if let vault = ctx.vault {
       if ctx.directoryExists(vault) == false {
         warnings.append(
@@ -672,8 +694,8 @@ public enum DoctorCommand {
         )
       }
     }
-    // A reviewer is a model of another family, at an effort that family lists, as the engine resolves it when a
-    // task starts
+    // A reviewer is a model of another family, or of its own with its reason, at an effort that family lists, as the
+    // engine resolves it when a task starts
     for (name, family) in families.sorted(by: { $0.key < $1.key }) {
       guard let model = family["reviewer"]["model"].string, let effort = family["reviewer"]["effort"].string else {
         continue
@@ -686,8 +708,8 @@ public enum DoctorCommand {
         continue
       }
 
-      if reviewers.key == name {
-        problems.append("\(reviewer) is of its own family; a review runs on the other one")
+      if reviewers.key == name, (family["reviewer"]["reason"].string ?? "").isEmpty {
+        problems.append("\(reviewer) is of its own family: give its reason, or a reviewer of another family")
       }
       let efforts = reviewers.value["efforts"].array?.compactMap(\.string) ?? []
       if efforts.contains(effort) == false {

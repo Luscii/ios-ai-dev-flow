@@ -12,6 +12,11 @@ TMP="$(cd "$TMP" && pwd -P)"
 failures=0
 # The tool the stand-ins' copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell
+mkdir -p "$TMP/agents" && printf '#!/bin/bash\n' | tee "$TMP/agents/codex" > "$TMP/agents/claude"
+chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
+export PATH="$TMP/agents:$PATH"
+unset CODEX_THREAD_ID
 # Every start runs as Claude Code runs a session of its model
 export CLAUDECODE=1
 mkdir -p "$TMP/bin" "$TMP/fake" "$TMP/after"
