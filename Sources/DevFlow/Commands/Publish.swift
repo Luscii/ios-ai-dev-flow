@@ -431,6 +431,10 @@ public enum PublishCommand {
       lines.append("**Same-family reviewer**, as the config allows: \(sentence(reason))")
       lines.append("")
     }
+    if let none = state.json["hook"]["none"].string {
+      lines.append("**Started without the agents' hook**, which saw no start of the task: \(sentence(none))")
+      lines.append("")
+    }
     if directed != .null {
       lines.append(
         "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: \(sentence(directed["reason"].string ?? ""))"

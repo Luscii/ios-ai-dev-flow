@@ -11,6 +11,9 @@ trap 'rm -rf "$TMP"' EXIT
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The session a start's agents' hook and its shell share (hook_sees), never the one that runs this suite
+unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
+export HOOK_SESSION=hook-session-1
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
 # the tool runs every script from the root of its own checkout. Like a project, it ignores .dev/tasks/ and .dev/.env.
@@ -138,9 +141,17 @@ code_result() {
     \"ui\": {\"summary\": \"The UI\", \"findings\": ${2:-[]}}, \"earlier\": ${4:-[]}, \"questions\": ${3:-[]}}"
 }
 
+# hook_sees <folder> <word>...: the agents' hook as Claude Code runs it before a command run from that folder, with
+# the suite's session, HOOK_SESSION, which stamps a start's own call in its worktree for the start to find
+hook_sees() {
+  python3 -I -c 'import json, os, shlex, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "session_id": os.environ["HOOK_SESSION"], "cwd": sys.argv[1], "tool_input": {"command": shlex.join(sys.argv[2:])}}))' \
+    "$@" | "$DEV_FLOW_TOOL" pre-tool-use
+}
+
 # reset <model> <effort>: no saved task but one started by a session with these settings, from its family's
-# shell and on the branch as wt new left it, at origin/main's head, with the branch's work back on it afterwards, a
-# clean worktree, and reviewers that answer a code review with one Low finding
+# shell after its agents' hook saw the start, and on the branch as wt new left it, at origin/main's head, with the
+# branch's work back on it afterwards, a clean worktree, and reviewers that answer a code review with one Low finding
 reset() {
   rm -rf "$REPO/.dev/tasks" "$REPO/.dev/.env" "$TMP/calls.log"
   git -C "$REPO" checkout --quiet -- .
@@ -161,11 +172,13 @@ reset() {
     local work
     work="$(git -C "$REPO" rev-parse HEAD)"
     git -C "$REPO" checkout --quiet -B chore/race-screen origin/main
+    hook_sees "$REPO" "$REPO/Scripts/task.sh" start --model "$1" --effort "$2"
     if [[ "$1" == claude-* ]]; then
-      env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
+      env -u CODEX_THREAD_ID CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" PATH="$TMP/bin:$PATH" \
+        "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
     else
-      env -u CLAUDECODE CODEX_THREAD_ID=thread-test PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start --model "$1" \
-        --effort "$2" > /dev/null
+      env -u CLAUDECODE CODEX_THREAD_ID=thread-test CODEX_SESSION_ID="$HOOK_SESSION" PATH="$TMP/bin:$PATH" \
+        "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
     fi
     git -C "$REPO" checkout --quiet -B chore/race-screen "$work"
   fi
@@ -929,20 +942,24 @@ expect "A review by the old reviewer isn't resumed after a switch" test "$status
   -a "$(grep -c "reviewer changed since review 1" <<< "$output")" = "1"
 
 # The handoff shows each escape the session took, for the reviewer to check that it holds: no test with the
-# change, what keeps every screen the same though ui.detect matched, and the changed files with previews that no
-# preview capture names
+# change, what keeps every screen the same though ui.detect matched, a start no agents' hook saw, and the changed
+# files with previews that no preview capture names
 reset claude-opus-5-5 high
 at_s7
 jq '(.stages[] | select(.id == "S4")).tests = {none: "Only a comment changed", sources: ["RaceSplits.swift"]}
-  | .candidates[-1].ui += {detected: ["+  Text(\"Splits\")"], override: "The splits row of a test target"}' \
+  | .candidates[-1].ui += {detected: ["+  Text(\"Splits\")"], override: "The splits row of a test target"}
+  | .hook = {none: "This CLI runs no hooks"}' \
   "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 code_result "[]"
 review_from claude code --context "$TMP/ticket.md" > /dev/null
 HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 grep -qxF -- "- S4 completed with no test added or changed, though the changes touch Swift outside tests (RaceSplits.swift). The session says why none is needed: Only a comment changed. Check that it holds, and report a finding for a test the change needs." "$HANDOFF" \
   && grep -qxF -- "- The changes match the project's ui.detect, which names what a screen shows: +  Text(\"Splits\"). The session says what keeps every screen the same: The splits row of a test target. Check that it holds, and report as a code finding anything showing that a screen did change." "$HANDOFF" \
-  && grep -qF "· no tests: Only a comment changed" "$HANDOFF"
-expect "The handoff shows the no-tests reason and the UI override, for the reviewer to check" test $? -eq 0
+  && grep -qF "· no tests: Only a comment changed" "$HANDOFF" \
+  && grep -qxF -- "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: This CLI runs no hooks. Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes." "$HANDOFF" \
+  && grep -qxF "Started without the agents' hook seeing it: This CLI runs no hooks" "$HANDOFF"
+expect "The handoff shows the no-tests reason, the UI override and the start without the hook, for the reviewer to check" \
+  test $? -eq 0
 reset claude-opus-5-5 high
 printf "shot" > "$TMP/splits.png"
 at_s7 "$TMP/splits.png"

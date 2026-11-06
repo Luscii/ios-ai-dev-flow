@@ -562,6 +562,11 @@ struct Review {
     if let reason = reviewer["reason"].string {
       lines.append("- You're of the session's own family, which the config allows since: \(reason)")
     }
+    if let none = state.json["hook"]["none"].string {
+      lines.append(
+        "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: \(none). Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes."
+      )
+    }
     lines.append("")
     lines.append("## Checklist")
     lines.append("")

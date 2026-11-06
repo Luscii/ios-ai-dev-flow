@@ -12,6 +12,9 @@ trap 'rm -rf "$TMP"' EXIT
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The session a start's agents' hook and its shell share (hook_sees), never the one that runs this suite
+unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
+export HOOK_SESSION=hook-session-1
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since the tool
 # runs every script from the root of its own checkout, and a bare repository as its origin
@@ -149,10 +152,19 @@ reset() {
   : > "$TMP/fake/wait"
 }
 
+# hook_sees <folder> <word>...: the agents' hook as Claude Code runs it before a command run from that folder, with
+# the suite's session, HOOK_SESSION, which stamps a start's own call in its worktree for the start to find
+hook_sees() {
+  python3 -I -c 'import json, os, shlex, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "session_id": os.environ["HOOK_SESSION"], "cwd": sys.argv[1], "tool_input": {"command": shlex.join(sys.argv[2:])}}))' \
+    "$@" | "$DEV_FLOW_TOOL" pre-tool-use
+}
+
 # flow_from <claude|other> <args...>: runs the stand-in's flow.sh from Claude Code (which sets CLAUDECODE) or
-# from Codex (which sets CODEX_THREAD_ID), the other family's CLI. A start runs as wt new leaves a worktree, with the branch at origin/main's head, and the
-# branch's work is back on it afterwards. CLAUDE_EFFORT is the one a case sets in claude_effort, never this
-# session's own
+# from Codex (which sets CODEX_THREAD_ID), the other family's CLI, each giving HOOK_SESSION as its session's id. A
+# start runs as wt new leaves a worktree, with the branch at origin/main's head, after the agents' hook saw it
+# unless a case sets hookless, and the branch's work is back on it afterwards. CLAUDE_EFFORT is the one a case sets
+# in claude_effort, never this session's own
 claude_effort=""
 flow_from() {
   local shell="$1" branch="" work status
@@ -161,13 +173,14 @@ flow_from() {
     branch="$(git -C "$REPO" branch --show-current)"
     work="$(git -C "$REPO" rev-parse HEAD)"
     git -C "$REPO" checkout --quiet -B "$branch" origin/main
+    [ -n "${hookless:-}" ] || hook_sees "$REPO" ./Scripts/flow.sh "$@"
   fi
   if [ "$shell" = "claude" ]; then
     (cd "$REPO" && env -u CODEX_THREAD_ID -u CLAUDE_EFFORT ${claude_effort:+CLAUDE_EFFORT="$claude_effort"} CLAUDECODE=1 \
-      PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
+      CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
   else
     (cd "$REPO" && env -u CLAUDECODE -u CLAUDE_EFFORT ${claude_effort:+CLAUDE_EFFORT="$claude_effort"} \
-      CODEX_THREAD_ID=thread-test PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
+      CODEX_THREAD_ID=thread-test CODEX_SESSION_ID="$HOOK_SESSION" PATH="$TMP/bin:$PATH" ./Scripts/flow.sh "$@" 2>&1)
   fi
   status=$?
   if [ -n "$branch" ]; then
@@ -912,6 +925,54 @@ output="$(flow_from claude)"
 status=$?
 expect "A new path outside it leaves S4 to the session, naming the escape" test "$status" -eq 1 \
   -a "$(state '.stages[3].status')" = "active" -a -n "$(grep -F -- "stage S4 completed --shared-pr <why>" <<< "$output")"
+
+# The start needs the agents' hook of its own session to have stamped its own call. Without a stamp it's the
+# developer's, and saves nothing; a stamp of another call doesn't count, and the start takes it either way.
+# --no-hook --reason starts it, recorded for the checklist and the reviewer, and a start the hook saw takes no
+# --no-hook. A stamp counts only for a start of the session whose hook wrote it
+START=(start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md")
+reset
+output="$(hookless=1 flow_from claude "${START[@]}")"
+status=$?
+expect "A start no agents' hook saw is the developer's, and saves nothing" test "$status" -eq 2 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "No agents' hook saw this call of the start" <<< "$output")" \
+  -a -n "$(grep -F -- "--no-hook --reason <what the developer said>" <<< "$output")"
+hook_sees "$REPO" ./Scripts/flow.sh start --model claude-opus-5-5 --effort low --no-ticket --context "$TMP/ticket.md"
+output="$(hookless=1 flow_from claude "${START[@]}")"
+status=$?
+expect "A stamp of another call doesn't count, and the start takes it" test "$status" -eq 2 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a ! -e "$REPO/.dev/tasks/hook-stamp.json"
+output="$(hookless=1 flow_from claude "${START[@]}" --no-hook --reason "The developer starts it from their own terminal")"
+status=$?
+expect "--no-hook --reason starts it, recorded, and the checklist says why" test "$status" -eq 0 \
+  -a "$(state '.hook.none')" = "The developer starts it from their own terminal" \
+  -a -n "$(grep -F "Started without the agents' hook seeing it: The developer starts it from their own terminal" <<< "$output")"
+reset
+output="$(flow_from claude "${START[@]}" --no-hook --reason "No hooks here")"
+status=$?
+expect "A start the hook saw takes no --no-hook" test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -F "The agents' hook saw this start, so it starts without --no-hook: leave it out" <<< "$output")"
+# The hook sees a command that never runs the start, in hook-session-1, and the identical start runs in another
+reset
+python3 -I -c 'import json, os, shlex, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+  "session_id": os.environ["HOOK_SESSION"], "cwd": sys.argv[1], "tool_input": {"command": "false && " + shlex.join(sys.argv[2:])}}))' \
+  "$REPO" ./Scripts/flow.sh "${START[@]}" | "$DEV_FLOW_TOOL" pre-tool-use
+output="$(HOOK_SESSION=hook-session-2 hookless=1 flow_from claude "${START[@]}")"
+status=$?
+expect "A stamp a hooked command left without running the start doesn't start another session's" test "$status" -eq 2 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a ! -e "$REPO/.dev/tasks/hook-stamp.json" \
+  -a -n "$(grep -F "No agents' hook saw this call of the start in this session" <<< "$output")"
+# The hook sees the start, which doesn't run, as when the developer denies its permission prompt, and they run it
+# again from a shell that gives no session
+hook_sees "$REPO" ./Scripts/flow.sh "${START[@]}"
+output="$(HOOK_SESSION="" hookless=1 flow_from claude "${START[@]}")"
+status=$?
+expect "Nor does a start the developer cancelled, run again from a shell with no session" test "$status" -eq 2 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(flow_from claude "${START[@]}")"
+status=$?
+expect "The same session's start starts" test "$status" -eq 0 -a -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a "$(state '.hook')" = "null"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

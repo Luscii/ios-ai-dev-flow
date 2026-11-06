@@ -60,12 +60,13 @@ printf '# App\n\nKeep this line, the project'"'"'s own.\n' > "$PROJECT/AGENTS.md
 mkdir -p "$PROJECT/.claude"
 printf '{"permissions": {"deny": ["Edit(.env)"]}, "hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "./lint.sh"}]}]}}\n' \
   > "$PROJECT/.claude/settings.json"
-# What Claude's settings hold once install adds the guardrails' hook after the project's own
+# What Claude's settings hold once install adds the guardrails' hook after the project's own, before each shell
+# command, Monitor command and file tool call
 cat > "$TMP/guarded.jq" <<'JQ'
 .permissions.deny == ["Edit(.env)"]
   and (.hooks.PreToolUse | length) == 2
   and .hooks.PreToolUse[0].matcher == "Edit"
-  and .hooks.PreToolUse[1] == {matcher: "Bash", hooks: [{type: "command", command: "\"$CLAUDE_PROJECT_DIR\"/Scripts/dev pre-tool-use", timeout: 600}]}
+  and .hooks.PreToolUse[1] == {matcher: "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit", hooks: [{type: "command", command: "\"$CLAUDE_PROJECT_DIR\"/Scripts/dev pre-tool-use", timeout: 600}]}
 JQ
 
 # dev <command>...: the project's bootstrap, on the stand-in framework as a path override
@@ -161,9 +162,10 @@ expect "The PR template is the version's, and both agents get Xcode's MCP server
   && [ "$(head -1 "$PROJECT/.codex/config.toml")" = "# <!-- dev-flow 1.2.0 -->" ] \
   && [ "$(tail -1 "$PROJECT/.codex/config.toml")" = "# <!-- /dev-flow -->" ] \
   && grep -qxF "[mcp_servers.xcode]" "$PROJECT/.codex/config.toml"'
-expect "Codex's config runs the guardrails before each shell command" \
-  'grep -qF "command = '"'"'\"\$(git rev-parse --show-toplevel)/Scripts/dev\" pre-tool-use'"'"'" "$PROJECT/.codex/config.toml"'
-expect "Claude's settings run them too, after the project's own settings and hooks" \
+expect "Codex's config runs the guardrails before each shell command and patch" \
+  'grep -qF "command = '"'"'\"\$(git rev-parse --show-toplevel)/Scripts/dev\" pre-tool-use'"'"'" "$PROJECT/.codex/config.toml" \
+  && grep -qxF '"'"'matcher = "^(Bash|apply_patch)$"'"'"' "$PROJECT/.codex/config.toml"'
+expect "Claude's settings run them too, before each shell command, Monitor command and file tool call, after the project's own settings and hooks" \
   'grep -q ".claude/settings.json (the agents'"'"' guardrails)" <<< "$output" && jq -e -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null'
 expect "AGENTS.md keeps the project's lines and gets the version's block with the commands table" \
   '[ "$(head -3 "$PROJECT/AGENTS.md")" = "$(printf "# App\n\nKeep this line, the project'"'"'s own.")" ] \
@@ -259,13 +261,13 @@ status=$?
 expect "and doctor passes it" '[ "$status" -eq 0 ]'
 git -C "$PROJECT" checkout --quiet .
 
-# Claude's guardrails hook removed, then under a matcher that doesn't cover Bash: doctor names each, and install
-# adds the hook beside the other
+# Claude's guardrails hook removed, then under a matcher that doesn't cover the guarded tools, or under 2.2.0's
+# Bash: doctor names each, and install gives the hook its own entry back, in place of the other
 jq 'del(.hooks.PreToolUse[1])' "$PROJECT/.claude/settings.json" > "$TMP/settings.json" \
   && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
 output="$(dev doctor)"
 status=$?
-missing=".claude/settings.json doesn't run the flow's guardrails before each shell command (dev pre-tool-use): run ./Scripts/dev install"
+missing=".claude/settings.json doesn't run the flow's guardrails before each shell command, Monitor command and file tool call (dev pre-tool-use): run ./Scripts/dev install"
 expect "doctor names Claude's settings without the guardrails' hook" \
   '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output" && grep -q "1 problem(s)" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .claude/settings.json
@@ -273,12 +275,23 @@ jq '.hooks.PreToolUse[1].matcher = "Read"' "$PROJECT/.claude/settings.json" > "$
   && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
 output="$(dev doctor)"
 status=$?
-expect "and the guard's command under a matcher that doesn't cover Bash" \
+expect "and the guard's command under a matcher that doesn't cover the guarded tools" \
   '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output"'
 output="$(dev install)"
 status=$?
-expect "install adds the hook beside it" '[ "$status" -eq 0 ] && jq -e "(.hooks.PreToolUse | length) == 3
-  and .hooks.PreToolUse[1].matcher == \"Read\" and .hooks.PreToolUse[2].matcher == \"Bash\"" "$PROJECT/.claude/settings.json" > /dev/null'
+expect "install moves the hook to its own entry, in place of that one" '[ "$status" -eq 0 ] \
+  && jq -e -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null'
+git -C "$PROJECT" checkout --quiet .claude/settings.json
+jq '.hooks.PreToolUse[1].matcher = "Bash"' "$PROJECT/.claude/settings.json" > "$TMP/settings.json" \
+  && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
+output="$(dev doctor)"
+status=$?
+expect "A 2.2.0 entry under Bash is named by doctor" '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output"'
+output="$(dev install)"
+status=$?
+expect "and gives way to the guarded tools' entry, so the hook runs once a call" '[ "$status" -eq 0 ] \
+  && jq -e -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null \
+  && [ "$(jq "[.hooks.PreToolUse[].hooks[] | select(.command | endswith(\"pre-tool-use\"))] | length" "$PROJECT/.claude/settings.json")" = 1 ]'
 git -C "$PROJECT" checkout --quiet .claude/settings.json
 
 # Claude's settings that aren't JSON, or whose hooks aren't the shape Claude reads: install stops before it writes

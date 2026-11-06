@@ -26,6 +26,9 @@ printf '#!/bin/bash\n' > "$TMP/agents/claude"
 chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
 export PATH="$TMP/agents:$PATH"
 unset CODEX_THREAD_ID
+# The session a start's agents' hook and its shell share (hook_sees), never the one that runs this suite
+unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
+export HOOK_SESSION=hook-session-1
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
 # the tool runs every script from the root of its own checkout
@@ -160,10 +163,19 @@ accept_design() {
     && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 }
 
+# hook_sees <folder> <word>...: the agents' hook as Claude Code runs it before a command run from that folder, with
+# the suite's session, HOOK_SESSION, which stamps a start's own call in its worktree for the start to find
+hook_sees() {
+  python3 -I -c 'import json, os, shlex, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "session_id": os.environ["HOOK_SESSION"], "cwd": sys.argv[1], "tool_input": {"command": shlex.join(sys.argv[2:])}}))' \
+    "$@" | "$DEV_FLOW_TOOL" pre-tool-use
+}
+
 # task <args...>: the stand-in's task.sh. Its start runs as wt new leaves a worktree, with the branch at
 # origin/main's head and its work back on it afterwards, and from a session of the model's family: Claude Code's,
-# which sets CLAUDECODE, for a Claude model, Codex's, which sets CODEX_THREAD_ID, for a GPT one, and for an other-
-# model the CLI .dev/.env names, which sets OTHER_CLI. The start's own refusals are at the end, through start_from.
+# which sets CLAUDECODE, for a Claude model, Codex's, which sets CODEX_THREAD_ID, for a GPT one, each after its
+# agents' hook saw the start, with HOOK_SESSION as the session's id, and for an other- model the CLI .dev/.env names,
+# which sets OTHER_CLI and runs no hook. The start's own refusals are at the end, through start_from.
 task() {
   if [ "${1:-}" != "start" ]; then
     "$REPO/Scripts/task.sh" "$@" 2>&1
@@ -174,11 +186,13 @@ task() {
   work="$(git -C "$REPO" rev-parse HEAD)"
   git -C "$REPO" checkout --quiet -B "$branch" origin/main
   if [[ " $* " == *" --model claude-"* ]]; then
-    env -u CODEX_THREAD_ID CLAUDECODE=1 "$REPO/Scripts/task.sh" "$@" 2>&1
+    hook_sees "$REPO" "$REPO/Scripts/task.sh" "$@"
+    env -u CODEX_THREAD_ID CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" "$REPO/Scripts/task.sh" "$@" 2>&1
   elif [[ " $* " == *" --model other-"* ]]; then
     env -u CLAUDECODE -u CODEX_THREAD_ID OTHER_CLI=1 "$REPO/Scripts/task.sh" "$@" 2>&1
   else
-    env -u CLAUDECODE CODEX_THREAD_ID=thread-test "$REPO/Scripts/task.sh" "$@" 2>&1
+    hook_sees "$REPO" "$REPO/Scripts/task.sh" "$@"
+    env -u CLAUDECODE CODEX_THREAD_ID=thread-test CODEX_SESSION_ID="$HOOK_SESSION" "$REPO/Scripts/task.sh" "$@" 2>&1
   fi
   status=$?
   git -C "$REPO" checkout --quiet -B "$branch" "$work"
@@ -276,6 +290,10 @@ refused() {
 
 reset
 refused "A missing model is refused, not guessed" "Never guess them from a settings file" --effort high
+refused "--no-hook needs its reason" "start --no-hook --reason <why>" --model claude-opus-5-5 --effort high --no-hook
+output="$(task status --no-hook --reason "No hooks here")"
+status=$?
+expect "and goes with the start only" test "$status" -eq 1 -a -n "$(grep -F "start --no-hook --reason <why>" <<< "$output")"
 output="$(task start --model claude-opus-5-5)"
 status=$?
 expect "A session with no way to read its effort starts without one" test "$status" -eq 0 \
@@ -327,9 +345,10 @@ expect "The task keeps its command after an edit, and a switch reads it again wi
 reset
 configure '.families.other = {modelPrefix: "other-", efforts: ["high"], reviewer: {model: "claude-opus-5-5", effort: "high"}}'
 refused "A family this computer names no shell variable for is refused, naming its line" \
-  "set DEV_FLOW_SHELL_OTHER=<variable> in $REPO/.dev/.env" --model other-2 --effort high
+  "set DEV_FLOW_SHELL_OTHER=<variable> in $REPO/.dev/.env" --model other-2 --effort high \
+  --no-hook --reason "The other CLI runs no hooks"
 echo "DEV_FLOW_SHELL_OTHER=OTHER_CLI" > "$REPO/.dev/.env"
-output="$(task start --model other-2 --effort high)"
+output="$(task start --model other-2 --effort high --no-hook --reason "The other CLI runs no hooks")"
 status=$?
 expect "A family .dev/.env names starts from its CLI's shell" test "$status" -eq 0 \
   -a "$(state '.session | "\(.family) \(.model)"')" = "other other-2" -a "$(state '.reviewCommand')" = "claude"
@@ -1764,15 +1783,17 @@ status=$?
 expect "A detached HEAD is refused" test "$status" -eq 1 -a -n "$(grep -F "detached HEAD" <<< "$output")"
 
 # The start refuses a session or a worktree that isn't as a task needs it, every problem at once, and saves
-# nothing. These cases run task.sh start as they are, from Claude Code (claude) or another shell, with the fakes
-# first on the PATH, on a branch fresh from origin/main
+# nothing. These cases run task.sh start as they are, from Claude Code (claude), after its agents' hook saw the
+# start, or another shell, with the fakes first on the PATH, on a branch fresh from origin/main
 git -C "$REPO" checkout --quiet -B chore/start-gates origin/main
 START="$REPO/.dev/tasks/chore-start-gates.json"
 start_from() {
   local shell="$1"
   shift
   if [ "$shell" = "claude" ]; then
-    env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start "$@" 2>&1
+    hook_sees "$REPO" "$REPO/Scripts/task.sh" start "$@"
+    env -u CODEX_THREAD_ID CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" PATH="$TMP/bin:$PATH" \
+      "$REPO/Scripts/task.sh" start "$@" 2>&1
   else
     env -u CLAUDECODE -u CODEX_THREAD_ID PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" start "$@" 2>&1
   fi
@@ -1798,7 +1819,7 @@ output="$(start_from claude --model gpt-6.1-sol --effort high)"
 status=$?
 expect "A start from Claude Code with another family's model is refused, and saves nothing" test "$status" -eq 1 \
   -a ! -e "$START" -a -n "$(grep -F "CLAUDECODE is set, so the claude family's CLI runs this session, but gpt-6.1-sol is a gpt model" <<< "$output")"
-output="$(start_from other --model claude-opus-5-5 --effort high)"
+output="$(start_from other --model claude-opus-5-5 --effort high --no-hook --reason "No CLI runs this shell")"
 status=$?
 expect "A start from another shell with a Claude model is refused" test "$status" -eq 1 -a ! -e "$START" \
   -a -n "$(grep -F "CLAUDECODE isn't set, so the claude family's CLI doesn't run this session" <<< "$output")"
@@ -1841,13 +1862,17 @@ git -C "$REPO" worktree add --quiet -b chore/linked "$LINKED" origin/main
 cp -R "$REPO/Scripts" "$LINKED/"
 mkdir -p "$LINKED/.dev" && cp "$CONFIG" "$LINKED/.dev/config.json"
 echo "SUMMIT_API=dev" > "$REPO/.env.dev"
-output="$(cd "$LINKED" && env CLAUDECODE=1 ./Scripts/task.sh start --model claude-opus-5-5 --effort high 2>&1)"
+hook_sees "$LINKED" ./Scripts/task.sh start --model claude-opus-5-5 --effort high
+output="$(cd "$LINKED" && env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" ./Scripts/task.sh start \
+  --model claude-opus-5-5 --effort high 2>&1)"
 status=$?
 expect "A worktree missing a file the config syncs is refused, naming it and the sync" test "$status" -eq 1 \
   -a ! -e "$LINKED/.dev/tasks/chore-linked.json" \
   -a -n "$(grep -F "from the main checkout: .env.dev. Copy them in: ./Scripts/sync-worktrees.sh linked" <<< "$output")"
 cp "$REPO/.env.dev" "$LINKED/"
-output="$(cd "$LINKED" && env CLAUDECODE=1 ./Scripts/task.sh start --model claude-opus-5-5 --effort high 2>&1)"
+hook_sees "$LINKED" ./Scripts/task.sh start --model claude-opus-5-5 --effort high
+output="$(cd "$LINKED" && env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" ./Scripts/task.sh start \
+  --model claude-opus-5-5 --effort high 2>&1)"
 status=$?
 expect "Synced, it starts" test "$status" -eq 0 -a -e "$LINKED/.dev/tasks/chore-linked.json"
 git -C "$REPO" worktree remove --force "$LINKED"

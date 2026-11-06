@@ -27,6 +27,9 @@ printf '#!/bin/bash\n' > "$TMP/agents/claude"
 chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
 export PATH="$TMP/agents:$PATH"
 unset CODEX_THREAD_ID
+# The session a start's agents' hook and its shell share (hook_sees), never the one that runs this suite
+unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
+export HOOK_SESSION=hook-session-1
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
 # the tool runs every script from the root of its own checkout, and a bare repository as its origin
@@ -102,6 +105,14 @@ printf '# Ticket\n\nThe race screen shows the splits.\n' > "$TMP/ticket.md"
 
 task() {
   "$REPO/Scripts/task.sh" "$@" 2>&1
+}
+
+# hook_sees <folder> <word>...: the agents' hook as Claude Code runs it before a command run from that folder, with
+# the suite's session, HOOK_SESSION, which stamps a start's own call in its worktree for the start to find
+hook_sees() {
+  python3 -I -c 'import json, os, shlex, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "session_id": os.environ["HOOK_SESSION"], "cwd": sys.argv[1], "tool_input": {"command": shlex.join(sys.argv[2:])}}))' \
+    "$@" | "$DEV_FLOW_TOOL" pre-tool-use
 }
 
 # size: pr-size's count of the worktree, as a body's Size gives it
@@ -186,15 +197,17 @@ to_s8() {
   task stage S8 completed > /dev/null
 }
 
-# reset: a new routine task at S4, with no PR and nothing published, started from Claude Code on the branch as
-# wt new left it, at origin/main's head, with the branch's work back on it afterwards
+# reset: a new routine task at S4, with no PR and nothing published, started from Claude Code, after its agents'
+# hook saw the start, on the branch as wt new left it, at origin/main's head, with the branch's work back on it
+# afterwards
 reset() {
   local branch work
   rm -rf "$REPO/.dev/tasks" "$REPO/.dev/review" "$TMP/fake/"* "$TMP/calls.log" "$TMP/attached.log" "$TMP/viewed.log"
   branch="$(git -C "$REPO" branch --show-current)"
   work="$(git -C "$REPO" rev-parse HEAD)"
   git -C "$REPO" checkout --quiet -B "$branch" origin/main
-  CLAUDECODE=1 task start --model claude-opus-5-5 --effort high > /dev/null
+  hook_sees "$REPO" "$REPO/Scripts/task.sh" start --model claude-opus-5-5 --effort high
+  CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" task start --model claude-opus-5-5 --effort high > /dev/null
   git -C "$REPO" checkout --quiet -B "$branch" "$work"
   task classify routine --reason "A fix on an established pattern" > /dev/null
   task stage S4 active > /dev/null
@@ -276,6 +289,17 @@ output="$(publish --title "Publish the review package" --body "$TMP/template.md"
 status=$?
 expect "The report names a reviewer of the session's own family, with the config's reason" test "$status" -eq 0 \
   && has "**Same-family reviewer**, as the config allows: Only Claude is set up here." "$TMP/fake/body.md"
+
+# A task that started without the agents' hook says so in the report, with the session's reason
+reset
+to_s8 "[]" "[]" --no-ui
+jq '.hook = {none: "The developer started it from their terminal"}' "$REPO/.dev/tasks/chore-race-screen.json" \
+  > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "The report says the task started without the agents' hook, and why" test "$status" -eq 0 -a -n "$(grep -F \
+  "**Started without the agents' hook**, which saw no start of the task: The developer started it from their terminal." \
+  "$TMP/fake/body.md")"
 
 # A candidate whose review the developer skipped passes S8 and is published, with the report saying so
 reset

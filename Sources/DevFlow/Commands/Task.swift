@@ -200,8 +200,13 @@ public struct Task {
   }
 
   /// Saves a new task: the session's settings, the reviewer's with the command this computer reviews as its family
-  /// with, the configuration as it is, and the checklist
-  public func start(model: String, effort: String) throws -> TaskState {
+  /// with, the configuration as it is, and the checklist. Its call, as the start got it, is the one the agents' hook
+  /// stamped in this session, or `noHook` says why no hook saw it
+  public func start(model: String, effort: String, call: [String], noHook: String) throws -> TaskState {
+    let hooked = HookStamp.take(call, ctx: ctx)
+    if hooked, noHook.isEmpty == false {
+      throw Failure("The agents' hook saw this start, so it starts without --no-hook: leave it out")
+    }
     if exists {
       let created = (try? JSON.read(file: URL(fileURLWithPath: statePath)))?["created"].string ?? ""
       throw Failure("\(name) already started on \(created), and keeps its saved settings. See: task.sh status")
@@ -213,7 +218,14 @@ public struct Task {
     }
     // The session and the worktree are as a task needs them, every problem at once, before anything is saved
     let config = try loadConfig()
-    let gates = StartGates.problems(model: model, branch: branch, config: config, ctx: ctx)
+    var gates = StartGates.problems(model: model, branch: branch, config: config, ctx: ctx)
+    // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
+    if hooked == false, noHook.isEmpty {
+      gates.problems.append(
+        "No agents' hook saw this call of the start in this session, so nothing shows this session's CLI runs the guardrails (dev pre-tool-use) before its commands. If it does, run the start again by its script's path, with its options as plain words. Otherwise ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or a start they run themselves, starts with --no-hook --reason <what the developer said>"
+      )
+      gates.developer = true
+    }
     if gates.problems.isEmpty == false {
       throw Failure(
         "Nothing was started:\n" + gates.problems.lazy.map { "- \($0)" }.joined(separator: "\n"),
@@ -224,6 +236,9 @@ public struct Task {
       task: name, kind: kind, branch: branch, model: model, effort: effort, config: config, now: Shell.now(),
     )
     state.json["reviewCommand"] = reviewCommand(state)
+    if noHook.isEmpty == false {
+      state.json["hook"] = ["none": .string(noHook)]
+    }
     try save(state)
     return state
   }
@@ -443,6 +458,7 @@ public enum TaskCommand {
     var noUI = false
     var noPreview = false
     var noTests = false
+    var noHook = false
     var amend = false
     var summary = false
     var positional: [String] = []
@@ -497,6 +513,9 @@ public enum TaskCommand {
       case "--no-tests":
         noTests = true
 
+      case "--no-hook":
+        noHook = true
+
       case "--amend":
         amend = true
 
@@ -511,11 +530,16 @@ public enum TaskCommand {
       }
     }
 
+    if noHook, command != "start" || reason.isEmpty {
+      throw Failure(
+        "--no-hook starts a task, saying why no agents' hook sees the start: start --no-hook --reason <why>"
+      )
+    }
     let task = try Task.current(release: release, ctx)
 
     switch command {
     case "start":
-      try task.show(task.start(model: model, effort: effort))
+      try task.show(task.start(model: model, effort: effort, call: ["task"] + arguments, noHook: noHook ? reason : ""))
 
     case "status":
       try task.show(task.load())
@@ -798,8 +822,11 @@ public enum TaskCommand {
     Usage: task.sh <command> [--release <version>] [options]
 
     Commands:
-      start --model <id> [--effort <level>]    Save the session's settings, the reviewer's, and the checklist.
-                                               The effort is left out when the session has no way to read it
+      start --model <id> [--effort <level>] [--no-hook --reason <why>]
+                                               Save the session's settings, the reviewer's, and the checklist.
+                                               The effort is left out when the session has no way to read it. The
+                                               agents' hook stamps the start it sees, with its session; --no-hook
+                                               says why none did, for a CLI without hooks or the developer's start
       status                                   Show the checklist
       classify <routine|design> [--risk <kind>]... [--logic-unchanged <kind>]... --reason <why>
                                                Complete S1: a design task goes through S2–S3, a routine one skips them.

@@ -8,21 +8,24 @@ import TaskEngine
 /// and Codex are built in for the claude and gpt families, and Claude Code also gives the session's effort in its
 /// shell. A computer that runs a family through another CLI sets DEV_FLOW_SHELL_<FAMILY>=<variable> and
 /// DEV_FLOW_REVIEW_<FAMILY>=<command> in the main checkout's .dev/.env, read on each call and never saved in a
-/// task. See "Reviews" in Docs/development-process.md. Tests: AgentsTests
+/// task. Each built-in CLI gives its session's id in its shell, which the start matches with the agents' hook's
+/// stamp. See "Reviews" in Docs/development-process.md. Tests: AgentsTests
 enum Agents {
   /// The review commands review.sh runs itself, through claude -p and codex exec; any other is a project's script
   static let adapters = ["claude", "codex"]
 
   /// Claude Code's and Codex's, for the claude and gpt families: the variable each one's shell sets, the review
-  /// command a task started before 2.1.0 keeps, since it saved none, and the variable its shell gives the session's
-  /// effort in, when it gives one
-  static let builtIn: [String: (shell: String, review: String, effort: String?)] = [
-    "claude": ("CLAUDECODE", "claude", "CLAUDE_EFFORT"), "gpt": ("CODEX_THREAD_ID", "codex", nil),
+  /// command a task started before 2.1.0 keeps, since it saved none, the variable its shell gives its session's id
+  /// in, which the agents' hook gets as session_id, and the variable its shell gives the session's effort in, when it
+  /// gives one
+  static let builtIn: [String: (shell: String, review: String, session: String, effort: String?)] = [
+    "claude": ("CLAUDECODE", "claude", "CLAUDE_CODE_SESSION_ID", "CLAUDE_EFFORT"),
+    "gpt": ("CODEX_THREAD_ID", "codex", "CODEX_SESSION_ID", nil),
   ]
 
   /// The built-in CLI that runs this shell: the family, in name order, whose shell variable is set and is the one
   /// this computer uses for it
-  static func builtInRunning(ctx: Context) -> (shell: String, review: String, effort: String?)? {
+  static func builtInRunning(ctx: Context) -> (shell: String, review: String, session: String, effort: String?)? {
     builtIn.keys
       .sorted()
       .lazy
@@ -38,6 +41,12 @@ enum Agents {
   /// its CLAUDECODE is set and this computer names no other variable for the claude family. Codex gives none
   static func effort(ctx: Context) -> String? {
     builtInRunning(ctx: ctx)?.effort.flatMap { ctx.environment[$0] }
+  }
+
+  /// The id of the session whose built-in CLI runs this shell, as its agents' hook gets it, or nil: Claude Code's
+  /// CLAUDE_CODE_SESSION_ID, and Codex's CODEX_SESSION_ID, its root session's in every thread
+  static func session(ctx: Context) -> String? {
+    builtInRunning(ctx: ctx).flatMap { ctx.environment[$0.session] }.flatMap { $0.isEmpty ? nil : $0 }
   }
 
   /// The variable the family's CLI sets in the session's shell, or nil when this computer names none

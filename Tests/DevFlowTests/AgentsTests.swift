@@ -12,13 +12,17 @@ struct AgentsTests {
     ]
   ]
 
-  /// A checkout outside any repository, whose .dev/.env is the file given, in a shell with no agent's variable
+  /// A checkout outside any repository, whose .dev/.env is the file given, in a shell with no agent's variable, its
+  /// session's id included, so no test reads the session that runs the tests
   static func context(env file: String? = nil, _ variables: [String: String?] = [:]) -> (Fixture, Context) {
     let fixture = Fixture()
     if let file {
       fixture.write(".dev/.env", file)
     }
-    let shell: [String: String?] = ["CLAUDECODE": nil, "CODEX_THREAD_ID": nil, "OTHER_CLI": nil]
+    let shell: [String: String?] = [
+      "CLAUDECODE": nil, "CODEX_THREAD_ID": nil, "OTHER_CLI": nil, "CLAUDE_CODE_SESSION_ID": nil,
+      "CODEX_SESSION_ID": nil,
+    ]
     return (fixture, fixture.context.with(shell.merging(variables) { $1 }))
   }
 

@@ -42,16 +42,25 @@ hook() {
   "$REPO/Scripts/dev" pre-tool-use
 }
 
-# A shell command as each family's PreToolUse hook gets it: Claude Code's input, and Codex's, with its own fields
+# A shell command as each family's PreToolUse hook gets it, run from the folder given or the stand-in's: Claude
+# Code's input, and Codex's, with its own fields
 claude() {
   python3 -I -c 'import json, sys; print(json.dumps({"session_id": "s1", "transcript_path": "/tmp/s1.jsonl",
     "cwd": sys.argv[2], "permission_mode": "default", "hook_event_name": "PreToolUse", "tool_name": "Bash",
-    "tool_input": {"command": sys.argv[1], "description": "Run the command"}}))' "$1" "$REPO" | hook
+    "tool_input": {"command": sys.argv[1], "description": "Run the command"}}))' "$1" "${2:-$REPO}" | hook
 }
 codex() {
   python3 -I -c 'import json, sys; print(json.dumps({"session_id": "s2", "transcript_path": None, "cwd": sys.argv[2],
     "hook_event_name": "PreToolUse", "model": "gpt-6.1-sol", "permission_mode": "default", "turn_id": "t1",
-    "tool_name": "Bash", "tool_use_id": "u1", "tool_input": {"command": sys.argv[1]}}))' "$1" "$REPO" | hook
+    "tool_name": "Bash", "tool_use_id": "u1", "tool_input": {"command": sys.argv[1]}}))' "$1" "${2:-$REPO}" | hook
+}
+# codex_patch <line>...: a patch of Codex's apply_patch tool, its lines between the patch's markers, as Codex's
+# source builds the hook's input for it: the patch in tool_input.command, from the stand-in's folder
+codex_patch() {
+  python3 -I -c 'import json, sys; print(json.dumps({"session_id": "s2", "transcript_path": None, "cwd": sys.argv[1],
+    "hook_event_name": "PreToolUse", "model": "gpt-6.1-sol", "permission_mode": "default", "turn_id": "t1",
+    "tool_name": "apply_patch", "tool_use_id": "u2",
+    "tool_input": {"command": "\n".join(["*** Begin Patch"] + sys.argv[2:] + ["*** End Patch"])}}))' "$REPO" "$@" | hook
 }
 # Input given as is
 given() {
@@ -74,11 +83,52 @@ check "a commit message that names the moves passes" 0 - \
 check "a literal heredoc passes" 0 - codex "$(printf "cat <<'EOF'\ngh pr merge 1\nEOF")"
 check "a command the guard has no rule for passes" 0 - codex "git status && ./Scripts/flow.sh"
 check "a call to another tool passes" 0 - given '{"tool_name": "Edit", "tool_input": {"file_path": "a.swift"}}'
+check "a Monitor command, as its own call under a matcher that includes Monitor, is read" 2 "Only the developer merges a PR" \
+  given '{"tool_name": "Monitor", "tool_input": {"command": "gh pr merge 13", "description": "Merge", "timeout_ms": 60000}}'
+check "and a Monitor's WebSocket watch, which runs no shell, passes" 0 - \
+  given '{"tool_name": "Monitor", "tool_input": {"ws": {"url": "wss://example.com/events"}, "description": "Events", "timeout_ms": 60000}}'
 check "input that isn't JSON is denied" 2 "couldn't read the shell command" given "not json"
 check "a shell call without its command is denied" 2 "couldn't read the shell command" \
   given '{"tool_name": "Bash", "tool_input": {}}'
 check "no input is denied" 2 "couldn't read the shell command" given ""
 check "publish's marker is denied" 2 "DEV_FLOW_PUBLISH is publish.sh's own" claude "DEV_FLOW_PUBLISH=1 git push origin HEAD"
+check "a guarded word in another shell's program is denied" 2 "The hook doesn't read a program for bash" \
+  codex "bash -lc 'gh pr view 13'"
+
+# A task's records change only through the flow's scripts: Claude Code's file tools, Codex's patches and a shell's
+# writes into .dev/tasks/ are denied, and a patch the hook can't read is too
+records="change only through ./Scripts/task.sh"
+check "Claude's Write into a task's records is denied" 2 "$records" given "$(jq -nc --arg repo "$REPO" \
+  '{tool_name: "Write", cwd: $repo, tool_input: {file_path: "\($repo)/.dev/tasks/chore-x.json", content: "{}"}}')"
+check "Codex's cp into them is denied" 2 "$records" codex "cp /tmp/forged.json .dev/tasks/chore-x.json"
+check "Codex's patch that updates a task's record is denied" 2 "$records" \
+  codex_patch "*** Update File: .dev/tasks/chore-x.json" "@@" '-{}' '+{"reviews": []}'
+check "one that adds a file elsewhere passes" 0 - codex_patch "*** Add File: Sources/A.swift" "+struct A {}"
+check "one that moves a file into them is denied" 2 "$records" \
+  codex_patch "*** Update File: notes/x.json" "*** Move to: .dev/tasks/chore-x.json" "@@" "-a" "+b"
+check "a patch the hook can't read is denied" 2 "couldn't read the patch" given '{"tool_name": "apply_patch", "tool_input": {}}'
+
+# A start the hook lets through is stamped in the worktree its script's path names, from the folder the command
+# starts in and a cd before it, with its call as the start gets it and the session whose CLI ran the hook. A denied
+# command leaves none, and neither does a folder that isn't a checkout of the flow's
+STAMP="$REPO/.dev/tasks/hook-stamp.json"
+mkdir -p "$TMP/elsewhere"
+check "a start passes the hook" 0 - claude "./Scripts/flow.sh start --model claude-opus-5-5 --no-ticket --context 'a b.md'"
+check "which stamps its call and its session in its worktree" 0 true jq -e '. == {call: ["flow", "start", "--model",
+  "claude-opus-5-5", "--no-ticket", "--context", "a b.md"], session: "s1"}' "$STAMP"
+rm -f "$STAMP"
+claude "$REPO/Scripts/task.sh start --model claude-opus-5-5" "$TMP/elsewhere" > /dev/null
+check "a start by its script's path, from another folder, is stamped in the script's worktree" 0 true \
+  jq -e '.call == ["task", "start", "--model", "claude-opus-5-5"]' "$STAMP"
+rm -f "$STAMP"
+codex "cd $REPO && ./Scripts/flow.sh start --model gpt-6.1-sol" "$TMP/elsewhere" > /dev/null
+check "and one after a cd, from Codex, with its session" 0 true \
+  jq -e '. == {call: ["flow", "start", "--model", "gpt-6.1-sol"], session: "s2"}' "$STAMP"
+rm -f "$STAMP"
+check "a start in a denied command" 2 "Only the developer merges a PR" \
+  claude "./Scripts/flow.sh start --model claude-opus-5-5 && gh pr merge 13"
+claude "./Scripts/flow.sh start --model claude-opus-5-5" "$TMP/elsewhere" > /dev/null
+check "leaves no stamp, nor does a folder with no .dev" 0 - find "$REPO/.dev" "$TMP/elsewhere" -name hook-stamp.json
 
 # The git hooks, installed in the stand-in as install sets them, with a bare repository as its origin
 mkdir -p "$REPO/Scripts/hooks"

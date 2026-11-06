@@ -27,8 +27,11 @@ printf '#!/bin/bash\n' > "$TMP/agents/claude"
 chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
 export PATH="$TMP/agents:$PATH"
 unset CODEX_THREAD_ID
-# Every start runs as Claude Code runs a session of its model
+# Every start runs as Claude Code runs a session of its model, whose agents' hook saw the start (hook_sees) with the
+# session's id, never the one that runs this suite
 export CLAUDECODE=1
+unset CODEX_SESSION_ID
+export HOOK_SESSION=hook-session-1 CLAUDE_CODE_SESSION_ID=hook-session-1
 mkdir -p "$TMP/bin" "$TMP/fake" "$TMP/after"
 
 # Stand-ins on the PATH. gh answers pr view --json with $TMP/fake/pr-<number>.json, through its --jq filter when
@@ -159,8 +162,17 @@ run() {
   }
 }
 
-# t <args...>: the worktree's task.sh
+# hook_sees <folder> <word>...: the agents' hook as Claude Code runs it before a command run from that folder, with
+# the suite's session, HOOK_SESSION, which stamps a start's own call in its worktree for the start to find
+hook_sees() {
+  python3 -I -c 'import json, os, shlex, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "session_id": os.environ["HOOK_SESSION"], "cwd": sys.argv[1], "tool_input": {"command": shlex.join(sys.argv[2:])}}))' \
+    "$@" | "$DEV_FLOW_TOOL" pre-tool-use
+}
+
+# t <args...>: the worktree's task.sh, a start after the agents' hook saw it
 t() {
+  [ "$1" != "start" ] || hook_sees "$WT" ./Scripts/task.sh "$@"
   run task.sh "$@"
 }
 

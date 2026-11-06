@@ -10,6 +10,9 @@ extension TaskState {
     lines.append("\(json["task"].string ?? "") (\(kind), started \(json["created"].string ?? ""))")
     let reason = json["reviewer"]["reason"].string.map { ", of the session's own family: \($0)" } ?? ""
     lines.append("Session: \(session). Reviewer: \(reviewer)\(reason).")
+    if let none = json["hook"]["none"].string {
+      lines.append("Started without the agents' hook seeing it: \(none)")
+    }
     let classification = json["classification"]
     if classification != .null {
       var line = "Classification: \(classification["design"].bool == true ? "design" : "routine")"

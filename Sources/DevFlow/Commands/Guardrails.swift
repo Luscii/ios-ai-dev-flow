@@ -3,16 +3,44 @@ import TaskEngine
 
 // MARK: - PreToolUseCommand
 
-/// The agents' hook before each shell command, Claude Code's and Codex's alike: it reads the tool call on stdin
-/// and denies, with exit 2 and the reason on stderr, a command making a move only the developer or publish.sh
-/// makes. A shell call it can't read is denied too, since it can't tell whether the call is allowed. When the
-/// tool itself can't run, the families let the command run, as the developer decided on 2026-11-05.
+/// The agents' hook before each shell command, Claude Code's and Codex's alike, Monitor command, file tool call and
+/// patch: it reads the tool call on stdin and denies, with exit 2 and the reason on stderr, a command making a move
+/// only the developer or publish.sh makes, and a write of a task's records. A shell call or a patch it can't read is
+/// denied too, since it can't tell whether the call is allowed, and so is a guarded word beside grammar it doesn't
+/// read. A start it lets through is stamped in the start's worktree, with the session's id, for the start to see
+/// that its session's CLI runs the hook. When the tool itself can't run, the families let the command run, as the
+/// developer decided on 2026-11-05.
 public enum PreToolUseCommand {
   // MARK: Public
 
-  public static func run(_: [String], ctx _: Context) throws {
+  public static func run(_: [String], ctx: Context) throws {
     let call = try? JSONDecoder().decode(JSON.self, from: FileHandle.standardInput.readDataToEndOfFile())
-    if let tool = call?["tool_name"].string, tool != "Bash" {
+    let cwd = call?["cwd"].string ?? ctx.callerDirectory
+    // Claude Code's file tools: a write under a worktree's .dev/tasks/ forges the flow's records, which only its
+    // scripts write. Any other path passes
+    if let tool = call?["tool_name"].string, fileTools.contains(tool) {
+      if let reason = fileDenial(call?["tool_input"] ?? .null, cwd: cwd, home: ctx.home) {
+        throw deny(reason)
+      }
+      return
+    }
+    // Codex's apply_patch: the files its patch's headers name. The input's shape is read from Codex's source, not
+    // observed, so a patch the hook can't read is denied
+    if call?["tool_name"].string == "apply_patch" {
+      guard let patch = call?["tool_input"]["command"].string else {
+        throw deny(
+          "the hook couldn't read the patch it was given, so it can't tell whether it writes a task's records. Tell the developer: the agent's hook input may have changed, which a newer dev-flow reads."
+        )
+      }
+
+      if let reason = patchDenial(patch, cwd: cwd, home: ctx.home) {
+        throw deny(reason)
+      }
+      return
+    }
+    // Claude Code gives a Monitor command as a Bash call under a Bash matcher, and as its own call under one that
+    // includes Monitor, as `.*` does. A WebSocket watch runs no shell
+    if let tool = call?["tool_name"].string, tool != "Bash", tool != "Monitor" || call?["tool_input"]["ws"] != .null {
       return
     }
     guard let command = call?["tool_input"]["command"].string else {
@@ -21,32 +49,119 @@ public enum PreToolUseCommand {
       )
     }
 
-    if let reason = denial(of: command) {
+    if let reason = denial(of: command, cwd: cwd, home: ctx.home) {
       throw deny(reason)
+    }
+    for start in starts(in: command, cwd: cwd, home: ctx.home) {
+      HookStamp.write(start.call, session: call?["session_id"].string ?? "", root: start.root)
     }
   }
 
   // MARK: Internal
 
-  /// Why the flow denies an agent the command, or nil, from the simple commands it runs
-  static func denial(of command: String) -> String? {
-    let commands = ShellCommands(command).commands
-    // The folders a cd moves to, past its options and --, where a relative path sqlite3 opens lies
-    let folders = commands.filter { ["cd", "pushd"].contains($0[0]) }
-      .compactMap { $0.dropFirst().first { $0.hasPrefix("-") == false } }
-    return commands.lazy.compactMap { denial(of: $0, folders: folders) }.first
+  /// What the rules guard, which a command beside grammar the reader doesn't read mustn't name: the variables
+  /// anywhere, since env -S runs a name into its option, and the tools as words of their own
+  static let guarded = (variables: ["PR_SIZE_OVERRIDE", PrePushCommand.marker], tools: ["gh", "git", "sqlite3"])
+
+  /// Claude Code's tools that write a file, each given its path
+  static let fileTools: Set = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
+
+  /// Why the flow denies an agent the command, or nil: from the simple commands it runs and the files its
+  /// redirections write, then from a guarded word anywhere in it beside grammar the reader doesn't read, where those
+  /// commands may not be what the shell runs. A relative path is read from the folder the command starts in, and
+  /// from each one a cd or pushd moves it to
+  static func denial(of command: String, cwd: String = "/", home: String = "") -> String? {
+    let shell = ShellCommands(command)
+    // The folders the command moves through: the one it starts in, then each one a cd or pushd moves to, past its
+    // options and --, from the one before
+    var folders = [cwd]
+    for words in shell.commands where ["cd", "pushd"].contains(words[0]) {
+      if let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false }) {
+        folders.append(resolve(target, from: folders[folders.count - 1], home: home))
+      }
+    }
+    if let reason = shell.commands.lazy.compactMap({ denial(of: $0, folders: folders, home: home) }).first {
+      return reason
+    }
+    if writesRecord(shell.writes, folders: folders, home: home) {
+      return records
+    }
+    let words = Set(command.split { $0.isLetter == false && $0.isNumber == false && $0 != "_" }.map(String.init))
+    guard let grammar = (shell.unread + shell.commands.compactMap(program)).first,
+      let word = guarded.variables.first(where: command.contains) ?? guarded.tools.first(where: words.contains)
+    else {
+      return nil
+    }
+
+    return
+      "The hook doesn't read \(grammar), and this command names \(word), so it can't tell whether the command makes a move only the developer or publish.sh makes. Write it without \(grammar), or run \(word) in a call of its own."
+  }
+
+  /// Why a file tool's call is denied: a path under a worktree's .dev/tasks/, from Write's, Edit's or MultiEdit's
+  /// file_path or NotebookEdit's notebook_path
+  static func fileDenial(_ input: JSON, cwd: String, home: String) -> String? {
+    let path = input["file_path"].string ?? input["notebook_path"].string
+    return path.map { isRecord(resolve($0, from: cwd, home: home)) } == true ? records : nil
+  }
+
+  /// Why a Codex patch is denied: a file under a worktree's .dev/tasks/ that one of its headers adds, updates,
+  /// deletes or moves a file to
+  static func patchDenial(_ patch: String, cwd: String, home: String) -> String? {
+    let paths = patch.split(separator: "\n").compactMap { line in
+      line.firstMatch(of: /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/).map { String($0.1) }
+    }
+    return paths.contains { isRecord(resolve($0, from: cwd, home: home)) } ? records : nil
+  }
+
+  /// The starts a command runs, flow.sh's or task.sh's, each with its call as the start gets it and the worktree it
+  /// starts in: the parent of its script's folder, from the folder the command starts in and any cd before it
+  static func starts(in command: String, cwd: String, home: String) -> [(root: String, call: [String])] {
+    var folder = cwd
+    var starts: [(root: String, call: [String])] = []
+    for words in ShellCommands(command).commands {
+      if ["cd", "pushd"].contains(words[0]), let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false })
+      {
+        folder = resolve(target, from: folder, home: home)
+      }
+      for (index, word) in words.enumerated().dropLast() where words[index + 1] == "start" {
+        let name = (word as NSString).lastPathComponent
+        if ["flow.sh", "task.sh"].contains(name) {
+          let script = resolve(word, from: folder, home: home) as NSString
+          let root = (script.deletingLastPathComponent as NSString).deletingLastPathComponent
+          starts.append((root, [String(name.dropLast(3))] + words[(index + 1)...]))
+        }
+      }
+    }
+    return starts
+  }
+
+  /// A path as the shell reaches it from a folder: as it is when absolute, from the folder otherwise, and a leading
+  /// ~/ from HOME, with its . and .. read
+  static func resolve(_ path: String, from folder: String, home: String) -> String {
+    URL(
+      fileURLWithPath: path.hasPrefix("~/") ? home + path.dropFirst() : path,
+      relativeTo: URL(fileURLWithPath: folder, isDirectory: true),
+    )
+    .standardized
+    .path
   }
 
   // MARK: Private
 
-  /// The options of git's commit and push that take a value, which can say anything, a flag's name included
-  private static let valued: [String: Set<String>] = [
-    "commit": [
-      "-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message", "--author", "--date", "-t",
-      "--template", "--cleanup", "--fixup", "--squash", "--trailer", "--pathspec-from-file",
-    ],
-    "push": ["--repo", "-o", "--push-option", "--receive-pack", "--exec"],
+  /// The words that can lead a simple command before its assignments and its name
+  private static let leading: Set = [
+    "if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "command", "builtin",
   ]
+
+  /// What makes git config write the setting it names rather than read it
+  private static let writes: Set = ["set", "unset", "--add", "--replace-all", "--unset", "--unset-all"]
+
+  /// The shells whose language the guarded commands are written in
+  private static let shells: Set = ["bash", "dash", "fish", "ksh", "sh", "zsh"]
+
+  /// Why an agent's write of a task's records is denied, whichever tool makes it
+  private static let records =
+    "A task's records in .dev/tasks/ change only through ./Scripts/task.sh and the flow's other scripts, which check each move against its gate: run the command for it (./Scripts/task.sh --help), or ask the developer."
 
   private static func deny(_ reason: String) -> Exit {
     Log.write("Denied by the flow's guardrails (dev pre-tool-use): \(reason)", to: .stderr)
@@ -54,8 +169,9 @@ public enum PreToolUseCommand {
   }
 
   /// Why the flow denies a simple command, from its words: a tool is any word naming it, so a wrapper such as
-  /// env or xargs doesn't hide it, while a quoted mention is a word of its own, spaces and all
-  private static func denial(of words: [String], folders: [String]) -> String? {
+  /// env or xargs doesn't hide it, while a quoted mention is a word of its own, spaces and all. An option's value
+  /// that spells an option counts as that option.
+  private static func denial(of words: [String], folders: [String], home: String) -> String? {
     let names = assigned(in: words)
     if names.contains("PR_SIZE_OVERRIDE") {
       return
@@ -68,15 +184,19 @@ public enum PreToolUseCommand {
     for (index, word) in words.enumerated() {
       switch word.split(separator: "/").last.map(String.init) ?? word {
       case "gh":
-        guard let pr = subcommand(after: index, in: words, valued: ["-R", "--repo"]), words[pr] == "pr",
-          let action = subcommand(after: pr, in: words, valued: ["-R", "--repo"])
-        else {
+        guard let pr = subcommand(after: index, in: words, valued: ["-R", "--repo"]) else {
           continue
         }
 
-        let options = flags(
-          after: action, in: words, valued: ["-b", "--body", "-F", "--body-file", "-R", "--repo"], letters: "bFR",
-        )
+        if words[pr] == "api", words[(pr + 1)...].contains(where: { $0.lowercased().contains(/merge|approve/) }) {
+          return
+            "Only the developer merges or approves a PR, through gh api too: stop at S9 and tell them it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>."
+        }
+        guard words[pr] == "pr", let action = subcommand(after: pr, in: words, valued: ["-R", "--repo"]) else {
+          continue
+        }
+
+        let options = Array(words[(action + 1)...].prefix { $0 != "--" })
         switch words[action] {
         case "merge":
           return "Only the developer merges a PR. Stop at S9 and tell them it's ready for their review."
@@ -85,6 +205,10 @@ public enum PreToolUseCommand {
           "new":
           return
             "A PR opens through ./Scripts/publish.sh once the final local gate (S8) passes: it pushes the candidate and opens the PR with its report."
+
+        case "edit" where options.contains { $0.firstMatch(of: /^(-[tbF]|--(title|body|body-file)(=|$))/) != nil }:
+          return
+            "A PR's title and body change through ./Scripts/publish.sh --title <title> --body <file>, which checks them as it checks a new PR's and keeps its report."
 
         case "review"
         where options.contains { $0 == "--approve" || $0.hasPrefix("--approve=") && $0 != "--approve=false" }
@@ -101,10 +225,20 @@ public enum PreToolUseCommand {
           continue
         }
 
-        let options = flags(
-          after: action, in: words, valued: valued[words[action]] ?? [],
-          letters: words[action] == "push" ? "o" : "mFCct", optional: words[action] == "push" ? "" : "Su",
-        )
+        // core.hooksPath, set for this command or by git config, which a value or an unset after its name says,
+        // turns the hooks off. Reading it passes
+        let config = words[action] == "config" ? Array(words[(action + 1)...]) : []
+        let key = config.firstIndex { $0.lowercased() == "core.hookspath" }
+        if words[(index + 1)..<action].contains(where: { $0.lowercased().contains("hookspath") })
+          || key.map({
+            config[($0 + 1)...].contains { $0.hasPrefix("-") == false }
+              || config[..<$0].contains(where: writes.contains)
+          }) == true
+        {
+          return
+            "core.hooksPath is where git runs the hooks from, Scripts/hooks as install sets it, and setting it otherwise turns them off: only the developer changes it, and ./Scripts/setup-hooks.sh sets it back."
+        }
+        let options = Array(words[(action + 1)...].prefix { $0 != "--" })
         // git takes an unambiguous prefix of a long option, so --no-veri is --no-verify
         let noVerify = options.contains { $0.count >= "--no-veri".count && "--no-verify".hasPrefix($0) }
         if noVerify && ["commit", "push"].contains(words[action])
@@ -115,12 +249,41 @@ public enum PreToolUseCommand {
         }
 
       case "sqlite3":
-        // The database it opens, and for a relative one, the folders a cd moved to
-        let database = database(after: index, in: words)
-        let paths = database.hasPrefix("/") || database.hasPrefix("~") ? [database] : [database] + folders
-        if paths.contains(where: { $0.contains("CoreSimulator") || $0.contains("simctl") }) {
+        // A simulator's store in its words, or a relative one in a folder the command moves through
+        if (words[(index + 1)...] + folders).contains(where: { $0.contains("CoreSimulator") || $0.contains("simctl") })
+        {
           return
             "A simulator's rows come from the project's datasets or through the app, never from sqlite3 on its store (validate-ui skill)."
+        }
+
+      case "tee":
+        // The files it writes: every word after it that isn't an option
+        if writesRecord(words[(index + 1)...].filter { $0.hasPrefix("-") == false }, folders: folders, home: home) {
+          return records
+        }
+
+      case "cp",
+        "mv":
+        // The destination, -t's value or else the last word, as itself and with each source's last component after
+        // it, as they place a source in a folder
+        var operands: [String] = []
+        var destination: String?
+        var rest = words[(index + 1)...]
+        while let word = rest.popFirst() {
+          if ["-t", "--target-directory"].contains(word) {
+            destination = rest.popFirst()
+          } else if let value = word.firstMatch(of: /^(?:-t|--target-directory=)(.+)/)?.1 {
+            destination = String(value)
+          } else if word.hasPrefix("-") == false {
+            operands.append(word)
+          }
+        }
+        if let target = destination ?? operands.popLast(),
+          writesRecord(
+            [target] + operands.map { "\(target)/\(($0 as NSString).lastPathComponent)" }, folders: folders, home: home,
+          )
+        {
+          return records
         }
 
       default:
@@ -130,11 +293,35 @@ public enum PreToolUseCommand {
     return nil
   }
 
+  /// The grammar a simple command hands a program it runs to read, which the hook doesn't: eval's arguments, a
+  /// shell's -c or stdin, and env's split string
+  private static func program(_ words: [String]) -> String? {
+    let lead = words.drop { leading.contains($0) }.drop { name($0) != nil }
+    if lead.first == "eval" {
+      return "eval"
+    }
+    for (index, word) in words.enumerated() {
+      let name = word.split(separator: "/").last.map(String.init) ?? word
+      let rest = Array(words[(index + 1)...])
+      // A shell given -c, or one that's the command itself with no script, which reads its stdin
+      if shells.contains(name),
+        clustered("c", in: rest, valued: "oO") || lead.first == word && rest.allSatisfy({ $0.hasPrefix("-") })
+      {
+        return "a program for \(name), from -c or its stdin"
+      }
+      if name == "env" {
+        let own = env(rest)
+        if own.contains(where: { $0.hasPrefix("--s") }) || clustered("S", in: own, valued: "uCP") {
+          return "env -S"
+        }
+      }
+    }
+    return nil
+  }
+
   /// The names a simple command assigns or exports: its assignments before its name, past the reserved words
   /// and wrappers that lead it, and the arguments of a command that assigns or exports them
   private static func assigned(in words: [String]) -> [String] {
-    let leading: Set = ["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "command", "builtin"]
-    let name = { (word: String) in word.firstMatch(of: /^([A-Za-z_][A-Za-z0-9_]*)\+?=/).map { String($0.1) } }
     let start = words.drop { leading.contains($0) }
     let before = start.prefix { name($0) != nil }
     var names = before.compactMap(name)
@@ -142,40 +329,10 @@ public enum PreToolUseCommand {
       return names
     }
 
-    var arguments = start.dropFirst(before.count + 1)
+    let arguments = start.dropFirst(before.count + 1)
     switch command.split(separator: "/").last.map(String.init) ?? command {
     case "env":
-      // Its assignments, up to the command it runs, past its options and their values: -u removes one
-      while let argument = arguments.first, argument.hasPrefix("-") || name(argument) != nil {
-        arguments = arguments.dropFirst()
-        if let assignment = name(argument) {
-          names.append(assignment)
-          continue
-        }
-
-        // A split string, attached or the next word, is more of env's arguments. -u, -C and -P take the next
-        // word unless their value is attached, short options run together included
-        var split: String?
-        if argument.hasPrefix("--split-string=") {
-          split = String(argument.dropFirst("--split-string=".count))
-        } else if ["--split-string", "--unset", "--chdir"].contains(argument) {
-          split = argument == "--split-string" ? arguments.first : nil
-          arguments = arguments.dropFirst()
-        } else if argument.hasPrefix("--") == false, let stop = argument.dropFirst().firstIndex(where: "SuCP".contains)
-        {
-          let rest = String(argument[argument.index(after: stop)...])
-          if rest.isEmpty {
-            split = argument[stop] == "S" ? arguments.first : nil
-            arguments = arguments.dropFirst()
-          } else if argument[stop] == "S" {
-            split = rest
-          }
-        }
-        // env -S has a syntax of its own, so any split string that names the override or publish's marker counts
-        // as setting it, whatever its quotes, escapes or ${…} expansions, the developer's choice on 2026-11-05
-        let bare = split?.replacing(/\$\{[^}]*\}/, with: "").filter { "\"'\\".contains($0) == false }
-        names += ["PR_SIZE_OVERRIDE", PrePushCommand.marker].filter { bare?.contains($0) == true }
-      }
+      names += env(Array(arguments)).compactMap(name)
 
     case "declare",
       "export",
@@ -190,22 +347,33 @@ public enum PreToolUseCommand {
     return names
   }
 
-  /// The database sqlite3 opens: its first operand, past its options, the values of those that take one or two,
-  /// and the `--` that ends them
-  private static func database(after index: Int, in words: [String]) -> String {
-    let one: Set = [
-      "alg", "cmd", "escape", "hexkey", "init", "key", "maxsize", "newline", "nonce", "nullvalue", "screenwidth",
-      "separator", "textkey", "vfs",
-    ]
-    var next = index + 1
-    while next < words.count, words[next].hasPrefix("-") {
-      let option = String(words[next].drop { $0 == "-" })
-      next += option.isEmpty ? 1 : ["lookaside", "pagecache"].contains(option) ? 3 : one.contains(option) ? 2 : 1
-      if option.isEmpty {
-        break
-      }
+  /// env's own arguments, up to the command it runs: its options, with the values -u, -C and -P take, and its
+  /// assignments
+  private static func env(_ arguments: [String]) -> [String] {
+    var own: [String] = []
+    var rest = arguments[...]
+    while let argument = rest.first, argument.hasPrefix("-") || name(argument) != nil {
+      let count = ["-u", "-C", "-P", "--unset", "--chdir"].contains(argument) ? 2 : 1
+      own += rest.prefix(count)
+      rest = rest.dropFirst(count)
     }
-    return next < words.count ? words[next] : ""
+    return own
+  }
+
+  /// The name a word assigns, NAME=value or NAME+=value, or nil
+  private static func name(_ word: String) -> String? {
+    word.firstMatch(of: /^([A-Za-z_][A-Za-z0-9_]*)\+?=/).map { String($0.1) }
+  }
+
+  /// Whether one of the paths a command writes is a task's record, a relative one read from each folder the command
+  /// moves through
+  private static func writesRecord(_ paths: [String], folders: [String], home: String) -> Bool {
+    paths.contains { path in folders.contains { isRecord(resolve(path, from: $0, home: home)) } }
+  }
+
+  /// Whether a resolved path is a task's record: under a worktree's .dev/tasks/, or that folder itself
+  private static func isRecord(_ path: String) -> Bool {
+    path.contains("/\(Task.folder)/") || path.hasSuffix("/\(Task.folder)")
   }
 
   /// Whether a short option is among the words, alone or run together with others as getopt reads them: up to
@@ -221,25 +389,6 @@ public enum PreToolUseCommand {
     word.count > 1 && word.hasPrefix("-") && word.hasPrefix("--") == false && word.dropFirst().first?.isLetter == true
   }
 
-  /// The words after a subcommand, up to the `--` that ends its options, without the values of the options that
-  /// take one: a message isn't a flag. In a run of short options, the first letter that takes a value takes the
-  /// rest of the word, or the next word when it's the last
-  private static func flags(
-    after index: Int, in words: [String], valued: Set<String>, letters: String, optional: String = "",
-  ) -> [String] {
-    var flags: [String] = []
-    var next = index + 1
-    while next < words.count, words[next] != "--" {
-      let word = words[next]
-      // A letter whose value is optional takes only what's attached to it
-      let letter = shortOptions(word) ? word.dropFirst().firstIndex { (letters + optional).contains($0) } : nil
-      flags.append(word)
-      let last = letter.map { letters.contains(word[$0]) && word.index(after: $0) == word.endIndex } == true
-      next += valued.contains(word) || last ? 2 : 1
-    }
-    return flags
-  }
-
   /// The index of the subcommand after the word at `index`: the first word after it that isn't an option or an
   /// option's value, for the options that take one
   private static func subcommand(after index: Int, in words: [String], valued: Set<String>) -> Int? {
@@ -248,6 +397,42 @@ public enum PreToolUseCommand {
       next += valued.contains(words[next]) ? 2 : 1
     }
     return next < words.count ? next : nil
+  }
+}
+
+// MARK: - HookStamp
+
+/// What the agents' hook leaves in a worktree's .dev/tasks/ when it lets a start through, and the start takes: the
+/// start's call as the hook read it, and the session whose CLI ran the hook, so the start sees that its own session's
+/// CLI ran the hook on its own call
+enum HookStamp {
+  static let file = "\(Task.folder)/hook-stamp.json"
+
+  /// Leaves the call and the session in the worktree, when it has the flow's folder. A stamp it can't write is the
+  /// start's to refuse
+  static func write(_ call: [String], session: String, root: String) {
+    guard FileManager.default.fileExists(atPath: "\(root)/\(Project.folder)") else {
+      return
+    }
+
+    try? FileManager.default.createDirectory(atPath: "\(root)/\(Task.folder)", withIntermediateDirectories: true)
+    try? (JSON.object(["call": .array(call.map(JSON.string)), "session": .string(session)]).text() + "\n")
+      .write(toFile: "\(root)/\(file)", atomically: true, encoding: .utf8)
+  }
+
+  /// Whether the hook stamped this call, as the start got it, in the start's own session, which takes the stamp
+  /// either way. A word with a substitution or a variable stands for what the shell made of it, and ~/ for HOME
+  static func take(_ call: [String], ctx: Context) -> Bool {
+    let path = "\(ctx.root)/\(file)"
+    let stamp = (try? JSON.read(file: URL(fileURLWithPath: path))) ?? .null
+    try? FileManager.default.removeItem(atPath: path)
+    let stamped = stamp["call"].elements.compactMap(\.string)
+    let session = stamp["session"].string ?? ""
+    return session.isEmpty == false && session == Agents.session(ctx: ctx) && stamped.count == call.count
+      && zip(stamped, call).allSatisfy { seen, given in
+        seen == given || seen.contains("$") || seen.contains("`")
+          || seen.hasPrefix("~/") && ctx.home + seen.dropFirst() == given
+      }
   }
 }
 
@@ -278,6 +463,9 @@ public enum PreCommitCommand {
 /// anything, the ones its command substitutions run included. Single quotes and a heredoc with a quoted
 /// delimiter are literal; double quotes, an unquoted heredoc's body and unquoted text keep their substitutions,
 /// `$(…)` and backticks. A substitution's text stays in its word, so an operand one builds still shows its source.
+/// The files its redirections write are in `writes`. The grammar it doesn't read is named in `unread`, for the hook
+/// to fail closed on: a case statement, ANSI-C quotes, and a heredoc whose delimiter isn't a word, plain, in quotes or
+/// after a backslash, or never comes.
 struct ShellCommands {
   // MARK: Lifecycle
 
@@ -296,6 +484,11 @@ struct ShellCommands {
   // MARK: Internal
 
   private(set) var commands: [[String]] = []
+  /// The files its output redirections write, its substitutions' included, as their words give them: not a
+  /// descriptor one duplicates or closes
+  private(set) var writes: [String] = []
+  /// The grammar it met and doesn't read, by name
+  private(set) var unread: [String] = []
 
   // MARK: Private
 
@@ -318,33 +511,20 @@ struct ShellCommands {
     var word: String?
     var heredocs: [Heredoc] = []
     var redirecting = false  // whether the next word is a redirection's target, which is no argument
+    var writing = false  // whether that redirection writes its target
     var depth = 0  // the parentheses open inside a $(…), whose `)` doesn't close it
-    var cases = 0  // the case statements open inside it, whose patterns' `)` doesn't either
-    var patterns = false  // whether a case's patterns are being read: data, up to their `)`
-    var firstPattern = false  // whether none of them is read yet, where esac closes the case
-    var quoted = false  // whether any of the word was quoted, escaped or substituted, which makes it no keyword
     func endWord() {
-      defer { quoted = false }
       if let word {
         if redirecting {
           redirecting = false
-        } else if patterns {
-          if firstPattern, word == "esac", quoted == false {
-            cases -= 1
-            patterns = false
+          // A file it writes, not a descriptor it duplicates or closes
+          if writing, word.allSatisfy(\.isNumber) == false, word != "-" {
+            writes.append(word)
           }
-          firstPattern = false
         } else {
-          let lead = words.drop(while: Self.reserved.contains)
-          if quoted {
-            // A keyword's spelling, quoted, is a word like any other
-          } else if lead.isEmpty, word == "case" {
-            cases += 1
-          } else if lead.isEmpty, word == "esac", cases > 0 {
-            cases -= 1
-          } else if word == "in", lead.count == 2, lead.first == "case" {
-            patterns = true
-            firstPattern = true
+          // A case's patterns end in a `)` the reader takes for a subshell's
+          if word == "case", words.allSatisfy(Self.reserved.contains) {
+            unread.append("a case statement")
           }
           words.append(word)
         }
@@ -360,32 +540,8 @@ struct ShellCommands {
       words = []
     }
     while index < text.count {
-      // A pending esac closes its case before the parenthesis after it is read
-      if text[index] == ")", terminator == ")" {
-        endWord()
-      }
-      if text[index] == terminator, depth + cases == 0 {
+      if text[index] == terminator, depth == 0 {
         break
-      }
-      if patterns, "|()".contains(text[index]) {
-        // A pattern's alternatives, an optional opening parenthesis, and the one that ends them, the branch next
-        endWord()
-        if text[index] == ")" {
-          patterns = false
-          endCommand()
-        } else if text[index] == "(" {
-          firstPattern = false
-        }
-        index += 1
-        continue
-      }
-      if text[index] == ";", index + 1 < text.count, text[index + 1] == ";" || text[index + 1] == "&", cases > 0 {
-        // ;; ;& and ;;& end a case's branch, before its next patterns or its esac
-        endCommand()
-        index += text[index + 1] == ";" && index + 2 < text.count && text[index + 2] == "&" ? 3 : 2
-        patterns = true
-        firstPattern = true
-        continue
       }
 
       let next = index + 1 < text.count ? text[index + 1] : nil
@@ -426,32 +582,27 @@ struct ShellCommands {
         // A line continuation joins the lines; another escaped character is itself
         if let next, next != "\n" {
           word = (word ?? "") + String(next)
-          quoted = true
         }
         index += 2
 
       case "'":
+        // After a $, ANSI-C quotes, whose escapes it doesn't decode: their text stays as written
+        if word?.last == "$" {
+          unread.append("ANSI-C quotes ($'…')")
+        }
         let end = text[(index + 1)...].firstIndex(of: "'") ?? text.count
         word = (word ?? "") + String(text[(index + 1)..<end])
         index = end + 1
-        quoted = true
 
       case "\"":
         index += 1
         var text = word ?? ""
         readQuoted(into: &text, closing: "\"")
         word = text
-        quoted = true
-
-      case "$" where next == "'":
-        index += 2
-        word = (word ?? "") + ansiC()
-        quoted = true
 
       case "`",
         "$" where next == "(":
         word = (word ?? "") + substitution()
-        quoted = true
 
       case "<" where next == "<" && (index + 2 < text.count && text[index + 2] == "<") == false:
         endWord()
@@ -459,16 +610,19 @@ struct ShellCommands {
 
       case "<",
         ">":
-        // A redirection, here-strings included: its target is no argument, nor is a descriptor's number before it
+        // A redirection, here-strings included: its target is no argument, nor is a descriptor's number before it.
+        // One whose operator has a > writes its target
         if word?.allSatisfy(\.isNumber) == true {
           word = nil
         }
         endWord()
+        let start = index
         index += 1
         while index < text.count, "<>&|".contains(text[index]) {
           index += 1
         }
         redirecting = true
+        writing = text[start..<index].contains(">")
 
       default:
         word = (word ?? "") + String(text[index])
@@ -480,8 +634,8 @@ struct ShellCommands {
   }
 
   /// Reads double-quoted text, or an unquoted heredoc's body to its end, into the word: literal but for its
-  /// escapes and, while it's run rather than only unquoted, as a heredoc's delimiter is, its substitutions
-  private mutating func readQuoted(into word: inout String, closing: Character?, running: Bool = true) {
+  /// escapes and its substitutions
+  private mutating func readQuoted(into word: inout String, closing: Character?) {
     while index < text.count, text[index] != closing {
       let next = index + 1 < text.count ? text[index + 1] : nil
       switch text[index] {
@@ -491,8 +645,8 @@ struct ShellCommands {
         }
         index += 2
 
-      case "`" where running,
-        "$" where next == "(" && running:
+      case "`",
+        "$" where next == "(":
         word += substitution()
 
       default:
@@ -526,123 +680,58 @@ struct ShellCommands {
       }
     }
     index += 1
-    commands += ShellCommands(program).commands
+    let substituted = ShellCommands(program)
+    commands += substituted.commands
+    writes += substituted.writes
+    unread += substituted.unread
     return String(text[start..<min(index, text.count)])
   }
 
-  /// An ANSI-C quoted string's text, `$'…'`, with its escapes decoded: a letter's, and a byte or a character in
-  /// octal or hex
-  private mutating func ansiC() -> String {
-    let letters: [Character: String] = [
-      "n": "\n", "t": "\t", "r": "\r", "a": "\u{07}", "b": "\u{08}", "e": "\u{1B}", "E": "\u{1B}", "f": "\u{0C}",
-      "v": "\u{0B}",
-    ]
-    var out = ""
-    while index < text.count, text[index] != "'" {
-      guard text[index] == "\\", index + 1 < text.count else {
-        out.append(text[index])
-        index += 1
-        continue
-      }
-
-      let escaped = text[index + 1]
-      index += 2
-      let width: [Character: Int] = ["x": 2, "u": 4, "U": 8]
-      if let decoded = letters[escaped] {
-        out += decoded
-      } else if width[escaped] != nil || ("0"..."7").contains(escaped) {
-        let octal = width[escaped] == nil
-        var digits = octal ? String(escaped) : ""
-        while index < text.count, digits.count < (width[escaped] ?? 3),
-          octal ? ("0"..."7").contains(text[index]) : text[index].isHexDigit
-        {
-          digits.append(text[index])
-          index += 1
-        }
-        out += UInt32(digits, radix: octal ? 8 : 16).flatMap(UnicodeScalar.init).map { String(Character($0)) } ?? ""
-      } else {
-        out.append(escaped)
-      }
-    }
-    index += 1
-    return out
-  }
-
-  /// A heredoc's operator and its delimiter, whose body starts on the next line
+  /// A heredoc's operator and its delimiter, whose body starts on the next line. The delimiter is a word, plain,
+  /// or whole in quotes or after a backslash, which make the body literal: any other is grammar it doesn't read
   private mutating func heredoc() -> [Heredoc] {
     index += 2
     let stripsTabs = index < text.count && text[index] == "-"
     if stripsTabs {
       index += 1
     }
-    // Blanks and line continuations come before the delimiter
-    while index < text.count, text[index] == " " || text[index] == "\t" || continues(at: index) {
-      index += text[index] == "\\" ? 2 : 1
+    while index < text.count, text[index] == " " || text[index] == "\t" {
+      index += 1
     }
-    var delimiter: String?
-    var quoted = false
+    let start = index
     while index < text.count, " \t\n;&|()<>".contains(text[index]) == false {
-      if continues(at: index) {
-        index += 2
-        continue
-      }
-
-      delimiter = delimiter ?? ""
-      if text[index] == "$", index + 1 < text.count, text[index + 1] == "'" {
-        index += 2
-        delimiter? += ansiC()
-        quoted = true
-      } else if text[index] == "'" {
-        let end = text[(index + 1)...].firstIndex(of: "'") ?? text.count
-        delimiter? += String(text[(index + 1)..<end])
-        index = end + 1
-        quoted = true
-      } else if text[index] == "\"" {
-        index += 1
-        var unquoted = ""
-        readQuoted(into: &unquoted, closing: "\"", running: false)
-        delimiter? += unquoted
-        quoted = true
-      } else if text[index] == "\\" {
-        // An escaped character is the delimiter's own, a space or a ; included
-        if index + 1 < text.count {
-          delimiter?.append(text[index + 1])
-        }
-        index += 2
-        quoted = true
-      } else {
-        delimiter?.append(text[index])
-        index += 1
-      }
+      index += 1
     }
-    return delimiter.map { [Heredoc(delimiter: $0, expands: quoted == false, stripsTabs: stripsTabs)] } ?? []
+    let word = String(text[start..<index])
+    if word.wholeMatch(of: /[\w.-]+|'[\w.-]*'|"[\w.-]*"|\\[\w.-]+/) == nil {
+      unread.append("a heredoc delimiter with quotes or escapes inside it, \(word)")
+    }
+    let delimiter = word.filter { "'\"\\".contains($0) == false }
+    return word.isEmpty ? [] : [Heredoc(delimiter: delimiter, expands: delimiter == word, stripsTabs: stripsTabs)]
   }
 
   /// The bodies of the heredocs a line started, each to the line that is exactly its delimiter, after its
-  /// leading tabs for `<<-`. An unquoted one's substitutions run; its text is data
+  /// leading tabs for `<<-`. An unquoted one's substitutions run; its text is data. One whose delimiter line never
+  /// comes may end where the shell ends it and the reader doesn't
   private mutating func readBodies(of heredocs: [Heredoc]) {
     for heredoc in heredocs {
       var body = ""
-      while index < text.count {
-        var line = nextLine()
-        // An unquoted body's line continuations join its lines before its delimiter is matched
-        while heredoc.expands, line.reversed().prefix(while: { $0 == "\\" }).count % 2 == 1, index < text.count {
-          line = String(line.dropLast()) + nextLine()
-        }
-        if (heredoc.stripsTabs ? String(line.drop { $0 == "\t" }) : line) == heredoc.delimiter {
-          break
-        }
-        body += line + "\n"
+      var ended = false
+      while index < text.count, ended == false {
+        let line = nextLine()
+        ended = (heredoc.stripsTabs ? String(line.drop { $0 == "\t" }) : line) == heredoc.delimiter
+        body += ended ? "" : line + "\n"
+      }
+      if ended == false {
+        unread.append("a heredoc that never reaches its \(heredoc.delimiter) line")
       }
       if heredoc.expands {
-        commands += ShellCommands(expanding: body).commands
+        let expanded = ShellCommands(expanding: body)
+        commands += expanded.commands
+        writes += expanded.writes
+        unread += expanded.unread
       }
     }
-  }
-
-  /// Whether a line continuation, a backslash before a newline, starts at the index
-  private func continues(at index: Int) -> Bool {
-    text[index] == "\\" && index + 1 < text.count && text[index + 1] == "\n"
   }
 
   /// The text up to the next newline, which it reads past

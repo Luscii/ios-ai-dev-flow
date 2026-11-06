@@ -232,8 +232,10 @@ struct Setup {
   static let settingsFile = ".claude/settings.json"
   static let mcpFile = ".mcp.json"
   static let codexFile = ".codex/config.toml"
-  /// The agents' guardrails, as Claude Code runs them before each shell command
+  /// The agents' guardrails, as Claude Code runs them before each shell command, Monitor command and file tool call
   static let guardCommand = "\"$CLAUDE_PROJECT_DIR\"/Scripts/dev pre-tool-use"
+  /// The tools the guardrails read: shell commands, Monitor's, and the file tools, which never write a task's records
+  static let guardedTools = ["Bash", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit"]
 
   let ctx: Context
   let framework: String
@@ -254,27 +256,50 @@ struct Setup {
   }
 
   /// The settings with the guardrails' hook after the project's own, or nil when they run it already: a
-  /// synchronous command hook with no `if` condition, under a matcher that covers Bash
+  /// synchronous command hook with no `if` condition, under a matcher that covers each of the guarded tools. The
+  /// guard's hook elsewhere, as 2.2.0's entry under Bash, gives way to that one entry, so it runs once a call
   static func guarded(_ settings: JSON) -> JSON? {
     let entries = settings["hooks"]["PreToolUse"].array ?? []
+    let isGuard = { (hook: JSON) in hook["command"].string == guardCommand }
     let covered = entries.contains { entry in
       let matcher = entry["matcher"].string ?? ""
-      let bash = ["", "*"].contains(matcher) || (try? Regex(matcher)).map { "Bash".wholeMatch(of: $0) != nil } == true
-      return bash
+      let all =
+        ["", "*"].contains(matcher)
+        || (try? Regex(matcher)).map { regex in guardedTools.allSatisfy { $0.wholeMatch(of: regex) != nil } } == true
+      return all
         && (entry["hooks"].array ?? []).contains {
           $0["type"].string == "command" && $0["async"].bool != true && $0["asyncRewake"].bool != true
-            && $0["if"].isNull && $0["command"].string == guardCommand
+            && $0["if"].isNull && isGuard($0)
         }
     }
     guard covered == false else {
       return nil
     }
 
+    // The project's own entries without the guard's hook, and none it leaves empty
+    let own = entries.compactMap { entry -> JSON? in
+      let hooks = entry["hooks"].elements
+      guard hooks.contains(where: isGuard) else {
+        return entry
+      }
+
+      let kept = hooks.filter { isGuard($0) == false }
+      guard kept.isEmpty == false else {
+        return nil
+      }
+
+      var mine = entry
+      mine["hooks"] = .array(kept)
+      return mine
+    }
     // Codex's default timeout, so a version's first call, which builds the tool, finishes the build
     var guarded = settings
     guarded["hooks"]["PreToolUse"] = .array(
-      entries + [
-        ["matcher": "Bash", "hooks": [["type": "command", "command": .string(guardCommand), "timeout": 600]]]
+      own + [
+        [
+          "matcher": .string(guardedTools.joined(separator: "|")),
+          "hooks": [["type": "command", "command": .string(guardCommand), "timeout": 600]],
+        ]
       ]
     )
     return guarded
@@ -461,7 +486,7 @@ struct Setup {
   func settingsProblem() -> String? {
     do {
       return try settings().changed
-        ? "\(Self.settingsFile) doesn't run the flow's guardrails before each shell command (dev pre-tool-use): run ./Scripts/dev install"
+        ? "\(Self.settingsFile) doesn't run the flow's guardrails before each shell command, Monitor command and file tool call (dev pre-tool-use): run ./Scripts/dev install"
         : nil
     } catch {
       return "\(error)"

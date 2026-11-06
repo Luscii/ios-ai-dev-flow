@@ -67,7 +67,8 @@ hard rules:
   session's exact model and, when you can read it, its effort. Claude Code gives
   its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given. A chore with no
   ticket passes `--no-ticket` and a short note of its why and what done looks like
-  as `--context` instead. Show
+  as `--context` instead. A start no agents' hook saw is refused with exit 2: ask
+  the developer, and pass `--no-hook --reason <what they said>` only on their word. Show
   the developer the checklist it prints at the start and whenever a stage changes, and
   run `flow.sh` again once the step it stopped at is done.
 - Ask the developer each decision that's theirs as a question with two to four
@@ -75,6 +76,8 @@ hard rules:
   own, since the dialog may hide the chat.
 - Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a
   call that changes files: a shell's directory may not carry over to the next call.
+- A task's records in `.dev/tasks/` change only through `task.sh` and the flow's
+  scripts: never write them by hand, which the agents' hook denies.
 - A review ticket changes no code and runs without `flow.sh`: it works in a
   detached worktree at `origin/main`, records its findings in the ticket's
   Comments, and proposes fix tickets for the developer's approval.

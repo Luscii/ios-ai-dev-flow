@@ -24,6 +24,7 @@ public enum FlowCommand {
     var context: [String] = []
     var ticket: String?
     var noTicket = false
+    var noHook = false
     while let argument = rest.popFirst() {
       switch argument {
       case "--help",
@@ -32,6 +33,9 @@ public enum FlowCommand {
 
       case "--no-ticket":
         noTicket = true
+
+      case "--no-hook":
+        noHook = true
 
       case "--context",
         "--coverage",
@@ -66,6 +70,9 @@ public enum FlowCommand {
       default:
         throw Failure("Unknown option: \(argument)")
       }
+    }
+    if noHook, starting == false || why.isEmpty {
+      throw Failure("--no-hook goes with flow.sh start, saying why no agents' hook sees it: --no-hook --reason <why>")
     }
     if coverage.isEmpty == false, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
       throw Failure("Say what the recheck covers, and why: --coverage <targeted|full> --reason <why>")
@@ -118,7 +125,7 @@ public enum FlowCommand {
       if effort.isEmpty {
         effort = Agents.effort(ctx: ctx) ?? ""
       }
-      _ = try task.start(model: model, effort: effort)
+      _ = try task.start(model: model, effort: effort, call: ["flow"] + arguments, noHook: noHook ? why : "")
       try task.update { state in
         state.recordTicket(ticket ?? "")
         if let ticket {
@@ -339,12 +346,14 @@ public enum FlowCommand {
 
   static let usage = """
     Usage: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket> [--context <file>]...
+                         [--no-hook --reason <why>]
            flow.sh [--model <id>] [--effort <level>] [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
     start saves the task with task.sh start, records its ticket, a note whose status is ready-for-agent, or
     --no-ticket for a chore with none, whose short note of its why and what done looks like is a --context,
     keeps the ticket and the --context files (the spec, decisions) for every review, and checks the tools the
-    stages need. Then, and on every later run, it takes each step
+    stages need. It needs the agents' hook of this session's CLI to have stamped its call, or --no-hook to say
+    why none did: a CLI without hooks, or the developer's own start. Then, and on every later run, it takes each step
     that needs no one: it activates the next stage, runs the checks that haven't passed on this commit,
     completes a stage whose gate passes, and has the reviewer review the design at S3 and the
     candidate at S7, or continues a review that was interrupted. It stops at the session's turn, such as
