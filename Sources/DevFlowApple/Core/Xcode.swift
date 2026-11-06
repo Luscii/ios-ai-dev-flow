@@ -1,11 +1,9 @@
 import DevFlow
 import Foundation
 
-/// The workspace, its schemes, xcodebuild, and the build products in DerivedData
+/// The workspace or the Xcode project, its schemes, xcodebuild, and the build products in DerivedData
 public enum Xcode {
   // MARK: Public
-
-  public static let configuration = "Dev-Debug"
 
   public static func workspace(_ ctx: Context) -> String {
     ctx.project.workspace
@@ -15,28 +13,32 @@ public enum Xcode {
     ctx.project.appScheme
   }
 
-  public static func checkWorkspace(_ ctx: Context) -> Bool {
-    let workspace = workspace(ctx)
-    guard ctx.directoryExists("\(ctx.root)/\(workspace)") else {
-      Log.warning("Workspace not found: \(workspace)")
-      Log.info("Run './Scripts/generate.sh' to generate the workspace")
-      return false
+  /// What the scripts build: the workspace, or the Xcode project when there's no workspace, as Xcode opens a
+  /// project without one
+  public static func container(_ ctx: Context) -> String {
+    if ctx.directoryExists("\(ctx.root)/\(ctx.project.workspace)") {
+      ctx.project.workspace
+    } else {
+      ctx.project.xcodeproj
     }
-
-    Log.debug("Found workspace: \(workspace)")
-    return true
   }
 
-  public static func requireWorkspace(_ ctx: Context) throws {
-    if checkWorkspace(ctx) == false {
-      throw Exit(1)
+  public static func requireContainer(_ ctx: Context) throws {
+    guard ctx.directoryExists("\(ctx.root)/\(container(ctx))") else {
+      throw Failure(
+        "Neither \(ctx.project.workspace) nor \(ctx.project.xcodeproj) is in this checkout: the scripts build the workspace named after project.name in \(Project.configFile), or the Xcode project when there's no workspace"
+      )
     }
+
+    Log.debug("Found \(container(ctx))")
   }
 
   public static func checkScheme(_ scheme: String, _ ctx: Context) -> Bool {
     let lines = listing(ctx)
     guard lines.contains(where: { $0.trimmingCharacters(in: .whitespaces) == scheme }) else {
-      Log.error("Scheme '\(scheme)' not found in workspace")
+      Log.error(
+        "Scheme '\(scheme)' not found in \(container(ctx)): project.scheme and project.testScheme in \(Project.configFile) name the schemes the scripts build and test"
+      )
       Log.info("Available schemes:")
       var inSchemes = false
       for line in lines {
@@ -71,10 +73,11 @@ public enum Xcode {
     let start = Date()
     let results = "\(NSTemporaryDirectory())dev-flow-build-\(UUID().uuidString).xcresult"
     defer { try? FileManager.default.removeItem(atPath: results) }
-    let arguments = [
-      "xcodebuild", "-workspace", workspace(ctx), "-scheme", scheme, "-configuration", configuration, "-destination",
-      destination, "-resultBundlePath", results, "build",
-    ]
+    let arguments =
+      ["xcodebuild"] + containerOptions(ctx) + [
+        "-scheme", scheme, "-configuration", configuration, "-destination", destination, "-resultBundlePath", results,
+        "build",
+      ]
     let code: Int32
     if ctx.which("xcbeautify") != nil {
       code = Shell.pipeline(arguments, ["xcbeautify"], environment: ctx.environment)
@@ -111,10 +114,11 @@ public enum Xcode {
     }
   }
 
-  /// Xcode's DerivedData folder for this checkout's workspace: the main checkout and each worktree get their own
-  /// <project>-<hash> folder, whose info.plist names the workspace it belongs to
+  /// Xcode's DerivedData folder for this checkout's workspace, or its Xcode project when there's no workspace: the
+  /// main checkout and each worktree get their own <project>-<hash> folder, whose info.plist names the workspace or
+  /// the project it belongs to
   public static func derivedDataDirectory(_ ctx: Context, quiet: Bool = false) -> String? {
-    let workspacePath = "\(ctx.root)/\(workspace(ctx))"
+    let workspacePath = "\(ctx.root)/\(container(ctx))"
     let derivedData = "\(ctx.home)/Library/Developer/Xcode/DerivedData"
     let folders = ((try? FileManager.default.contentsOfDirectory(atPath: derivedData)) ?? [])
       .filter { $0.hasPrefix("\(ctx.project.name)-") }
@@ -136,9 +140,7 @@ public enum Xcode {
   }
 
   /// The app this checkout built, in its DerivedData folder
-  public static func app(
-    named name: String, configuration: String = configuration, sdk: String = "iphonesimulator", _ ctx: Context,
-  )
+  public static func app(named name: String, configuration: String, sdk: String = "iphonesimulator", _ ctx: Context)
     -> String?
   {
     guard let derivedData = derivedDataDirectory(ctx) else {
@@ -177,9 +179,15 @@ public enum Xcode {
 
   // MARK: Internal
 
-  /// The listing of the workspace's schemes, read whole
+  /// xcodebuild's option for what this checkout builds, -workspace or -project, and its file
+  static func containerOptions(_ ctx: Context) -> [String] {
+    let container = container(ctx)
+    return [container.hasSuffix(".xcworkspace") ? "-workspace" : "-project", container]
+  }
+
+  /// The listing of the schemes of the workspace or the Xcode project, read whole
   static func listing(_ ctx: Context) -> [String] {
-    ctx.capture(["xcodebuild", "-workspace", workspace(ctx), "-list"], errorOutput: .discard).lines
+    ctx.capture(["xcodebuild"] + containerOptions(ctx) + ["-list"], errorOutput: .discard).lines
   }
 
   /// The warnings a build's result bundle holds, as Xcode's Issue Navigator lists them: each with its file and line,

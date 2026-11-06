@@ -802,6 +802,11 @@ public enum ConfigCommand {
       Log.write(lines.joined(separator: "\n"))
       return
     }
+    // The build names print as the Apple commands use them: the config's, or Xcode's defaults
+    if let name = Project(json: json).buildNames[key] {
+      Log.write(name)
+      return
+    }
 
     var value = json["project"][key]
     // The vault is this clone's: DEV_FLOW_VAULT in the main checkout's .dev/.env, or a whole path the config names
@@ -839,8 +844,9 @@ public enum ConfigCommand {
     Prints a value of .dev/config.json: a key of the project (name, bundleID, platforms, vault, skills...),
     or a path into the file (size.target). A list prints one value per line, and a path that starts with ~
     prints with the home folder in its place. checks prints the checks S5 runs, steps.check, one line of
-    name: command each. The vault prints as this clone's folder: DEV_FLOW_VAULT in the main checkout's
-    .dev/.env, or else a whole path the config names. Exits 1 for a key the file lacks, and for the vault when
-    neither sets it.
+    name: command each. scheme, configuration, testScheme and devBundleID print the build names the Apple
+    commands use: the config's, or Xcode's defaults (the app's name, Debug, the scheme, and bundleID). The
+    vault prints as this clone's folder: DEV_FLOW_VAULT in the main checkout's .dev/.env, or else a whole path
+    the config names. Exits 1 for a key the file lacks, and for the vault when neither sets it.
     """
 }

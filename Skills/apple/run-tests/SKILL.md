@@ -1,6 +1,6 @@
 ---
 name: run-tests
-description: Run the project's tests (an app's AllTests scheme, or the checks a package configures), with recovery steps for stale workspace or mocks. Use when the developer says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run one Kit's tests", or after changes that need test verification.
+description: Run the project's tests (an app's test scheme, or the checks a package configures), with recovery steps for stale workspace or mocks. Use when the developer says "run the tests", "do the tests pass", "test it", "make sure nothing broke", "run one Kit's tests", or after changes that need test verification.
 ---
 
 # Running the Tests
@@ -15,10 +15,10 @@ When `.dev/skills/run-tests.md` exists, read it too: the project's own additions
 ./Scripts/test.sh
 ```
 
-Runs every test on its own "<name> Tests" simulator, which it creates on first use with the device type and runtime of the "<name>" simulator, `<name>` being the app's (`./Scripts/config.sh name`). Tests never shut down "<name>", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
+Runs the test scheme, `./Scripts/config.sh testScheme`, on its own "<name> Tests" simulator, which it creates on first use with the device type and runtime of the "<name>" simulator, `<name>` being the app's (`./Scripts/config.sh name`), or on the Mac for a Mac-only app. Tests never shut down "<name>", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
 
 ```bash
-./Scripts/test.sh --kit <Kit>                # only that Kit's tests; repeat --kit for more Kits
+./Scripts/test.sh --kit <Kit>                # only that Kit's tests, under Tuist; repeat --kit for more Kits
 ./Scripts/test.sh --mac                      # on the Mac, with no simulator, when the app ships there
 ./Scripts/test.sh --simulator "<simulator>"  # specific simulator
 ./Scripts/test.sh --device                   # auto-detect connected device
@@ -29,11 +29,11 @@ Runs every test on its own "<name> Tests" simulator, which it creates on first u
 
 ### Test targets included
 
-The `AllTests` scheme is generated from `allTestTargets` in `Project.swift`. Treat that array as the source of truth; do not maintain a duplicate target list in this skill.
+The test scheme's targets are the scheme's own. Under Tuist, `Project.swift` generates them from a list such as `allTestTargets`, which `--kit` reads, so treat that list as the source of truth; do not maintain a duplicate target list in this skill.
 
 ### If tests fail to launch
 
-The workspace may need regenerating:
+Under Tuist, the workspace may need regenerating:
 
 ```bash
 ./Scripts/generate.sh
@@ -57,7 +57,7 @@ An incremental test pass can hide stale generated files. Before declaring a broa
 ./Scripts/local-pipeline.sh
 ```
 
-It cleans, regenerates, checks, builds, and runs `AllTests` with the pinned toolchain.
+It cleans, regenerates, checks, builds, and runs every test with the pinned toolchain.
 
 ### If xcbeautify hides the compiler diagnostic
 

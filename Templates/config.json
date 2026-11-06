@@ -6,7 +6,6 @@
     "platforms": [
       "ios"
     ],
-    "packageAtRoot": false,
     "environmentPrefix": "APP",
     "skills": [
       "process",

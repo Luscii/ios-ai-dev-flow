@@ -131,7 +131,7 @@ Work is tracked in the Obsidian vault, not on GitHub. The `writing-tickets` skil
 A flag is **required** when a user-facing change spans more than one PR, or when a finished change shouldn't ship in the next release. Bug fixes, refactors, and code the UI can't reach yet don't need one.
 
 - **Kind**: unfinished work hides behind a local `DevelopmentFlag` in FeatureFlagKit. It's read synchronously and is off by default in every build.
-- **Turning one on**: Dev builds (the config's `bundleID` with `.dev`, which covers Dev-Debug and the Dev TestFlight app) can switch a flag on with `./Scripts/run.sh --flag <name>`, or in the app's developer tools when it has them. Prod builds always read every development flag as off.
+- **Turning one on**: Dev builds (the config's `devBundleID`, built in its `project.configuration`, and the Dev TestFlight app) can switch a flag on with `./Scripts/run.sh --flag <name>`, or in the app's developer tools when it has them. Prod builds always read every development flag as off.
 - **Remote flags**: a remote flag service in FeatureFlagKit, when the app has one, is a separate, remote mechanism. It is not for hiding unfinished work.
 - **Gates**: a flag gates entry points only, meaning the places where a user reaches the feature. It's injected through the constructor like any other service.
 - **Tests**: every gate is tested with the flag off (the entry point is hidden) and on (it's reachable).
@@ -220,7 +220,7 @@ The `opening-pr` skill has the full steps, which follow the task's stages:
 
 1. If the branch conflicts with `origin/main`, rebase it before the candidate, since a rebase makes a new one.
 2. S4: implement the ticket with its tests, and commit it.
-3. S5: `flow.sh` runs the config's checks on the commit; in an app, `./Scripts/check.sh` (which includes the size check, and the process scripts' own tests when anything under `Scripts/` changed), `./Scripts/build.sh` (`test.sh` doesn't compile the app target, so this is the only check that does), and `./Scripts/test.sh` with every test. `test.sh --kit <Kit>` is only for runs while iterating (see [Gates](#gates)).
+3. S5: `flow.sh` runs the config's checks on the commit; in an app, `./Scripts/check.sh` (which includes the size check, and the process scripts' own tests when anything under `Scripts/` changed), `./Scripts/build.sh` (the only check sure to compile the app target, which a test scheme of Kits alone leaves out), and `./Scripts/test.sh` with every test. `test.sh --kit <Kit>` is only for runs while iterating (see [Gates](#gates)).
 4. For a UI change, check its components in their previews first, then verify in the simulator what previews can't show, with the `validate-ui` skill and the relevant flags on (see [Previews first](#previews-first)). The simulator work runs in a subagent, so its screenshots stay out of the implementing conversation. Check the screenshots against the `ux-design` skill's audit checklist (see [Vision and design](#vision-and-design)).
 5. S6–S8: keep the captures of the candidate, record it, and fix what the review finds, for two rounds at most (see [Reviews](#reviews)).
 6. Ask the developer anything still open, such as a decision the ticket didn't settle, and wait for the answer.
@@ -234,7 +234,7 @@ The gates run several times a PR, so they skip work the branch doesn't need:
 
 - `check.sh` formats only the Swift files changed since the branch left `origin/main`, and runs Sourcery only for the Kits whose mocked protocols changed, since `main` is always formatted and its mocks are current. `check.sh --all` does a full pass, and `check.sh` does one on its own when `mise.toml` or a formatter config changed. Run `--all` once after updating Xcode, since swift-format comes with it.
 - `test.sh` runs on its own "<name> Tests" simulator, which it creates on first use with the "<name>" simulator's device type and runtime. A test run shuts down the simulator it uses, and while tests ran on the app's own simulator, the agent had to boot it again and reinstall the app after every run before taking screenshots.
-- `test.sh --kit <Kit>` runs only that Kit's tests, for quick runs while iterating. It still builds every test target, which is where the time goes (a whole suite of a thousand tests executes in well under a minute), and a change in one Kit can break another Kit's tests, so every push needs a full `test.sh` run first, review fixes included.
+- `test.sh --kit <Kit>` runs only that Kit's tests, for quick runs while iterating, in a Tuist app, whose `Project.swift` lists the Kits' test targets in `allTestTargets`. It still builds every test target, which is where the time goes (a whole suite of a thousand tests executes in well under a minute), and a change in one Kit can break another Kit's tests, so every push needs a full `test.sh` run first, review fixes included.
 - `check.sh` runs the process scripts' own tests, the bash suites in `Scripts/tests/` and the tool's Swift tests, when anything under `Scripts/` changed since the branch left `origin/main`, and on `--all`. They can take minutes, so a product PR pays nothing and a process PR pays them once per candidate.
 
 ### Previews first

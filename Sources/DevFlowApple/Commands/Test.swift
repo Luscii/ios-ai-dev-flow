@@ -16,7 +16,7 @@ public struct TestOptions {
     ctx.project.testSimulator
   }
 
-  /// The AllTests scheme's test targets (allTestTargets in Project.swift)
+  /// The test targets a Tuist Project.swift lists in allTestTargets: the Kits with tests, which --kit runs
   public static func testTargetNames(in source: String, _ ctx: Context) -> [String] {
     var names: [String] = []
     var inList = false
@@ -55,7 +55,12 @@ public struct TestOptions {
       }
 
       let source = source(ctx)
-      try ctx.requireFile(source)
+      guard ctx.fileExists(source) else {
+        throw Failure(
+          "--kit reads the Kits with tests from allTestTargets in a Tuist Project.swift, and there's no \(ctx.relative(source)): run ./Scripts/test.sh for every test"
+        )
+      }
+
       let kits = testTargetNames(in: source, ctx).map { $0.hasSuffix("Tests") ? String($0.dropLast(5)) : $0 }
       // Compare the whole name literally, never as a pattern
       let kit = rest.popFirst() ?? ""
@@ -98,7 +103,7 @@ public enum TestCommand {
 
   public static func run(_ arguments: [String], ctx: Context) throws {
     let options = try TestOptions.parse(arguments, ctx)
-    var target = try Simulators.Target.parse(options.rest, script: "test.sh", usage: usage)
+    var target = try Simulators.Target.parse(options.rest, script: "test.sh", usage: usage, ctx)
     // Tests run on their own simulator unless another destination is given
     if target.useDevice == false, target.useMac == false, target.simulator == nil {
       guard let simulator = TestOptions.resolveTestSimulator(ctx) else {
@@ -113,21 +118,18 @@ public enum TestCommand {
     Log.info("Destination: \(destination)")
     try GenerateCommand.run(["--auto"], ctx: ctx)
     try ctx.requireXcodeTool("xcodebuild")
-    try Xcode.requireWorkspace(ctx)
-    if Xcode.checkScheme(scheme, ctx) == false {
-      Log.error("Scheme \(scheme) not found. Run ./Scripts/generate.sh first.")
-      throw Exit(1)
-    }
+    try Xcode.requireContainer(ctx)
+    let scheme = ctx.project.testScheme
+    try Xcode.requireScheme(scheme, ctx)
 
     // The Kits given with --kit, such as "ModelKit, DesignKit", or every test
     let kitList = options.kits.isEmpty ? nil : options.kits.joined(separator: ", ")
     Log.step("Running \(kitList ?? "all") tests with scheme \(scheme)...")
     let start = Date()
     let testArguments =
-      [
-        "xcodebuild", "test", "-workspace", Xcode.workspace(ctx), "-scheme", scheme, "-configuration",
-        Xcode.configuration,
-        "-destination", destination, "-testLanguage", "en", "-testRegion", "NL", "-parallel-testing-enabled", "YES",
+      ["xcodebuild", "test"] + Xcode.containerOptions(ctx) + [
+        "-scheme", scheme, "-configuration", ctx.project.configuration, "-destination", destination,
+        "-parallel-testing-enabled", "YES",
       ] + options.onlyTesting
     let code: Int32
     if ctx.which("xcbeautify") != nil {
@@ -153,17 +155,18 @@ public enum TestCommand {
   static let usage = """
     Usage: test.sh [OPTIONS]
 
-    Run tests for all packages in the workspace, by default on the
-    "<name> Tests" simulator. It's created on first use with the device type and
-    runtime of the "<name>" simulator, the main checkout's, which tests then never shut down.
+    Run the test scheme, project.testScheme in .dev/config.json (the app's scheme by default), in
+    project.configuration, by default on the "<name> Tests" simulator. It's created on first use with the
+    device type and runtime of the "<name>" simulator, the main checkout's, which tests then never shut down.
 
     Options:
       -h, --help               Show this help message
-      --kit <Kit>              Run only that Kit's tests, while iterating (repeatable).
+      --kit <Kit>              Run only that Kit's tests, while iterating (repeatable), one of
+                               the Kits a Tuist Project.swift lists in allTestTargets.
                                Run every test before pushing.
       -d, --device [UUID]      Test on a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Test on a specific simulator
-      -m, --mac                Test on the Mac, with no simulator
+      -m, --mac                Test on the Mac, with no simulator, the default for a Mac-only app
 
     Environment:
       DEBUG=1                  Enable verbose output
@@ -175,6 +178,4 @@ public enum TestCommand {
       test.sh --simulator "iPhone 16"      # specific simulator
       test.sh --mac                        # on the Mac
     """
-
-  static let scheme = "AllTests"
 }

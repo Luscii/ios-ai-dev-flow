@@ -202,3 +202,38 @@ struct TestOptionsTests {
     #expect(fixture.calls.contains { $0.contains("simctl create") } == false)
   }
 }
+
+// MARK: - TargetOptionsTests
+
+/// The target options build, test, run and analyze share, for an app whose platforms the config lists: a Mac-only
+/// app targets the Mac unless it's given a device or a simulator
+struct TargetOptionsTests {
+  static func context(platforms: [String]) -> Context {
+    let fixture = Fixture()
+    let listed = platforms.lazy.map { "\"\($0)\"" }.joined(separator: ", ")
+    fixture.write(Project.configFile, #"{"project": {"name": "Lantern", "platforms": [\#(listed)]}}"#)
+    return fixture.context
+  }
+
+  static func parse(_ arguments: [String], platforms: [String]) throws -> Simulators.Target {
+    try Simulators.Target.parse(arguments, script: "build.sh", usage: "", context(platforms: platforms))
+  }
+
+  @Test func `a Mac-only app targets the Mac with no option`() throws {
+    #expect(try Self.parse([], platforms: ["macos"]).useMac)
+  }
+
+  @Test func `an app for the iPhone and the Mac targets the Mac only when asked`() throws {
+    #expect(try Self.parse([], platforms: ["ios", "macos"]).useMac == false)
+    #expect(try Self.parse(["--mac"], platforms: ["ios", "macos"]).useMac)
+  }
+
+  @Test func `a Mac-only app keeps the simulator or the device it's given`() throws {
+    let simulator = try Self.parse(["--simulator", "iPhone 17"], platforms: ["macos"])
+    #expect(simulator.useMac == false)
+    #expect(simulator.simulator == "iPhone 17")
+    let device = try Self.parse(["--device"], platforms: ["macos"])
+    #expect(device.useMac == false)
+    #expect(device.useDevice)
+  }
+}

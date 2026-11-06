@@ -28,7 +28,7 @@ public enum BuildCommand {
       try buildKits(kits, ctx)
       return
     }
-    let target = try Simulators.Target.parse(arguments, script: "build.sh", usage: usage)
+    let target = try Simulators.Target.parse(arguments, script: "build.sh", usage: usage, ctx)
 
     let destination = try Simulators.destination(
       useDevice: target.useDevice, deviceID: target.deviceID, simulator: target.simulator, useMac: target.useMac, ctx,
@@ -36,9 +36,11 @@ public enum BuildCommand {
     Log.info("Destination: \(destination)")
     try GenerateCommand.run(["--auto"], ctx: ctx)
     try ctx.requireXcodeTool("xcodebuild")
-    try Xcode.requireWorkspace(ctx)
+    try Xcode.requireContainer(ctx)
     try Xcode.requireScheme(Xcode.appScheme(ctx), ctx)
-    try Xcode.build(scheme: Xcode.appScheme(ctx), configuration: Xcode.configuration, destination: destination, ctx)
+    try Xcode.build(
+      scheme: Xcode.appScheme(ctx), configuration: ctx.project.configuration, destination: destination, ctx,
+    )
   }
 
   // MARK: Internal
@@ -46,7 +48,8 @@ public enum BuildCommand {
   static let usage = """
     Usage: build.sh [OPTIONS]
 
-    Build the app for the iOS Simulator, a real device, or the Mac. Any warning the build leaves fails it.
+    Build the app for the iOS Simulator, a real device, or the Mac: project.scheme in .dev/config.json (the
+    app's name by default), in project.configuration (Debug by default). Any warning the build leaves fails it.
     --kit <Kit> builds that Kit alone with swift build, for the simulator SDK, into the Kit's own .build
     folder: a subagent that edited one Kit compiles it there without touching the worktree's DerivedData,
     so several subagents build their Kits at once. It compiles the Kit and the Kits it depends on, and
@@ -56,7 +59,7 @@ public enum BuildCommand {
       -h, --help               Show this help message
       -d, --device [UUID]      Build for a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Build for a specific simulator
-      -m, --mac                Build for the Mac
+      -m, --mac                Build for the Mac, the default for a Mac-only app
       --kit <Kit>              Build only that Kit, with swift build (repeatable)
 
     Environment:

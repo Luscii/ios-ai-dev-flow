@@ -166,7 +166,9 @@ swift test                   # Run the Swift suites; the S5 check
 - The bash suites in `Scripts/tests/` are the acceptance tests: each runs a stand-in
   checkout with copies of the shims against the tool `Scripts/dev engine` builds,
   carrying a sample app's config (`Scripts/tests/config.json`), an iPhone app with a
-  Watch app and Kits, so every Apple command has something to run on. A new command
-  gets a suite, or cases in the one that covers its area.
+  Watch app and Kits, so every Apple command has something to run on.
+  `test-xcode-project.sh` runs them on a project as Xcode makes it instead, with no
+  Kits, workspace or lint config. A new command gets a suite, or cases in the one
+  that covers its area.
 - Formatting: `./Scripts/format.sh` runs the pair over every Swift file. There is no
   lint config yet.

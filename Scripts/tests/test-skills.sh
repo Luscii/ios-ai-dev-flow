@@ -69,6 +69,13 @@ ids='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-
 output="$(grep -rn -E "\b($kits|$types)\b|$rules|$ids" "$REPO/Skills")"
 expect "no skill names one app architecture's Kits, types or lint rules, or a device's id" '[ -z "$output" ]'
 
+# No build names, which config.sh prints as the Apple commands use them: one app's scheme, configuration, test
+# scheme and Dev bundle id. And Project.swift only as Tuist's manifest, which a project without Tuist lacks
+output="$(grep -rn -E 'Dev-Debug|AllTests|<name> Dev|<bundleID>\.dev' "$REPO/Skills")"
+expect "no skill restates the build names config.sh prints" '[ -z "$output" ]'
+output="$(grep -rn 'Project\.swift' "$REPO/Skills" | grep -v Tuist)"
+expect "a skill names Project.swift only as Tuist's" '[ -z "$output" ]'
+
 # A skill names one of another set, or of none, such as a computer's own, only with what to do without it: a
 # line that names it says so. Each set installs without the others
 output="$(python3 -I - "$REPO/Skills" <<'PY'

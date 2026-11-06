@@ -76,8 +76,9 @@ public enum RunCommand {
     let launch = try LaunchOptions.parse(arguments, ctx)
     let appName = ctx.project.name
     let bundleID = ctx.project.devBundleID
+    let configuration = ctx.project.configuration
     let prefix = ctx.project.environmentPrefix
-    let target = try Simulators.Target.parse(launch.rest, script: "run.sh", usage: usage)
+    let target = try Simulators.Target.parse(launch.rest, script: "run.sh", usage: usage, ctx)
     let flags = launch.flags.joined(separator: ",")
     let start = Date()
 
@@ -88,7 +89,7 @@ public enum RunCommand {
 
       try ctx.requireXcodeTool("devicectl")
       Log.step("Looking for \(appName).app in DerivedData (iphoneos)...")
-      guard let appPath = Xcode.app(named: appName, configuration: Xcode.configuration, sdk: "iphoneos", ctx) else {
+      guard let appPath = Xcode.app(named: appName, configuration: configuration, sdk: "iphoneos", ctx) else {
         throw Exit(1)
       }
 
@@ -132,7 +133,7 @@ public enum RunCommand {
 
     if target.useMac {
       Log.step("Looking for \(appName).app in DerivedData (macOS)...")
-      guard let appPath = Xcode.app(named: appName, configuration: Xcode.configuration, sdk: "macosx", ctx) else {
+      guard let appPath = Xcode.app(named: appName, configuration: configuration, sdk: "macosx", ctx) else {
         throw Exit(1)
       }
 
@@ -169,7 +170,7 @@ public enum RunCommand {
     try ctx.requireXcodeTool("simctl")
     try Simulators.require(simulator, ctx)
     Log.step("Looking for \(appName).app in DerivedData...")
-    guard let appPath = Xcode.app(named: appName, configuration: Xcode.configuration, ctx) else {
+    guard let appPath = Xcode.app(named: appName, configuration: configuration, ctx) else {
       throw Exit(1)
     }
 
@@ -240,7 +241,7 @@ public enum RunCommand {
       -h, --help               Show this help message
       -d, --device [UUID]      Run on a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Run on a specific simulator
-      -m, --mac                Run the Mac build (build.sh --mac first)
+      -m, --mac                Run the Mac build (build.sh --mac first), the default for a Mac-only app
           --no-icloud          DEBUG: launch with CloudKit sync disabled (local-only)
           --flag <name>        Turn on a development flag (repeatable). It stays on across
                                relaunches until switched off in developer tools.

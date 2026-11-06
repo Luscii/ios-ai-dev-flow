@@ -64,7 +64,7 @@ Sources missing from main are reported and skipped, not treated as errors.
 Build/generated output — each worktree creates its own:
 
 - `**/.build/`, `**/.swiftpm/`, `Derived/`, `DerivedData/`
-- `*.xcodeproj`, `*.xcworkspace` (run `./Scripts/generate.sh` in the worktree)
+- `*.xcodeproj`, `*.xcworkspace` that Tuist generates (run `./Scripts/generate.sh` in the worktree)
 - `.DS_Store`, lock files, scratch dirs
 
 ## Maintaining the allowlist

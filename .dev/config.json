@@ -6,7 +6,6 @@
     "platforms": [
       "macos"
     ],
-    "packageAtRoot": true,
     "environmentPrefix": "DEV_FLOW",
     "skills": [
       "process"

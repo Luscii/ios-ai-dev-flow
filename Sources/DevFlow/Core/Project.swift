@@ -1,12 +1,12 @@
 import Foundation
 import TaskEngine
 
-/// The project a checkout belongs to, from `.dev/config.json`: the names its app goes by (the target, the
-/// workspace, the schemes' prefix, the process, the simulators), its bundle identifiers, its platforms, the
-/// prefix of the variables its app reads at launch, where its one package is, what its size count leaves out and
-/// counts, which files its worktrees need, and where its Kit layer rules are. The one thing that differs between the
-/// repositories sharing the tool. A key the file leaves out takes the default below, and a checkout with no
-/// file is a plain Swift project.
+/// The project a checkout belongs to, from `.dev/config.json`: the names its app goes by (the workspace or the
+/// Xcode project, the default scheme, the process, the simulators), the scheme and configuration its builds use,
+/// its bundle identifiers, its platforms, the prefix of the variables its app reads at launch, what its size
+/// count leaves out and counts, which files its worktrees need, and where its Kit layer rules are. The one thing
+/// that differs between the repositories sharing the tool. A key the file leaves out takes the default below, and a
+/// checkout with no file is a plain Swift project.
 public struct Project: Sendable {
   // MARK: Lifecycle
 
@@ -14,9 +14,12 @@ public struct Project: Sendable {
     let project = json["project"]
     name = project["name"].string ?? "App"
     bundleID = project["bundleID"].string ?? "com.example.app"
+    appScheme = project["scheme"].string ?? name
+    configuration = project["configuration"].string ?? "Debug"
+    testScheme = project["testScheme"].string ?? appScheme
+    devBundleID = project["devBundleID"].string ?? bundleID
     let listed = Set(project["platforms"].elements.compactMap(\.string))
     platforms = listed.isEmpty ? ["ios"] : listed
-    packageAtRoot = project["packageAtRoot"].bool ?? false
     environmentPrefix = project["environmentPrefix"].string ?? "APP"
     vault = project["vault"].string
     skills = project["skills"].elements.compactMap(\.string)
@@ -38,14 +41,21 @@ public struct Project: Sendable {
   public static let folder = ".dev"
   public static let configFile = "\(folder)/config.json"
 
-  /// The app target's name: also the workspace's, the schemes' prefix, the process name, and the simulator's
+  /// The app's name, which names the workspace or the Xcode project, the default scheme, the process and the
+  /// simulators
   public let name: String
-  /// The Prod bundle identifier; Dev builds add ".dev"
+  /// The Prod bundle identifier
   public let bundleID: String
+  /// project.scheme, the scheme the app builds with: the app's name by default, as Xcode names a new app's
+  public let appScheme: String
+  /// project.configuration, every build's and test run's: Debug by default, Xcode's for Run and Test
+  public let configuration: String
+  /// project.testScheme, the scheme tests run with: the app's scheme by default, whose test action holds its tests
+  public let testScheme: String
+  /// project.devBundleID, the bundle identifier of the app the scripts build: the Prod one by default
+  public let devBundleID: String
   /// ios, macos, watchos
   public let platforms: Set<String>
-  /// A package repository keeps its one package at the root, where an app has its Kits in folders
-  public let packageAtRoot: Bool
   /// The prefix of the variables the app reads at launch, as <PREFIX>_DEVELOPMENT_FLAGS
   public let environmentPrefix: String
   /// The product folder in the vault, with the specs, the tickets and the tasks, as configs named it before
@@ -68,13 +78,11 @@ public struct Project: Sendable {
   /// The Kit layer rules, relative to the root
   public let kitRules: String
 
-  public var devBundleID: String { "\(bundleID).dev" }
   public var workspace: String { "\(name).xcworkspace" }
   public var xcodeproj: String { "\(name).xcodeproj" }
-  public var appScheme: String { "\(name) Dev" }
   public var testSimulator: String { "\(name) Tests" }
-  public var hasWatch: Bool { platforms.contains("watchos") }
-  public var hasMac: Bool { platforms.contains("macos") }
+  /// An app for the Mac and not the iPhone, which the scripts build, test, run and analyze on the Mac by default
+  public var isMacOnly: Bool { platforms.contains("macos") && platforms.contains("ios") == false }
 
   /// The project of a checkout, from its config, or the defaults when it has none
   public static func load(root: String) -> Project {
@@ -85,4 +93,9 @@ public struct Project: Sendable {
   // MARK: Internal
 
   static let defaultSync = [".env.dev", ".env.prod", ".netrc", ".claude/settings.local.json"]
+
+  /// The build names by their keys under project, as config.sh prints them
+  var buildNames: [String: String] {
+    ["scheme": appScheme, "configuration": configuration, "testScheme": testScheme, "devBundleID": devBundleID]
+  }
 }

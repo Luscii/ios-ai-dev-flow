@@ -333,11 +333,13 @@ public enum AnalyzeCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    let target = try Simulators.Target.parse(arguments, script: "analyze.sh", usage: usage)
-    let destination = try Simulators.destination(useDevice: false, deviceID: nil, simulator: target.simulator, ctx)
+    let target = try Simulators.Target.parse(arguments, script: "analyze.sh", usage: usage, ctx)
+    let destination = try Simulators.destination(
+      useDevice: target.useDevice, deviceID: target.deviceID, simulator: target.simulator, useMac: target.useMac, ctx,
+    )
     Log.info("Destination: \(destination)")
     try GenerateCommand.run(["--auto"], ctx: ctx)
-    try Xcode.requireWorkspace(ctx)
+    try Xcode.requireContainer(ctx)
 
     let workDir = NSTemporaryDirectory() + "dev-flow-analyze-\(getpid())"
     try FileManager.default.createDirectory(atPath: workDir, withIntermediateDirectories: true)
@@ -357,14 +359,14 @@ public enum AnalyzeCommand {
       }
     }
 
-    Log.step("Clean-building \(Xcode.appScheme(ctx)) (\(Xcode.configuration)) for the analyzer...")
+    Log.step("Clean-building \(Xcode.appScheme(ctx)) (\(ctx.project.configuration)) for the analyzer...")
     var start = Date()
     // The raw log, not xcbeautify's: the analyzer reads the swiftc command lines.
     let buildLog = "\(workDir)/build.log"
     let build = Shell.logged(
-      [
-        "xcodebuild", "-workspace", Xcode.workspace(ctx), "-scheme", Xcode.appScheme(ctx), "-configuration",
-        Xcode.configuration, "-destination", destination, "clean", "build",
+      ["xcodebuild"] + Xcode.containerOptions(ctx) + [
+        "-scheme", Xcode.appScheme(ctx), "-configuration", ctx.project.configuration, "-destination", destination,
+        "clean", "build",
       ],
       in: ctx.root, environment: ctx.environment, to: buildLog,
     )
@@ -423,7 +425,9 @@ public enum AnalyzeCommand {
 
     Options:
       -h, --help               Show this help message
+      -d, --device [UUID]      Build for a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Build for a specific simulator
+      -m, --mac                Build for the Mac, the default for a Mac-only app
 
     Environment:
       DEBUG=1                  Enable verbose output and keep the build log
