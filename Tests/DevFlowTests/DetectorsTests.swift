@@ -74,6 +74,20 @@ struct DetectorsTests {
       public static func record() {}
 
       public static func reset() {}
+
+      public static func value() ->
+        String
+      {
+        ""
+      }
+
+      public static func pick<T>(_ items: [T]) -> T?
+      where
+        T: Equatable,
+        T: Hashable
+      {
+        items.first
+      }
     }
 
     public struct Ledger {}
@@ -414,7 +428,8 @@ struct DetectorsTests {
     let api = ChangedFiles.signatures(in: Self.api)
     #expect(
       api.ranges == [
-        4...4, 5...5, 15...19, 23...25, 32...32, 34...34, 37...37, 39...39, 40...40, 46...46, 47...47, 48...48,
+        4...4, 5...5, 15...19, 23...25, 32...32, 34...34, 36...38, 42...46, 51...51, 53...53, 54...54, 60...60,
+        61...61, 62...62,
       ]
     )
     #expect(api.enums == ["TaskCommand", "Steps.Resolution"])
@@ -463,6 +478,19 @@ struct DetectorsTests {
     // A public enum's case, its associated values changed or the case removed, with the enum's header as it was
     #expect(try changed("case command(String, source: String)", "case command(String, source: String, at: Int)"))
     #expect(try changed("    case command(String, source: String)\n", ""))
+  }
+
+  @Test func `a change on a signature's continuation lines shows it, its return type's and its constraints'`() throws {
+    let api = "Sources/Engine/API.swift"
+    let changed = { (old: String, new: String) in
+      try Self.changesAPI { $0.write(api, Self.api.replacing(old, with: new)) }
+    }
+    // A return type on the line after its arrow, and each line of a where clause across lines
+    #expect(try changed("    String\n", "    Int\n"))
+    #expect(try changed("    T: Equatable,\n", "    T: Comparable,\n"))
+    #expect(try changed("    T: Hashable\n", "    T: Codable\n"))
+    // The body below the signature is the implementation's
+    #expect(try changed("    items.first\n", "    items.last\n") == false)
   }
 
   @Test func `an attribute inserted above an existing public declaration shows it, wherever the hunks fall`() throws {

@@ -270,7 +270,9 @@ public struct ChangedFiles {
       }
       let following = index + 1 < lines.count ? Self.code(lines[index + 1]).trimmingCharacters(in: .whitespaces) : ""
       let goesOn = ["{", "->", "throws", "rethrows", "async", "where"].contains { following.hasPrefix($0) }
-      if let signature = open, body || (brackets <= 0 && goesOn == false) {
+      // A line that leaves its return type, its constraints or its inheritance unfinished goes on below too
+      let unfinished = code.trimmingCharacters(in: .whitespaces).contains(#/(->|,|:|&|\bwhere)$/#)
+      if let signature = open, body || (brackets <= 0 && goesOn == false && unfinished == false) {
         found.ranges.append((signature.start + 1)...(index + 1))
         if let type = signature.type {
           found.cases.append(((signature.start + 1)...(index + 1), type))
