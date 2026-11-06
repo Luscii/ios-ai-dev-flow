@@ -287,7 +287,20 @@ expect "The handoff is shown, and the first PR is the session's to open" test $?
 expect "No stage the session owns changed its model or effort" \
   test "$(state '[.stages[] | select(.owner == "session" and .by) | "\(.by.model) \(.by.effort)"] | unique | join(",")')" = "claude-opus-5-5 high"
 
+# A first publish that stopped after starting the PR stage, as on a push the origin refuses, leaves the PR to open
+printf '#!/bin/bash\necho "pushes are closed" >&2\nexit 1\n' > "$TMP/origin.git/hooks/pre-receive"
+chmod +x "$TMP/origin.git/hooks/pre-receive"
 body
+output="$(cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh --title "Race screen" --body "$TMP/template.md" 2>&1)"
+status=$?
+expect "A publish whose push the origin refuses stops with the PR stage active and no PR" test "$status" -ne 0 \
+  -a "$(state '.pr')" = "null" -a "$(state '.stages[] | select(.id == "PR") | .status')" = "active"
+rm "$TMP/origin.git/hooks/pre-receive"
+output="$(flow_from claude)"
+status=$?
+expect "A first publish that stopped leaves the PR to open, not PR #0 to update" test "$status" -eq 0 \
+  -a "$(state '.pr')" = "null" -a -n "$(grep -F "Open the PR: publish.sh" <<< "$output")" \
+  -a -z "$(grep -F "PR #0" <<< "$output")"
 (cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh --title "Race screen" --body "$TMP/template.md" > /dev/null 2>&1)
 output="$(flow_from claude)"
 status=$?
@@ -390,6 +403,19 @@ output="$(flow_from other)"
 status=$?
 expect "The revised design is reviewed, and S4 is the session's again" test "$status" -eq 0 \
   -a "$(state '.stages[2].review.design')" = "2" -a "$(state '.stages[3].status')" = "active"
+commit "// the revised contract"
+task stage S4 completed > /dev/null
+touch "$TMP/fake/fail-test"
+flow_from other > /dev/null
+rm "$TMP/fake/fail-test"
+commit "// the test's fix"
+HISTORY="$(state '.stages[3].history | length')"
+output="$(flow_from other)"
+status=$?
+expect "A commit at S5 within the design finding's fix goes back through S4, which the fix's route already allows" \
+  test "$status" -eq 0 -a "$(state '.stages[3].status')" = "completed" \
+  -a "$(state '.stages[3].history | length')" = "$((HISTORY + 1))" -a "$(state '.stages[5].status')" = "active" \
+  -a -n "$(grep -F "since its rules haven't seen" <<< "$output")"
 
 # A fix: a High finding goes back to the session, its recheck says what it covers, and resumes the review
 reset
@@ -520,6 +546,17 @@ says "in a new review, since review 1's last two runs failed the same way: Its a
   && grep -q "context/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/2/handoff.md"
 expect "It says why the review starts afresh, and the new review reads the saved context" test $? -eq 0
 
+# A review run by hand, with no --context, gets the context the task saved too
+reset
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+to_s6 claude
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+task stage S7 active > /dev/null
+output="$(cd "$REPO" && env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/review.sh code 2>&1)"
+status=$?
+expect "A review run by hand reads the context the task saved, with no --context" test "$status" -eq 0 \
+  -a -n "$(grep -F ".dev/tasks/chore-race-screen/reviews/1/context/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md")"
+
 # What only the developer decides stops the flow: a question, and a fix beyond the ticket
 
 reset
@@ -637,6 +674,39 @@ fake exit 0
 output="$(flow_from claude)"
 status=$?
 expect "The next run retries the review" test "$status" -eq 0 -a "$(state '.stages[7].status')" = "completed"
+
+# A fix committed at S5, after a check failed, goes back through S4's rules: a risk the classification left out
+# stops the flow there
+reset
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+flow_from claude > /dev/null
+commit "// the splits"
+task stage S4 completed > /dev/null
+touch "$TMP/fake/fail-test"
+flow_from claude > /dev/null
+rm "$TMP/fake/fail-test"
+mkdir -p "$REPO/SyncKit/Sources/SyncKit"
+commit_file SyncKit/Sources/SyncKit/SyncEngine.swift "final class SyncEngine {}"
+output="$(flow_from claude)"
+status=$?
+expect "A commit at S5 that a risk detects goes back to S4, which refuses the risk the classification left out" \
+  test "$status" -eq 1 -a "$(state '.stages[3].status')" = "active" -a "$(state '.stages[4].status')" = "pending" \
+  -a -n "$(grep -F "a change to sync behavior, which the classification left out" <<< "$output")"
+
+# A task 2.2.0 took past S4 recorded no tree: its next S5 or S6 goes back through S4 once, which records it, and the
+# checks that passed on the commit still count
+reset
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+to_s6 claude
+jq 'del(.stages[3].tree)' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
+  && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(flow_from claude)"
+status=$?
+expect "A task 2.2.0 took past S4 goes back through S4 once, recording its tree, and keeps its checks" \
+  test "$status" -eq 0 -a "$(state '.stages[3].history | length')" = "1" \
+  -a "$(state '.stages[3].tree')" = "$(git -C "$REPO" rev-parse 'HEAD^{tree}')" \
+  -a "$(state '.stages[5].status')" = "active" -a "$(runs test)" = "1"
 
 # A start waits for the runner holding the worktree's lock, so it can't overwrite the task that runner advances
 reset

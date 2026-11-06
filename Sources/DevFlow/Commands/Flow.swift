@@ -155,7 +155,6 @@ public enum FlowCommand {
       try task.update { $0.addContext(context) }
     }
     state = try task.load()
-    let contextFiles = state.json["context"].elements.compactMap(\.string)
     // A PR opens within two days of the branch, so a task past them without one says so on every run
     let age = Date().timeIntervalSince1970 - (Timings.seconds(state.json["created"].string ?? "") ?? .infinity)
     if state.json["pr"] == .null, age > 2 * 24 * 3600 {
@@ -290,9 +289,6 @@ public enum FlowCommand {
           arguments = ["resume", String(resume)]
         } else {
           arguments = [type]
-        }
-        for file in contextFiles {
-          arguments += ["--context", file]
         }
         // The coverage given now, or the one an interrupted or failed run of this candidate's recheck saved
         let scope = coverage.isEmpty ? (next["coverage"]["scope"].string ?? "") : coverage

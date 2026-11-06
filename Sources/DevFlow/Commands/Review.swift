@@ -76,8 +76,8 @@ public enum ReviewCommand {
 
     Starts the reviewer that this worktree's task saved, through the review command it saved for its
     family, in this worktree, and waits for its answer. The reviewer reads a handoff with the task, its
-    checklist, and copies of each --context file: the spec, the ticket, decisions, earlier findings. It
-    changes nothing.
+    checklist, and copies of the context the task saved, its ticket included, and of each --context file:
+    the spec, decisions, earlier findings. It changes nothing.
     A code review covers the candidate that task.sh candidate recorded, while S7 is active, and the
     worktree has to hold exactly that commit.
     resume continues an interrupted review in the reviewer's own session, or rechecks it after fixes.
@@ -191,8 +191,18 @@ struct Review {
     }
     self.coverage = coverage
     self.why = why
-    self.context = context
-    if given == nil, context.isEmpty {
+    // Every review gets the task's saved context, the ticket included, and any file given now, however it's run
+    let savedContext =
+      state.json["context"].elements.compactMap(\.string)
+      + [state.ticket ?? ""].filter { $0.isEmpty == false }
+    let named = context.map { $0.hasPrefix("/") ? $0 : "\(ctx.root)/\($0)" }
+    var seen = Set<String>()
+    let all = (savedContext + named).filter { seen.insert($0).inserted }
+    if let gone = all.first(where: { ctx.fileExists($0) == false }) {
+      throw Failure("The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it")
+    }
+    self.context = all
+    if given == nil, all.isEmpty {
       throw Failure(
         "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: --context <file>"
       )

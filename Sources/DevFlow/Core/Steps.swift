@@ -29,10 +29,15 @@ extension Steps {
     }
   }
 
-  /// The refusal when a stage needs a step that resolves to nothing
-  public static func fix(_ name: String, _ resolution: Resolution) -> String {
+  /// The refusal when a stage needs a step that resolves to nothing. A started task's step (`saved`) comes from the
+  /// config it keeps, which an edit doesn't reach, so its fix is the convention script
+  public static func fix(_ name: String, _ resolution: Resolution, saved: Bool = false) -> String {
     if case .malformed(let what) = resolution {
       return "steps.\(name) in \(Project.configFile) is \(what). Give its command, or {\"skip\": \"<why>\"}"
+    }
+    if saved {
+      return
+        "This task's config has no \(name) step, and a task keeps the config it started with, which an edit to \(Project.configFile) doesn't reach: give it an executable Scripts/\(name).sh, which it runs by convention"
     }
     return
       "This project has no \(name) step. Give steps.\(name) in \(Project.configFile), its command or {\"skip\": \"<why>\"}, or an executable Scripts/\(name).sh"

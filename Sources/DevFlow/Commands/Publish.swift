@@ -155,7 +155,7 @@ public enum PublishCommand {
     // The PR stage starts only while S8 still passes the candidate the worktree holds
     try task.update { state in
       try state.setStage(
-        "PR", "active", reason: "", candidate: "", designSha: task.designSha(state), detected: [],
+        "PR", "active", reason: "", designSha: task.designSha(state), detected: [],
         head: task.headCommit(),
         material: task.material(state),
       )

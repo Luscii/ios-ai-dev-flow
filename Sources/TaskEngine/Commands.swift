@@ -1,22 +1,12 @@
 import Foundation
 
-// MARK: - ReviewAnswer
-
-/// A finding's answer from a code review, as review.sh records it through `reviewed`
-public struct ReviewAnswer {
-  // MARK: Lifecycle
-
-  public init(json: JSON) {
-    self.json = json
-  }
-
-  // MARK: Public
-
-  public let json: JSON
-}
-
 extension TaskState {
   // MARK: start
+
+  /// The stages the gates name, for each kind of task, in the order they run
+  public static let stageIDs = [
+    "ticket": ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "PR", "S9", "S10"], "release": ["S11", "S12"],
+  ]
 
   /// A new task: the session's settings, the reviewer's, the configuration as it is, and the checklist
   public static func start(
@@ -32,6 +22,20 @@ extension TaskState {
       ["session", "reviewer", "developer"].contains(role($0["owner"].string) ?? "") == false
     }) {
       throw TaskError("Every stage in .dev/config.json is owned by the session, the reviewer, or the developer")
+    }
+    // The gates read the checks, each step's entry, and the stages by the ids they name, from the config the task
+    // keeps: one they can't read refuses the start, rather than the stage that reads it later
+    _ = try Steps.checks(config)
+    for name in Steps.names where name != "check" {
+      if case .malformed(let what) = Steps.entry(name, in: config) {
+        throw TaskError("steps.\(name) in .dev/config.json is \(what). Give its command, or {\"skip\": \"<why>\"}")
+      }
+    }
+    let ids = checklist.elements.map { $0["id"].string ?? "" }
+    if let expected = stageIDs[kind], ids != expected {
+      throw TaskError(
+        "checklists.\(kind) in .dev/config.json has the stages \(ids.joined(separator: ", ")), and the gates work \(expected.joined(separator: ", ")), in that order"
+      )
     }
     // A pattern that doesn't compile would never match, and the candidate's UI gate would never refuse
     let detect = config["ui"]["detect"]
@@ -102,9 +106,10 @@ extension TaskState {
   /// tests that changed with no test (`untested`), and the session's reason for no test (`noTests`), recorded on S4,
   /// and the paths changed (`changed`), with the session's reason for those a risk's own PR may not touch
   /// (`sharedPR`). A blocked stage set active, or S3 completed with the developer's decision, ends the wait on them.
+  /// S4's completion records the worktree's tree (`tree`), which S5's completion and the candidate compare with theirs.
   public mutating func setStage(
-    _ id: String, _ status: String, reason: String, candidate: String, designSha: String, detected: [String],
-    head: String, material: [String], untested: [String] = [], noTests: String = "", changed: [String] = [],
+    _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
+    material: [String], tree: String = "", untested: [String] = [], noTests: String = "", changed: [String] = [],
     sharedPR: String = "",
   ) throws {
     let stamp = JSON.string(now)
@@ -119,7 +124,7 @@ extension TaskState {
     }
     try gate(
       id, status, reason: reason, designSha: designSha, detected: detected, head: head, material: material,
-      untested: untested, noTests: noTests, changed: changed, sharedPR: sharedPR,
+      tree: tree, untested: untested, noTests: noTests, changed: changed, sharedPR: sharedPR,
     )
     let shared =
       id == "S4" && status == "completed" ? strays(detected: detected, changed: changed) : (risks: [], paths: [])
@@ -134,8 +139,9 @@ extension TaskState {
     let last = lastCandidate
     update(stage: i) { stage in
       stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
-      if candidate.isEmpty == false {
-        stage["candidate"] = .string(candidate)
+      // The tree S4's rules read, which S5 and the candidate hold every later commit to
+      if id == "S4", status == "completed" {
+        stage["tree"] = .string(tree)
       }
       if id == "S4", status == "completed", untested.isEmpty == false {
         stage["tests"] = ["none": .string(noTests), "sources": .array(untested.map { .string($0) })]
@@ -413,6 +419,7 @@ extension TaskState {
       throw TaskError("A candidate is recorded while S6 is active")
     }
 
+    try seenByS4(tree: tree, commit: commit)
     let missing = try unchecked(commit)
     if missing.isEmpty == false {
       throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(commit.prefix(7)). Run: check")
@@ -487,6 +494,17 @@ extension TaskState {
   public mutating func reviewed(reviewID: Int, run: Int, answer: JSON) throws {
     let stamp = JSON.string(now)
     let candidate = lastCandidate
+    // An answer is review.sh's own run of this code review, still running, on the last candidate: no other is
+    // recorded
+    let current = review(reviewID)["runs"].elements.last ?? .null
+    guard self.review(reviewID)["type"] == "code", current["run"].int == run, current["status"] == "running",
+      current["candidate"] == candidate["commit"]
+    else {
+      throw TaskError(
+        "Review \(reviewID) run \(run) isn't the code review review.sh is running on candidate \(candidate["id"].int ?? 0), so no answer of it is recorded"
+      )
+    }
+
     let open = openFindings
     let count = json["findings"].elements.count
     let fixing = json["fixing"].elements.compactMap(\.string)
@@ -583,15 +601,9 @@ extension TaskState {
     let reviewedIDs = Set(json["reviewed"].elements.compactMap(\.int) + [candidateID.int ?? 0]).sorted()
     json["reviewed"] = .array(reviewedIDs.map { .int($0) })
     json["fixing"] = []
-    let coverage =
-      json["reviews"]
-      .elements
-      .first { $0["id"].int == reviewID }?["runs"]
-      .elements
-      .first { $0["run"].int == run }?["coverage"] ?? .null
     var review: JSON = [
       "id": .int(reviewID), "run": .int(run), "candidate": candidateID, "commit": candidate["commit"],
-      "coverage": coverage, "questions": .int(answer["questions"].elements.count),
+      "coverage": current["coverage"], "questions": .int(answer["questions"].elements.count),
     ]
     for part in ["code", "ui"] {
       let findings = answer[part]["findings"].elements
@@ -615,6 +627,7 @@ extension TaskState {
       let reason =
         "Review \(reviewID) still finds \(Self.ids(needsAction)) to act on after \(rounds) rounds of fixes, the most without the developer"
       update(stage: s7) { $0.merge(["status": "blocked", "at": stamp, "reason": .string(reason)]) }
+      record(event: ["event": "stage", "stage": "S7", "status": "blocked", "reason": .string(reason)])
     }
     record(event: [
       "event": "reviewed", "review": .int(reviewID), "run": .int(run), "candidate": candidateID,

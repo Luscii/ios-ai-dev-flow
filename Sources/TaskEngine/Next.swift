@@ -3,7 +3,8 @@ import Foundation
 extension TaskState {
   /// What the task needs next, and who does it, for flow.sh: a flow step is one flow.sh takes itself, through
   /// task.sh and review.sh, and the session's turn and the developer's stop it, with what to do
-  public func next(designSha: String, head: String, coverageGiven: Bool, changed: [String]) throws -> JSON {
+  public func next(designSha: String, head: String, tree: String, coverageGiven: Bool, changed: [String]) throws -> JSON
+  {
     func turn(_ actor: String, _ stage: String?, _ say: String) -> JSON {
       ["actor": .string(actor), "stage": stage.map { .string($0) } ?? .null, "say": .string(say)]
     }
@@ -60,6 +61,18 @@ extension TaskState {
       )
     }
 
+    // A tree S4's rules didn't see, as a commit after S4 gives, or a task 2.2.0 took past S4 with none, goes back
+    // through them: the flow returns to S4 and completes it on this commit, keeping the reasons that still cover it
+    func unseen() throws -> JSON? {
+      guard try stage("S4")["tree"].string != tree else {
+        return nil
+      }
+
+      var result = step("S4", "back")
+      result["reason"] = .string("its rules haven't seen \(head.prefix(7))'s tree")
+      return result
+    }
+
     let design = design
     let candidate = lastCandidate
     let blocked = stages.first { $0["status"].string == "blocked" }
@@ -73,6 +86,11 @@ extension TaskState {
       missing = classifiedRisks.filter { config["risks"][$0]["approval"] != .null && approved.contains($0) == false }
     }
     let pr = json["pr"]
+    // The PR to open, while the task has none: at the PR stage's turn, or after a first publish that stopped
+    let opening = turn(
+      "session", "PR",
+      "Open the PR: publish.sh --title <title> --body <filled-in template> [--screenshot <capture id>]... --ticket <note>",
+    )
 
     guard isTicket else {
       return turn("session", nil, "A release works its S11–S12 with task.sh --release <version>, not flow.sh")
@@ -98,10 +116,7 @@ extension TaskState {
         )
       }
       if id == "PR" {
-        return turn(
-          "session", "PR",
-          "Open the PR: publish.sh --title <title> --body <filled-in template> [--screenshot <capture id>]... --ticket <note>",
-        )
+        return opening
       }
       if id == "S10" {
         return turn("developer", "S10", "Only the developer merges PR #\(pr["number"].int ?? 0)")
@@ -173,6 +188,9 @@ extension TaskState {
       if head == "dirty" {
         return turn("session", "S5", "Commit the changes, so the checks cover a commit")
       }
+      if let back = try unseen() {
+        return back
+      }
       let missingChecks = try unchecked(head)
       if missingChecks.isEmpty == false {
         var result = step("S5", "check")
@@ -189,6 +207,9 @@ extension TaskState {
         var result = step("S4", "back")
         result["reason"] = .string("HEAD moved to \(head.prefix(7)) after the checks passed on \(checked.prefix(7))")
         return result
+      }
+      if head != "dirty", let back = try unseen() {
+        return back
       }
       return turn(
         "session", "S6",
@@ -225,6 +246,9 @@ extension TaskState {
       return needsAction.isEmpty ? step("S8", "complete") : fix("S8")
 
     case "PR":
+      if pr == .null {
+        return opening
+      }
       return turn(
         "session", "PR",
         "PR #\(pr["number"].int ?? 0) is published, but not all of it. Run publish.sh again to update it",

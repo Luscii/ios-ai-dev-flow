@@ -71,11 +71,6 @@ extension JSON {
     object ?? [:]
   }
 
-  /// The value, or null when it is missing, as jq's `.x // null`
-  public var orNull: JSON {
-    self
-  }
-
   /// Whether the value is one of these strings, as jq's `IN`
   public func isIn(_ values: String...) -> Bool {
     guard let string else {
@@ -325,13 +320,23 @@ public struct TaskState {
     (try? stage(id))?["status"].string ?? ""
   }
 
+  /// The stages' titles as a checklist gives them, by id: display text, so a task started before a rename shows the
+  /// config's current names. Everything a gate, step or reviewer reads stays on the saved config.
+  public mutating func retitle(from checklist: JSON) {
+    for (index, stage) in stages.enumerated() {
+      if let title = checklist.elements.first(where: { $0["id"] == stage["id"] })?["title"].string {
+        json["stages"][index]["title"] = .string(title)
+      }
+    }
+  }
+
   /// Moves a stage's result into its history, marked invalidated, and leaves the stage pending
   public func invalidated(_ stage: JSON, why: String) -> JSON {
     if stage["status"].string == "pending" {
       return stage
     }
     var result: [String: JSON] = [:]
-    for key in ["status", "reason", "by", "candidate", "review", "directed", "tests", "sharedPR", "at"] {
+    for key in ["status", "reason", "by", "candidate", "review", "directed", "tests", "sharedPR", "tree", "at"] {
       result[key] = stage[key]
     }
     result["invalidated"] = .string(why)
@@ -426,6 +431,10 @@ public struct TaskState {
     let designStage = isDesignTask ? "S2" : "S1"
     let s6 = try position("S6")
     if todo.isEmpty || i > s6 {
+      return
+    }
+    // A return within a fix already routed, as the flow's own after a late commit, isn't routed again
+    if todo.allSatisfy({ json["fixing"].elements.contains($0["id"]) }) {
       return
     }
     if capped {

@@ -12,8 +12,18 @@ trap 'rm -rf "$TMP"' EXIT
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
-# Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell
-mkdir -p "$TMP/agents" && printf '#!/bin/bash\n' | tee "$TMP/agents/codex" > "$TMP/agents/claude"
+# Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell.
+# codex is the reviewer review.sh runs, answering as codex does: its thread on stdout, and $TMP/answer.json in its -o
+# file
+mkdir -p "$TMP/agents"
+cat > "$TMP/agents/codex" <<EOF
+#!/bin/bash
+if [[ " \$* " == *" mcp list "* ]]; then echo '[]'; exit 0; fi
+while [ "\$#" -gt 0 ]; do [ "\$1" = "-o" ] && answer_file="\$2"; shift; done
+echo '{"type":"thread.started","thread_id":"thread-7"}'
+cat "$TMP/answer.json" > "\$answer_file"
+EOF
+printf '#!/bin/bash\n' > "$TMP/agents/claude"
 chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
 export PATH="$TMP/agents:$PATH"
 unset CODEX_THREAD_ID
@@ -29,7 +39,8 @@ git -C "$REPO" remote add origin "$TMP/origin.git"
 git -C "$REPO" push --quiet origin HEAD:main
 git -C "$REPO" fetch --quiet origin main
 mkdir -p "$REPO/Scripts"
-cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" "$REPO/Scripts/"
+cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" \
+  "$SCRIPTS/review.sh" "$REPO/Scripts/"
 printf '.dev/\nScripts/\n.github/\n' >> "$REPO/.git/info/exclude"
 # The git hooks, as install sets them, so publish's push goes through pre-push with its marker. The pushes to
 # main below stand in for a merge on GitHub, past the hooks
@@ -85,6 +96,7 @@ EOF
 chmod +x "$TMP/bin/gh"
 
 printf 'not a screenshot\n' > "$TMP/after.png"
+printf '# Ticket\n\nThe race screen shows the splits.\n' > "$TMP/ticket.md"
 
 task() {
   "$REPO/Scripts/task.sh" "$@" 2>&1
@@ -133,14 +145,16 @@ finding() {
     route: "implementation", inScope: true}'
 }
 
-# review <code findings> [earlier]: a code review of the last candidate, as review.sh records it, with its answer
+# review <code findings> [earlier]: a code review of the last candidate through review.sh, whose stand-in reviewer
+# answers this: the task's first review, or a recheck that resumes it
 review() {
   echo "{\"summary\": \"The candidate\", \"code\": {\"summary\": \"The splits are sound.\", \"findings\": $1},
     \"ui\": {\"summary\": \"The race screen reads well.\", \"findings\": []}, \"earlier\": ${2:-[]}, \"questions\": []}" \
     > "$TMP/answer.json"
-  task reviewed 1 1 "$TMP/answer.json" > /dev/null
-  jq --arg result "$TMP/answer.json" '.reviews = [{id: 1, reviewer: {family: "gpt", model: "gpt-6.1-sol", effort: "high"}, runs: [{run: 1, result: $result}]}]' \
-    "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+  local review=(code)
+  [ "$(state '.reviews // [] | length')" = "0" ] || review=(resume 1)
+  (cd "$REPO" && env -u CODEX_THREAD_ID CLAUDECODE=1 ./Scripts/review.sh "${review[@]}" --context "$TMP/ticket.md" \
+    --coverage full --reason "The suite rechecks the whole candidate") > /dev/null 2>&1
 }
 
 # to_s7 [--no-ui]: the next change committed, checked, and recorded as a candidate, with S7 active. A UI
@@ -357,7 +371,7 @@ expect "The change the developer asked for updates the PR" test "$status" -eq 0 
 expect "The report says the candidate is the developer's change, not independently reviewed" \
   has "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: Rename the Splits section." "$TMP/fake/body.md"
 expect "The report names the last independent review and its candidate" \
-  has "**Last independent review**, of candidate 2 (\`${NEXT:0:7}\`) by gpt-6.1-sol at high, review 1 run 1:" "$TMP/fake/body.md"
+  has "**Last independent review**, of candidate 2 (\`${NEXT:0:7}\`) by gpt-6.1-sol at high, review 1 run 2:" "$TMP/fake/body.md"
 
 expect "Its outcomes are reported for that candidate" has "- Code: accepted. The splits are sound." "$TMP/fake/body.md"
 expect "No round of fixes is added" has "after 1 round of fixes" "$TMP/fake/body.md"

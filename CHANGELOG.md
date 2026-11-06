@@ -2,6 +2,32 @@
 
 Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, the `.dev/` layout, or a removed skill) a major one, with a `dev migrate` step. A migration that must run on the version before, such as copying a removed skill while its link still resolves, is written out in its version's entry instead, as commands to run before the bump.
 
+## 3.0.0
+
+The final review's fixes: every gate holds on every path, an Apple project on Xcode's defaults builds and tests with no app's names, the agents' hook fails closed for any CLI, and dev-flow's own checkout runs the hooks and skills it ships. Defaults change, so a project on 2.2.0 migrates as below.
+
+### The engine's gates
+
+- Removed: `task.sh reviewed` and `task.sh published`. A code review's answer is recorded only by `review.sh`'s own run, which the engine checks is running on the last candidate. A PR is recorded only by `publish.sh`.
+- A ticket's stages go in order. Only S2–S3, by a routine classification, and S7, by the developer's decision, are skipped.
+- S4 records the tree it completed on. S5's completion and the candidate refuse another, and `flow.sh` takes such a commit back through S4 by itself, at S5 as at S6. A task started on 2.2.0 that's past S4 goes back through S4 once at S5 or S6. A return to S4 within a fix already routed, as the flow's own after a late commit, isn't routed again.
+- `task.sh stage` refuses S9's completion and S10: `merged.sh` records the merge.
+- The start refuses a `.dev/config.json` that differs from the one HEAD commits, when HEAD commits one, and one the gates can't read: `steps.check`, each step's entry, and the checklist's ids and their order. `DEV_FLOW_CONFIG` is gone.
+- A started task's missing step names the convention script, since an edit to `.dev/config.json` doesn't reach the config it keeps.
+- The stages' titles follow the current config.
+- `#Preview` is read at a line's start, so a mention in a string or a comment declares no preview.
+- Every review gets the task's saved context, the ticket included, however it's run.
+- A capped review's block of S7 is a stage event, so the timings count it as waiting on the developer.
+- A first publish that stopped before the PR opened leaves "Open the PR" as the next step, not an update of PR #0.
+- TaskEngine's API loses `ReviewAnswer`, `JSON.orNull`, `JSON.double` and `JSON.of`. `setStage` loses `candidate:` and gains `tree:`. `next` gains `tree:`. `task stage --candidate` is gone.
+
+### Migration from 2.2.0
+
+- Before any script runs on 3.0.0, move the thin package's own commands off the API 3.0.0 removes or changes, since `Scripts/dev` builds `Scripts/Tool` before it runs any command, install's included: `ReviewAnswer`, `JSON.orNull`, `JSON.double`, `JSON.of`, `setStage(candidate:)` and `next` without `tree:`.
+- Fix what 3.0.0's start refuses: checklists whose ids aren't the engine's, in its order, and a step that's neither a command nor a skip with its reason.
+- Move a project's own scripts and docs off what 3.0.0 removes from the command line: `task.sh reviewed`, `published`, `stage S9 completed`, `stage S10` and `stage --candidate`, to `review.sh`, `publish.sh` and `merged.sh`, and the variable `DEV_FLOW_CONFIG`.
+- A task started on 2.2.0 and still open goes on. Its next S5 or S6 goes back through S4 once, which records the tree.
+
 ## 2.2.0
 
 The captures' page for any agent: the flow writes the page of a visual change's captures, and an agent without an Artifact tool opens it locally.

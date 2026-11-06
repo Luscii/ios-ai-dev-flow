@@ -128,7 +128,7 @@ struct ReviewCommandTests {
     var state = try GateTests.atS7()
     state.json["reviewCommand"] = command
     state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: cli, session: "thread-7")
-    return try state.next(designSha: "missing", head: "abc1234def", coverageGiven: false, changed: [])
+    return try state.next(designSha: "missing", head: "abc1234def", tree: "tree", coverageGiven: false, changed: [])
   }
 
   @Test func `a review continues through the task's command, and a switch to another starts a new one`() throws {
@@ -141,6 +141,38 @@ struct ReviewCommandTests {
   }
 }
 
+// MARK: - ReviewedTests
+
+/// A code review's answer is recorded only from review.sh's own run of it, still running, on the last candidate
+struct ReviewedTests {
+  static let answer: JSON = [
+    "summary": "The candidate", "code": ["summary": "The code", "findings": []],
+    "ui": ["summary": "The UI", "findings": []], "earlier": [], "questions": [],
+  ]
+
+  @Test func `an answer is recorded only from the run review sh is running, and only while it runs`() throws {
+    var state = try GateTests.atS7()
+    let refusal = TaskError(
+      "Review 1 run 1 isn't the code review review.sh is running on candidate 1, so no answer of it is recorded"
+    )
+    #expect(throws: refusal) {
+      try state.reviewed(reviewID: 1, run: 1, answer: Self.answer)
+    }
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    state.startRun(
+      reviewID: 1, run: 1, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
+      log: "/tmp/run-1.log", coverage: ["scope": "full", "reason": "The whole candidate"],
+    )
+    try state.reviewed(reviewID: 1, run: 1, answer: Self.answer)
+    #expect(try state.stage("S7")["review"]["code"]["outcome"] == "accepted")
+    #expect(try state.stage("S7")["review"]["coverage"]["scope"] == "full")
+    state.finishRun(reviewID: 1, status: "answered", reason: "", reached: true, session: "thread-7")
+    #expect(throws: refusal) {
+      try state.reviewed(reviewID: 1, run: 1, answer: Self.answer)
+    }
+  }
+}
+
 // MARK: - GateTests
 
 struct GateTests {
@@ -150,7 +182,7 @@ struct GateTests {
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
     for (stage, status) in [("S4", "active"), ("S4", "completed"), ("S5", "active")] {
       try state.setStage(
-        stage, status, reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+        stage, status, reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [], tree: "tree",
       )
     }
     for name in ["check", "build", "test"] {
@@ -161,7 +193,7 @@ struct GateTests {
     }
     for (stage, status) in [("S5", "completed"), ("S6", "active")] {
       try state.setStage(
-        stage, status, reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+        stage, status, reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [], tree: "tree",
       )
     }
     try state.recordCandidate(
@@ -169,7 +201,7 @@ struct GateTests {
       noUI: true, reason: "Only the store changed",
     )
     try state.setStage(
-      "S7", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      "S7", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
     )
     return state
   }
@@ -206,19 +238,19 @@ struct GateTests {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
     try state.setStage(
-      "S4", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      "S4", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
     )
     try state.setStage(
-      "S4", "completed", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def",
-      material: [],
+      "S4", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def",
+      material: [], tree: "tree",
     )
     try state.setStage(
-      "S5", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      "S5", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
     )
     #expect(throws: TaskError("check, build, test didn't pass on abc1234. Run: check")) {
       try state.setStage(
-        "S5", "completed", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def",
-        material: [],
+        "S5", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def",
+        material: [], tree: "tree",
       )
     }
     for name in ["check", "build", "test"] {
@@ -228,8 +260,8 @@ struct GateTests {
       )
     }
     try state.setStage(
-      "S5", "completed", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def",
-      material: [],
+      "S5", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def",
+      material: [], tree: "tree",
     )
     #expect(state.stageStatus("S5") == "completed")
   }
@@ -237,11 +269,11 @@ struct GateTests {
   @Test func `a review the developer skipped passes the final gate on the candidate as recorded`() throws {
     var state = try Self.atS7()
     try state.setStage(
-      "S7", "skipped", reason: "The developer skipped the review for this PR", candidate: "", designSha: "missing",
+      "S7", "skipped", reason: "The developer skipped the review for this PR", designSha: "missing",
       detected: [], head: "abc1234def", material: ["d1"],
     )
     try state.setStage(
-      "S8", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def",
+      "S8", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def",
       material: ["d1"],
     )
     #expect(
@@ -250,12 +282,12 @@ struct GateTests {
       )
     ) {
       try state.setStage(
-        "S8", "completed", reason: "", candidate: "", designSha: "missing", detected: [], head: "ffff999000",
+        "S8", "completed", reason: "", designSha: "missing", detected: [], head: "ffff999000",
         material: ["d1"],
       )
     }
     try state.setStage(
-      "S8", "completed", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def",
+      "S8", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def",
       material: ["d1"],
     )
     #expect(state.stageStatus("S8") == "completed")
@@ -264,12 +296,12 @@ struct GateTests {
   @Test func `a review that is blocked does not pass the final gate`() throws {
     var state = try Self.atS7()
     try state.setStage(
-      "S7", "blocked", reason: "The reviewer is down", candidate: "", designSha: "missing", detected: [],
+      "S7", "blocked", reason: "The reviewer is down", designSha: "missing", detected: [],
       head: "abc1234def", material: ["d1"],
     )
     #expect(throws: TaskError("S8 passes the candidate S7 reviewed. Complete S7 first: stage S7 completed")) {
       try state.setStage(
-        "S8", "completed", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def",
+        "S8", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def",
         material: ["d1"],
       )
     }
@@ -285,7 +317,7 @@ struct CandidateGateTests {
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
     for (stage, status) in [("S4", "active"), ("S4", "completed"), ("S5", "active")] {
       try state.setStage(
-        stage, status, reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+        stage, status, reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [], tree: "tree",
       )
     }
     for name in ["check", "build", "test"] {
@@ -296,7 +328,7 @@ struct CandidateGateTests {
     }
     for (stage, status) in [("S5", "completed"), ("S6", "active")] {
       try state.setStage(
-        stage, status, reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+        stage, status, reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [], tree: "tree",
       )
     }
     return state
@@ -332,7 +364,7 @@ struct CandidateGateTests {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
     try state.setStage(
-      "S4", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      "S4", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
     )
     #expect(
       throws: TaskError(
@@ -340,12 +372,12 @@ struct CandidateGateTests {
       )
     ) {
       try state.setStage(
-        "S4", "completed", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def",
+        "S4", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def",
         material: [], untested: ["RaceKit/Sources/RaceKit/Race.swift"],
       )
     }
     try state.setStage(
-      "S4", "completed", reason: "Dead code removed", candidate: "", designSha: "missing", detected: [],
+      "S4", "completed", reason: "Dead code removed", designSha: "missing", detected: [],
       head: "abc1234def", material: [], untested: ["RaceKit/Sources/RaceKit/Race.swift"], noTests: "Dead code removed",
     )
     #expect(
@@ -360,7 +392,7 @@ struct CandidateGateTests {
     )
     // A return to S4 decides it again, keeping the earlier reason in its history
     try state.setStage(
-      "S5", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      "S5", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
     )
     try state.back(to: "S4", reason: "A fix", fixes: [], by: "")
     #expect(try state.stage("S4")["tests"] == .null)
@@ -432,6 +464,155 @@ struct CandidateGateTests {
   }
 }
 
+// MARK: - OrderTests
+
+/// A ticket's stages go in order, and only the flow's skips pass: S2–S3 by a routine classification, and S7 by the
+/// developer's decision. S10's completion is the merge, which merged.sh checks.
+struct OrderTests {
+  /// Sets a stage on the commit, tree and diff the fixtures record
+  static func set(_ state: inout TaskState, _ id: String, _ status: String, reason: String = "") throws {
+    try state.setStage(
+      id, status, reason: reason, designSha: "missing", detected: [], head: "abc1234def", material: ["d1"],
+      tree: "tree",
+    )
+  }
+
+  @Test func `a skip other than the flow's is refused, and so is a stage before the ones ahead of it are done`()
+    throws
+  {
+    var state = try started()
+    #expect(throws: TaskError("Complete S1 by classifying the task: classify <routine|design> --reason <why>")) {
+      try Self.set(&state, "S1", "skipped", reason: "Nothing to classify")
+    }
+    try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
+    #expect(throws: TaskError("S4 is pending, before S5: a ticket's stages go in order, so complete S4 first")) {
+      try Self.set(&state, "S5", "active")
+    }
+    try Self.set(&state, "S4", "active")
+    #expect(
+      throws: TaskError(
+        "S4 isn't skipped: a ticket skips only S2 and S3, by a routine classification, and S7, by the developer's decision. Complete S4 through its gate"
+      )
+    ) {
+      try Self.set(&state, "S4", "skipped", reason: "Nothing to implement")
+    }
+    #expect(state.stageStatus("S4") == "active")
+  }
+
+  @Test func `the developer's skip of s 7 passes once s 6 is done, and not before`() throws {
+    var state = try GateTests.atS7()
+    try Self.set(&state, "S7", "skipped", reason: "The developer skipped the review")
+    #expect(state.stageStatus("S7") == "skipped")
+    var early = try CandidateGateTests.atS6()
+    #expect(throws: TaskError("S6 is active, before S7: a ticket's stages go in order, so complete S6 first")) {
+      try Self.set(&early, "S7", "skipped", reason: "The developer skipped the review")
+    }
+  }
+
+  @Test func `after a return, the stages go in order again`() throws {
+    var state = try GateTests.atS7()
+    try state.back(to: "S4", reason: "A fix", fixes: [], by: "")
+    #expect(throws: TaskError("S4 is active, before S5: a ticket's stages go in order, so complete S4 first")) {
+      try Self.set(&state, "S5", "completed")
+    }
+  }
+
+  @Test func `the merge completes s 10 from any stage, with s 9, and leaves the others as they are`() throws {
+    var state = try GateTests.atS7()
+    try Self.set(&state, "S10", "completed")
+    #expect(state.stageStatus("S10") == "completed")
+    #expect(state.stageStatus("S9") == "completed")
+    #expect(try state.stage("S9")["reason"] == "Merged")
+    #expect(state.stageStatus("S7") == "active")
+  }
+}
+
+// MARK: - TreeTests
+
+/// S4 records the tree its rules read, and S5, the candidate and the flow hold every later commit to it
+struct TreeTests {
+  static let back: JSON = [
+    "actor": "flow", "stage": "S4", "step": "back", "reason": "its rules haven't seen abc1234's tree",
+  ]
+
+  static func next(_ state: TaskState, tree: String) throws -> JSON {
+    try state.next(designSha: "missing", head: "abc1234def", tree: tree, coverageGiven: false, changed: [])
+  }
+
+  @Test func `s 4's completion records the tree, which a return keeps in its history`() throws {
+    var state = try CandidateGateTests.atS6()
+    #expect(try state.stage("S4")["tree"] == "tree")
+    try state.back(to: "S4", reason: "A fix", fixes: [], by: "")
+    #expect(try state.stage("S4")["tree"] == .null)
+    #expect(try state.stage("S4")["history"][0]["tree"] == "tree")
+  }
+
+  @Test func `s 5 and the candidate refuse a tree s 4 didn't complete on`() throws {
+    var state = try CandidateGateTests.atS6()
+    let refusal = TaskError(
+      "S4 completed on another tree than abc1234's, so its rules haven't seen this commit. Complete S4 on it: back S4 --reason <why>, then stage S4 completed"
+    )
+    #expect(throws: refusal) {
+      try state.recordCandidate(
+        id: 1, commit: "abc1234def", base: "base", tree: "other", diff: "/tmp/diff", diffSha: "d1", captures: [],
+        noUI: true, reason: "Only the store changed",
+      )
+    }
+    try state.back(to: "S5", reason: "A later commit", fixes: [], by: "")
+    #expect(throws: refusal) {
+      try state.setStage(
+        "S5", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+        tree: "other",
+      )
+    }
+  }
+
+  @Test func `the flow takes another tree, or none, back through s 4 at s 5 and s 6`() throws {
+    var atS6 = try CandidateGateTests.atS6()
+    #expect(try Self.next(atS6, tree: "other") == Self.back)
+    #expect(try Self.next(atS6, tree: "tree")["actor"] == "session")
+    var atS5 = atS6
+    try atS5.back(to: "S5", reason: "A later commit", fixes: [], by: "")
+    #expect(try Self.next(atS5, tree: "other") == Self.back)
+    #expect(try Self.next(atS5, tree: "tree")["step"] == "complete")
+    // A task 2.2.0 took past S4 recorded no tree
+    atS6.json["stages"][3]["tree"] = .null
+    #expect(try Self.next(atS6, tree: "tree") == Self.back)
+  }
+
+  @Test func `a return within a fix already routed isn't routed again, and a first one is`() throws {
+    var state = try GateTests.atS7()
+    state.json["findings"] = [["id": "F1", "status": "open", "severity": "High", "route": "design", "inScope": true]]
+    #expect(
+      throws: TaskError(
+        "F1 change the design, so the fix starts from S1: back S1 --reason <why>, then classify design"
+      )
+    ) {
+      try state.route(to: 3, named: [])
+    }
+    state.json["fixing"] = ["F1"]
+    try state.route(to: 3, named: [])
+  }
+}
+
+// MARK: - PublishTurnTests
+
+/// What the flow says at the PR stage: open the PR while the task has none, a first publish that stopped included
+struct PublishTurnTests {
+  @Test func `a first publish that stopped leaves the PR to open, and a partial one its update`() throws {
+    var state = try GateTests.atS7()
+    for (stage, status) in [("S7", "skipped"), ("S8", "active"), ("S8", "completed"), ("PR", "active")] {
+      try OrderTests.set(&state, stage, status, reason: stage == "S7" ? "The developer skipped the review" : "")
+    }
+    #expect(try TreeTests.next(state, tree: "tree")["say"].string?.hasPrefix("Open the PR: publish.sh") == true)
+    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
+    #expect(
+      try TreeTests.next(state, tree: "tree")["say"]
+        == "PR #151 is published, but not all of it. Run publish.sh again to update it"
+    )
+  }
+}
+
 // MARK: - CoverageTests
 
 struct CoverageTests {
@@ -497,6 +678,24 @@ struct TicketTests {
   }
 }
 
+// MARK: - TitleTests
+
+/// A started task shows the stages' titles the config gives now, by id, and keeps its own without them
+struct TitleTests {
+  @Test func `the titles follow the checklist by id, and no checklist changes none`() throws {
+    var state = try started()
+    var checklist = config["checklists"]["ticket"]
+    checklist[9]["title"] = "The developer reviews the PR"
+    state.retitle(from: .array(checklist.elements.reversed()))
+    #expect(state.stages[9]["title"] == "The developer reviews the PR")
+    #expect(state.stages[0]["title"] == "Requirements and risk assessment")
+    #expect(state.config["checklists"]["ticket"][9]["title"] == "The developer's review")
+    let before = state.json
+    state.retitle(from: .null)
+    #expect(state.json == before)
+  }
+}
+
 // MARK: - Design route
 
 /// A design task for the risk, with design v1 recorded and accepted by review 1, and S3 active
@@ -509,7 +708,7 @@ private func reviewed(_ risk: String, config: JSON = config, medium: Int = 0) th
   _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v1.md", sha: "d1")
   for (stage, status) in [("S2", "completed"), ("S3", "active")] {
     try state.setStage(
-      stage, status, reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      stage, status, reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
     )
   }
   let s3 = try state.position("S3")
@@ -525,7 +724,7 @@ struct WaitTests {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
     try state.setStage(
-      "S4", "active", reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      "S4", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
     )
     try state.wait("start", reason: "Which name the Splits section takes")
     return state
@@ -545,7 +744,7 @@ struct WaitTests {
     state = try Self.waiting()
     for status in ["blocked", "active"] {
       try state.setStage(
-        "S4", status, reason: status == "blocked" ? "A question" : "", candidate: "", designSha: "missing",
+        "S4", status, reason: status == "blocked" ? "A question" : "", designSha: "missing",
         detected: [], head: "abc1234def", material: [],
       )
     }
@@ -554,7 +753,7 @@ struct WaitTests {
     state = try Self.waiting()
     for (stage, status) in [("S4", "completed"), ("S5", "active")] {
       try state.setStage(
-        stage, status, reason: "", candidate: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+        stage, status, reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
       )
     }
     try state.back(to: "S4", reason: "The developer: revise it", fixes: [], by: "")
@@ -565,7 +764,7 @@ struct WaitTests {
     var state = try reviewed("schema", medium: 1)
     try state.wait("start", reason: "Review 1 has Medium findings")
     try state.setStage(
-      "S3", "completed", reason: "The developer accepts the Medium finding", candidate: "", designSha: "d1",
+      "S3", "completed", reason: "The developer accepts the Medium finding", designSha: "d1",
       detected: [],
       head: "abc1234def", material: [],
     )
@@ -582,7 +781,7 @@ struct WaitTests {
     try state.wait("start", reason: "Which name the Splits section takes")
     for (stage, status) in [("S3", "completed"), ("S4", "active")] {
       try state.setStage(
-        stage, status, reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+        stage, status, reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
       )
     }
     try state.switchSettings(model: "claude-opus-5-5", effort: "max", reason: "The session read its effort")
@@ -630,11 +829,11 @@ struct OwnPRTests {
   @Test func `s 4 refuses a stray without the session's reason, and records it with one`() throws {
     var state = try reviewed("schema", config: Self.alone)
     try state.setStage(
-      "S3", "completed", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      "S3", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
     )
     try state.approve(risk: "schema", reason: "The developer approved the RaceGoal model", designSha: "d1")
     try state.setStage(
-      "S4", "active", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      "S4", "active", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
     )
     let changed = ["ModelKit/Sources/ModelKit/RaceGoal.swift", "RaceKit/Sources/RaceKit/RaceView.swift"]
     #expect(
@@ -643,12 +842,12 @@ struct OwnPRTests {
       )
     ) {
       try state.setStage(
-        "S4", "completed", reason: "", candidate: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
+        "S4", "completed", reason: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
         material: [], changed: changed,
       )
     }
     try state.setStage(
-      "S4", "completed", reason: "", candidate: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
+      "S4", "completed", reason: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
       material: [], changed: changed, sharedPR: "The view reads the new field",
     )
     #expect(
@@ -664,7 +863,7 @@ struct OwnPRTests {
     )
     // A return keeps it in S4's history
     try state.setStage(
-      "S5", "active", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      "S5", "active", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
     )
     try state.back(to: "S4", reason: "A fix", fixes: [], by: "")
     #expect(try state.stage("S4")["sharedPR"] == .null)
@@ -674,12 +873,12 @@ struct OwnPRTests {
   @Test func `no stray records nothing, whatever the session says`() throws {
     var state = try reviewed("schema", config: Self.alone)
     try state.setStage(
-      "S3", "completed", reason: "", candidate: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      "S3", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
     )
     try state.approve(risk: "schema", reason: "The developer approved the RaceGoal model", designSha: "d1")
     for (stage, status) in [("S4", "active"), ("S4", "completed")] {
       try state.setStage(
-        stage, status, reason: "", candidate: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
+        stage, status, reason: "", designSha: "d1", detected: ["schema"], head: "abc1234def",
         material: [], changed: ["ModelKit/Sources/ModelKit/RaceGoal.swift"], sharedPR: "Nothing to share",
       )
     }
@@ -724,6 +923,33 @@ struct DetectConfigTests {
       ) {
         try Self.start(invalid)
       }
+    }
+  }
+
+  @Test func `the checks, a step, or a checklist the gates can't read refuses the start`() {
+    var noChecks = config
+    noChecks["steps"]["check"] = []
+    #expect(throws: TaskError(".dev/config.json needs steps.check, a list of checks each with its name and command")) {
+      try Self.start(noChecks)
+    }
+    var noReason = config
+    noReason["steps"]["after-merge"] = ["skip": ""]
+    #expect(
+      throws: TaskError(
+        "steps.after-merge in .dev/config.json is a skip with no reason. Give its command, or {\"skip\": \"<why>\"}"
+      )
+    ) {
+      try Self.start(noReason)
+    }
+    var reordered = config
+    let stages = config["checklists"]["ticket"].elements
+    reordered["checklists"]["ticket"] = .array(Array(stages.dropFirst()) + [stages[0]])
+    #expect(
+      throws: TaskError(
+        "checklists.ticket in .dev/config.json has the stages S2, S3, S4, S5, S6, S7, S8, PR, S9, S10, S1, and the gates work S1, S2, S3, S4, S5, S6, S7, S8, PR, S9, S10, in that order"
+      )
+    ) {
+      try Self.start(reordered)
     }
   }
 
