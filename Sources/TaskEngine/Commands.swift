@@ -53,6 +53,13 @@ extension TaskState {
         )
       }
     }
+    // Nor would publish's Flags rule, with a flags that lacks its enum or the call a gate reads one with
+    let flags = config["flags"]
+    if flags != .null, ["type", "gate"].contains(where: { flags[$0].string?.isEmpty != false }) {
+      throw TaskError(
+        "flags in .dev/config.json names both the enum that declares the development flags and the call a gate reads one with: {\"type\": <enum>, \"gate\": <call>}"
+      )
+    }
     // So would a risk's detect, which would let a task skip the design its risk needs. An ownPR that isn't a list
     // of paths would refuse every change.
     for (risk, settings) in config["risks"].fields {

@@ -2,8 +2,8 @@
 import Foundation
 import Testing
 
-/// The detectors a risk's detect names: the Kit a path is in, the lines of each public protocol declaration,
-/// a diff's hunks, and whether a branch's changes fall inside a public protocol in a Kit's Sources/
+/// The detectors a risk's detect names: the package a path is in, the lines of each public protocol declaration,
+/// a diff's hunks, and whether a branch's changes fall inside a public protocol in a package's Sources/
 struct DetectorsTests {
   // MARK: Static
 
@@ -22,6 +22,8 @@ struct DetectorsTests {
 
     """
 
+  static let manifest = "// swift-tools-version: 6.0\n"
+
   /// A protocol declared with a modifier, below its attribute and a block doc comment
   static let documented = """
     @MainActor
@@ -34,9 +36,11 @@ struct DetectorsTests {
 
   /// A repository whose origin/main has a public protocol in ModelKit with its attribute on the line above, one
   /// with a modifier and a block doc comment, an internal one, and a public one in TestSupportKit, which only tests
-  /// use
+  /// use. Each Kit is a package, with its manifest
   static func repository() -> Fixture {
     let fixture = Fixture()
+    fixture.write("ModelKit/Package.swift", Self.manifest)
+    fixture.write("TestSupportKit/Package.swift", Self.manifest)
     fixture.write("ModelKit/Sources/ModelKit/Store.swift", Self.store)
     fixture.write("ModelKit/Sources/ModelKit/Loader.swift", Self.documented)
     fixture.write("ModelKit/Sources/ModelKit/Hidden.swift", "protocol Hidden {\n  func x()\n}\n")
@@ -52,14 +56,32 @@ struct DetectorsTests {
     return try #require(ChangedFiles(fixture.context)).touchesPublicProtocol(project: fixture.context.project)
   }
 
-  // MARK: Kits
+  // MARK: Sources
 
-  @Test func `a path is in a Kit's sources under a top-level folder named like a Kit`() {
-    #expect(ChangedFiles.kit(of: "ModelKit/Sources/ModelKit/Store.swift") == "ModelKit")
-    #expect(ChangedFiles.kit(of: "ModelKit/Tests/ModelKitTests/StoreTests.swift") == nil)
-    #expect(ChangedFiles.kit(of: "ModelKit/Package.swift") == nil)
-    #expect(ChangedFiles.kit(of: "Sources/DevFlow/Tool.swift") == nil)
-    #expect(ChangedFiles.kit(of: "Summit/Sources/SummitApp.swift") == nil)
+  @Test func `a path is in a package's sources: the folder before its Sources/ with a Package.swift, the root's too`() {
+    let fixture = Fixture()
+    for manifest in ["ModelKit/Package.swift", "Packages/Model/Package.swift", "Package.swift"] {
+      fixture.write(manifest, Self.manifest)
+    }
+    let ctx = fixture.context
+    #expect(ChangedFiles.package(of: "ModelKit/Sources/ModelKit/Store.swift", ctx) == "ModelKit")
+    #expect(ChangedFiles.package(of: "Packages/Model/Sources/Model/Store.swift", ctx) == "Packages/Model")
+    #expect(ChangedFiles.package(of: "Sources/DevFlow/Tool.swift", ctx) == ".")
+    #expect(ChangedFiles.package(of: "ModelKit/Tests/ModelKitTests/StoreTests.swift", ctx) == nil)
+    #expect(ChangedFiles.package(of: "ModelKit/Package.swift", ctx) == nil)
+    #expect(ChangedFiles.package(of: "Summit/Sources/SummitApp.swift", ctx) == nil)
+  }
+
+  @Test func `a package the branch deletes whole is still one, by its manifest at the base`() {
+    let fixture = Fixture()
+    fixture.write("LedgerKit/Package.swift", Self.manifest)
+    fixture.write("LedgerKit/Sources/LedgerKit/Ledger.swift", "public protocol Ledger {\n  func record()\n}\n")
+    fixture.repository()
+    fixture.git(["rm", "-q", "-r", "LedgerKit"])
+    let ctx = fixture.context
+    let base = ctx.git(["rev-parse", "origin/main"])
+    #expect(ChangedFiles.package(of: "LedgerKit/Sources/LedgerKit/Ledger.swift", ctx, base: base) == "LedgerKit")
+    #expect(ChangedFiles.package(of: "LedgerKit/Sources/LedgerKit/Ledger.swift", ctx) == nil)
   }
 
   // MARK: Declarations
@@ -222,6 +244,7 @@ struct DetectorsTests {
     )
     #expect(
       try Self.touches {
+        $0.write("RaceKit/Package.swift", Self.manifest)
         $0.write("RaceKit/Sources/RaceKit/Racing.swift", "public nonisolated protocol Racing {\n  func race()\n}\n")
       }
     )
@@ -230,6 +253,7 @@ struct DetectorsTests {
   @Test func `a new file's public protocol is a contract change`() throws {
     #expect(
       try Self.touches {
+        $0.write("RaceKit/Package.swift", Self.manifest)
         $0.write("RaceKit/Sources/RaceKit/Racing.swift", "public protocol Racing {\n  func race()\n}\n")
       }
     )

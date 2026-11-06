@@ -229,11 +229,11 @@ public enum PublishCommand {
     let text =
       (sections + [""] + [reportStart] + trim(report) + [reportEnd] + attribution).joined(separator: "\n") + "\n"
     // The body as GitHub will get it: its sections against the template and the candidate, and all of it against
-    // what never goes on a PR
-    let flags = try flagChanges(ctx)
+    // what never goes on a PR. The Flags rule reads the flags the task's config names, as the gates read theirs
+    let flags = try flagChanges(ctx, config: state.config, commit: commit)
     let facts = PublishLint.Facts(
       size: size, ticket: state.ticket.map { $0.isEmpty ? "" : noteName($0) },
-      schema: state.classifiedRisks.contains("schema"), flagCases: flags.cases, gating: flags.gating,
+      schema: state.classifiedRisks.contains("schema"), flags: flags,
     )
     try refuse(
       PublishLint.body(sections.joined(separator: "\n"), template: template(ctx), facts: facts)
@@ -356,9 +356,9 @@ public enum PublishCommand {
     one or the PR's own; a body missing a heading of the PR template, keeping an HTML comment, linking an
     Artifact, or mentioning @claude or @codex; a Size other than pr-size's count; a Ticket that doesn't name
     the note the task started with, or isn't None for --no-ticket; a Schema change that isn't No or Yes as
-    the classification's schema risk says; a Flags that says None while the diff adds or removes a
-    DevelopmentFlag case, or names one while it neither does nor changes a line calling isEnabled(. --ticket
-    defaults to the task's ticket.
+    the classification's schema risk says; and, when the task's config names its development flags, a Flags
+    that says None while the diff adds or removes a case of flags.type, or names one while it neither does nor
+    changes a line calling flags.gate. --ticket defaults to the task's ticket.
 
     Options:
       -h, --help    Show this help message

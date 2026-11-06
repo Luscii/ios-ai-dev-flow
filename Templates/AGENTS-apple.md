@@ -8,8 +8,9 @@
   exit 2 for it, push a notification, ask the developer to run that command, and wait
   for it before anything else.
 - User-facing work that spans more than one PR, or shouldn't ship in the next
-  release, goes behind a `DevelopmentFlag` (the project's `adding-feature-flag`
-  skill, when it has one). Launching a feature deletes its flag.
+  release, goes behind a development flag, a case of the enum the config's
+  `flags.type` names (the project's `adding-feature-flag` skill, when it has one).
+  Launching a feature deletes its flag.
 - A SwiftData schema change gets its own PR, and only after the developer approves the
   model design. Where the config's `schema` risk lists its `ownPR`, S4 refuses a
   change on other paths unless `--shared-pr <why>` says why it lands with it.

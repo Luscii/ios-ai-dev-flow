@@ -55,12 +55,8 @@ public enum CheckCommand {
       Log.warning("mise not found - install via: brew install mise")
     }
 
-    Log.step("Running SwiftGen for LocalizationKit...")
-    do {
-      try SwiftGenCommand.run([], ctx: ctx)
-    } catch {
-      Log.warning("SwiftGen script skipped")
-    }
+    Log.step("Running SwiftGen...")
+    try SwiftGenCommand.run([], ctx: ctx)
 
     // Sourcery for every package, or only the Kits whose mocked protocols changed
     if let changes {
@@ -69,19 +65,11 @@ public enum CheckCommand {
         Log.info("No mocked protocol changed, so Sourcery is skipped")
       } else {
         Log.step("Running Sourcery for the Kits whose mocked protocols changed...")
-        do {
-          try SourceryCommand.run(kits, ctx: ctx)
-        } catch {
-          Log.warning("Sourcery script skipped")
-        }
+        try SourceryCommand.run(kits, ctx: ctx)
       }
     } else {
       Log.step("Running Sourcery for all packages...")
-      do {
-        try SourceryCommand.run([], ctx: ctx)
-      } catch {
-        Log.warning("Sourcery script skipped")
-      }
+      try SourceryCommand.run([], ctx: ctx)
     }
 
     // Formatting, of every Swift file or only the changed ones
@@ -141,7 +129,7 @@ public enum CheckCommand {
       - Sourcery code generation
       - Code formatting (SwiftFormat)
       - Code linting (SwiftLint)
-      - Kit dependency layers (kit-deps.sh)
+      - Kit dependency layers (kit-deps.sh), with Kits or their rules
       - Process script tests (Scripts/tests/ and the tool's, when anything under Scripts/ changed)
       - PR size limit (pr-size.sh)
 

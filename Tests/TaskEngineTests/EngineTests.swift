@@ -1007,6 +1007,35 @@ struct DetectConfigTests {
     valid["risks"]["empty"] = ["title": "nothing yet", "ownPR": []]
     try Self.start(valid)
   }
+
+  @Test func `a flags without both its type and its gate refuses the start`() {
+    for flags: JSON in [["type": "X"], ["gate": "x("], ["type": "", "gate": "x("], "X"] {
+      var invalid = config
+      invalid["flags"] = flags
+      #expect(
+        throws: TaskError(
+          "flags in .dev/config.json names both the enum that declares the development flags and the call a gate reads one with: {\"type\": <enum>, \"gate\": <call>}"
+        )
+      ) {
+        try Self.start(invalid)
+      }
+    }
+  }
+
+  @Test func `flags with both start`() throws {
+    var valid = config
+    valid["flags"] = ["type": "DevelopmentFlag", "gate": "isEnabled("]
+    try Self.start(valid)
+  }
+
+  @Test func `the template's config starts a task`() throws {
+    let template = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Templates/config.json")
+    try Self.start(JSON.read(file: template))
+  }
 }
 
 // MARK: - RoleTests

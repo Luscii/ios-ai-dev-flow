@@ -179,6 +179,15 @@ new_tree
 echo "exception AKit BKit some-ticket" >> .dev/kit-dependencies.txt
 check "an exception that is no longer needed fails" 1 "the exception for AKit -> BKit is no longer needed"
 
+# Kits are a convention: a project with none and no rules has nothing to check, and Kits without their rules fail
+new_tree
+rm -rf ./*Kit .dev/kit-dependencies.txt
+check "a tree with no Kit and no rules skips the check" 0 "so the Kit dependency check is skipped"
+
+new_tree
+rm .dev/kit-dependencies.txt
+check "Kits without their rules fail, naming the file" 1 ".dev/kit-dependencies.txt is missing, so 6 Kit(s) have no layer rules, AKit among them"
+
 echo ""
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed"

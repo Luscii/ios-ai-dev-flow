@@ -1,5 +1,6 @@
 @testable import DevFlow
 import Foundation
+import TaskEngine
 import Testing
 
 /// The PR template's headings, as Templates/pull_request_template.md has them
@@ -59,7 +60,8 @@ private func body(
 }
 
 private let facts = PublishLint.Facts(
-  size: 120, ticket: "gates-02-publish", schema: false, flagCases: false, gating: false,
+  size: 120, ticket: "gates-02-publish", schema: false,
+  flags: .init(type: "DevelopmentFlag", gate: "isEnabled(", cases: false, gating: false),
 )
 
 // MARK: - PublishLintTitleTests
@@ -130,7 +132,7 @@ struct PublishLintBodyTests {
 
   @Test func `flags says None only while no case is added or removed`() {
     var cases = facts
-    cases.flagCases = true
+    cases.flags?.cases = true
     #expect(PublishLint.body(body(flags: "`None`"), template: template, facts: cases).count == 1)
     #expect(
       PublishLint.body(body(flags: "Adds `raceForm`, on in developer tools"), template: template, facts: cases) == []
@@ -141,9 +143,34 @@ struct PublishLintBodyTests {
     let named = body(flags: "Gates the race form behind `raceForm`")
     #expect(PublishLint.body(named, template: template, facts: facts).count == 1)
     var gating = facts
-    gating.gating = true
+    gating.flags?.gating = true
     #expect(PublishLint.body(named, template: template, facts: gating) == [])
     #expect(PublishLint.body(body(flags: "None"), template: template, facts: gating) == [])
+  }
+
+  @Test func `a config without flags has no Flags rule`() {
+    var none = facts
+    none.flags = nil
+    #expect(
+      PublishLint.body(body(flags: "Gates the race form behind `raceForm`"), template: template, facts: none) == []
+    )
+    #expect(PublishLint.body(body(flags: "Anything"), template: template, facts: none) == [])
+  }
+
+  @Test func `the refusal names the project's type and gate`() {
+    var toggles = facts
+    toggles.flags = .init(type: "Toggle", gate: "isOn(", cases: true, gating: false)
+    #expect(
+      PublishLint.body(body(), template: template, facts: toggles) == [
+        "Flags says None, but the diff adds or removes a Toggle case: name it, and how to turn it on"
+      ]
+    )
+    toggles.flags?.cases = false
+    #expect(
+      PublishLint.body(body(flags: "Gates the race form behind `raceForm`"), template: template, facts: toggles) == [
+        "Flags names a flag, but the diff neither adds or removes a Toggle case nor changes a line calling isOn(: write None"
+      ]
+    )
   }
 }
 
@@ -177,7 +204,11 @@ struct FlagCasesTests {
   // MARK: Internal
 
   @Test func `the cases are the declaration's own, with comments, strings and nested blocks left out`() {
-    #expect(PublishLint.flagCases(in: source) == ["dummy", "raceForm", "splits", "relay", "teams", "later"])
+    #expect(
+      PublishLint.flagCases(in: source, type: "DevelopmentFlag") == [
+        "dummy", "raceForm", "splits", "relay", "teams", "later",
+      ]
+    )
   }
 
   @Test func `a quote or a comment inside an interpolation doesn't end it, in any kind of string`() {
@@ -196,11 +227,11 @@ struct FlagCasesTests {
         case later
       }
       """
-    #expect(PublishLint.flagCases(in: interpolated) == ["dummy", "later"])
+    #expect(PublishLint.flagCases(in: interpolated, type: "DevelopmentFlag") == ["dummy", "later"])
   }
 
   @Test func `a file without the enum has none`() {
-    #expect(PublishLint.flagCases(in: "enum Other {\n  case unrelated\n}\n") == [])
+    #expect(PublishLint.flagCases(in: "enum Other {\n  case unrelated\n}\n", type: "DevelopmentFlag") == [])
   }
 
   @Test
@@ -275,11 +306,12 @@ struct FlagCasesTests {
     """
 }
 
-/// What flagChanges reads in the fixture's checkout
+/// What flagChanges reads in the fixture's checkout, by its config, the suites' with their development flags
 private func expectChanges(_ fixture: Fixture, _ cases: Bool, _ gating: Bool) throws {
-  let changes = try PublishCommand.flagChanges(fixture.context)
-  #expect(changes.cases == cases)
-  #expect(changes.gating == gating)
+  let config = try JSON.read(file: URL(fileURLWithPath: "\(fixture.root)/\(Project.configFile)"))
+  let changes = try PublishCommand.flagChanges(fixture.context, config: config)
+  #expect(changes?.cases == cases)
+  #expect(changes?.gating == gating)
 }
 
 // MARK: - FlagChangesTests
@@ -321,6 +353,33 @@ struct FlagChangesTests {
     fixture.write("RaceKit/RaceKitTests/RaceTests.swift", "let shown = flags.isEnabled(.raceForm)\n")
     fixture.commitAll("Tests that read a flag")
     try expectChanges(fixture, false, false)
+  }
+
+  @Test func `the config's own type and gate are the ones read, and a config without flags reads none`() throws {
+    let fixture = Fixture()
+    fixture.write("App/Sources/Flags.swift", flags + "\nenum Toggle {\n  case raceForm\n}\n")
+    fixture.write("App/Sources/RaceForm.swift", "struct RaceForm {}\n")
+    fixture.repository()
+    let toggles: JSON = ["flags": ["type": "Toggle", "gate": "isOn("]]
+    fixture.write(
+      "App/Sources/Flags.swift",
+      flags.replacing("raceForm", with: "raceForm, splits") + "\nenum Toggle {\n  case raceForm\n}\n",
+    )
+    fixture.write(
+      "App/Sources/RaceForm.swift", "struct RaceForm {\n  var shown: Bool { flags.isEnabled(.raceForm) }\n}\n",
+    )
+    fixture.commitAll("A DevelopmentFlag case and its gate")
+    let flagged = try PublishCommand.flagChanges(fixture.context, config: toggles)
+    #expect(flagged?.cases == false)
+    #expect(flagged?.gating == false)
+
+    fixture.write("App/Sources/Flags.swift", flags + "\nenum Toggle {\n  case raceForm, splits\n}\n")
+    fixture.write("App/Sources/RaceForm.swift", "struct RaceForm {\n  var shown: Bool { toggles.isOn(.splits) }\n}\n")
+    fixture.commitAll("A Toggle case and its gate")
+    let toggled = try PublishCommand.flagChanges(fixture.context, config: toggles)
+    #expect(toggled?.cases == true)
+    #expect(toggled?.gating == true)
+    #expect(try PublishCommand.flagChanges(fixture.context, config: [:]) == nil)
   }
 
   // MARK: Private

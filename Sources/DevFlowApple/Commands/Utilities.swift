@@ -74,7 +74,7 @@ public enum LogsCommand {
 
 // MARK: - LocalPipelineCommand
 
-/// local-pipeline.sh: close Xcode, deep clean, regenerate, check, build, test, analyze
+/// local-pipeline.sh: this checkout's deep clean, then generate, check, build, test and analyze
 public enum LocalPipelineCommand {
   // MARK: Public
 
@@ -84,16 +84,9 @@ public enum LocalPipelineCommand {
     }
     Log.step("Running full local pipeline...")
     let start = Date()
-    if ctx.capture(["pgrep", "-x", "Xcode"], errorOutput: .discard).succeeded {
-      Log.info("Force quitting Xcode...")
-      _ = ctx.capture(["killall", "-9", "Xcode"], errorOutput: .discard)
-      Log.success("Xcode closed")
-    } else {
-      Log.debug("Xcode is not running")
-    }
     try CleanCommand.run([], ctx: ctx)
     try CleanPackagesCommand.run([], ctx: ctx)
-    try GenerateCommand.run([], ctx: ctx)
+    try GenerateCommand.run(["--auto"], ctx: ctx)
     try CheckCommand.run(["--all"], ctx: ctx)
     try BuildCommand.run([], ctx: ctx)
     try TestCommand.run([], ctx: ctx)
@@ -107,15 +100,8 @@ public enum LocalPipelineCommand {
   static let usage = """
     Usage: local-pipeline.sh [OPTIONS]
 
-    Run the full local CI pipeline:
-      1. Close Xcode
-      2. ./Scripts/clean.sh
-      3. ./Scripts/clean-packages.sh
-      4. ./Scripts/generate.sh
-      5. ./Scripts/check.sh --all
-      6. ./Scripts/build.sh
-      7. ./Scripts/test.sh
-      8. ./Scripts/analyze.sh
+    Run clean.sh, clean-packages.sh, generate.sh --auto, check.sh --all, build.sh, test.sh and analyze.sh in this
+    checkout, with its workspace closed in Xcode first (XcodeCloseWorkspace), since clean.sh deletes its DerivedData.
 
     Options:
       -h, --help    Show this help message

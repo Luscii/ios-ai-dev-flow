@@ -51,13 +51,13 @@ Regenerate mocks first:
 
 ### Clean-state verification
 
-An incremental test pass can hide stale generated files. Before declaring a broad test or refactor task complete, run the clean project gate:
+An incremental test pass can hide stale generated files. Before declaring a broad test or refactor task complete, run the clean project gate, which deep-cleans this checkout only, never another worktree. Close the checkout's workspace in Xcode first (`XcodeCloseWorkspace`), since it deletes the checkout's DerivedData:
 
 ```bash
 ./Scripts/local-pipeline.sh
 ```
 
-It cleans, regenerates, checks, builds, and runs every test with the pinned toolchain.
+It cleans, regenerates the workspace when Tuist makes one, checks, builds, runs every test and analyzes, with the pinned toolchain.
 
 ### If xcbeautify hides the compiler diagnostic
 

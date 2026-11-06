@@ -1440,10 +1440,13 @@ expect "A schema change whose logic is kept lands with other paths" test "$statu
   -a "$(state '.stages[3].sharedPR // "none"')" = "none"
 
 # More than the lines in each of enough Kits' sources shows a substantial change across several Kits. The sample
-# config takes 40 lines in 3 Kits, and these cases 3 in 2.
+# config takes 40 lines in 3 Kits, and these cases 3 in 2. A Kit is a package, with its Package.swift, and the app's
+# sources are in none
 reset
 configure '.risks.kits.detect = {kits: 2, lines: 3}'
 task start --model claude-opus-5-5 --effort high > /dev/null
+change AlphaKit/Package.swift "// swift-tools-version: 6.0"
+change BetaKit/Package.swift "// swift-tools-version: 6.0"
 change AlphaKit/Sources/AlphaKit/Alpha.swift "$(printf 'let alpha%s = 1\n' 1 2 3 4)"
 change BetaKit/Sources/BetaKit/Beta.swift "$(printf 'let beta%s = 1\n' 1 2 3)"
 change BetaKit/Tests/BetaKitTests/BetaTests.swift "$(printf 'let test%s = 1\n' 1 2 3 4)"
@@ -1471,6 +1474,8 @@ cp "$CONFIG" "$TMP/started.json"
 task start --model claude-opus-5-5 --effort high > /dev/null
 task classify routine --reason "Two Kits, before any change" > /dev/null
 task stage S4 active > /dev/null
+change AlphaKit/Package.swift "// swift-tools-version: 6.0"
+change BetaKit/Package.swift "// swift-tools-version: 6.0"
 change AlphaKit/Sources/AlphaKit/Alpha.swift "$(printf 'let alpha%s = 1\n' 1 2 3 4)"
 change AlphaKit/Tests/AlphaKitTests/AlphaTests.swift "// Alpha's tests"
 change BetaKit/Sources/BetaKit/Beta.swift "$(printf 'let beta%s = 1\n' 1 2 3 4)"
@@ -1486,9 +1491,10 @@ for edit in '.size.tests = "^(AlphaKit|BetaKit)/"' '.size.snapshots = "^(AlphaKi
     -a -n "$(grep -F "a substantial change across several Kits, which the classification left out" <<< "$output")"
 done
 
-# A change inside a public protocol in a Kit's sources shows a change to a shared service contract
+# A change inside a public protocol in a package's sources shows a change to a shared service contract
 reset
 task start --model claude-opus-5-5 --effort high > /dev/null
+change LedgerKit/Package.swift "// swift-tools-version: 6.0"
 change LedgerKit/Sources/LedgerKit/Ledger.swift "$(printf 'protocol Ledger {\n  func record()\n}')"
 output="$(task classify routine --reason "An internal protocol")"
 status=$?
@@ -1507,6 +1513,41 @@ expect "Classifying it routine names the risk" test "$status" -eq 1 \
 output="$(task classify routine --logic-unchanged contracts --reason "Its doc comments only")"
 status=$?
 expect "--logic-unchanged applies to the protocols' detector" test "$status" -eq 0
+
+# The root's own package, as a package repository keeps it, is a package too
+reset
+task start --model claude-opus-5-5 --effort high > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+task stage S4 active > /dev/null
+change Package.swift "// swift-tools-version: 6.0"
+change Sources/Ledger/Ledger.swift "$(printf 'public protocol Ledger {\n  func record()\n}')"
+output="$(task stage S4 completed)"
+status=$?
+expect "A public protocol in the root package is a shared contract" test "$status" -eq 1 \
+  -a -n "$(grep -F "a change to a shared service contract, which the classification left out" <<< "$output")"
+rm -rf "$REPO/Package.swift" "$REPO/Sources"
+
+# A package the branch deletes whole, its manifest with it, is still one by its manifest at the base, so the public
+# protocol it deletes is a shared contract's change. Its main commits the package, on branches of their own, and
+# origin's main goes back after
+MAIN="$(git -C "$REPO" rev-parse origin/main)"
+git -C "$REPO" checkout --quiet -b ledger-main origin/main
+change LedgerKit/Package.swift "// swift-tools-version: 6.0"
+mkdir -p "$REPO/LedgerKit/Sources/LedgerKit"
+commit LedgerKit/Sources/LedgerKit/Ledger.swift "$(printf 'public protocol Ledger {\n  func record()\n}')"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" checkout --quiet -b chore/drop-ledger
+task start --model claude-opus-5-5 --effort high > /dev/null
+git -C "$REPO" rm --quiet -r LedgerKit
+output="$(task classify routine --reason "The ledger goes")"
+status=$?
+expect "Deleting a package with its public protocol is a shared contract" test "$status" -eq 1 \
+  -a -n "$(grep -F "The changes show a change to a shared service contract, so classify with: --risk contracts" <<< "$output")"
+rm -rf "$REPO/.dev/tasks/chore-drop-ledger.json" "$REPO/.dev/tasks/chore-drop-ledger"
+git -C "$REPO" reset --quiet --hard
+git -C "$REPO" checkout --quiet chore/race-screen
+git -C "$REPO" branch --quiet -D ledger-main chore/drop-ledger
+git -C "$REPO" push --quiet --force origin "$MAIN:main"
 
 # The gates read the branch's changes since origin/main, so their cases run on a branch of their own, from a main
 # that has a view with previews, a source, and its test. gstate reads its task, and gates_task starts it again.

@@ -49,14 +49,10 @@ public struct ChangedFiles {
   public func kitsWithChangedMocks() -> [String] {
     var kits = Set<String>()
     for path in changedPaths() {
-      guard let slash = path.firstIndex(of: "/") else {
-        continue
-      }
-
-      // A package repository keeps its one package at the root, with its .sourcery.yml beside Sources/
-      var kit = String(path[..<slash])
-      if ctx.fileExists("\(ctx.root)/\(kit)/.sourcery.yml") == false,
-        kit == "Sources" || kit == "SourceryTemplates" || path == ".sourcery.yml",
+      // A package repository keeps its one package at the root, with its .sourcery.yml beside Sources/, and a file
+      // at the root is the root package's
+      var kit = path.firstIndex(of: "/").map { String(path[..<$0]) } ?? "."
+      if ctx.fileExists("\(ctx.root)/\(kit)/.sourcery.yml") == false, kit == "Sources" || kit == "SourceryTemplates",
         ctx.fileExists("\(ctx.root)/.sourcery.yml")
       {
         kit = "."
@@ -86,14 +82,25 @@ public struct ChangedFiles {
 
   let ctx: Context
 
-  /// The Kit whose Sources/ hold a path: a top-level folder named like a Kit, as kit-deps reads them
-  static func kit(of path: String) -> String? {
-    let parts = path.split(separator: "/", maxSplits: 2)
-    guard parts.count == 3, parts[0].hasSuffix("Kit"), parts[1] == "Sources" else {
+  /// The package whose Sources/ hold a path: the folder before its first Sources/ when it has a Package.swift, "."
+  /// for the root's, in the checkout or at the base, so a package the branch deletes whole is still one. An app
+  /// target's Sources/, with no manifest, is in none
+  static func package(of path: String, _ ctx: Context, base: String? = nil) -> String? {
+    let parts = path.split(separator: "/")
+    guard let sources = parts.firstIndex(of: "Sources") else {
       return nil
     }
 
-    return String(parts[0])
+    let folder = sources == 0 ? "." : parts[..<sources].joined(separator: "/")
+    let manifest = sources == 0 ? "Package.swift" : "\(folder)/Package.swift"
+    if ctx.fileExists("\(ctx.root)/\(manifest)") {
+      return folder
+    }
+    guard let base, ctx.gitOutput(["cat-file", "-e", "\(base):\(manifest)"]).succeeded else {
+      return nil
+    }
+
+    return folder
   }
 
   /// The lines of each public protocol declaration in a Swift source, 1-based, from the attributes attached above
@@ -176,14 +183,15 @@ public struct ChangedFiles {
     }
   }
 
-  /// Whether a hunk of the changes falls inside a public protocol declaration in a Kit's Sources/, tests left out:
-  /// a line it removed inside one at the base, or a line it added inside one now. An untracked file is all added.
+  /// Whether a hunk of the changes falls inside a public protocol declaration in a package's Sources/, tests left
+  /// out: a line it removed inside one at the base, or a line it added inside one now. An untracked file is all added.
   func touchesPublicProtocol(project: Project) -> Bool {
     let untracked = Set(
       ctx.gitOutput(["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"]).lines
     )
     return changedPaths().contains { path in
-      guard path.hasSuffix(".swift"), Self.kit(of: path) != nil, CountedFiles.isTest(path, project: project) == false
+      guard path.hasSuffix(".swift"), Self.package(of: path, ctx, base: base) != nil,
+        CountedFiles.isTest(path, project: project) == false
       else {
         return false
       }

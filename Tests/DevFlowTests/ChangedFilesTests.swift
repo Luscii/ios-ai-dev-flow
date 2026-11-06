@@ -99,6 +99,15 @@ struct ChangedFilesTests {
     #expect(try Self.changes(other).kitsWithChangedMocks() == ["ModelKit"])
   }
 
+  @Test func `a changed root .sourcery.yml runs Sourcery for the root package`() throws {
+    let fixture = Fixture()
+    fixture.write(".sourcery.yml", "sources: [Sources]\n")
+    fixture.write("Sources/Pkg/Store.swift", "// sourcery: AutoMockable\nprotocol Store {}\n")
+    fixture.repository()
+    fixture.write(".sourcery.yml", "sources: [Sources, Tests]\n")
+    #expect(try Self.changes(fixture).kitsWithChangedMocks() == ["."])
+  }
+
   @Test func `a changed generated mock, or a Kit without a Sourcery config, runs no Sourcery`() throws {
     let fixture = Self.repository()
     fixture.write(

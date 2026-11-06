@@ -172,7 +172,7 @@ expect "AGENTS.md keeps the project's lines and gets the version's block with th
   && grep -q "^./Scripts/publish.sh *# Open or update the PR" "$PROJECT/AGENTS.md" \
   && grep -q "^## Development Process$" "$PROJECT/AGENTS.md"'
 expect "The block has the Apple rules, since the project's skills list apple, and the project's own checks" \
-  'grep -q "goes behind a \`DevelopmentFlag\`" "$PROJECT/AGENTS.md" \
+  'grep -q "goes behind a development flag, a case of the enum the config" "$PROJECT/AGENTS.md" \
   && grep -q "gate (S5) runs on the commit: \`./Scripts/check.sh\`, \`./Scripts/build.sh\`, \`./Scripts/test.sh\`." "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 expect "The runtime state, the framework link and the clone's vault file are ignored" \
@@ -253,7 +253,7 @@ output="$(dev install)"
 status=$?
 expect "install gives a project without the apple set neither Xcode's MCP server nor the Apple rules" '[ "$status" -eq 0 ] \
   && [ ! -e "$PROJECT/.mcp.json" ] && grep -qF "pre-tool-use" "$PROJECT/.codex/config.toml" \
-  && ! grep -q "mcpbridge" "$PROJECT/.codex/config.toml" && ! grep -q "DevelopmentFlag" "$PROJECT/AGENTS.md"'
+  && ! grep -q "mcpbridge" "$PROJECT/.codex/config.toml" && ! grep -q "goes behind a development flag" "$PROJECT/AGENTS.md"'
 output="$(dev doctor)"
 status=$?
 expect "and doctor passes it" '[ "$status" -eq 0 ]'

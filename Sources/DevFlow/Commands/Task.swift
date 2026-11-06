@@ -126,7 +126,7 @@ public struct Task {
 
   /// The risks of the task's configuration that its changes since origin/main show. A risk's pattern reads the
   /// paths changed, and the lines changed in Swift sources outside tests. Its detectors read the counted lines in
-  /// each Kit's Sources/, and whether a hunk falls inside a public protocol there.
+  /// each package's Sources/, and whether a hunk falls inside a public protocol there.
   public func detectedRisks(_ state: TaskState) throws -> [String] {
     let changes = try changes()
     return try state.config["risks"].fields.keys.sorted().filter { risk in
@@ -357,12 +357,12 @@ public struct Task {
     Agents.review(of: state.json["reviewer"]["family"].string ?? "", ctx: ctx).map { .string($0) } ?? .null
   }
 
-  /// The counted lines the changes add to each Kit's Sources/, uncommitted and untracked ones included, as
+  /// The counted lines the changes add to each package's Sources/, uncommitted and untracked ones included, as
   /// pr-size.sh counts the worktree, by the task's saved config, which a branch's own edit doesn't change
   func kitLines(_ state: TaskState) throws -> [String: Int] {
     var lines: [String: Int] = [:]
     for file in try PRSizeCommand.counted(ctx, commit: "", project: Project(json: state.config)) {
-      if let kit = ChangedFiles.kit(of: file.path) {
+      if let kit = ChangedFiles.package(of: file.path, ctx) {
         lines[kit, default: 0] += file.added
       }
     }

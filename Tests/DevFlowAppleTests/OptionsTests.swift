@@ -5,7 +5,8 @@ import Testing
 
 // MARK: - LaunchOptionsTests
 
-/// run's launch options: --no-icloud and --flag <name>, against a DevelopmentFlag source with two flags
+/// run's launch options: --no-icloud and --flag <name>, against a checkout whose sources declare the config's
+/// DevelopmentFlag with two flags
 struct LaunchOptionsTests {
   static let source = """
     /// Local flags. A comment mentioning case notAFlag must not count.
@@ -22,8 +23,9 @@ struct LaunchOptionsTests {
 
   static func context() -> (Fixture, Context) {
     let fixture = Fixture()
-    fixture.write("DevelopmentFlag.swift", source)
-    return (fixture, fixture.context.with(["DEVELOPMENT_FLAG_SOURCE": "\(fixture.root)/DevelopmentFlag.swift"]))
+    fixture.write("App/Sources/DevelopmentFlag.swift", source)
+    fixture.repository()
+    return (fixture, fixture.context)
   }
 
   @Test func `a known flag is accepted`() throws {
@@ -55,6 +57,20 @@ struct LaunchOptionsTests {
     } catch let failure as Failure {
       #expect(failure.message.hasPrefix("Unknown development flag"))
       #expect(failure.message.hasSuffix("The flags are: hyrox, raceForm."))
+    } catch {
+      Issue.record("A Failure was expected, not \(error)")
+    }
+  }
+
+  @Test func `a config without flags refuses --flag, naming the key`() {
+    let (fixture, ctx) = Self.context()
+    fixture.write(Project.configFile, "{}\n")
+    do {
+      _ = try LaunchOptions.parse(["--flag", "hyrox"], ctx)
+      Issue.record("--flag was accepted without flags in the config")
+    } catch let failure as Failure {
+      #expect(failure.message.hasPrefix("--flag needs the project's development flags"))
+      #expect(failure.message.hasSuffix(#"as "flags": {"type": <enum>, "gate": <call>}"#))
     } catch {
       Issue.record("A Failure was expected, not \(error)")
     }

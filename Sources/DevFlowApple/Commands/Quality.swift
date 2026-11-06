@@ -15,14 +15,19 @@ public enum LintCommand {
     // Test code gets its own, smaller set of rules.
     let testsConfig = ".swiftlint-tests.yml"
     Log.step("Running SwiftLint...")
-    if ctx.fileExists(config) == false {
-      Log.warning("No \(config) found, using defaults")
+    // A pass for each config that's there, since SwiftLint refuses a --config naming no file. Without one, its own
+    // walk would take in hidden folders and Generated/, so its defaults lint the files format.sh formats
+    var passes = [["--config", config, "--strict", "--quiet"]]
+    if ctx.fileExists("\(ctx.root)/\(config)") == false {
+      Log.warning("No \(config) found, so SwiftLint's defaults lint the files format.sh formats")
+      passes = [["--strict", "--quiet"] + FormatCommand.swiftFiles(ctx)]
+    }
+    if ctx.fileExists("\(ctx.root)/\(testsConfig)") {
+      passes.append(["--config", testsConfig, "--strict", "--quiet"])
     }
     let start = Date()
     Log.info("Running SwiftLint in strict mode...")
-    guard ctx.runTool("swiftlint", ["--config", config, "--strict", "--quiet"]) == 0,
-      ctx.runTool("swiftlint", ["--config", testsConfig, "--strict", "--quiet"]) == 0
-    else {
+    guard passes.allSatisfy({ ctx.runTool("swiftlint", $0) == 0 }) else {
       Log.duration("Linting", since: start)
       Log.warning("SwiftLint found violations")
       Log.info("Run './Scripts/format.sh' to automatically fix some issues")
@@ -54,17 +59,21 @@ public enum LintCommand {
 public enum FormatCommand {
   // MARK: Public
 
-  /// Whether format.sh formats this file: the files swiftFiles finds, so the two stay in sync
-  public static func isFormatted(_ path: String) -> Bool {
-    let normalized = "./" + (path.hasPrefix("./") ? String(path.dropFirst(2)) : path)
+  /// Whether format.sh formats this file: the files swiftFiles finds, so the two stay in sync. A file in a hidden
+  /// folder, read from the root, is no file of this checkout's, as a main checkout's worktrees in .worktrees/ aren't
+  public static func isFormatted(_ path: String, _ ctx: Context) -> Bool {
+    let relative = ctx.relative(path)
+    let normalized = "./" + (relative.hasPrefix("./") ? String(relative.dropFirst(2)) : relative)
     guard normalized.hasSuffix(".swift") else {
       return false
     }
 
-    if excludedFolders.contains(where: { normalized.contains($0) }) {
+    if excludedFolders.contains(where: { normalized.contains($0) })
+      || normalized.split(separator: "/").dropFirst().dropLast().contains(where: { $0.hasPrefix(".") })
+    {
       return false
     }
-    return excludedNames.contains((normalized as NSString).lastPathComponent) == false
+    return tuist(ctx) == false || tuistManifests.contains((normalized as NSString).lastPathComponent) == false
   }
 
   public static func run(_ arguments: [String], ctx: Context) throws {
@@ -77,9 +86,9 @@ public enum FormatCommand {
     let files: [String]
     if arguments.isEmpty {
       Log.debug("Finding Swift files...")
-      files = swiftFiles()
+      files = swiftFiles(ctx)
     } else {
-      formatPaths = arguments.filter(isFormatted)
+      formatPaths = arguments.filter { isFormatted($0, ctx) }
       files = formatPaths
     }
     if files.isEmpty {
@@ -88,10 +97,14 @@ public enum FormatCommand {
     }
     Log.info("Found \(files.count) Swift files to format")
 
-    if ctx.fileExists(swiftFormatConfig) == false {
+    // SwiftFormat refuses a --config naming no file, and a Tuist app's manifests stay out of both formatters
+    let configured = ctx.fileExists("\(ctx.root)/\(swiftFormatConfig)")
+    if configured == false {
       Log.warning("No \(swiftFormatConfig) found, using defaults")
     }
-    let formatArguments = formatPaths + ["--config", swiftFormatConfig, "--quiet", "--exclude", excludePatterns]
+    let exclude = excludePatterns + (tuist(ctx) ? tuistManifests.map { ",**/\($0)" }.joined() : "")
+    let formatArguments =
+      formatPaths + (configured ? ["--config", swiftFormatConfig] : []) + ["--quiet", "--exclude", exclude]
     // Apple swift-format ships with the Swift toolchain
     guard ctx.capture(["xcrun", "--find", "swift-format"], errorOutput: .discard).succeeded else {
       Log.error("swift-format not found in the Xcode toolchain")
@@ -102,7 +115,7 @@ public enum FormatCommand {
     Log.debug("Using swift-format from the Xcode toolchain")
     var appleArguments = ["xcrun", "swift-format", "format", "--in-place"]
     var appleFailure = "Apple swift-format failed"
-    if ctx.fileExists(appleConfig) {
+    if ctx.fileExists("\(ctx.root)/\(appleConfig)") {
       appleArguments += ["--configuration", appleConfig]
       appleFailure += " - check \(appleConfig)"
     } else {
@@ -172,25 +185,19 @@ public enum FormatCommand {
 
   static let swiftFormatConfig = ".swiftformat"
   static let appleConfig = "swift-format.json"
-  static let excludePatterns =
-    "**/SourceryTemplates/**,**/Generated/**,**/.build/**,**/cli-build/**,**/build/**,**/Project.swift,**/Tuist.swift"
+  static let excludePatterns = "**/SourceryTemplates/**,**/Generated/**,**/.build/**,**/cli-build/**,**/build/**"
   static let excludedFolders = ["/SourceryTemplates/", "/Generated/", "/.build/", "/cli-build/", "/build/"]
-  static let excludedNames = ["Project.swift", "Tuist.swift"]
+  static let tuistManifests = ["Project.swift", "Tuist.swift"]
 
-  /// Every Swift file under the root but the ones never formatted, as ./paths
-  static func swiftFiles() -> [String] {
-    var files: [String] = []
-    guard let enumerator = FileManager.default.enumerator(atPath: ".") else {
-      return files
-    }
+  /// Whether the checkout is a Tuist app, whose manifests neither formatter formats: a Project.swift at the root, as
+  /// generate and kit-deps read it
+  static func tuist(_ ctx: Context) -> Bool {
+    ctx.fileExists("\(ctx.root)/Project.swift")
+  }
 
-    while let path = enumerator.nextObject() as? String {
-      let file = "./\(path)"
-      if isFormatted(file) {
-        files.append(file)
-      }
-    }
-    return files
+  /// Every Swift file of the checkout but the ones never formatted, as ./paths
+  static func swiftFiles(_ ctx: Context) -> [String] {
+    ctx.visiblePaths().map { "./\($0)" }.filter { isFormatted($0, ctx) }
   }
 
   /// Each file's content hash, to tell whether a pass changed it
@@ -236,7 +243,7 @@ public enum SourceryCommand {
       }
     }
     if packages.isEmpty {
-      Log.warning("No packages with .sourcery.yml found")
+      Log.info("No .sourcery.yml at the root or in a Kit, so Sourcery is skipped")
       return
     }
     Log.info("Found \(packages.count) package(s) with Sourcery configuration")
@@ -288,7 +295,7 @@ public enum SourceryCommand {
 
 // MARK: - SwiftGenCommand
 
-/// swiftgen.sh: SwiftGen's Strings enum for LocalizationKit
+/// swiftgen.sh: SwiftGen, for each swiftgen.yml at the root or in a top-level folder
 public enum SwiftGenCommand {
   // MARK: Public
 
@@ -296,17 +303,22 @@ public enum SwiftGenCommand {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
     }
-    guard ctx.fileExists("\(ctx.root)/LocalizationKit/swiftgen.yml") else {
-      Log.info("No LocalizationKit/swiftgen.yml, so SwiftGen is skipped")
+    // SwiftGen's convention is a config at the root, and a Kit-based app keeps one in its localization Kit
+    let folders = ((try? FileManager.default.contentsOfDirectory(atPath: ctx.root)) ?? []).sorted()
+    let configured = (["."] + folders).filter { ctx.fileExists("\(ctx.root)/\($0)/swiftgen.yml") }
+    guard configured.isEmpty == false else {
+      Log.info("No swiftgen.yml at the root or in a top-level folder, so SwiftGen is skipped")
       return
     }
 
-    Log.info("Running SwiftGen for LocalizationKit...")
-    guard ctx.runTool("swiftgen", ["--config", "swiftgen.yml"], in: "\(ctx.root)/LocalizationKit") == 0 else {
-      Log.error("SwiftGen failed")
-      throw Exit(1)
+    for folder in configured {
+      let name = folder == "." ? "the root" : folder
+      Log.info("Running SwiftGen for \(name)...")
+      guard ctx.runTool("swiftgen", ["--config", "swiftgen.yml"], in: "\(ctx.root)/\(folder)") == 0 else {
+        Log.error("SwiftGen failed for \(name)")
+        throw Exit(1)
+      }
     }
-
     Log.success("SwiftGen completed successfully")
   }
 
@@ -315,7 +327,7 @@ public enum SwiftGenCommand {
   static let usage = """
     Usage: swiftgen.sh
 
-    Run SwiftGen code generation for LocalizationKit, which regenerates its Strings enum
+    Run SwiftGen for each swiftgen.yml, at the root or in a top-level folder, in its folder
 
     Options:
       -h, --help    Show this help message
@@ -334,6 +346,12 @@ public enum AnalyzeCommand {
 
   public static func run(_ arguments: [String], ctx: Context) throws {
     let target = try Simulators.Target.parse(arguments, script: "analyze.sh", usage: usage, ctx)
+    // Without its config SwiftLint turns on no analyzer rule, so a clean build would check nothing
+    guard ctx.fileExists("\(ctx.root)/.swiftlint.yml") else {
+      Log.info("No .swiftlint.yml, which turns on the analyzer rules, so analyze is skipped")
+      return
+    }
+
     let destination = try Simulators.destination(
       useDevice: target.useDevice, deviceID: target.deviceID, simulator: target.simulator, useMac: target.useMac, ctx,
     )

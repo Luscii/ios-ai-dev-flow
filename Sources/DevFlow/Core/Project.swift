@@ -3,10 +3,10 @@ import TaskEngine
 
 /// The project a checkout belongs to, from `.dev/config.json`: the names its app goes by (the workspace or the
 /// Xcode project, the default scheme, the process, the simulators), the scheme and configuration its builds use,
-/// its bundle identifiers, its platforms, the prefix of the variables its app reads at launch, what its size
-/// count leaves out and counts, which files its worktrees need, and where its Kit layer rules are. The one thing
-/// that differs between the repositories sharing the tool. A key the file leaves out takes the default below, and a
-/// checkout with no file is a plain Swift project.
+/// its bundle identifiers, its platforms, the prefix of the variables its app reads at launch, its development
+/// flags, what its size count leaves out and counts, which files its worktrees need, and where its Kit layer rules
+/// are. The one thing that differs between the repositories sharing the tool. A key the file leaves out takes the
+/// default below, and a checkout with no file is a plain Swift project.
 public struct Project: Sendable {
   // MARK: Lifecycle
 
@@ -30,6 +30,8 @@ public struct Project: Sendable {
     tests = size["tests"].string
     counted = size["counted"].string
     snapshots = size["snapshots"].string
+    flagType = json["flags"]["type"].string.flatMap { $0.isEmpty ? nil : $0 }
+    flagGate = json["flags"]["gate"].string.flatMap { $0.isEmpty ? nil : $0 }
     let sync = json["sync"].elements.compactMap(\.string)
     syncPaths = sync.isEmpty && json["sync"] == .null ? Self.defaultSync : sync
     kitRules = json["kitDependencies"].string ?? ".dev/kit-dependencies.txt"
@@ -73,16 +75,31 @@ public struct Project: Sendable {
   public let counted: String?
   /// A pattern over the frozen model snapshots a schema migration keeps, which the size count leaves out
   public let snapshots: String?
+  /// flags.type, the enum whose cases are the development flags: without it there are none
+  public let flagType: String?
+  /// flags.gate, the call a gate reads a development flag with, as a changed line writes it
+  public let flagGate: String?
   /// The files git doesn't track that every worktree needs, relative to the main checkout, globs allowed
   public let syncPaths: [String]
   /// The Kit layer rules, relative to the root
   public let kitRules: String
 
-  public var workspace: String { "\(name).xcworkspace" }
-  public var xcodeproj: String { "\(name).xcodeproj" }
-  public var testSimulator: String { "\(name) Tests" }
+  public var workspace: String {
+    "\(name).xcworkspace"
+  }
+
+  public var xcodeproj: String {
+    "\(name).xcodeproj"
+  }
+
+  public var testSimulator: String {
+    "\(name) Tests"
+  }
+
   /// An app for the Mac and not the iPhone, which the scripts build, test, run and analyze on the Mac by default
-  public var isMacOnly: Bool { platforms.contains("macos") && platforms.contains("ios") == false }
+  public var isMacOnly: Bool {
+    platforms.contains("macos") && platforms.contains("ios") == false
+  }
 
   /// The project of a checkout, from its config, or the defaults when it has none
   public static func load(root: String) -> Project {

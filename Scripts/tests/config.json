@@ -88,6 +88,10 @@
   "ui": {
     "detect": "/Views/|View\\.swift$|^SummitWatch/|^SummitWidgets/|^DesignKit/|\\.strings$|\\.xcstrings$|some View|#Preview|Text\\(|Label\\("
   },
+  "flags": {
+    "type": "DevelopmentFlag",
+    "gate": "isEnabled("
+  },
   "risks": {
     "schema": {
       "title": "a SwiftData schema or migration change",

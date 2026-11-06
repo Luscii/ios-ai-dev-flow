@@ -3,7 +3,7 @@ import Foundation
 
 // MARK: - CleanCommand
 
-/// clean.sh: a deep clean of the build artifacts and caches
+/// clean.sh: a deep clean of this checkout's build artifacts, and nothing another checkout or Tuist shares
 public enum CleanCommand {
   // MARK: Public
 
@@ -19,52 +19,46 @@ public enum CleanCommand {
     let start = Date()
     var failed = 0
 
-    // DerivedData for this project
-    let derivedData = "\(ctx.home)/Library/Developer/Xcode/DerivedData"
-    if ctx.directoryExists(derivedData) {
-      let folders = ((try? FileManager.default.contentsOfDirectory(atPath: derivedData)) ?? [])
-        .filter { $0.hasPrefix("\(ctx.project.name)-") && ctx.directoryExists("\(derivedData)/\($0)") }
-        .sorted()
-      if folders.isEmpty == false {
-        Log.info("Removing \(folders.count) \(ctx.project.name) DerivedData director(ies)...")
-        var failures = false
-        for folder in folders {
-          let path = "\(derivedData)/\(folder)"
-          if dryRun {
-            Log.info("Would remove: \(path)")
-          } else if (try? FileManager.default.removeItem(atPath: path)) == nil {
-            failures = true
-          }
-        }
-        if failures {
-          Log.warning("Failed to remove some DerivedData directories")
-          failed += 1
-        }
+    // This checkout's DerivedData: the folder Xcode keeps for the workspace or the Xcode project it builds, as
+    // clean-derived finds it, so another checkout's stays
+    if let derivedData = Xcode.derivedDataDirectory(ctx, quiet: true) {
+      Log.info("Removing this checkout's DerivedData...")
+      if dryRun {
+        Log.info("Would remove: \(derivedData)")
+      } else if (try? FileManager.default.removeItem(atPath: derivedData)) == nil {
+        Log.warning(
+          "Couldn't delete \(derivedData). If Xcode has this checkout's workspace open, close it first (XcodeCloseWorkspace)"
+        )
+        failed += 1
       }
     }
 
-    // Generated Xcode files
+    // Generated Xcode files: the workspace and the project Tuist generates from its Project.swift, and .swiftpm, each
+    // only when git tracks nothing in it
     Log.info("Removing generated Xcode files...")
-    for file in [ctx.project.workspace, ctx.project.xcodeproj, ".swiftpm"]
-    where FileManager.default.fileExists(atPath: file) {
+    let tuist = ctx.fileExists("\(ctx.root)/Project.swift")
+    for file in (tuist ? [ctx.project.workspace, ctx.project.xcodeproj] : []) + [".swiftpm"]
+    where FileManager.default.fileExists(atPath: "\(ctx.root)/\(file)") && untracked(file, ctx) {
       if dryRun {
         Log.info("Would remove: \(file)")
-      } else if (try? FileManager.default.removeItem(atPath: file)) == nil {
+      } else if (try? FileManager.default.removeItem(atPath: "\(ctx.root)/\(file)")) == nil {
         Log.warning("Failed to remove \(file)")
         failed += 1
       }
     }
 
-    // Every Package.resolved file
+    // Every Package.resolved file git doesn't track, so a pinned one stays
     Log.info("Removing Package.resolved files...")
-    let resolved = files(named: ["Package.resolved", ".package.resolved"], under: ".")
+    let resolved = ctx.visiblePaths().filter {
+      ["Package.resolved", ".package.resolved"].contains(($0 as NSString).lastPathComponent) && untracked($0, ctx)
+    }
     if resolved.isEmpty == false {
       Log.info("Found \(resolved.count) Package.resolved file(s)")
       var failures = false
       for file in resolved {
         if dryRun {
           Log.info("Would remove: \(file)")
-        } else if (try? FileManager.default.removeItem(atPath: file)) == nil {
+        } else if (try? FileManager.default.removeItem(atPath: "\(ctx.root)/\(file)")) == nil {
           failures = true
         }
       }
@@ -72,19 +66,6 @@ public enum CleanCommand {
         Log.warning("Failed to remove some Package.resolved files")
         failed += 1
       }
-    }
-
-    // The Tuist cache
-    if ctx.which("mise") != nil || ctx.which("tuist") != nil {
-      Log.info("Cleaning Tuist cache...")
-      if dryRun {
-        Log.info("Would run: tuist clean")
-      } else if ctx.runTool("tuist", ["clean"], errorOutput: FileHandle.nullDevice) != 0 {
-        Log.warning("Failed to clean Tuist cache")
-        failed += 1
-      }
-    } else {
-      Log.debug("Tuist not found, skipping cache clean")
     }
 
     Log.duration("Clean", since: start)
@@ -102,7 +83,7 @@ public enum CleanCommand {
   static let usage = """
     Usage: clean.sh [OPTIONS]
 
-    Deep clean project build artifacts and caches
+    Deep clean this checkout's build artifacts
 
     Options:
       -h, --help       Show this help message
@@ -112,25 +93,16 @@ public enum CleanCommand {
       DEBUG=1          Enable verbose output
 
     Removes:
-      - The project's DerivedData
-      - Generated Xcode workspace/project files
-      - Package.resolved files
-      - Tuist cache
+      - This checkout's DerivedData
+      - With Tuist's Project.swift, its generated workspace and project
+      - .swiftpm and the Package.resolved files git doesn't track
+
+    Tuist's caches, which every checkout shares, are the developer's to clear: tuist clean
     """
 
-  /// find <root> -name <a> -o -name <b>: every file with one of the names, hidden folders included, as ./paths
-  static func files(named names: [String], under root: String) -> [String] {
-    var found: [String] = []
-    guard let enumerator = FileManager.default.enumerator(atPath: root) else {
-      return found
-    }
-
-    while let path = enumerator.nextObject() as? String {
-      if names.contains((path as NSString).lastPathComponent) {
-        found.append("\(root)/\(path)")
-      }
-    }
-    return found
+  /// Whether git tracks nothing in the path, which makes it generated. A git that can't answer keeps it
+  static func untracked(_ path: String, _ ctx: Context) -> Bool {
+    ctx.git(["ls-files", "--", path]).map(\.isEmpty) ?? false
   }
 }
 
@@ -145,23 +117,17 @@ public enum CleanPackagesCommand {
       throw Usage.show(usage)
     }
     Log.step("Cleaning .build folders...")
-    var folders: [String] = []
-    if let enumerator = FileManager.default.enumerator(atPath: ".") {
-      while let path = enumerator.nextObject() as? String {
-        // The tool's own build folder stays: it holds the running command, and every script would rebuild it
-        if (path as NSString).lastPathComponent == ".build", ctx.directoryExists(path),
-          path.hasPrefix("Scripts/Tool/") == false
-        {
-          folders.append(path)
-        }
-      }
+    // The tool's own build folder stays: it holds the running command, and every script would rebuild it
+    let folders = ctx.visiblePaths().filter { path in
+      (path as NSString).lastPathComponent == ".build" && ctx.directoryExists("\(ctx.root)/\(path)")
+        && path.hasPrefix("Scripts/Tool/") == false
     }
     if folders.isEmpty {
       Log.info("No .build folders found")
       return
     }
     for folder in folders {
-      try? FileManager.default.removeItem(atPath: folder)
+      try? FileManager.default.removeItem(atPath: "\(ctx.root)/\(folder)")
     }
     Log.success("Removed \(folders.count) .build folders")
   }
@@ -220,4 +186,27 @@ public enum CleanDerivedCommand {
     Options:
       -h, --help    Show this help message
     """
+}
+
+// MARK: - The checkout's own paths
+
+extension Context {
+  /// Every path under the root, relative to it, with a hidden folder listed but not walked into, as SwiftFormat walks
+  /// a checkout: a main checkout's worktrees are in .worktrees/, and .git, .build and .swiftpm hold nothing clean,
+  /// clean-packages and format change but themselves
+  func visiblePaths() -> [String] {
+    guard let enumerator = FileManager.default.enumerator(atPath: root) else {
+      return []
+    }
+
+    var paths: [String] = []
+    while let path = enumerator.nextObject() as? String {
+      paths.append(path)
+      let directory = enumerator.fileAttributes?[.type] as? FileAttributeType == .typeDirectory
+      if directory, (path as NSString).lastPathComponent.hasPrefix(".") {
+        enumerator.skipDescendants()
+      }
+    }
+    return paths
+  }
 }
