@@ -13,6 +13,7 @@ The shared development flow behind the `dev` command: a ticket's stages (require
 - `Skills/`: the generic skills, in two sets a project's config picks from: `process`, for every project, and `apple`, for an Apple app. They read a project's values through `dev config` and its specifics from its `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`.
 - `Docs/development-process.md`: the rules of the flow and the reasons for them, which every project links as its own `Docs/development-process.md`.
 - `Docs/development-flow.html`: the flow on one page: the stages, who owns each, what each gate refuses, and where a project's own steps are called. Open it in a browser.
+- What `dev install` writes from this repository's sources, which it commits: the shims in `Scripts/`, the `process` skills linked into `.agents/skills` and `.claude/skills` from `Skills/process/`, and the agents' hooks in `.claude/settings.json` and `.codex/config.toml`, which run the main checkout's tool, built from `main`.
 
 ## A project
 

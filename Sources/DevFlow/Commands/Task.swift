@@ -124,24 +124,30 @@ public struct Task {
     return sha
   }
 
-  /// The risks of the task's configuration that its changes since origin/main show. A risk's pattern reads the
-  /// paths changed, and the lines changed in Swift sources outside tests. Its detectors read the counted lines in
-  /// each package's Sources/, and whether a hunk falls inside a public protocol there.
+  /// The risks of the task's configuration that its changes since origin/main show, by any of a risk's detectors.
+  /// A risk's pattern, its detect or a "pattern" beside its detectors, reads the paths changed, and the lines changed
+  /// in Swift sources outside tests. Its detectors read the counted lines in each package's Sources/, whether a hunk
+  /// falls inside a public protocol there, and whether one changes a public declaration as the base has it.
   public func detectedRisks(_ state: TaskState) throws -> [String] {
     let changes = try changes()
     return try state.config["risks"].fields.keys.sorted().filter { risk in
       let detect = state.config["risks"][risk]["detect"]
-      if let pattern = detect.string {
-        let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
-        return regex?.firstMatch(in: changes, range: NSRange(changes.startIndex..., in: changes)) != nil
+      if let pattern = detect.string ?? detect["pattern"].string,
+        let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]),
+        regex.firstMatch(in: changes, range: NSRange(changes.startIndex..., in: changes)) != nil
+      {
+        return true
       }
       if let kits = detect["kits"].int, let lines = detect["lines"].int,
         try kitLines(state).values.count(where: { $0 > lines }) >= kits
       {
         return true
       }
+      let changed = ChangedFiles(ctx)
+      let project = Project(json: state.config)
       return detect["publicProtocols"].bool == true
-        && ChangedFiles(ctx)?.touchesPublicProtocol(project: Project(json: state.config)) == true
+        && changed?.touchesPublic(project: project, ChangedFiles.protocolChange) == true
+        || detect["publicAPI"].bool == true && changed?.touchesPublic(project: project, ChangedFiles.apiChange) == true
     }
   }
 
@@ -643,7 +649,6 @@ public enum TaskCommand {
         throw Failure("Give the stage and why: back <id> --reason <why>")
       }
 
-      let by = TaskState.role(by) ?? ""
       if by.isEmpty == false, by != "developer" || fixes.isEmpty == false {
         throw Failure(
           "Only the developer directs a change, and it fixes no finding, since the reviewer rechecks a fix: back <id> --by developer --reason <what the developer asked>"

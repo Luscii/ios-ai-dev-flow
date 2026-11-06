@@ -1,7 +1,8 @@
 #!/bin/bash
 # Regression tests for install.sh, doctor.sh and config.sh: a project set up from an empty folder, run again
 # with nothing to change, checked behind its version, on a path override, with a dangling link and links to
-# skills no configured set holds, and its config read by key
+# skills no configured set holds, and its config read by key, and the framework's own checkout set up as this
+# repository commits it
 #
 # Usage: ./Scripts/tests/test-install.sh
 
@@ -175,7 +176,7 @@ expect "AGENTS.md keeps the project's lines and gets the version's block with th
   && grep -q "^## Development Process$" "$PROJECT/AGENTS.md"'
 expect "The block has the Apple rules, since the project's skills list apple, and the project's own checks" \
   'grep -q "goes behind a development flag, a case of the enum the config" "$PROJECT/AGENTS.md" \
-  && grep -q "gate (S5) runs on the commit: \`./Scripts/check.sh\`, \`./Scripts/build.sh\`, \`./Scripts/test.sh\`." "$PROJECT/AGENTS.md" \
+  && grep -q "runs on its commit: \`./Scripts/check.sh\`, \`./Scripts/build.sh\`, \`./Scripts/test.sh\`." "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 expect "The runtime state, the framework link and the clone's vault file are ignored" \
   '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env")" ] \
@@ -367,16 +368,12 @@ expect "and a variable DEV_FLOW_REVIEWER_ENV names reaches it" '[ "$status" -eq 
 mv "$TMP/env.kept" "$PROJECT/.dev/.env"
 rm "$TMP/cli/codex.home"
 
-# A config from before 1.6.0 still passes: the developer's stages owned by the old value, which reads as
-# developer, and the vault named whole, each warned of
-former='checklists.ticket has S9, S10 owned by "javier", the developer'"'"'s role before 1.6.0, which still reads as developer: rename it developer'
+# A config from before 1.6.0 still passes, the vault named whole warned of
 cp "$PROJECT/.dev/config.json" "$TMP/current.json"
-jq '.checklists.ticket[9].owner = "javier" | .checklists.ticket[10].owner = "javier" | .project.vault = "~/Notes/summit"' \
-  "$TMP/current.json" > "$PROJECT/.dev/config.json"
+jq '.project.vault = "~/Notes/summit"' "$TMP/current.json" > "$PROJECT/.dev/config.json"
 output="$(dev doctor)"
 status=$?
-expect "doctor passes a config from before 1.6.0, warning of the old owner and the whole path" '[ "$status" -eq 0 ] \
-  && grep -qF "$former" <<< "$output" \
+expect "doctor passes a config from before 1.6.0, warning of the whole path" '[ "$status" -eq 0 ] \
   && grep -qF ".dev/config.json'"'"'s project.vault, ~/Notes/summit, is each clone'"'"'s to set now: write DEV_FLOW_VAULT=<the folder of the project'"'"'s notes, from / or ~/> in $PROJECT/.dev/.env, which git ignores, and remove it from the config" <<< "$output"'
 cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 
@@ -512,15 +509,19 @@ expect "doctor names a link whose framework file is gone" \
   '[ "$status" -eq 1 ] && grep -q "Docs/development-process.md is a dangling link" <<< "$output"'
 git -C "$FW" checkout --quiet Docs/development-process.md
 
-# A project's own skill where the framework's link goes: refused by name
-rm "$PROJECT/.agents/skills/opening-pr"
+# A project's own skill, and its own process doc, where the framework's links go: install names both at once,
+# before it writes anything, a missing shim included
+rm "$PROJECT/.agents/skills/opening-pr" "$PROJECT/Scripts/flow.sh" "$PROJECT/Docs/development-process.md"
 mkdir "$PROJECT/.agents/skills/opening-pr" && echo "# The project's own" > "$PROJECT/.agents/skills/opening-pr/SKILL.md"
+echo "# The project's own process" > "$PROJECT/Docs/development-process.md"
 output="$(dev install)"
 status=$?
-expect "install refuses to replace a project's own skill" '[ "$status" -eq 1 ] \
-  && [ "$(cat "$PROJECT/.agents/skills/opening-pr/SKILL.md")" = "# The project'"'"'s own" ] \
-  && grep -q ".agents/skills/opening-pr is the project'"'"'s own" <<< "$output"'
+expect "install refuses to replace a project's own skill and doc, naming both, and writes nothing" '[ "$status" -eq 1 ] \
+  && grep -qF ".agents/skills/opening-pr and Docs/development-process.md are the project'"'"'s own, where the framework'"'"'s links go. Move each, then install again: nothing was written" <<< "$output" \
+  && [ ! -e "$PROJECT/Scripts/flow.sh" ] && [ "$(cat "$PROJECT/.agents/skills/opening-pr/SKILL.md")" = "# The project'"'"'s own" ] \
+  && [ "$(cat "$PROJECT/Docs/development-process.md")" = "# The project'"'"'s own process" ]'
 rm -rf "$PROJECT/.agents/skills/opening-pr"
+git -C "$PROJECT" checkout --quiet Scripts/flow.sh Docs/development-process.md
 
 # Links to skills no configured set holds: one a later version removed, in both agents' folders, and a set the
 # config no longer lists. doctor names each, and install removes them, keeping the project's own skill
@@ -628,6 +629,53 @@ build_names
 expect "config prints the app's scheme as the test scheme when the config sets none" \
   '[ "$output" = "Summit Dev|Debug|Summit Dev|$(dev config bundleID)" ]'
 cp "$TMP/current.json" "$PROJECT/.dev/config.json"
+
+# The thin package's template pins the version the changelog names first, which a release tags
+pinned="$(sed -n 's/.*exact: "\([0-9.]*\)".*/\1/p' "$SCRIPTS/../Templates/Tool/Package.swift")"
+released="$(sed -n 's/^## \([0-9][0-9.]*\)$/\1/p' "$SCRIPTS/../CHANGELOG.md" | head -1)"
+expect "The thin package's template pins the version the changelog names first" '[ -n "$pinned" ] && [ "$pinned" = "$released" ]'
+
+# The framework's own checkout, a copy of this repository's tracked and unignored files: install writes only what
+# derives from its sources, which the repository commits, so it sets the git hooks and changes nothing else, and
+# with the agents' folders and a shim removed it writes them back as committed, and nothing else
+SELF="$TMP/self"
+mkdir -p "$SELF"
+(cd "$SCRIPTS/.." && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -) | tar -xf - -C "$SELF"
+git init --quiet -b main "$SELF"
+git -C "$SELF" add -A
+git -C "$SELF" -c user.name=Test -c user.email=test@example.com commit --quiet --no-verify -m "The framework"
+self() {
+  (cd "$SELF" && ./Scripts/dev "$@" 2>&1)
+}
+output="$(self install)"
+status=$?
+expect "install in the framework's own checkout sets only the git hooks, the rest as the repository commits it" \
+  '[ "$status" -eq 0 ] && grep -q "core.hooksPath = Scripts/hooks" <<< "$output" && grep -q ": 1 changed" <<< "$output" \
+  && [ -z "$(git -C "$SELF" status --porcelain)" ]'
+rm -rf "$SELF/.agents" "$SELF/.claude" "$SELF/.codex" "$SELF/Scripts/flow.sh"
+output="$(self install)"
+status=$?
+expect "There, it writes back the shims, the process skills linked from its own Skills/ and the agents' hooks, and nothing else" \
+  '[ "$status" -eq 0 ] && [ -z "$(git -C "$SELF" status --porcelain)" ] \
+  && [ "$(readlink "$SELF/.agents/skills/opening-pr")" = "../../Skills/process/opening-pr" ] \
+  && cmp -s "$SELF/.claude/skills/opening-pr/SKILL.md" "$SCRIPTS/../Skills/process/opening-pr/SKILL.md"'
+output="$(self doctor)"
+status=$?
+expect "doctor passes the framework's own checkout" '[ "$status" -eq 0 ]'
+# Its agents' hooks run the main checkout's tool: from a linked worktree whose own tool lets every command
+# through, as a broken build would, Claude's command and Codex's each deny a merge
+git -C "$SELF" worktree add --quiet -b chore/hooks "$SELF/.worktrees/hooks"
+printf '#!/bin/bash\nexit 0\n' > "$SELF/.worktrees/hooks/Scripts/dev"
+merge='{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}}'
+hook="$(jq -r '.hooks.PreToolUse[-1].hooks[0].command' "$SELF/.claude/settings.json")"
+output="$(cd "$SELF/.worktrees/hooks" && CLAUDE_PROJECT_DIR="$SELF/.worktrees/hooks" bash -c "$hook" <<< "$merge" 2>&1)"
+status=$?
+expect "Claude's hook there runs the main checkout's tool, which denies a merge" \
+  '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
+hook="$(sed -n "s/^command = '\(.*\)'$/\1/p" "$SELF/.codex/config.toml")"
+output="$(cd "$SELF/.worktrees/hooks" && bash -c "$hook" <<< "$merge" 2>&1)"
+status=$?
+expect "and so does Codex's" '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
 
 echo
 if [ "$failures" -eq 0 ]; then

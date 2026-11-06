@@ -136,7 +136,9 @@ enum Framework {
 /// runs on: the link to them, the bootstrap, the shims and the hooks as copies, the skills and the process doc as
 /// links through that link, the PR template as a copy, the block of AGENTS.md, and the flow's entries among the
 /// project's own in the agents' configs: the guardrails' hook in Claude's settings and in Codex's block of
-/// .codex/config.toml, and for the Apple set Xcode's MCP server in .mcp.json and in that block
+/// .codex/config.toml, and for the Apple set Xcode's MCP server in .mcp.json and in that block. In the framework's
+/// own checkout, only what derives from its sources: the shims, the skills linked from its own Skills/, and the
+/// agents' hooks, which run the main checkout's tool
 struct Setup {
   // MARK: Lifecycle
 
@@ -144,8 +146,10 @@ struct Setup {
     self.ctx = ctx
     self.framework = framework
     version = try Framework.version(at: framework)
-    // The Apple set: the block's Apple rules, and Xcode's MCP server for both agents
-    let apple = ctx.project.skills.contains("apple")
+    isFramework = ctx.isFramework
+    // The Apple set: the block's Apple rules, and Xcode's MCP server for both agents, which the framework's own
+    // checkout never gets
+    let apple = isFramework == false && ctx.project.skills.contains("apple")
     let read = { (file: String) throws -> String in
       guard let content = try? String(contentsOfFile: "\(framework)/\(file)", encoding: .utf8) else {
         throw Failure("The framework at \(framework) has no \(file)")
@@ -156,13 +160,17 @@ struct Setup {
     // No shim for deploy, which is the project's own step by convention, or for the hooks' commands
     let unshimmed = ["deploy", "pre-commit", "pre-push", "pre-tool-use"]
     let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
-    var items: [Item] = try [
-      .link(".dev/framework", target: framework),
-      .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\n"),
-      .file("Scripts/dev", content: read("Scripts/dev"), executable: true),
-      .file("Scripts/hooks/pre-commit", content: read("Scripts/hooks/pre-commit"), executable: true),
-      .file("Scripts/hooks/pre-push", content: read("Scripts/hooks/pre-push"), executable: true),
-    ]
+    // The framework's own checkout has its sources in their place: the bootstrap, the git hooks and the doc
+    var items: [Item] =
+      try isFramework
+      ? []
+      : [
+        .link(".dev/framework", target: framework),
+        .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\n"),
+        .file("Scripts/dev", content: read("Scripts/dev"), executable: true),
+        .file("Scripts/hooks/pre-commit", content: read("Scripts/hooks/pre-commit"), executable: true),
+        .file("Scripts/hooks/pre-push", content: read("Scripts/hooks/pre-push"), executable: true),
+      ]
     for command in commands {
       let shim = """
         #!/bin/bash
@@ -180,19 +188,28 @@ struct Setup {
 
       for skill in skills.sorted() where ctx.directoryExists("\(folder)/\(skill)") {
         for home in [".agents/skills", ".claude/skills"] {
-          items.append(.link("\(home)/\(skill)", target: "../../.dev/framework/Skills/\(set)/\(skill)"))
+          items.append(.link("\(home)/\(skill)", target: "\(Self.skillsTarget(isFramework))/\(set)/\(skill)"))
         }
       }
     }
-    try items += [
-      .link("Docs/development-process.md", target: "../.dev/framework/Docs/development-process.md"),
-      .file(".github/pull_request_template.md", content: read("Templates/pull_request_template.md")),
-    ]
+    if isFramework == false {
+      try items += [
+        .link("Docs/development-process.md", target: "../.dev/framework/Docs/development-process.md"),
+        .file(".github/pull_request_template.md", content: read("Templates/pull_request_template.md")),
+      ]
+    }
     self.items = items
     let servers = apple ? try read("Templates/mcp-apple.json") : "{}"
     mcpServers = try JSONDecoder().decode(JSON.self, from: Data(servers.utf8))["mcpServers"].fields
     codexXcode = apple ? try read("Templates/codex-apple.toml") : ""
-    codexHook = try read("Templates/codex-config.toml")
+    // In the framework's own checkout, the hook runs the main checkout's tool, as Claude's does
+    let hook = try read("Templates/codex-config.toml")
+    codexHook =
+      isFramework
+      ? hook.replacing(
+        "$(git rev-parse --show-toplevel)/Scripts/dev",
+        with: "$(git rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev",
+      ) : hook
     let width = commands.map(\.name.count).max() ?? 0
     let table = commands.map {
       "./Scripts/\($0.name).sh".padding(toLength: width + 13, withPad: " ", startingAt: 0) + "# \($0.summary)"
@@ -234,12 +251,19 @@ struct Setup {
   static let codexFile = ".codex/config.toml"
   /// The agents' guardrails, as Claude Code runs them before each shell command, Monitor command and file tool call
   static let guardCommand = "\"$CLAUDE_PROJECT_DIR\"/Scripts/dev pre-tool-use"
+  /// The guardrails in the framework's own checkout: the main checkout's tool, the common git folder's parent's,
+  /// built from main, so a ticket's edits to the guard never guard its own session
+  static let frameworkGuardCommand =
+    "\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev\" pre-tool-use"
   /// The tools the guardrails read: shell commands, Monitor's, and the file tools, which never write a task's records
   static let guardedTools = ["Bash", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit"]
 
   let ctx: Context
   let framework: String
   let version: String
+  /// Whether the checkout is the framework's own, whose bootstrap, git hooks, doc, templates and AGENTS.md are its
+  /// sources
+  let isFramework: Bool
   let items: [Item]
   /// The block of AGENTS.md, markers included: the hard rules and the commands table of this version
   let block: String
@@ -258,9 +282,9 @@ struct Setup {
   /// The settings with the guardrails' hook after the project's own, or nil when they run it already: a
   /// synchronous command hook with no `if` condition, under a matcher that covers each of the guarded tools. The
   /// guard's hook elsewhere, as 2.2.0's entry under Bash, gives way to that one entry, so it runs once a call
-  static func guarded(_ settings: JSON) -> JSON? {
+  static func guarded(_ settings: JSON, command: String) -> JSON? {
     let entries = settings["hooks"]["PreToolUse"].array ?? []
-    let isGuard = { (hook: JSON) in hook["command"].string == guardCommand }
+    let isGuard = { (hook: JSON) in hook["command"].string == command }
     let covered = entries.contains { entry in
       let matcher = entry["matcher"].string ?? ""
       let all =
@@ -298,14 +322,25 @@ struct Setup {
       own + [
         [
           "matcher": .string(guardedTools.joined(separator: "|")),
-          "hooks": [["type": "command", "command": .string(guardCommand), "timeout": 600]],
+          "hooks": [["type": "command", "command": .string(command), "timeout": 600]],
         ]
       ]
     )
     return guarded
   }
 
-  /// Writes an item when what's there differs, and says so. A project's own file where a link goes is reported.
+  /// Where a skill link points: the framework's Skills/ through the framework link, or in the framework's own
+  /// checkout its Skills/. Static, since init calls it before every property is set
+  static func skillsTarget(_ isFramework: Bool) -> String {
+    if isFramework {
+      "../../Skills"
+    } else {
+      "../../.dev/framework/Skills"
+    }
+  }
+
+  /// Writes an item when what's there differs, and says so. A project's own file where a link goes was refused
+  /// before anything was written (owned())
   func write(_ item: Item) throws -> String? {
     let path = "\(ctx.root)/\(item.path)"
     try FileManager.default.createDirectory(
@@ -329,8 +364,6 @@ struct Setup {
           return nil
         }
         try FileManager.default.removeItem(atPath: path)
-      } else if FileManager.default.fileExists(atPath: path) {
-        throw Failure("\(item.path) is the project's own, where the framework's link goes. Move it, then install again")
       }
       try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)
     }
@@ -365,6 +398,21 @@ struct Setup {
     }
   }
 
+  /// The paths where the framework's links go that hold a file or a folder of the project's own, which install
+  /// doesn't replace
+  func owned() -> [String] {
+    items.compactMap { item in
+      let path = "\(ctx.root)/\(item.path)"
+      guard case .link = item, FileManager.default.fileExists(atPath: path),
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == nil
+      else {
+        return nil
+      }
+
+      return item.path
+    }
+  }
+
   /// The framework's skill links the project has that no configured set holds at this version: a skill a later
   /// version removed, or one of a set the config no longer lists
   func staleSkills() -> [String] {
@@ -373,7 +421,7 @@ struct Setup {
       let names = (try? FileManager.default.contentsOfDirectory(atPath: "\(ctx.root)/\(home)")) ?? []
       return names.sorted().map { "\(home)/\($0)" }.filter { path in
         let target = try? FileManager.default.destinationOfSymbolicLink(atPath: "\(ctx.root)/\(path)")
-        return current.contains(path) == false && target?.hasPrefix("../../.dev/framework/Skills/") == true
+        return current.contains(path) == false && target?.hasPrefix("\(Self.skillsTarget(isFramework))/") == true
       }
     }
   }
@@ -475,7 +523,8 @@ struct Setup {
         "\(Self.settingsFile) sets disableAllHooks, which turns off every hook, the agents' guardrails included: remove it, then install again"
       )
     }
-    guard let guarded = Self.guarded(settings) else {
+    guard let guarded = Self.guarded(settings, command: isFramework ? Self.frameworkGuardCommand : Self.guardCommand)
+    else {
       return ("", false)
     }
 
@@ -539,9 +588,19 @@ public enum InstallCommand {
       throw Usage.show(usage)
     }
     let setup = try Setup(ctx, framework: framework(ctx))
-    // Read before anything is written, so a file it can't merge into leaves the project as it was
+    // Read before anything is written, so a file it can't merge into, or a project's own file where a link goes,
+    // leaves the project as it was
     let settings = try setup.settings()
     let merges = try [(Setup.mcpFile, setup.mcp()), (Setup.codexFile, setup.codexConfig())]
+    let owned = setup.owned()
+    if let last = owned.last {
+      let paths = owned.count == 1 ? last : owned.dropLast().joined(separator: ", ") + " and \(last)"
+      throw Failure(
+        owned.count == 1
+          ? "\(paths) is the project's own, where the framework's link goes. Move it, then install again: nothing was written"
+          : "\(paths) are the project's own, where the framework's links go. Move each, then install again: nothing was written"
+      )
+    }
     var written: [String] = []
     for item in setup.items {
       if let path = try setup.write(item) {
@@ -561,8 +620,9 @@ public enum InstallCommand {
 
       written.append("core.hooksPath = \(hooks)")
     }
+    // The framework's own AGENTS.md is hand-written
     let agents = setup.merged("AGENTS.md", setup.block)
-    if agents.changed {
+    if setup.isFramework == false, agents.changed {
       try agents.text.write(toFile: "\(ctx.root)/AGENTS.md", atomically: true, encoding: .utf8)
       written.append("AGENTS.md (the dev-flow \(setup.version) block)")
     }
@@ -602,6 +662,9 @@ public enum InstallCommand {
     .claude/settings.json and in the dev-flow block of .codex/config.toml, and, when project.skills lists
     apple, Xcode's MCP server in .mcp.json and in that block.
     Everything outside the markers and those entries is the project's. Running it again changes nothing.
+    In the framework's own checkout, whose bootstrap, git hooks, doc, templates and AGENTS.md are its sources,
+    it writes the shims, the configured sets' skills linked from its own Skills/, and the agents' hooks, which
+    run the main checkout's tool. A project's own file where a link goes stops it before anything is written.
     """
 
   /// The framework's files to set the project up on: the override, this checkout when it's the framework, or
@@ -671,7 +734,7 @@ public enum DoctorCommand {
         "Steps: \(Steps.names.lazy.map { Steps.describe($0, config: config, ctx: ctx) }.joined(separator: "; "))"
       )
     }
-    if let problem = setup.blockProblem() {
+    if setup.isFramework == false, let problem = setup.blockProblem() {
       problems.append(problem)
     }
     if let problem = setup.settingsProblem() {
@@ -709,8 +772,8 @@ public enum DoctorCommand {
     lacks for the flow: mise, gh, the review command of each family the reviewers are of, signed in for codex and
     claude where a reviewer runs, in the environment DEV_FLOW_REVIEWER_ENV adds to, the vault the main
     checkout's .dev/.env sets and its folder, and Xcode's permission when the project's agents use its MCP
-    server. It also warns of a stage owned by the developer's role before 1.6.0, and of a project.vault in the
-    config, which .dev/.env holds now.
+    server. It also warns of a project.vault in the config, which .dev/.env holds now. In the framework's own
+    checkout, it checks what install writes there.
     """
 
   /// What this computer lacks for the flow that doctor can check, as the README's "A new computer" lists it:
@@ -826,20 +889,11 @@ public enum DoctorCommand {
         stages.isEmpty == false
           && stages.allSatisfy {
             $0["id"].string != nil && $0["title"].string != nil
-              && ["session", "reviewer", "developer"].contains(TaskState.role($0["owner"].string) ?? "")
+              && ["session", "reviewer", "developer"].contains($0["owner"].string ?? "")
           },
       ),
     ]
     var problems = required.filter { $0.1 == false }.map { "\(Project.configFile) lacks \($0.0)" }
-    // The developer's role by its value before 1.6.0 still reads, so it's named only to rename
-    for (name, checklist) in json["checklists"].fields.sorted(by: { $0.key < $1.key }) {
-      let former = checklist.elements.filter { TaskState.role($0["owner"].string) != $0["owner"].string }
-      if let value = former.first?["owner"].string {
-        Log.warning(
-          "\(Project.configFile)'s checklists.\(name) has \(former.compactMap { $0["id"].string }.joined(separator: ", ")) owned by \"\(value)\", the developer's role before 1.6.0, which still reads as developer: rename it developer"
-        )
-      }
-    }
     // A reviewer is a model of another family, or of its own with its reason, at an effort that family lists, as the
     // engine resolves it when a task starts
     for (name, family) in families.sorted(by: { $0.key < $1.key }) {

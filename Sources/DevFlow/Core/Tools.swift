@@ -88,9 +88,9 @@ extension Context {
 
   /// A tool's output, read whole
   public func capture(
-    _ arguments: [String], in directory: String? = nil, input: String? = nil, errorOutput: Shell.ErrorOutput = .capture,
+    _ arguments: [String], in directory: String? = nil, errorOutput: Shell.ErrorOutput = .capture,
   ) -> Output {
-    Shell.capture(arguments, in: directory, environment: environment, input: input, errorOutput: errorOutput)
+    Shell.capture(arguments, in: directory, environment: environment, errorOutput: errorOutput)
   }
 
   /// A text file's lines

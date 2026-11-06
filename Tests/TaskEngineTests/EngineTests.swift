@@ -942,14 +942,16 @@ struct DetectConfigTests {
   @Test func `a risk's detect the flow can't read refuses the start`() {
     let unreadable: [JSON] = [
       "Text(", 3, [:], ["kit": 3], ["kits": 3], ["lines": 40], ["kits": 0, "lines": 40], ["kits": 3, "lines": -1],
-      ["kits": "3", "lines": 40], ["publicProtocols": false], ["publicProtocols": true, "pattern": "^ModelKit/"],
+      ["kits": "3", "lines": 40], ["publicProtocols": false], ["publicAPI": false],
+      ["publicAPI": true, "pattern": "("],
+      ["pattern": 3], ["publicAPI": true, "patterns": "^Package\\.swift$"],
     ]
     for detect in unreadable {
       var invalid = config
       invalid["risks"]["kits"] = ["title": "a substantial change across several Kits", "detect": detect]
       #expect(
         throws: TaskError(
-          "risks.kits.detect in .dev/config.json is neither a pattern nor detectors the flow knows: {\"kits\": <count>, \"lines\": <count>}, {\"publicProtocols\": true}"
+          "risks.kits.detect in .dev/config.json is neither a pattern nor detectors the flow knows: {\"kits\": <count>, \"lines\": <count>}, {\"publicProtocols\": true}, {\"publicAPI\": true}, and a \"pattern\" beside them"
         )
       ) {
         try Self.start(invalid)
@@ -1003,6 +1005,12 @@ struct DetectConfigTests {
       "title": "a change to a shared service contract", "detect": ["publicProtocols": true],
     ]
     valid["risks"]["both"] = ["title": "both", "detect": ["kits": 2, "lines": 0, "publicProtocols": true]]
+    valid["risks"]["api"] = [
+      "title": "the engine's API", "detect": ["publicAPI": true, "pattern": "^Package\\.swift$"],
+    ]
+    valid["risks"]["named"] = [
+      "title": "a protocol or a path", "detect": ["publicProtocols": true, "pattern": "^ModelKit/"],
+    ]
     valid["risks"]["schema"]["ownPR"] = ["ModelKit/Sources/", "ModelKit/Tests/"]
     valid["risks"]["empty"] = ["title": "nothing yet", "ownPR": []]
     try Self.start(valid)
@@ -1042,32 +1050,6 @@ struct DetectConfigTests {
 
 /// The developer's role by its value before 1.6.0, which reads as the developer's from a config and a saved task
 struct RoleTests {
-  @Test func `the role before 1.6.0 reads as the developer, and any other as itself`() {
-    #expect(TaskState.role("javier") == "developer")
-    #expect(TaskState.role("developer") == "developer")
-    #expect(TaskState.role("session") == "session")
-    #expect(TaskState.role(nil) == nil)
-  }
-
-  @Test func `a config's stages owned by it start owned by the developer, in the state start returns`() throws {
-    var old = config
-    old["checklists"]["ticket"][9]["owner"] = "javier"
-    old["checklists"]["ticket"][10]["owner"] = "javier"
-    let state = try TaskState.start(
-      task: "chore-race-screen", kind: "ticket", branch: "chore/race-screen", model: "claude-opus-5-5", effort: "high",
-      config: old, now: "2026-10-26T10:00:00Z",
-    )
-    #expect(state.json["stages"].elements.suffix(2).map { $0["owner"].string } == ["developer", "developer"])
-  }
-
-  @Test func `a saved task's stage owned by it loads owned by the developer`() throws {
-    var json = try started().json
-    json["stages"][9]["owner"] = "javier"
-    let loaded = TaskState(json: json, now: "2026-10-26T11:00:00Z")
-    #expect(loaded.json["stages"][9]["owner"].string == "developer")
-    #expect(loaded.json["stages"][8]["owner"].string == "session")
-  }
-
   @Test func `an owner that's no role still refuses the start`() {
     var invalid = config
     invalid["checklists"]["ticket"][3]["owner"] = "claude-sonnet-5-5"

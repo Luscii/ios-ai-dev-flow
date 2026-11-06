@@ -140,10 +140,6 @@ public struct TaskState {
   public init(json: JSON, now: String) {
     self.json = json
     self.now = now
-    // A task saved before 1.6.0 names the developer's stages by the old value, which reads as theirs from here
-    for (index, stage) in stages.enumerated() where Self.role(stage["owner"].string) != stage["owner"].string {
-      self.json["stages"][index]["owner"] = .string(Self.role(stage["owner"].string) ?? "")
-    }
   }
 
   // MARK: Public
@@ -284,16 +280,6 @@ public struct TaskState {
 
   public static func ids(_ findings: [JSON]) -> String {
     findings.compactMap { $0["id"].string }.joined(separator: ", ")
-  }
-
-  /// A role as the flow reads it: "javier", the developer's before 1.6.0, is "developer", so a config, a saved task
-  /// or a --by that still says it reads the same, and no project migrates
-  public static func role(_ value: String?) -> String? {
-    if value == "javier" {
-      "developer"
-    } else {
-      value
-    }
   }
 
   /// Who works a stage: the session or the reviewer, with the settings the task saved, or the developer

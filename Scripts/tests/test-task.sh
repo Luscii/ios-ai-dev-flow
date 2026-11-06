@@ -379,20 +379,6 @@ configure '.size.counted = "("'
 refused "A size pattern that doesn't compile is refused at the start" \
   "size.counted in .dev/config.json isn't a pattern the size count can match: (" --model claude-opus-5-5 --effort high
 reset
-
-# The developer's role before 1.6.0 still reads, from a config and from a saved task, and the first save
-# writes it as developer
-configure '.checklists.ticket[9].owner = "javier" | .checklists.ticket[10].owner = "javier"'
-output="$(task start --model claude-opus-5-5 --effort high)"
-status=$?
-expect "A config's stages owned by the developer's role before 1.6.0 start, and save, owned by developer" \
-  test "$status" -eq 0 -a "$(state '[.stages[9].owner, .stages[10].owner] | join(",")')" = "developer,developer"
-jq '.stages[9].owner = "javier"' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/saved.json" \
-  && mv "$TMP/saved.json" "$REPO/.dev/tasks/chore-race-screen.json"
-output="$(task classify routine --reason "A fix on an established pattern")"
-expect "A saved task's stage owned by that role reads as the developer's, and its next save says so" \
-  test -n "$(grep -F "[ ] S9  The developer's review · developer" <<< "$output")" -a "$(state '.stages[9].owner')" = "developer"
-reset
 echo "{" > "$CONFIG"
 refused "A broken configuration is refused" "" --model claude-opus-5-5 --effort high
 
@@ -1129,9 +1115,9 @@ expect "A change the developer asks for fixes no finding" test "$status" -eq 1 -
 output="$(task back S2 --by developer --reason "The developer: another store")"
 status=$?
 expect "A change the developer asks for returns to S4, S5 or S6" test "$status" -eq 1 -a -n "$(grep -F "returns to S4, S5 or S6" <<< "$output")"
-output="$(task back S4 --by "javier" --reason "The developer: sort the splits by station")"
+output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
 status=$?
-expect "A change the developer asks for is recorded for the next candidate, with --by's value before 1.6.0" \
+expect "A change the developer asks for is recorded for the next candidate" \
   test "$status" -eq 0 -a "$(state '.directed.reason')" = "The developer: sort the splits by station" \
   -a "$(state '[.events[] | select(.event == "back")][-1].by')" = "developer" \
   -a -n "$(grep -F "Next candidate: the change the developer asked for" <<< "$output")"
@@ -1875,6 +1861,15 @@ output="$(cd "$LINKED" && env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION
   --model claude-opus-5-5 --effort high 2>&1)"
 status=$?
 expect "Synced, it starts" test "$status" -eq 0 -a -e "$LINKED/.dev/tasks/chore-linked.json"
+# A config without sync syncs nothing, where it synced four files before 3.0.0, .env.dev among them
+rm "$LINKED/.dev/tasks/chore-linked.json" "$LINKED/.env.dev"
+jq 'del(.sync)' "$CONFIG" > "$LINKED/.dev/config.json"
+hook_sees "$LINKED" ./Scripts/task.sh start --model claude-opus-5-5 --effort high
+output="$(cd "$LINKED" && env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" ./Scripts/task.sh start \
+  --model claude-opus-5-5 --effort high 2>&1)"
+status=$?
+expect "A config without sync syncs nothing, so the start passes without the main checkout's .env.dev" \
+  test "$status" -eq 0 -a -e "$LINKED/.dev/tasks/chore-linked.json"
 git -C "$REPO" worktree remove --force "$LINKED"
 git -C "$REPO" branch --quiet -D chore/linked
 rm -f "$REPO/.env.dev"

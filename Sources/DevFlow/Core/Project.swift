@@ -32,8 +32,7 @@ public struct Project: Sendable {
     snapshots = size["snapshots"].string
     flagType = json["flags"]["type"].string.flatMap { $0.isEmpty ? nil : $0 }
     flagGate = json["flags"]["gate"].string.flatMap { $0.isEmpty ? nil : $0 }
-    let sync = json["sync"].elements.compactMap(\.string)
-    syncPaths = sync.isEmpty && json["sync"] == .null ? Self.defaultSync : sync
+    syncPaths = json["sync"].elements.compactMap(\.string)
     kitRules = json["kitDependencies"].string ?? ".dev/kit-dependencies.txt"
   }
 
@@ -79,7 +78,8 @@ public struct Project: Sendable {
   public let flagType: String?
   /// flags.gate, the call a gate reads a development flag with, as a changed line writes it
   public let flagGate: String?
-  /// The files git doesn't track that every worktree needs, relative to the main checkout, globs allowed
+  /// The files git doesn't track that every worktree needs, relative to the main checkout, globs allowed, none
+  /// unless the config lists them
   public let syncPaths: [String]
   /// The Kit layer rules, relative to the root
   public let kitRules: String
@@ -108,8 +108,6 @@ public struct Project: Sendable {
   }
 
   // MARK: Internal
-
-  static let defaultSync = [".env.dev", ".env.prod", ".netrc", ".claude/settings.local.json"]
 
   /// The build names by their keys under project, as config.sh prints them
   var buildNames: [String: String] {

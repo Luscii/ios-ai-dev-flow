@@ -80,6 +80,18 @@ public struct ChangedFiles {
 
   // MARK: Internal
 
+  /// A hunk of a diff with no context: the lines it removed at the base and added now, and the base line it comes
+  /// after, the one a pure insertion follows
+  typealias Hunk = (removed: ClosedRange<Int>?, added: ClosedRange<Int>?, after: Int)
+
+  /// What signatures(in:) reads in a source: each public declaration's lines, its cases' included, each case declared
+  /// at a public enum's own depth with its enum's identity, and each public enum's identity
+  struct Signatures {
+    var ranges: [ClosedRange<Int>] = []
+    var cases: [(lines: ClosedRange<Int>, type: String)] = []
+    var enums: Set<String> = []
+  }
+
   let ctx: Context
 
   /// The package whose Sources/ hold a path: the folder before its first Sources/ when it has a Package.swift, "."
@@ -156,9 +168,141 @@ public struct ChangedFiles {
     return ranges
   }
 
+  /// The lines of each public declaration's signature in a Swift source, 1-based, in reading order: from the
+  /// attributes attached above it, through a parameter list or a return type across lines, by the brackets still
+  /// open, to the line its body's brace opens on, or with no body the line they close on when the next line doesn't
+  /// go on. A declaration is public when it says public or open, when it's a member of a public extension at its
+  /// body's depth that says none of private, fileprivate or internal, or when it's a case at a public enum's own
+  /// depth, which a switch's case, a scope deeper, never is. A public enum is one that says public or a member enum
+  /// of a public extension, and its identity is the names of the types and extensions around it and its own, joined
+  /// by dots. A public protocol counts whole, as protocols(in:) reads it. A string or a comment across lines is
+  /// skipped outside a signature, its brackets and braces uncounted, and inside one makes the rest of the file count:
+  /// read wide, never short.
+  static func signatures(in source: String) -> Signatures {
+    let lines = source.components(separatedBy: "\n")
+    var found = Signatures(ranges: protocols(in: source))
+    // The types and extensions open, each with its body's depth, the one the next brace opens, and the signature
+    // open: its first line, its attributes' included, and its enum's identity when it's a case
+    var scopes: [(name: String, depth: Int, members: Bool, isEnum: Bool)] = []
+    var opening: (name: String, members: Bool, isEnum: Bool)?
+    var open: (start: Int, type: String?)?
+    var attributes = Int?.none
+    var depth = 0
+    var brackets = 0
+    var string = false
+    var comment = false
+    for (index, line) in lines.enumerated() {
+      // The rest of a string or a comment across lines, unless the line closes it
+      var text = Substring(line)
+      if string || comment {
+        guard let end = text.range(of: string ? "\"\"\"" : "*/") else {
+          continue
+        }
+
+        (text, string, comment) = (text[end.upperBound...], false, false)
+      }
+      var code = Self.code(String(text)).replacing(#/\/\*.*?\*\//#, with: "")
+      let across = code.firstRange(of: #/\/\*|"""/#)
+      if let across {
+        (comment, string) = (code[across] == "/*", code[across] != "/*")
+        code = String(code[..<across.lowerBound])
+      }
+      let trimmed = code.trimmingCharacters(in: .whitespaces)
+      let scope = scopes.last.flatMap { $0.depth == depth ? $0 : nil }
+      if open == nil, attributes == nil {
+        brackets = 0
+      }
+      // A line inside a signature, or inside an attribute's brackets, goes on with it
+      if open == nil, attributes == nil || brackets <= 0 {
+        if let match = declaration(trimmed) {
+          let modifiers = Set(match.modifiers.split(separator: " ").map(String.init))
+          let hidden = modifiers.contains { ["private", "fileprivate", "internal"].contains($0) }
+          let isPublic =
+            modifiers.contains("public") || modifiers.contains("open") || (scope?.members == true && hidden == false)
+          let names = scopes.map(\.name)
+          if ["struct", "class", "enum", "actor", "extension", "protocol"].contains(match.keyword) {
+            opening = (match.name, match.keyword == "extension" && isPublic, match.keyword == "enum" && isPublic)
+            if match.keyword == "enum", isPublic {
+              found.enums.insert((names + [match.name]).joined(separator: "."))
+            }
+          }
+          let isCase = match.keyword == "case" && scope?.isEnum == true
+          if (isPublic && match.keyword != "protocol") || isCase {
+            open = (attributes ?? index, isCase ? names.joined(separator: ".") : nil)
+          }
+          attributes = nil
+        } else if trimmed.hasPrefix("@") {
+          attributes = attributes ?? index
+        } else if trimmed.isEmpty == false {
+          attributes = nil
+        }
+      }
+      if let first = open?.start, across != nil {
+        found.ranges.append((first + 1)...max(lines.count, first + 1))
+        break
+      }
+      var body = false
+      for character in code {
+        switch character {
+        case "(",
+          "[":
+          brackets += 1
+
+        case ")",
+          "]":
+          brackets -= 1
+
+        case "{":
+          body = body || (open != nil && brackets <= 0)
+          depth += 1
+          if let type = opening, brackets <= 0 {
+            scopes.append((type.name, depth, type.members, type.isEnum))
+            opening = nil
+          }
+
+        case "}":
+          depth -= 1
+          scopes.removeAll { $0.depth > depth }
+
+        default:
+          break
+        }
+      }
+      let following = index + 1 < lines.count ? Self.code(lines[index + 1]).trimmingCharacters(in: .whitespaces) : ""
+      let goesOn = ["{", "->", "throws", "rethrows", "async", "where"].contains { following.hasPrefix($0) }
+      if let signature = open, body || (brackets <= 0 && goesOn == false) {
+        found.ranges.append((signature.start + 1)...(index + 1))
+        if let type = signature.type {
+          found.cases.append(((signature.start + 1)...(index + 1), type))
+        }
+        (open, attributes) = (nil, nil)
+      }
+    }
+    found.ranges.sort { $0.lowerBound < $1.lowerBound }
+    return found
+  }
+
+  /// A line's code: what's left without its string literals and its // comment
+  static func code(_ line: String) -> String {
+    line.replacing(#/"(?:[^"\\]|\\.)*"/#, with: "\"\"").replacing(#/\/\/.*/#, with: "")
+  }
+
+  /// Whether a line's code, trimmed, declares something: a declaration's keyword after its attributes and modifiers
+  static func declares(_ code: String) -> Bool {
+    declaration(code) != nil
+  }
+
+  /// The modifiers, the keyword and the name of the declaration a line's code, trimmed, starts, past its attributes
+  static func declaration(_ code: String) -> (modifiers: Substring, keyword: String, name: String)? {
+    let declaration =
+      #/(?:@[\w.]+(?:\([^()]*\))?\s*)*((?:[a-z]+(?:\([a-z]+\))?\s+)*)(func|init|subscript|var|let|typealias|struct|class|enum|actor|extension|protocol|case)\b\s*([\w.]*)/#
+    return code.prefixMatch(of: declaration).map { ($0.1, String($0.2), String($0.3)) }
+  }
+
   /// The lines each hunk of a diff with no context (-U0) removed, at the base, and added, now, 1-based: none on
-  /// a side whose count is 0, and one when its count is left out
-  static func hunks(_ diff: String) -> [(removed: ClosedRange<Int>?, added: ClosedRange<Int>?)] {
+  /// a side whose count is 0, and one when its count is left out. And the base line it comes after: the one a pure
+  /// insertion follows, or the one before the first it removes
+  static func hunks(_ diff: String) -> [Hunk] {
     diff.split(separator: "\n").compactMap { line in
       guard let match = line.firstMatch(of: #/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/#) else {
         return nil
@@ -169,23 +313,86 @@ public struct ChangedFiles {
         let length = count.map { Int($0) ?? 0 } ?? 1
         return length > 0 ? first...(first + length - 1) : nil
       }
-      return (lines(match.1, match.2), lines(match.3, match.4))
+      let removed = lines(match.1, match.2)
+      return (removed, lines(match.3, match.4), (Int(match.1) ?? 0) - (removed == nil ? 0 : 1))
     }
   }
 
   /// Whether a hunk removed lines inside a declaration at the base, or added lines inside one now
-  static func touches(
-    _ hunks: [(removed: ClosedRange<Int>?, added: ClosedRange<Int>?)], before: [ClosedRange<Int>],
-    now: [ClosedRange<Int>],
-  ) -> Bool {
+  static func touches(_ hunks: [Hunk], before: [ClosedRange<Int>], now: [ClosedRange<Int>]) -> Bool {
     hunks.contains { hunk in
       before.contains { hunk.removed?.overlaps($0) == true } || now.contains { hunk.added?.overlaps($0) == true }
     }
   }
 
-  /// Whether a hunk of the changes falls inside a public protocol declaration in a package's Sources/, tests left
-  /// out: a line it removed inside one at the base, or a line it added inside one now. An untracked file is all added.
-  func touchesPublicProtocol(project: Project) -> Bool {
+  /// Whether the hunks change a public declaration as the base has it: a line they remove inside one, a line they
+  /// insert between two of its lines, an attribute they insert that attaches to one, wherever the hunks fall, or a
+  /// case they insert into a public enum, at the enum's own depth. A new declaration, its attributes included,
+  /// breaks no thin package, and neither does a new enum
+  static func changes(_ hunks: [Hunk], in base: Signatures, now: [String]) -> Bool {
+    let inserted = hunks.compactMap { $0.added?.clamped(to: 1...now.count) }
+    let cases = signatures(in: now.joined(separator: "\n")).cases  // the current source's, each with its enum
+    return hunks.contains { hunk in
+      base.ranges.contains { range in
+        hunk.removed.map(range.overlaps) ?? (range.lowerBound <= hunk.after && hunk.after < range.upperBound)
+      }
+    }
+      || inserted.joined().contains { line in
+        guard code(now[line - 1]).trimmingCharacters(in: .whitespaces).hasPrefix("@"),
+          let target = attached(from: line, in: now), inserted.allSatisfy({ $0.contains(target) == false })
+        else {
+          return false
+        }
+
+        return base.ranges.contains { $0.contains(position(of: target, in: hunks)) }
+      }
+      || cases.contains { item in base.enums.contains(item.type) && inserted.contains { $0.overlaps(item.lines) } }
+  }
+
+  /// The line of the declaration an attribute on `line` attaches to, reading attributes as `protocols(in:)` does:
+  /// past lines of code that start with @, the rest of an attribute's parentheses, and the blank and comment lines
+  /// between them, a block comment's included. A line that declares is the declaration's, the attribute's own too
+  static func attached(from line: Int, in lines: [String]) -> Int? {
+    var comment = false
+    var parens = 0
+    for index in (line - 1)..<lines.count {
+      let code = Self.code(lines[index]).trimmingCharacters(in: .whitespaces)
+      let commented = comment || code.hasPrefix("/*")
+      comment = code.contains("*/") ? false : comment || code.contains("/*")
+      if declares(code) || (parens == 0 && code.isEmpty == false && code.first != "@" && commented == false) {
+        return index + 1
+      }
+      parens += code.count(where: { $0 == "(" }) - code.count(where: { $0 == ")" })
+    }
+    return nil
+  }
+
+  /// The base line of a line the hunks leave as it was: its line now, less the lines the hunks above it insert,
+  /// plus those they remove. A pure deletion is above it when the base's line after the deletion is
+  static func position(of line: Int, in hunks: [Hunk]) -> Int {
+    var base = line
+    for hunk in hunks where (hunk.added?.lowerBound ?? (hunk.removed?.lowerBound ?? 0) - (base - line)) <= line {
+      base += (hunk.removed?.count ?? 0) - (hunk.added?.count ?? 0)
+    }
+    return base
+  }
+
+  /// publicProtocols' check: whether a hunk falls inside a public protocol declaration, a line it removed inside
+  /// one at the base or a line it added inside one now
+  static func protocolChange(_ hunks: [Hunk], base: String?, now: String) -> Bool {
+    touches(hunks, before: base.map { protocols(in: $0) } ?? [], now: protocols(in: now))
+  }
+
+  /// publicAPI's check: whether the hunks change a public declaration as the base has it (changes(_:in:now:)). A
+  /// file with no base is all new, so it changes none
+  static func apiChange(_ hunks: [Hunk], base: String?, now: String) -> Bool {
+    base.map { changes(hunks, in: signatures(in: $0), now: now.components(separatedBy: "\n")) } ?? false
+  }
+
+  /// Whether a check finds its change in a Swift file of a package's Sources/, tests left out, given the file's
+  /// hunks with no context, its text at the base, nil when it has none, and its text now. An untracked file is all
+  /// added.
+  func touchesPublic(project: Project, _ check: ([Hunk], _ base: String?, _ now: String) -> Bool) -> Bool {
     let untracked = Set(
       ctx.gitOutput(["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"]).lines
     )
@@ -200,11 +407,9 @@ public struct ChangedFiles {
       let before = ctx.gitOutput(["show", "\(base):\(path)"])
       let hunks =
         untracked.contains(path)
-        ? [(removed: nil, added: 1...Int.max)]
+        ? [(removed: nil, added: 1...Int.max, after: 0)]
         : Self.hunks(ctx.gitOutput(["diff", "-U0", "--no-renames", base, "--", path]).stdout)
-      return Self.touches(
-        hunks, before: before.succeeded ? Self.protocols(in: before.stdout) : [], now: Self.protocols(in: now),
-      )
+      return check(hunks, before.succeeded ? before.stdout : nil, now)
     }
   }
 }

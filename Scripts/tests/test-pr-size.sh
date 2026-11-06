@@ -114,6 +114,16 @@ lines 20 > ModelKit/Sources/ModelKit/Models/Schema/Workout_1_2_0.swift
 check "A config without the size patterns counts a test-helper package and a frozen snapshot, and no text file under Sources/, with 2.2.0's frozenSnapshots read no more" \
   0 30 ./Scripts/pr-size.sh
 
+# What size.counted names counts whatever its kind, as dev-flow's config counts its templates, and a test there
+# still doesn't
+new_repo
+jq '.size.counted = "^Templates/"' .dev/config.json > .dev/next.json && mv .dev/next.json .dev/config.json
+commit_all "Count the templates" && git update-ref refs/remotes/origin/main HEAD
+mkdir -p Templates/Tool/Tests/ToolTests
+lines 12 > Templates/AGENTS.md
+lines 40 > Templates/Tool/Tests/ToolTests/ToolTests.swift
+check "A template size.counted names counts whatever its kind, and a test under it doesn't" 0 12 ./Scripts/pr-size.sh
+
 new_repo
 git rm -q Kit/Sources/Kit/Big.swift
 check "deletions are free" 0 0 ./Scripts/pr-size.sh

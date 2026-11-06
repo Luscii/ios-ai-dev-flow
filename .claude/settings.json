@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev\" pre-tool-use",
+            "timeout": 600,
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"
+      }
+    ]
+  }
+}

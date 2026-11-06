@@ -1,8 +1,8 @@
 {
-  "about": "Who works each stage of a task, and who reviews. Every stage a session owns runs on the session's own model and effort, saved when task.sh starts the task. Only reviews run on the other family's reviewer below. A task with any of the risks below needs a design and its architecture review before it's implemented: detect is what the changes show it by, and approval what the developer still decides. Checks are the project scripts S5 runs on the candidate's commit, from the worktree's root. A task keeps the settings it started with: an edit here applies to new tasks. See \"Task progress\" in Docs/development-process.md.",
+  "about": "Who works each stage of a task, and who reviews. Every stage a session owns runs on the session's own model and effort, saved when task.sh starts the task. Only reviews run on the reviewer below, of another family unless its reason says why the session's own. A task with any of the risks below needs a design and its architecture review before it's implemented: detect is what the changes show it by, and approval what the developer still decides. Checks are the project scripts S5 runs on the candidate's commit, from the worktree's root. A task keeps the settings it started with: an edit here applies to new tasks. See \"Task progress\" in Docs/development-process.md.",
   "project": {
     "name": "Summit",
-    "bundleID": "com.hatilustudio.summit",
+    "bundleID": "com.example.summit",
     "platforms": [
       "ios",
       "watchos"

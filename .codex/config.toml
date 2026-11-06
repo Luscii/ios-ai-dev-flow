@@ -1,0 +1,14 @@
+# <!-- dev-flow 3.0.0 -->
+# The flow's entries, which dev install writes between the dev-flow markers. The rest of the file is the project's:
+# keep its own keys above the block, since TOML reads a key below a table as that table's.
+
+# The flow's guardrails: before each shell command and patch, `dev pre-tool-use` denies the moves only the developer or
+# publish.sh makes. Codex runs it once you trust it with /hooks. See "Guardrails" in Docs/development-process.md
+[[hooks.PreToolUse]]
+matcher = "^(Bash|apply_patch)$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = '"$(git rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev" pre-tool-use'
+statusMessage = "Checking the command against the flow's guardrails"
+# <!-- /dev-flow -->

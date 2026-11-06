@@ -195,8 +195,6 @@ public enum EvidenceCommand {
   /// The images every browser shows, and so the captures' page: a capture is one of them
   static let shownExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
 
-  /// Whether a capture shows the source of a tree: the tree it was taken of, or a later one whose changes
-  /// touch none of the sources it names
   /// Takes in what a verify-ui step left in its captures folder: each image under previews/ and simulator/, with
   /// the caption captions.json ({"<file>": "<text>"}) gives it, as a capture of the worktree's source now, and none
   /// when an image has no caption or is one a browser doesn't show. Returns how many.
@@ -342,6 +340,8 @@ public enum EvidenceCommand {
       .replacing("\"", with: "&quot;")
   }
 
+  /// Whether a capture shows the source of a tree: the tree it was taken of, or a later one whose changes
+  /// touch none of the sources it names
   static func shows(_ capture: JSON, tree: String, ctx: Context) -> Bool {
     guard let taken = capture["tree"].string else {
       return false

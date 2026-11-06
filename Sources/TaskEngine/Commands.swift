@@ -19,7 +19,7 @@ extension TaskState {
     }
 
     if checklist.elements.contains(where: {
-      ["session", "reviewer", "developer"].contains(role($0["owner"].string) ?? "") == false
+      ["session", "reviewer", "developer"].contains($0["owner"].string ?? "") == false
     }) {
       throw TaskError("Every stage in .dev/config.json is owned by the session, the reviewer, or the developer")
     }
@@ -79,8 +79,11 @@ extension TaskState {
                 (value.int ?? 0) >= 1 && detectors["lines"] != nil
               case "lines":
                 (value.int ?? -1) >= 0 && detectors["kits"] != nil
-              case "publicProtocols":
+              case "publicAPI",
+                "publicProtocols":
                 value.bool == true
+              case "pattern":
+                value.string.flatMap { try? NSRegularExpression(pattern: $0) } != nil
               default:
                 false
               }
@@ -91,7 +94,7 @@ extension TaskState {
         }
       if readable == false {
         throw TaskError(
-          "risks.\(risk).detect in .dev/config.json is neither a pattern nor detectors the flow knows: {\"kits\": <count>, \"lines\": <count>}, {\"publicProtocols\": true}"
+          "risks.\(risk).detect in .dev/config.json is neither a pattern nor detectors the flow knows: {\"kits\": <count>, \"lines\": <count>}, {\"publicProtocols\": true}, {\"publicAPI\": true}, and a \"pattern\" beside them"
         )
       }
       if settings["ownPR"] != .null, settings["ownPR"].array?.allSatisfy({ $0.string != nil }) != true {
@@ -100,7 +103,7 @@ extension TaskState {
     }
     var stages = checklist.elements.map { stage -> JSON in
       var stage = stage
-      stage.merge(["owner": .string(role(stage["owner"].string) ?? ""), "status": "pending", "history": []])
+      stage.merge(["status": "pending", "history": []])
       return stage
     }
     var state = TaskState(

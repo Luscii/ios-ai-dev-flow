@@ -1,0 +1,17 @@
+# SwiftLint's default rules, less the ones the formatters or the code's conventions break, each with why: the S5
+# lint check, ./Scripts/lint.sh
+included: [Sources, Tests, Package.swift, Templates]
+disabled_rules:
+  - line_length # The formatters wrap at 120 columns but keep a string whole, so a grep finds a refusal by its words
+  - trailing_comma # swift-format writes one in a multi-line literal or argument list, the formatters' own style
+  - opening_brace # swift-format puts a multi-line condition's { on a line of its own
+  - identifier_name # The code's short names on purpose (pr, s7, i, at, to, fd), and Swift Testing's raw test names
+  # The length and complexity metrics: a command is one function read top to bottom, and a gate one switch over the
+  # stages, which the code's conventions keep in shape. Splitting them to fit a number is what the size rule forbids
+  - function_body_length
+  - cyclomatic_complexity
+  - file_length
+  - type_body_length
+  - function_parameter_count
+  - large_tuple # A tuple of three or more named fields is the code's light record, as in Agents.builtIn
+  - optional_data_string_conversion # String(decoding:as:) reads a process's output with replacement characters, on purpose

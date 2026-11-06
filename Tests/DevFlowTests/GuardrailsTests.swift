@@ -411,7 +411,7 @@ struct GuardrailsTests {
         "Stop": [["hooks": [["type": "command", "command": "./done.sh"]]]],
       ],
     ]
-    let guarded = Setup.guarded(settings)
+    let guarded = Setup.guarded(settings, command: Setup.guardCommand)
     #expect(guarded?["permissions"] == settings["permissions"])
     #expect(guarded?["hooks"]["Stop"] == settings["hooks"]["Stop"])
     #expect(guarded?["hooks"]["PreToolUse"].array?.count == 2)
@@ -423,8 +423,13 @@ struct GuardrailsTests {
           "hooks": [["type": "command", "command": .string(Setup.guardCommand), "timeout": 600]],
         ]
     )
-    #expect(guarded.flatMap(Setup.guarded) == nil)
-    #expect(Setup.guarded([:])?["hooks"]["PreToolUse"].array?.count == 1)
+    #expect(guarded.flatMap { Setup.guarded($0, command: Setup.guardCommand) } == nil)
+    #expect(Setup.guarded([:], command: Setup.guardCommand)?["hooks"]["PreToolUse"].array?.count == 1)
+    // In the framework's own checkout, the guard is the main checkout's tool, under the same matcher
+    #expect(
+      Setup.guarded([:], command: Setup.frameworkGuardCommand)?["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        == .string(Setup.frameworkGuardCommand)
+    )
   }
 
   @Test(arguments: [nil, "", "*", ".*", "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"] as [String?])
@@ -433,7 +438,7 @@ struct GuardrailsTests {
     if let matcher {
       entry["matcher"] = .string(matcher)
     }
-    #expect(Setup.guarded(["hooks": ["PreToolUse": [entry]]]) == nil)
+    #expect(Setup.guarded(["hooks": ["PreToolUse": [entry]]], command: Setup.guardCommand) == nil)
   }
 
   @Test(
@@ -452,7 +457,7 @@ struct GuardrailsTests {
     ] as [JSON]
   )
   func `the guard's hook elsewhere gives way to the guard's entry`(entry: JSON) {
-    let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]])
+    let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]], command: Setup.guardCommand)
     #expect(guarded?["hooks"]["PreToolUse"].array?.count == 1)
     #expect(guarded?["hooks"]["PreToolUse"][0]["matcher"] == "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit")
   }
@@ -468,7 +473,7 @@ struct GuardrailsTests {
         ]
       ]
     ]
-    let guarded = Setup.guarded(settings)
+    let guarded = Setup.guarded(settings, command: Setup.guardCommand)
     #expect(
       guarded?["hooks"]["PreToolUse"]
         == [
@@ -477,16 +482,20 @@ struct GuardrailsTests {
           ["matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit", "hooks": [guardHook]],
         ]
     )
-    #expect(guarded.flatMap(Setup.guarded) == nil)
+    #expect(guarded.flatMap { Setup.guarded($0, command: Setup.guardCommand) } == nil)
     // A project whose matcher already covers every tool keeps its settings as they are
     for matcher in [".*", "*"] {
-      #expect(Setup.guarded(["hooks": ["PreToolUse": [["matcher": .string(matcher), "hooks": [guardHook]]]]]) == nil)
+      #expect(
+        Setup.guarded(
+          ["hooks": ["PreToolUse": [["matcher": .string(matcher), "hooks": [guardHook]]]]], command: Setup.guardCommand,
+        ) == nil
+      )
     }
   }
 
   @Test func `another command beside the guard's stays`() {
     let entry: JSON = ["matcher": "Bash", "hooks": [["type": "command", "command": "./Scripts/dev pre-tool-use"]]]
-    let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]])
+    let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]], command: Setup.guardCommand)
     #expect(guarded?["hooks"]["PreToolUse"].array?.count == 2)
     #expect(guarded?["hooks"]["PreToolUse"][0] == entry)
   }

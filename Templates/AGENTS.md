@@ -67,7 +67,8 @@ The hard rules:
   one is a dev-flow PR. This project's own specifics for a skill go in
   `.dev/skills/<skill>.md`, which the skill reads with itself, and those several
   skills share in `.dev/datasets.md` and `.dev/platforms.md`. A skill only this
-  project has stays a folder of its own in `.agents/skills`.
+  project has stays a folder of its own in `.agents/skills`, with a link to it in
+  `.claude/skills` (`../../.agents/skills/<skill>`), so both agents read it.
 {{apple}}
 - Before the PR, the reviewer reviews the work locally: `flow.sh` hands a risky
   task's design to it at S3, and the committed candidate, with its checks and
@@ -119,8 +120,8 @@ checkout's setup against the framework version it pins.
 ```
 
 - Prefix any script with `DEBUG=1` for verbose output.
-- Before pushing, run the checks `.dev/config.json` names, which the candidate's
-  gate (S5) runs on the commit: {{checks}}.
+- The checks `.dev/config.json` names are the candidate's gate (S5), which `flow.sh`
+  runs on its commit: {{checks}}. `./Scripts/task.sh check <name>` runs one again.
 - The flow is the same in every project; this project's own scripts are its steps
   under `steps` in `.dev/config.json`, or `Scripts/<step>.sh` by convention: `check`
   (S5, S8), `verify-ui` (S6, run by `task.sh candidate` for a visual candidate, with

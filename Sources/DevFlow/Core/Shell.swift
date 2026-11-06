@@ -121,18 +121,17 @@ public enum Shell {
 
   /// Runs a command and reads what it printed, in the folder given or the current one
   public static func capture(
-    _ arguments: [String], in directory: String? = nil, environment: [String: String], input: String? = nil,
+    _ arguments: [String], in directory: String? = nil, environment: [String: String],
     errorOutput: ErrorOutput = .capture,
   ) -> Output {
     let output = Pipe()
     // Its own pipe, read apart so neither stream can fill up while the other is read; merged after the fact
     let errorPipe = errorOutput == .capture || errorOutput == .merge ? Pipe() : nil
-    let inputPipe = input.map { _ in Pipe() }
     let child: Child
     do {
       child = try Child(
-        arguments, in: directory, environment: environment,
-        input: inputPipe?.fileHandleForReading ?? FileHandle.nullDevice, output: output.fileHandleForWriting,
+        arguments, in: directory, environment: environment, input: FileHandle.nullDevice,
+        output: output.fileHandleForWriting,
         errorOutput: errorPipe?.fileHandleForWriting
           ?? (errorOutput == .discard ? FileHandle.nullDevice : FileHandle.standardError),
       )
@@ -142,7 +141,6 @@ public enum Shell {
     // The child's ends are its alone now, so each read ends when it exits
     try? output.fileHandleForWriting.close()
     try? errorPipe?.fileHandleForWriting.close()
-    try? inputPipe?.fileHandleForReading.close()
     let errors = Buffer()
     let reading = DispatchGroup()
     if let errorPipe {
@@ -152,12 +150,6 @@ public enum Shell {
       Thread.detachNewThread {
         errors.data = errorPipe.fileHandleForReading.readDataToEndOfFile()
         reading.leave()
-      }
-    }
-    if let input, let inputPipe {
-      Thread.detachNewThread {
-        try? inputPipe.fileHandleForWriting.write(contentsOf: Data(input.utf8))
-        try? inputPipe.fileHandleForWriting.close()
       }
     }
     var data = output.fileHandleForReading.readDataToEndOfFile()
@@ -237,7 +229,10 @@ public enum Shell {
     logged(["bash", "-c", command], in: directory, environment: environment, to: log)
   }
 
-  /// Runs a command with both its outputs in a log file
+  /// Runs a command with both its outputs in a log file, under `caffeinate -i` when the environment's PATH has it,
+  /// so the Mac doesn't sleep while it runs: caffeinate starts the command as its child, holds the assertion while
+  /// it runs, and exits with its status, which ends the assertion. An interruption reaches the command through it.
+  /// Without caffeinate the command runs as it is
   public static func logged(_ arguments: [String], in directory: String, environment: [String: String], to log: String)
     -> Int32
   {
@@ -247,8 +242,9 @@ public enum Shell {
     }
 
     defer { try? handle.close() }
+    let awake = which("caffeinate", environment: environment) == nil ? [] : ["caffeinate", "-i"]
     return stream(
-      arguments, in: directory, environment: environment, output: handle, errorOutput: handle,
+      awake + arguments, in: directory, environment: environment, output: handle, errorOutput: handle,
       input: FileHandle.nullDevice,
     )
   }
