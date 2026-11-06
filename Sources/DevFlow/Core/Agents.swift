@@ -42,9 +42,10 @@ enum Agents {
   }
 
   /// Why the review command can't run here, or nil: an adapter's CLI isn't on PATH, or a script's program, its
-  /// first word, isn't executable, from the worktree's root when it names a path
+  /// first word as bash reads it, quotes and escapes removed, isn't executable, from the worktree's root when it
+  /// names a path
   static func unavailable(_ command: String, ctx: Context) -> String? {
-    let program = command.split(separator: " ").first.map(String.init) ?? command
+    let program = ShellCommands(command).commands.first?.first ?? command
     let path = program.contains("/") && program.hasPrefix("/") == false ? "\(ctx.root)/\(program)" : program
     return ctx.which(path) == nil ? "\(program) isn't installed or can't run here" : nil
   }

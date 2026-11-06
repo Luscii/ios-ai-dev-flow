@@ -71,13 +71,22 @@ struct AgentsTests {
     let (fixture, ctx) = Self.context()
     fixture.write("bin/codex", "#!/bin/bash\n")
     fixture.write("Scripts/review-other.sh", "#!/bin/bash\n")
-    for file in ["bin/codex", "Scripts/review-other.sh"] {
+    fixture.write("Scripts/my review.sh", "#!/bin/bash\n")
+    for file in ["bin/codex", "Scripts/review-other.sh", "Scripts/my review.sh"] {
       try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: "\(fixture.root)/\(file)")
     }
     let path = ctx.with(["PATH": "\(fixture.root)/bin"])
     #expect(Agents.unavailable("codex", ctx: path) == nil)
     #expect(Agents.unavailable("claude", ctx: path) == "claude isn't installed or can't run here")
     #expect(Agents.unavailable("./Scripts/review-other.sh --profile work", ctx: path) == nil)
+    // Its first word as bash reads it: quoted, or a path with an escaped or quoted space
+    #expect(Agents.unavailable(#""./Scripts/review-other.sh" --profile work"#, ctx: path) == nil)
+    #expect(Agents.unavailable(#"./Scripts/my\ review.sh --profile work"#, ctx: path) == nil)
+    #expect(Agents.unavailable(#"'./Scripts/my review.sh'"#, ctx: path) == nil)
+    #expect(
+      Agents.unavailable(#""./Scripts/no review.sh""#, ctx: path)
+        == "./Scripts/no review.sh isn't installed or can't run here"
+    )
     #expect(
       Agents.unavailable("./Scripts/missing.sh", ctx: path) == "./Scripts/missing.sh isn't installed or can't run here"
     )
