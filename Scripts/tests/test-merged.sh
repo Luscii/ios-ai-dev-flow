@@ -228,18 +228,20 @@ answer() {
     > "$TMP/fake/pr-$NUMBER.json"
 }
 
-# merge [squash]: the PR merged on origin's main as GitHub merges it, with a merge commit or squashed, and gh saying so
+# merge [squash] [head]: the PR merged on origin's main as GitHub merges it, with a merge commit or squashed, and gh
+# saying so. Its head is the branch's, or the one given, which GitHub keeps as refs/pull/<number>/head
 merge() {
   local head
-  head="$(git -C "$WT" rev-parse HEAD)"
+  head="${2:-$(git -C "$WT" rev-parse HEAD)}"
+  git -C "$MAIN" push --quiet origin "+$head:refs/pull/$NUMBER/head"
   git -C "$MAIN" fetch --quiet origin main
   git -C "$MAIN" merge --quiet --ff-only origin/main
   if [ "${1:-}" = squash ]; then
-    git -C "$MAIN" merge --quiet --squash "feat/$SLUG" > /dev/null
+    git -C "$MAIN" merge --quiet --squash "$head" > /dev/null
     git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Splits of $SLUG (#$NUMBER)"
   else
     git -C "$MAIN" -c user.name=Test -c user.email=test@example.com merge --quiet --no-ff \
-      -m "Merge pull request #$NUMBER from summit/feat/$SLUG" "feat/$SLUG"
+      -m "Merge pull request #$NUMBER from summit/feat/$SLUG" "$head"
   fi
   git -C "$MAIN" push --quiet origin main
   MERGE="$(git -C "$MAIN" rev-parse HEAD)"
@@ -336,8 +338,14 @@ git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -am
 output="$(merged)"
 status=$?
 expect "A commit after the PR's head is in no PR, so the branch is kept" \
-  '[ "$status" -eq 1 ] && says "but PR #151 merged" && says "Ask the developer what becomes of them" && unchanged'
+  '[ "$status" -eq 1 ] && says "doesn'"'"'t hold: they'"'"'re in no PR" && says "Ask the developer what becomes of them" && unchanged'
+git -C "$TMP/origin.git" update-ref -d refs/pull/151/head
+output="$(merged)"
+status=$?
+expect "A head that can't be fetched to compare is refused" \
+  '[ "$status" -eq 1 ] && says "couldn'"'"'t be fetched to compare them (pull/151/head)" && unchanged'
 git -C "$WT" checkout --quiet -B feat/race-splits HEAD~1
+git -C "$MAIN" push --quiet origin "$(git -C "$WT" rev-parse HEAD):refs/pull/151/head"
 
 echo "// A draft" > "$WT/Summit/Draft.swift"
 output="$(merged)"
@@ -427,6 +435,17 @@ expect "A squash merge counts the size pr-size gave at the PR's head, and its br
   '[ "$status" -eq 0 ] && done_with race-splits-01-screen "$comment" && ticked race-splits-01-screen && gone'
 expect "The vault is found as the config's whole path without the file, as configs named it before 1.6.0" \
   'ticked race-splits-01-screen'
+
+# A PR whose head the developer moved past the branch on GitHub holds every commit of the branch, which merged fetches
+# to compare: the merge is recorded
+clean
+ready race-ahead race-splits-01-screen 156
+D="$(git -C "$WT" -c user.name=Test -c user.email=test@example.com commit-tree -p HEAD -m "On GitHub" "HEAD^{tree}")"
+merge "" "$D"
+output="$(merged)"
+status=$?
+expect "A PR whose head the developer moved past the branch on GitHub is recorded" \
+  '[ "$status" -eq 0 ] && ticked race-splits-01-screen && gone'
 
 # A note without an estimate, and an Xcode status that can't be read
 clean
@@ -600,6 +619,23 @@ expect "A main checkout on another branch is warned of and left on it, with noth
     && [ "$(git -C "$MAIN" branch --show-current)" = "elsewhere" ] && [ "$(git -C "$MAIN" rev-parse elsewhere)" = "$MERGE" ] && gone'
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D elsewhere
+
+# The developer renames the version on GitHub, in a commit on the PR's head the branch doesn't have: the merge
+# releases the version its merge commit's changelog names, while the worktree's still names 1.6.0, tagged already
+clean
+ready race-version race-splits-01-screen 165
+GIT_INDEX_FILE="$TMP/index" git -C "$WT" read-tree HEAD
+blob="$(sed 's/^## 1\.6\.0$/## 1.6.1/' "$WT/CHANGELOG.md" | git -C "$WT" hash-object -w --stdin)"
+GIT_INDEX_FILE="$TMP/index" git -C "$WT" update-index --cacheinfo "100644,$blob,CHANGELOG.md"
+D="$(git -C "$WT" -c user.name=Test -c user.email=test@example.com commit-tree -p HEAD -m "1.6.1" \
+  "$(GIT_INDEX_FILE="$TMP/index" git -C "$WT" write-tree)")"
+rm "$TMP/index"
+merge "" "$D"
+output="$(merged)"
+status=$?
+expect "A merge whose PR head changed the changelog's version on GitHub releases that version" '[ "$status" -eq 0 ] \
+  && says "as 1.6.1 and pushed it" && [ "$(git -C "$TMP/origin.git" rev-parse 1.6.1)" = "$MERGE" ] \
+  && grep -qF "released as 1.6.1 (tagged 2026-11-04 as \`${MERGE:0:7}\`, PR #165)" "$BACKLOG" && gone'
 
 # A main with a commit of its own can't fast-forward: the pull warns, and the merge is recorded all the same
 clean

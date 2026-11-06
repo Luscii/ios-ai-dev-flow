@@ -175,6 +175,14 @@ struct PRSizeTests {
     #expect(CountedFiles.isCounted(path, project: summit) == false)
   }
 
+  @Test func `a project with no size keys counts a test helpers' package, and no text file under Sources`() {
+    let plain = Project(json: .null)
+    let helper = "TestSupportKit/Sources/TestSupportKit/TestModelContainer.swift"
+    #expect(CountedFiles.isCounted(helper, project: plain))
+    #expect(CountedFiles.isTest(helper, project: plain) == false)
+    #expect(CountedFiles.isCounted("Kit/Sources/Kit/Resources/prompt-v1.txt", project: plain) == false)
+  }
+
   @Test func `a rename counts only its changed lines, and a binary file none`() {
     let numstat = "300\t0\tKit/New.swift\0" + "1\t0\t\0Kit/Big.swift\0Kit/Moved.swift\0" + "-\t-\tLogo.png\0"
     let counts = PRSizeCommand.parse(numstat).map { "\($0.added) \($0.path)" }

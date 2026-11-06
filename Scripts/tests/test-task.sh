@@ -356,6 +356,10 @@ refused "A checklist whose stages aren't the ones the gates name, in their order
   "has the stages S2, S3, S4, S5, S6, S7, S8, PR, S9, S10, S1, and the gates work S1, S2, S3" \
   --model claude-opus-5-5 --effort high
 reset
+configure '.size.counted = "("'
+refused "A size pattern that doesn't compile is refused at the start" \
+  "size.counted in .dev/config.json isn't a pattern the size count can match: (" --model claude-opus-5-5 --effort high
+reset
 
 # The developer's role before 1.6.0 still reads, from a config and from a saved task, and the first save
 # writes it as developer
@@ -1445,6 +1449,29 @@ status=$?
 expect "--logic-unchanged applies to the Kits' detector" test "$status" -eq 0 \
   -a "$(state '.classification.unchanged | join(",")')" = "kits"
 
+# The detector counts by the config the task started with, so an edit of the size rules after the start can't hide
+# a substantial change across Kits from S4
+reset
+configure '.risks.kits.detect = {kits: 2, lines: 3}'
+cp "$CONFIG" "$TMP/started.json"
+task start --model claude-opus-5-5 --effort high > /dev/null
+task classify routine --reason "Two Kits, before any change" > /dev/null
+task stage S4 active > /dev/null
+change AlphaKit/Sources/AlphaKit/Alpha.swift "$(printf 'let alpha%s = 1\n' 1 2 3 4)"
+change AlphaKit/Tests/AlphaKitTests/AlphaTests.swift "// Alpha's tests"
+change BetaKit/Sources/BetaKit/Beta.swift "$(printf 'let beta%s = 1\n' 1 2 3 4)"
+change BetaKit/Tests/BetaKitTests/BetaTests.swift "// Beta's tests"
+for edit in '.size.tests = "^(AlphaKit|BetaKit)/"' '.size.snapshots = "^(AlphaKit|BetaKit)/"' \
+  '.size.uncounted += ["AlphaKit/", "BetaKit/"]'; do
+  cp "$TMP/started.json" "$CONFIG"
+  configure "$edit"
+  output="$(task stage S4 completed)"
+  status=$?
+  expect "An edit of the size rules after the start can't hide a substantial change across Kits from S4: $edit" \
+    test "$status" -eq 1 -a "$(state '.stages[3].status')" = "active" \
+    -a -n "$(grep -F "a substantial change across several Kits, which the classification left out" <<< "$output")"
+done
+
 # A change inside a public protocol in a Kit's sources shows a change to a shared service contract
 reset
 task start --model claude-opus-5-5 --effort high > /dev/null
@@ -1533,6 +1560,38 @@ expect "A test the change adds, uncommitted too, completes S4 with nothing to re
   -a "$(gstate '.stages[3].tests // "none"')" = "none" -a -z "$(grep -F "no tests:" <<< "$output")"
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Remove the race"
+
+# A path the config's size.tests matches holds tests for S4, as the task started with it, so an edit after the
+# start can't loosen S4. Its branch has no other test, as the gates' branch has by now
+git -C "$REPO" checkout --quiet -b chore/size-tests origin/main
+SIZE_TESTS="$REPO/.dev/tasks/chore-size-tests.json"
+configure '.size.tests = "^Fixtures/"'
+task start --model claude-opus-5-5 --effort high > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+task stage S4 active > /dev/null
+change Sources/X.swift "struct X {}"
+change Fixtures/Helper.swift "// The fixtures' helper"
+output="$(task stage S4 completed)"
+status=$?
+expect "A change in a path size.tests matches is a test for S4" test "$status" -eq 0 \
+  -a "$(jq -r '.stages[3].status' "$SIZE_TESTS")" = "completed"
+rm -rf "$SIZE_TESTS" "$REPO/Sources" "$REPO/Fixtures"
+cp "$TMP/workflow.json" "$CONFIG"
+task start --model claude-opus-5-5 --effort high > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+task stage S4 active > /dev/null
+change Sources/X.swift "struct X {}"
+change Fixtures/Helper.swift "// The fixtures' helper"
+configure '.size.tests = "^Fixtures/"'
+output="$(task stage S4 completed)"
+status=$?
+expect "but not once the config says so only after the start, since S4 reads the config the task started with" \
+  test "$status" -eq 1 -a "$(jq -r '.stages[3].status' "$SIZE_TESTS")" = "active" \
+  -a -n "$(grep -F "Swift outside tests (Fixtures/Helper.swift, Sources/X.swift) and no test" <<< "$output")"
+rm -rf "$SIZE_TESTS" "$REPO/.dev/tasks/chore-size-tests" "$REPO/Sources" "$REPO/Fixtures"
+cp "$TMP/workflow.json" "$CONFIG"
+git -C "$REPO" checkout --quiet chore/gates
+git -C "$REPO" branch --quiet -D chore/size-tests
 
 # A candidate without UI whose changes ui.detect matches says what keeps every screen the same
 gates_task

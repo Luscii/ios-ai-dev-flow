@@ -178,12 +178,13 @@ public struct ChangedFiles {
 
   /// Whether a hunk of the changes falls inside a public protocol declaration in a Kit's Sources/, tests left out:
   /// a line it removed inside one at the base, or a line it added inside one now. An untracked file is all added.
-  func touchesPublicProtocol() -> Bool {
+  func touchesPublicProtocol(project: Project) -> Bool {
     let untracked = Set(
       ctx.gitOutput(["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"]).lines
     )
     return changedPaths().contains { path in
-      guard path.hasSuffix(".swift"), Self.kit(of: path) != nil, CountedFiles.isTest(path) == false else {
+      guard path.hasSuffix(".swift"), Self.kit(of: path) != nil, CountedFiles.isTest(path, project: project) == false
+      else {
         return false
       }
 

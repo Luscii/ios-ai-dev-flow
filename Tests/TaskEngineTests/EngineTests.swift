@@ -696,6 +696,49 @@ struct TitleTests {
   }
 }
 
+// MARK: - SizeApprovalTests
+
+/// The developer's approval of a size past the limit, recorded on the task with its count, which its later size
+/// checks read
+struct SizeApprovalTests {
+  @Test func `a state 2.2.0 saved has no approval, and its checklist no size line`() throws {
+    let saved = try started().json
+    #expect(saved["sizeApprovals"] == .null)
+    let state = TaskState(json: saved, now: "2026-11-06T10:00:00Z")
+    #expect(state.sizeApproval == .null)
+    #expect(state.show().contains("Size:") == false)
+  }
+
+  @Test func `the last approval is the current one, with every field, its event, and its line on the checklist`()
+    throws
+  {
+    var state = try started()
+    state.approveSize(reason: "One ticket", count: 600, limit: 500, commit: "1a2b3c4", base: "0f0f0f0")
+    state.approveSize(
+      reason: "One ticket of seven parts, the developer's choice", count: 1562, limit: 500, commit: "5d6e7f8",
+      base: "0f0f0f0",
+    )
+    #expect(state.json["sizeApprovals"].elements.count == 2)
+    #expect(
+      state.sizeApproval == [
+        "reason": "One ticket of seven parts, the developer's choice", "count": 1562, "limit": 500,
+        "commit": "5d6e7f8", "base": "0f0f0f0", "at": "2026-10-26T10:00:00Z",
+      ]
+    )
+    #expect(
+      state.json["events"].elements.last == [
+        "event": "size", "count": 1562, "reason": "One ticket of seven parts, the developer's choice",
+        "at": "2026-10-26T10:00:00Z",
+      ]
+    )
+    #expect(
+      state.show().contains(
+        "Size: past the 500-line limit, approved by the developer up to 1562 counted lines: One ticket of seven parts, the developer's choice"
+      )
+    )
+  }
+}
+
 // MARK: - Design route
 
 /// A design task for the risk, with design v1 recorded and accepted by review 1, and S3 active

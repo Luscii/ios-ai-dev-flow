@@ -45,10 +45,18 @@ public enum MergedCommand {
         "PR #\(number)'s merge \(merge.prefix(7)) isn't on origin/main as fetched now: run merged.sh again once it fetches"
       )
     }
+    // A branch behind the PR's head, as when the developer added commits on GitHub, holds nothing the PR lacks.
+    // GitHub keeps every PR's head as pull/<n>/head, which a squash merge leaves off main
     if isMerged, let current = ctx.headCommit, current != head {
-      problems.append(
-        "The branch is at \(current.prefix(7)), but PR #\(number) merged \(head.prefix(7)): its commits after that are in no PR, so merged keeps the branch. Ask the developer what becomes of them"
-      )
+      if ctx.gitOutput(["fetch", "--quiet", "origin", "pull/\(number)/head"]).succeeded == false {
+        problems.append(
+          "PR #\(number)'s head \(head.prefix(7)) isn't the branch's \(current.prefix(7)), and couldn't be fetched to compare them (pull/\(number)/head): run merged.sh again once it fetches"
+        )
+      } else if ctx.gitOutput(["merge-base", "--is-ancestor", current, head]).succeeded == false {
+        problems.append(
+          "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer what becomes of them"
+        )
+      }
     }
     if ctx.isDirty {
       let status = ctx.gitOutput(["status", "--porcelain"]).lines.joined(separator: ", ")
@@ -72,7 +80,7 @@ public enum MergedCommand {
     }
 
     try task.stage("S10", "completed")
-    try task.afterMerge()
+    try task.afterMerge(merge: merge)
     // The framework's merge that tags its version releases it, which its task line says, and its main checkout
     // takes it in, all read before the worktree is gone
     let framework = ctx.isFramework
@@ -107,9 +115,10 @@ public enum MergedCommand {
 
     Once the developer merged this worktree's PR, records the merge and cleans up after it. It first checks, changing
     nothing and naming every problem at once, that GitHub shows the PR merged with its merge commit on
-    origin/main, that the branch holds exactly the PR's head with no change uncommitted, that the ticket's task
+    origin/main, that the PR's head holds every commit of the branch, with no change uncommitted, that the ticket's task
     line is in the vault's backlog, and that Xcode doesn't have the worktree's workspace open. Then it records
-    S10, which tags the framework's version in its own repository and runs the project's after-merge step, ticks
+    S10, which tags the framework's merge in its own repository with the version its merge commit's changelog
+    names, and runs the project's after-merge step, ticks
     the ticket's task line with the merge date, sets its note's status to done with the PR's counted size against
     its estimate in its Comments, removes the worktree and its branch from the main checkout, and reminds you to
     ask the developer to run /compact. In the framework's own repository, the task line of a merge that tags a
@@ -205,10 +214,10 @@ public enum MergedCommand {
     try save(Merged.done(text, comment: comment, marker: marker), over: text, to: note)
   }
 
-  /// The release note of a framework's merge that its changelog's version tags: released as X.Y.Z (tagged <date>
+  /// The release note of a framework's merge that its own changelog's version tags: released as X.Y.Z (tagged <date>
   /// as `<sha>`, PR #N). Nil when that version's tag is another commit's, as when the PR releases nothing
   private static func releaseNote(_ ctx: Context, merge: String, date: String, pr number: Int) -> String? {
-    guard let version = try? Framework.version(at: ctx.root),
+    guard let version = try? Framework.version(of: merge, ctx),
       ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\(version)^{commit}"]) == merge
     else {
       return nil

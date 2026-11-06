@@ -21,12 +21,28 @@ The final review's fixes: every gate holds on every path, an Apple project on Xc
 - A first publish that stopped before the PR opened leaves "Open the PR" as the next step, not an update of PR #0.
 - TaskEngine's API loses `ReviewAnswer`, `JSON.orNull`, `JSON.double` and `JSON.of`. `setStage` loses `candidate:` and gains `tree:`. `next` gains `tree:`. `task stage --candidate` is gone.
 
+### The size and the developer's approval
+
+- An approved oversize PR is recorded once. The developer runs `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh` in the worktree. Any size check their variable reaches records on the task, as `sizeApprovals`, the reason, the count, the limit, and the commit it counted with its base. Every later size check of the task passes up to that count: an app's `check.sh`, `publish.sh` and the `pre-push` hook. A count past it needs their approval again. The checklist, the reviewer's handoff and the PR's Local review section show it. `publish.sh` checks the size before it changes anything. A check that records an approval under `task.sh check` or `flow.sh` keeps it. The agents' hook still denies the variable in an agent's command, and its denial names the command. No project migrates. A task started on 2.2.0 has no approval until the developer's next run.
+- The size rules carry no app's layout. `size.tests`, `size.counted` and `size.snapshots` are patterns over the changed paths: the tests and their helpers, what counts whatever its kind, and the frozen snapshots left out. `TestSupportKit/` is no longer a test folder, and `.txt` files under `Sources/` no longer count, unless the config says so. `size.frozenSnapshots` is read no more.
+  - Its migration is below: `snapshots` in place of `frozenSnapshots`, and `tests` and `counted` where the project relied on 2.2.0's rules.
+  - `task.sh start` refuses a size pattern that doesn't compile.
+  - The gates read them from the config the task started with: S4's test rule, and the detectors of a substantial change across Kits and of a shared service contract, so a branch's own edit of its size rules can't loosen its S4. The size count, mark-viewed and publish's Size read the checkout's config, as before.
+- The AGENTS.md block takes the size target and limit from the config, and the process doc and the PR template name the keys in place of 300 and 500. The PR template gives no app's ticket, commands or checks. Install rewrites the block and the template (the migration below).
+- The git hooks' refusals say `--no-verify` is the developer's, for a commit or push of their own, and that an agent stops and tells them.
+- `publish.sh` pushes with `--force-if-includes`, which needs git 2.30, so a commit the developer added on GitHub isn't overwritten after an ordinary fetch. A refused push says what to do.
+- A body that `publish.sh` refuses changes nothing in the task.
+- A mark-viewed failure inside `publish.sh` leaves the PR published and the review material written, and names `./Scripts/mark-viewed.sh <PR>` to run once GitHub shows the push.
+- `merged.sh` records a merge whose PR head holds every commit of the branch, as when the developer added commits on GitHub. It fetches `pull/<n>/head` to compare them. The framework's tag and its task line's release read the version from the merge commit's `CHANGELOG.md`, not the worktree's.
+
 ### Migration from 2.2.0
 
-- Before any script runs on 3.0.0, move the thin package's own commands off the API 3.0.0 removes or changes, since `Scripts/dev` builds `Scripts/Tool` before it runs any command, install's included: `ReviewAnswer`, `JSON.orNull`, `JSON.double`, `JSON.of`, `setStage(candidate:)` and `next` without `tree:`.
-- Fix what 3.0.0's start refuses: checklists whose ids aren't the engine's, in its order, and a step that's neither a command nor a skip with its reason.
+- Before any script runs on 3.0.0, move the thin package's own commands off the API 3.0.0 removes or changes, since `Scripts/dev` builds `Scripts/Tool` before it runs any command, install's included: `ReviewAnswer`, `JSON.orNull`, `JSON.double`, `JSON.of`, `setStage(candidate:)` and `next` without `tree:`; `CountedFiles.isTest(_:)`, now `isTest(_:project:)`, `Task.untestedSources()`, now `untestedSources(_:)` with the task's state, and `Project.frozenSnapshots`, which gives way to `tests`, `counted` and `snapshots`.
+- Run `./Scripts/dev install` and commit what it writes: the AGENTS.md block, with the size target and limit from the config, and the PR template.
+- Write into `.dev/config.json` the size rules the project relied on: `"snapshots": "^<folder>/(.*/)?(?!Schema_)[A-Za-z]+_[0-9]+_[0-9]+_[0-9]+\\.swift$"` in place of `"frozenSnapshots": "<folder>/"`, which keeps 2.2.0's count; `"tests": "^TestSupportKit/"` for a project with that folder; and `"counted": "/Sources/.*\\.txt$"` for one whose `.txt` files under `Sources/` are logic.
+- Fix what 3.0.0's start refuses: checklists whose ids aren't the engine's, in its order, a step that's neither a command nor a skip with its reason, and a size pattern that doesn't compile.
 - Move a project's own scripts and docs off what 3.0.0 removes from the command line: `task.sh reviewed`, `published`, `stage S9 completed`, `stage S10` and `stage --candidate`, to `review.sh`, `publish.sh` and `merged.sh`, and the variable `DEV_FLOW_CONFIG`.
-- A task started on 2.2.0 and still open goes on. Its next S5 or S6 goes back through S4 once, which records the tree.
+- A task started on 2.2.0 and still open goes on. Its next S5 or S6 goes back through S4 once, which records the tree. It has no size approval until the developer's next run.
 
 ## 2.2.0
 

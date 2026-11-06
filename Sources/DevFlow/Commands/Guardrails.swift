@@ -59,7 +59,7 @@ public enum PreToolUseCommand {
     let names = assigned(in: words)
     if names.contains("PR_SIZE_OVERRIDE") {
       return
-        "Only the developer sets PR_SIZE_OVERRIDE, by running the push themselves: show them the count and propose a split, or give them the command to run."
+        "Only the developer sets PR_SIZE_OVERRIDE, in a size check they run themselves, which records their approval on the task up to its count: show them the count and propose a split, or give them the command to run, PR_SIZE_OVERRIDE=\"<reason>\" ./Scripts/pr-size.sh."
     }
     if names.contains(PrePushCommand.marker) {
       return
@@ -266,7 +266,7 @@ public enum PreCommitCommand {
       "ERROR: A commit on '\(branch)' is blocked by the pre-commit hook: \(branch) changes only through a merged PR."
     )
     Log.write(
-      "Make the ticket's worktree with ./Scripts/wt.sh new <type>/<kebab-slug>. If you really need to commit here, use --no-verify."
+      "Make the ticket's worktree with ./Scripts/wt.sh new <type>/<kebab-slug>. --no-verify is the developer's way around this hook, for a commit of their own: an agent stops here and tells them."
     )
     throw Exit(1)
   }

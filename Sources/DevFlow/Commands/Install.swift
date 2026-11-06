@@ -5,17 +5,34 @@ import TaskEngine
 
 /// The framework a checkout runs on: its version, its tags, and the tag its own merges make
 enum Framework {
-  /// The version the framework's changelog names first: the one its checkout is, and the one a merge tags
+  /// The version the framework's changelog names first: the one its checkout is
   static func version(at root: String) throws -> String {
     let changelog = (try? String(contentsOfFile: "\(root)/CHANGELOG.md", encoding: .utf8)) ?? ""
-    for line in changelog.split(separator: "\n") {
-      if let match = line.firstMatch(of: /^## ([0-9]+\.[0-9]+\.[0-9]+)/) {
-        return String(match.1)
-      }
+    if let version = version(in: changelog) {
+      return version
     }
     throw Failure(
       "The framework at \(root) names no version in its CHANGELOG.md (a \"## <major>.<minor>.<patch>\" heading)"
     )
+  }
+
+  /// The version a commit's changelog names first: the one a merge tags, as the PR's head on GitHub left it
+  static func version(of commit: String, _ ctx: Context) throws -> String {
+    if let version = version(in: ctx.git(["show", "\(commit):CHANGELOG.md"]) ?? "") {
+      return version
+    }
+    throw Failure(
+      "The merge \(commit.prefix(7)) names no version in its CHANGELOG.md (a \"## <major>.<minor>.<patch>\" heading)"
+    )
+  }
+
+  /// The version of a changelog's first "## <major>.<minor>.<patch>" heading
+  static func version(in changelog: String) -> String? {
+    changelog.split(separator: "\n")
+      .lazy
+      .compactMap { $0.firstMatch(of: /^## ([0-9]+\.[0-9]+\.[0-9]+)/) }
+      .first
+      .map { String($0.1) }
   }
 
   /// The thin package's pin of the framework, as the last resolve wrote it: its location, version and revision
@@ -72,10 +89,10 @@ enum Framework {
     return tags.max { $0.compare($1, options: .numeric) == .orderedAscending }
   }
 
-  /// Tags the merged PR's commit with the changelog's version and pushes the tag, once per version: the
-  /// framework's merge step, since only the developer merges and publish can't tag
-  static func tagMerge(_ task: Task, _ ctx: Context) throws {
-    let version = try version(at: ctx.root)
+  /// Tags the merge merged.sh verified with the version its changelog names, and pushes the tag, once per version:
+  /// the framework's merge step, since only the developer merges and publish can't tag
+  static func tagMerge(_ task: Task, merge commit: String, _ ctx: Context) throws {
+    let version = try version(of: commit, ctx)
     guard let number = try task.load().json["pr"]["number"].int else {
       throw Failure("This task has no PR, so there's no merge to tag")
     }
@@ -91,19 +108,6 @@ enum Framework {
       Log.info("\(version) is tagged already; the changelog names no new version")
       return
     }
-    let view = ctx.capture(
-      ["gh", "pr", "view", "\(number)", "--json", "state,mergeCommit", "--jq", ".state + \" \" + .mergeCommit.oid"],
-      errorOutput: .merge,
-    )
-    let answer = view.text.trimmingCharacters(in: .whitespaces)
-    let parts = answer.split(separator: " ").map(String.init)
-    guard view.succeeded, parts.count == 2, parts[0] == "MERGED" else {
-      throw Failure(
-        "PR #\(number) isn't merged on GitHub (\(answer)), so \(version) wasn't tagged: once it is, record the merge again: task.sh stage S10 completed"
-      )
-    }
-
-    let commit = parts[1]
     // A tag a run made here before its push failed is pushed now; a tag of another commit is refused
     let local = ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\(version)^{commit}"])
     if let local, local != commit {
@@ -195,6 +199,8 @@ struct Setup {
       .replacing("{{commands}}", with: table.joined(separator: "\n"))
       .replacing("{{apple}}\n", with: apple)
       .replacing("{{checks}}", with: checks.joined(separator: ", "))
+      .replacing("{{target}}", with: "\(ctx.project.sizeTarget)")
+      .replacing("{{limit}}", with: "\(ctx.project.sizeLimit)")
     block = "\(Self.opening) \(version) -->\n\(rules)\(Self.closing)"
   }
 

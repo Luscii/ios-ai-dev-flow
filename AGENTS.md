@@ -86,8 +86,10 @@ hard rules:
   and the generic skills in `Skills/`. Tests, the templates, other docs, and
   deleted lines don't count. One ticket is one PR, estimated at 150–300 counted
   lines, up to 500, the hard limit. Over 300 before any code, or heading past 500,
-  stop and propose a split. Only the developer sets `PR_SIZE_OVERRIDE`, by running
-  the push themselves: the agents' hook denies it in a command.
+  stop and propose a split. Past the limit, only the developer approves the size:
+  they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh` themselves, which the
+  task records, and its checks and pushes pass up to that count. The agents' hook
+  denies the variable in a command.
 - Nothing here is visual: a candidate is recorded with `task.sh candidate --no-ui
   --reason <why>`, and the reviewer judges the code, the suites and the docs.
 - Before the PR, the reviewer reviews the work locally: `flow.sh` hands a risky
@@ -111,7 +113,7 @@ hard rules:
   notification to the developer's phone when waiting on them, if you have a push tool.
 - When the developer says a PR merged, run `./Scripts/merged.sh` in its worktree. It
   checks the merge on GitHub and `origin/main` first, then records S10, which tags
-  the merge commit with the version `CHANGELOG.md` names first and pushes the tag,
+  the merge commit with the version its `CHANGELOG.md` names first and pushes the tag,
   once per version: a PR that releases renames Unreleased to its version. Then it
   marks the ticket done in the vault, with its counted size against its estimate,
   and removes the worktree and local branch. Here, it also writes the release on the

@@ -181,6 +181,16 @@ status=$?
 expect "A second install changes nothing" \
   '[ "$status" -eq 0 ] && [ -z "$(git -C "$PROJECT" status --porcelain)" ] && grep -q "nothing to change" <<< "$output"'
 
+# The block's size target and limit are the config's
+jq '.size.target = 250 | .size.limit = 400' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+  && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev install)"
+status=$?
+expect "The block gives the config's size target and limit" '[ "$status" -eq 0 ] \
+  && grep -qF "estimated at 150–250 counted lines" "$PROJECT/AGENTS.md" && grep -qF "to 400, the hard limit. Over 250" "$PROJECT/AGENTS.md" \
+  && ! grep -q "{{" "$PROJECT/AGENTS.md"'
+git -C "$PROJECT" checkout --quiet .
+
 # The doctor on the set-up project: nothing wrong, the override reported, and the later tag named
 output="$(dev doctor)"
 status=$?

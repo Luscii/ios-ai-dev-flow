@@ -102,6 +102,8 @@ publish() {
 
 check "pre-commit refuses a commit on main" 1 \
   "A commit on 'main' is blocked by the pre-commit hook: main changes only through a merged PR." commit
+check "pre-commit's refusal leaves --no-verify to the developer" 1 \
+  "for a commit of their own: an agent stops here and tells them." commit
 check "--no-verify is the developer's way around pre-commit" 0 - commit --no-verify
 git -C "$REPO" branch --quiet -m main master
 check "pre-commit refuses a commit on master" 1 "A commit on 'master' is blocked by the pre-commit hook" commit
@@ -114,6 +116,8 @@ git -C "$REPO" checkout --quiet feat/race-screen
 
 check "pre-push refuses creating main" 1 \
   "A push to 'main' is blocked by the pre-push hook: main changes only through a merged PR." push origin main
+check "pre-push's refusal of main leaves --no-verify to the developer" 1 \
+  "for a push of their own: an agent stops here and tells them." push origin main
 check "--no-verify is the developer's way around pre-push" 0 - push --no-verify origin main
 git -C "$REPO" fetch --quiet origin
 check "pre-push refuses a fast-forward of main" 1 "A push to 'main' is blocked" push origin HEAD:main
@@ -121,6 +125,8 @@ check "even with publish's marker" 1 "A push to 'main' is blocked" publish origi
 check "pre-push refuses deleting main" 1 "A push to 'main' is blocked" push origin --delete main
 check "pre-push refuses a branch push publish didn't make" 1 \
   "A branch push goes through ./Scripts/publish.sh, which pushes the candidate S8 passed" push origin HEAD
+check "and its refusal leaves --no-verify to the developer" 1 \
+  "for a push of their own: an agent stops here and tells them." push origin HEAD
 check "and passes publish's, after its size check" 0 "PR size: 0 / 300" publish origin HEAD
 check "pre-push lets a branch's deletion through" 0 - push origin --delete feat/race-screen
 git -C "$REPO" tag v1

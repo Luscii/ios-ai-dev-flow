@@ -1,4 +1,5 @@
 import Foundation
+import TaskEngine
 
 // MARK: - CountedFiles
 
@@ -12,7 +13,7 @@ public enum CountedFiles {
 
   public static func isCounted(_ path: String, project: Project) -> Bool {
     let name = (path as NSString).lastPathComponent
-    if isTest(path) {
+    if isTest(path, project: project) {
       return false
     }
     // What the project leaves out, such as demo fixtures: the Dev datasets, the demo history, the previews'
@@ -24,11 +25,8 @@ public enum CountedFiles {
     if ("/" + path).contains("/Generated/") {
       return false
     }
-    // Frozen model snapshots for a schema migration, per the swiftdata-models skill
-    if let frozen = project.frozenSnapshots, path.hasPrefix(frozen),
-      name.range(of: frozenSnapshot, options: .regularExpression) != nil,
-      name.hasPrefix("Schema_") == false
-    {
+    // Frozen model snapshots, kept for a schema migration: the paths the config's size.snapshots matches
+    if matches(path, project.snapshots) {
       return false
     }
     if countedExtensions.contains((name as NSString).pathExtension) || countedNames.contains(name) {
@@ -45,23 +43,19 @@ public enum CountedFiles {
     {
       return true
     }
-    // The prompts a Kit ships with
-    if path.contains("/Sources/"), path.hasSuffix(".txt") {
-      return true
-    }
-    return false
+    // What counts whatever its kind, the paths size.counted matches, such as the prompts a package ships with
+    return matches(path, project.counted)
   }
 
   /// Tests, and the helpers only tests use: what the size leaves out as tests, and what S4's gate takes for them
-  public static func isTest(_ path: String) -> Bool {
-    ("/" + path).range(of: testsFolder, options: .regularExpression) != nil || path.hasPrefix("TestSupportKit/")
+  public static func isTest(_ path: String, project: Project) -> Bool {
+    ("/" + path).range(of: testsFolder, options: .regularExpression) != nil || matches(path, project.tests)
   }
 
   // MARK: Internal
 
   /// Folders of tests: Tests or tests, or one named like KitTests
   static let testsFolder = #"/(tests|[A-Za-z]*Tests)/"#
-  static let frozenSnapshot = #"^[A-Za-z]+_[0-9]+_[0-9]+_[0-9]+\.swift$"#
   static let countedExtensions = [
     // Logic, scripts, and Sourcery's templates
     "swift", "sh", "py", "stencil",
@@ -69,13 +63,19 @@ public enum CountedFiles {
     "yml", "yaml", "toml", "plist", "entitlements", "xcconfig",
   ]
   static let countedNames = [".swiftformat", "swift-format.json", ".gitignore", ".env.example"]
+
+  /// Whether a size pattern of the config matches a path from the root: one the config leaves out matches none
+  static func matches(_ path: String, _ pattern: String?) -> Bool {
+    pattern.map { path.range(of: $0, options: .regularExpression) != nil } ?? false
+  }
 }
 
 // MARK: - PRSizeCommand
 
-/// pr-size.sh: a branch's added lines of logic and infrastructure against the PR size target and limit:
-/// tickets are estimated at 300 lines at most, and a PR can land bigger, up to 500. Above 500, the check fails
-/// unless PR_SIZE_OVERRIDE carries the developer's approval.
+/// pr-size.sh: a branch's added lines of logic and infrastructure against the PR size target and limit, size.target
+/// and size.limit in .dev/config.json: tickets are estimated at the target at most, and a PR can land bigger, up to
+/// the limit. Past it, the check fails unless the developer approved the count, in a size check they ran with
+/// PR_SIZE_OVERRIDE, which the worktree's task records for its later checks and pushes, up to that count.
 public enum PRSizeCommand {
   // MARK: Public
 
@@ -83,24 +83,58 @@ public enum PRSizeCommand {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
     }
-    let total = try count(ctx, commit: arguments.first ?? "")
+    try check(ctx, commit: arguments.first ?? "")
+  }
+
+  /// The count against the target and the limit, for publish's Size too. Past the limit it passes only with the
+  /// developer's approval: PR_SIZE_OVERRIDE in a run of theirs, which the worktree's task records with the count, or
+  /// the approval the task recorded, up to its count
+  @discardableResult
+  public static func check(_ ctx: Context, commit: String) throws -> Int {
+    let total = try count(ctx, commit: commit)
     let project = ctx.project
     let target = project.sizeTarget
     let limit = project.sizeLimit
     let summary = "\(total) / \(target) added lines of logic and infrastructure"
+    // The worktree's task, which keeps the developer's approval: one that can't be read has none, which fails closed
+    let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
+    let approval = task.flatMap { try? $0.load() }.map(\.sizeApproval)
+    let approved = approval?["count"].int ?? 0
     if total <= target {
       Log.success("PR size: \(summary)")
     } else if total <= limit {
       Log.success("PR size: \(summary), over the target but within the \(limit)-line limit")
-    } else if let override = ctx.environment["PR_SIZE_OVERRIDE"], override.isEmpty == false {
-      Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(override)")
+    } else if let reason = ctx.environment["PR_SIZE_OVERRIDE"], reason.isEmpty == false {
+      Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(reason)")
+      // Recorded once, so the pre-push hook inside the developer's own publish doesn't record it again
+      if let task, let approval, total > approved || approval["reason"].string != reason {
+        let head = commit.isEmpty ? "HEAD" : commit
+        try task.update {
+          $0.approveSize(
+            reason: reason, count: total, limit: limit, commit: ctx.git(["rev-parse", head]) ?? head,
+            base: ctx.git(["merge-base", "origin/main", head]) ?? "",
+          )
+        }
+        Log.success(
+          "The worktree's task records the developer's approval: its size checks and pushes pass up to \(total) lines, and a count past it needs their approval again"
+        )
+      }
+    } else if total <= approved {
+      Log.warning(
+        "PR size: \(summary), over the \(limit)-line limit, within the \(approved) lines the developer approved: \(approval?["reason"].string ?? "")"
+      )
     } else {
-      Log.error("PR size: \(summary), over the \(limit)-line limit")
-      Log.info("Split the work into more PRs. Only the developer goes past the limit, in a push they run:")
-      Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" ./Scripts/publish.sh ...")
+      Log.error(
+        "PR size: \(summary), over the \(limit)-line limit\(approved > 0 ? " and past the \(approved) lines the developer approved" : "")"
+      )
+      Log.info(
+        "Split the work into more PRs, or ask the developer: only they approve a size past the limit, in a size check they run themselves, which the worktree's task records for its later checks and pushes:"
+      )
+      Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" ./Scripts/pr-size.sh")
       Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
       throw Exit(1)
     }
+    return total
   }
 
   /// The added lines of logic and infrastructure since the branch left origin/main, or the base given: of the
@@ -112,10 +146,10 @@ public enum PRSizeCommand {
 
   /// Each counted file the branch changed since it left the base, with its added lines, which count sums: of the
   /// commit, or of the whole working tree when it's empty. The detector of a substantial change across Kits reads
-  /// them per Kit.
-  public static func counted(_ ctx: Context, commit: String, base: String = "origin/main") throws -> [(
-    added: Int, path: String,
-  )] {
+  /// them per Kit, by the project of the task's saved config, where the checkout's is the default.
+  public static func counted(
+    _ ctx: Context, commit: String, base: String = "origin/main", project: Project? = nil,
+  ) throws -> [(added: Int, path: String)] {
     guard ctx.git(["rev-parse", "--verify", "--quiet", base]) != nil else {
       throw Failure("\(base) not found. Run 'git fetch origin' first.")
     }
@@ -142,7 +176,7 @@ public enum PRSizeCommand {
     }
 
     var files: [(added: Int, path: String)] = []
-    let project = ctx.project
+    let project = project ?? ctx.project
     for (added, path) in parse(numstat.stdout) where CountedFiles.isCounted(path, project: project) {
       Log.debug("\(added)\t\(path)")
       files.append((added, path))
@@ -156,9 +190,10 @@ public enum PRSizeCommand {
     Usage: pr-size.sh [COMMIT]
 
     Count the added lines of logic and infrastructure since the branch left
-    origin/main against the PR size target (300 unless the config says), and fail
-    above the limit (500). Without COMMIT, counts the working tree, including uncommitted and
-    untracked files.
+    origin/main against the PR size target (size.target in .dev/config.json, 300
+    unless it says), and fail above the limit (size.limit, 500 unless it says),
+    unless the developer approved the count. Without COMMIT, counts the working
+    tree, including uncommitted and untracked files.
 
     Counted: hand-written Swift, scripts, build and tool config, and the
     development process. Not counted: tests, demo fixtures, generated files,
@@ -169,7 +204,9 @@ public enum PRSizeCommand {
       -h, --help    Show this help message
 
     Environment:
-      PR_SIZE_OVERRIDE="<reason>"  Allow going over the limit (the developer's, in a push they run)
+      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of a count past the limit, in a run of
+                                   theirs, which the worktree's task records: its later size checks
+                                   and pushes pass up to that count
       DEBUG=1                      List the count per file
     """
 
@@ -226,7 +263,9 @@ public enum PrePushCommand {
         Log.write(
           "ERROR: A push to '\(branch)' is blocked by the pre-push hook: \(branch) changes only through a merged PR."
         )
-        Log.write("If you really need to push to it, use --no-verify.")
+        Log.write(
+          "--no-verify is the developer's way around this hook, for a push of their own: an agent stops here and tells them."
+        )
         throw Exit(1)
       }
       // A deletion pushes nothing; any other branch push is publish's, which sets the marker
@@ -237,7 +276,9 @@ public enum PrePushCommand {
         Log.write(
           "ERROR: A branch push goes through ./Scripts/publish.sh, which pushes the candidate S8 passed and opens or updates its PR."
         )
-        Log.write("If you really need to push without it, use --no-verify.")
+        Log.write(
+          "--no-verify is the developer's way around this hook, for a push of their own: an agent stops here and tells them."
+        )
         throw Exit(1)
       }
 

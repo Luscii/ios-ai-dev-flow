@@ -35,6 +35,11 @@ extension TaskState {
     if json["pr"] != .null {
       lines.append("PR: #\(json["pr"]["number"].int ?? 0), \(json["pr"]["url"].string ?? "")")
     }
+    if sizeApproval != .null {
+      lines.append(
+        "Size: past the \(sizeApproval["limit"].int ?? 0)-line limit, approved by the developer up to \(sizeApproval["count"].int ?? 0) counted lines: \(sizeApproval["reason"].string ?? "")"
+      )
+    }
     if json["directed"] != .null {
       lines.append(
         "Next candidate: the change the developer asked for, exactly as asked, which passes S7 without a review: \(json["directed"]["reason"].string ?? "")"

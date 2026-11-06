@@ -17,7 +17,9 @@
     "target": 300,
     "limit": 500,
     "uncounted": [],
-    "frozenSnapshots": null
+    "tests": null,
+    "counted": null,
+    "snapshots": null
   },
   "sync": [
     ".env.dev",

@@ -264,7 +264,7 @@ public enum FlowCommand {
           let current = try task.load()
           let tests = try current.stage(stage)["tests"]
           let sources = tests["sources"].elements.compactMap(\.string)
-          let noTests = try Set(task.untestedSources()).isSubset(of: sources) ? tests["none"].string ?? "" : ""
+          let noTests = try Set(task.untestedSources(current)).isSubset(of: sources) ? tests["none"].string ?? "" : ""
           // And its reason for paths beside a risk's own PR, while those are all the paths outside it
           let shared = try current.stage(stage)["sharedPR"]
           let strays = try current.strays(

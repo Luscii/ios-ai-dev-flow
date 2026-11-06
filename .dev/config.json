@@ -18,7 +18,7 @@
     "uncounted": [
       "Templates/"
     ],
-    "frozenSnapshots": null
+    "snapshots": null
   },
   "sync": [],
   "kitDependencies": ".dev/kit-dependencies.txt",

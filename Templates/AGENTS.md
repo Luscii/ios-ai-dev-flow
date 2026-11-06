@@ -51,12 +51,13 @@ The hard rules:
 - A PR's size counts only added lines of logic and infrastructure: hand-written
   Swift, scripts, build and tool config, and the development process. Tests, demo
   fixtures, generated files, localizations, other docs, assets, and deleted lines
-  don't count. One ticket is one PR, estimated at 150–300 counted lines, combining
+  don't count. One ticket is one PR, estimated at 150–{{target}} counted lines, combining
   work in the same area rather than leaving small tickets small. A PR can land up
-  to 500, the hard limit. Over 300 before any code, or heading past 500, stop and
-  propose a split. Don't squeeze code to fit a number. Only the developer sets
-  `PR_SIZE_OVERRIDE`, by running the push themselves: the agents' hook denies it
-  in a command.
+  to {{limit}}, the hard limit. Over {{target}} before any code, or heading past {{limit}}, stop and
+  propose a split. Don't squeeze code to fit a number. Past the limit, only the
+  developer approves the size: they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh`
+  themselves, which the task records, and its checks and pushes pass up to that
+  count. The agents' hook denies the variable in a command.
 - The generic skills and `Docs/development-process.md` are dev-flow's, linked by
   `dev install` through `.dev/framework`: never edit them here, since a change to
   one is a dev-flow PR. This project's own specifics for a skill go in

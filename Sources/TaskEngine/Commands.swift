@@ -44,6 +44,15 @@ extension TaskState {
         "ui.detect in .dev/config.json isn't a pattern the gate can match: \(detect.string ?? "not a string")"
       )
     }
+    // Nor would a size pattern, which would leave out of the count, or count, none of the files it names
+    for key in ["tests", "counted", "snapshots"] {
+      let pattern = config["size"][key]
+      if pattern != .null, pattern.string.flatMap({ try? NSRegularExpression(pattern: $0) }) == nil {
+        throw TaskError(
+          "size.\(key) in .dev/config.json isn't a pattern the size count can match: \(pattern.string ?? "not a string")"
+        )
+      }
+    }
     // So would a risk's detect, which would let a task skip the design its risk needs. An ownPR that isn't a list
     // of paths would refuse every change.
     for (risk, settings) in config["risks"].fields {
@@ -331,6 +340,16 @@ extension TaskState {
     ])
     record(event: ["event": "approve", "risk": .string(risk), "design": design["version"], "reason": .string(reason)])
     answered()
+  }
+
+  /// Records the developer's approval of a size past the limit, from a size check they ran: their reason, the count
+  /// and the limit, and the commit counted with its base. The task's later size checks pass up to that count
+  public mutating func approveSize(reason: String, count: Int, limit: Int, commit: String, base: String) {
+    json["sizeApprovals"].append([
+      "reason": .string(reason), "count": .int(count), "limit": .int(limit), "commit": .string(commit),
+      "base": .string(base), "at": .string(now),
+    ])
+    record(event: ["event": "size", "count": .int(count), "reason": .string(reason)])
   }
 
   // MARK: back

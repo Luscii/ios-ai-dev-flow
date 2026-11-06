@@ -3,8 +3,8 @@ import TaskEngine
 
 /// The project a checkout belongs to, from `.dev/config.json`: the names its app goes by (the target, the
 /// workspace, the schemes' prefix, the process, the simulators), its bundle identifiers, its platforms, the
-/// prefix of the variables its app reads at launch, where its one package is, what its size count leaves out,
-/// which files its worktrees need, and where its Kit layer rules are. The one thing that differs between the
+/// prefix of the variables its app reads at launch, where its one package is, what its size count leaves out and
+/// counts, which files its worktrees need, and where its Kit layer rules are. The one thing that differs between the
 /// repositories sharing the tool. A key the file leaves out takes the default below, and a checkout with no
 /// file is a plain Swift project.
 public struct Project: Sendable {
@@ -24,7 +24,9 @@ public struct Project: Sendable {
     sizeTarget = size["target"].int ?? 300
     sizeLimit = size["limit"].int ?? 500
     uncounted = size["uncounted"].elements.compactMap(\.string)
-    frozenSnapshots = size["frozenSnapshots"].string
+    tests = size["tests"].string
+    counted = size["counted"].string
+    snapshots = size["snapshots"].string
     let sync = json["sync"].elements.compactMap(\.string)
     syncPaths = sync.isEmpty && json["sync"] == .null ? Self.defaultSync : sync
     kitRules = json["kitDependencies"].string ?? ".dev/kit-dependencies.txt"
@@ -55,8 +57,12 @@ public struct Project: Sendable {
   public let sizeLimit: Int
   /// Path prefixes the size count leaves out beyond the general rules, such as demo fixtures
   public let uncounted: [String]
-  /// The folder whose frozen model snapshots (Model_1_2_3.swift) the size count leaves out
-  public let frozenSnapshots: String?
+  /// A pattern over the paths of tests, or of helpers only tests use, beyond Tests, tests and KitTests folders
+  public let tests: String?
+  /// A pattern over the paths that count whatever their kind, such as the prompts a package ships with
+  public let counted: String?
+  /// A pattern over the frozen model snapshots a schema migration keeps, which the size count leaves out
+  public let snapshots: String?
   /// The files git doesn't track that every worktree needs, relative to the main checkout, globs allowed
   public let syncPaths: [String]
   /// The Kit layer rules, relative to the root

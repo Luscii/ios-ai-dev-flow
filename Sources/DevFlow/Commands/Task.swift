@@ -136,11 +136,12 @@ public struct Task {
         return regex?.firstMatch(in: changes, range: NSRange(changes.startIndex..., in: changes)) != nil
       }
       if let kits = detect["kits"].int, let lines = detect["lines"].int,
-        try kitLines().values.count(where: { $0 > lines }) >= kits
+        try kitLines(state).values.count(where: { $0 > lines }) >= kits
       {
         return true
       }
-      return detect["publicProtocols"].bool == true && ChangedFiles(ctx)?.touchesPublicProtocol() == true
+      return detect["publicProtocols"].bool == true
+        && ChangedFiles(ctx)?.touchesPublicProtocol(project: Project(json: state.config)) == true
     }
   }
 
@@ -167,7 +168,8 @@ public struct Task {
 
   /// The Swift files outside tests that the changes since origin/main touch, deletions included, when no test was
   /// added or changed with them, untracked files included: none once a test was. A deleted test covers nothing.
-  public func untestedSources() throws -> [String] {
+  /// Tests are what the task's saved config takes for them, so a branch's own edit of size.tests can't loosen S4.
+  public func untestedSources(_ state: TaskState) throws -> [String] {
     guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
       throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
     }
@@ -178,10 +180,12 @@ public struct Task {
       (path: statuses[$0 + 1], deleted: statuses[$0] == "D")
     }
     changed += ctx.paths(["ls-files", "-z", "-o", "--exclude-standard"]).map { (path: $0, deleted: false) }
-    if changed.contains(where: { $0.deleted == false && CountedFiles.isTest($0.path) }) {
+    let project = Project(json: state.config)
+    if changed.contains(where: { $0.deleted == false && CountedFiles.isTest($0.path, project: project) }) {
       return []
     }
-    return changed.filter { $0.path.hasSuffix(".swift") && CountedFiles.isTest($0.path) == false }.map(\.path)
+    return changed.filter { $0.path.hasSuffix(".swift") && CountedFiles.isTest($0.path, project: project) == false }
+      .map(\.path)
   }
 
   /// The hashes of the last candidate's diff and captures as they are now, for S8 to compare with S6's
@@ -236,7 +240,7 @@ public struct Task {
     try update { state in
       let completesS4 = state.isTicket && id == "S4" && status == "completed"
       let detected = completesS4 ? try detectedRisks(state) : []
-      let untested = completesS4 ? try untestedSources() : []
+      let untested = completesS4 ? try untestedSources(state) : []
       let changed = completesS4 ? ChangedFiles(ctx)?.changedPaths() ?? [] : []
       let tree = state.isTicket && status == "completed" && (id == "S4" || id == "S5") ? try currentTree() : ""
       let hashes =
@@ -290,7 +294,8 @@ public struct Task {
       } else {
         (result, why) = ("passed", nil)
       }
-      state = TaskState(json: state.json, now: Shell.now())
+      // As the check left it: a size check the developer's PR_SIZE_OVERRIDE reaches records their approval there
+      state = try load()
       state.recordCheck(
         name: name, command: runCommand, commit: commit, status: result, reason: why, log: log, started: started,
       )
@@ -353,10 +358,10 @@ public struct Task {
   }
 
   /// The counted lines the changes add to each Kit's Sources/, uncommitted and untracked ones included, as
-  /// pr-size.sh counts the worktree
-  func kitLines() throws -> [String: Int] {
+  /// pr-size.sh counts the worktree, by the task's saved config, which a branch's own edit doesn't change
+  func kitLines(_ state: TaskState) throws -> [String: Int] {
     var lines: [String: Int] = [:]
-    for file in try PRSizeCommand.counted(ctx, commit: "") {
+    for file in try PRSizeCommand.counted(ctx, commit: "", project: Project(json: state.config)) {
       if let kit = ChangedFiles.kit(of: file.path) {
         lines[kit, default: 0] += file.added
       }
@@ -366,9 +371,9 @@ public struct Task {
 
   /// What follows the merge once S10 records it. The framework's merge is a version a project pins: tagged before
   /// the cleanup, which a tag that fails stops. Then the project's after-merge step.
-  func afterMerge() throws {
+  func afterMerge(merge: String) throws {
     if ctx.isFramework {
-      try Framework.tagMerge(self, ctx)
+      try Framework.tagMerge(self, merge: merge, ctx)
     }
     try step("after-merge", at: "S10")
   }

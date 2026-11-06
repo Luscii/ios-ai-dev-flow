@@ -49,7 +49,7 @@ struct DetectorsTests {
   static func touches(_ change: (Fixture) -> Void) throws -> Bool {
     let fixture = Self.repository()
     change(fixture)
-    return try #require(ChangedFiles(fixture.context)).touchesPublicProtocol()
+    return try #require(ChangedFiles(fixture.context)).touchesPublicProtocol(project: fixture.context.project)
   }
 
   // MARK: Kits

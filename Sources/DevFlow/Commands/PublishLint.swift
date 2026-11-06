@@ -345,7 +345,7 @@ extension PublishCommand {
 
     // A move as the path it left and the one it took, so an enum that only moved keeps its cases
     let paths = ctx.paths(["diff", "--name-only", "--no-renames", "-z", base, commit, "--", "*.swift"]).filter {
-      CountedFiles.isTest($0) == false
+      CountedFiles.isTest($0, project: ctx.project) == false
     }
     var before = Set<String>()
     var after = Set<String>()

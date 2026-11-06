@@ -88,6 +88,12 @@ PY
 )"
 expect "a skill names one outside its set only with what to do without it" '[ -z "$output" ]'
 
+# The AGENTS.md block takes its size target and limit from the config, and the PR template names no app's commands
+# or checks
+output="$(grep -n -w -E '300|500' "$REPO/Templates/AGENTS.md" "$REPO/Templates/pull_request_template.md"
+  grep -n -E '\./Scripts/(run|check|build|test)\.sh|validate-ui' "$REPO/Templates/pull_request_template.md")"
+expect "The AGENTS.md block and the PR template give no size or app command of their own" '[ -z "$output" ]'
+
 # A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a
 # project with its own vision and AGENTS.md, set up on it by install
 FW="$TMP/dev-flow"

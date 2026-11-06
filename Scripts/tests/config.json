@@ -18,11 +18,12 @@
     "target": 300,
     "limit": 500,
     "uncounted": [
-      "TestSupportKit/",
       "DataKit/Sources/DataKit/Services/DebugSeed/",
       "ModelPreviewKit/"
     ],
-    "frozenSnapshots": "ModelKit/"
+    "tests": "^TestSupportKit/",
+    "counted": "/Sources/.*\\.txt$",
+    "snapshots": "^ModelKit/(.*/)?(?!Schema_)[A-Za-z]+_[0-9]+_[0-9]+_[0-9]+\\.swift$"
   },
   "sync": [
     ".env.dev",
