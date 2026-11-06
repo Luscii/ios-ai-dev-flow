@@ -657,6 +657,19 @@ public enum TaskCommand {
       if noUI == false, let manifest = try? JSON.read(file: URL(fileURLWithPath: "\(evidenceDir)/evidence.json")) {
         captures = manifest.elements.filter { EvidenceCommand.shows($0, tree: tree, ctx: ctx) }
       }
+      // One kept before every capture needed a caption and a format a browser shows stays behind, said, since the
+      // captures' page couldn't show it, and refusing it would leave the task no way on: nothing removes a capture
+      captures = captures.filter { capture in
+        let file = capture["file"].string ?? ""
+        if EvidenceCommand.unshown([file]).isEmpty == false {
+          Log.warning("\(file) stays behind, since a browser doesn't show it: keep it again as PNG, JPEG, GIF or WebP")
+        } else if (capture["caption"].string ?? "").isEmpty {
+          Log.warning("\(file) stays behind, since it has no caption: keep it again with --caption <what it shows>")
+        } else {
+          return true
+        }
+        return false
+      }
       if noUI == false, captures.isEmpty {
         throw Failure(
           "No UI capture shows \(commit.prefix(7)). Take this commit's previews and screenshots, and keep them: evidence.sh add <preview|simulator> <image>... If nothing a screen shows changed: --no-ui --reason <why>"
