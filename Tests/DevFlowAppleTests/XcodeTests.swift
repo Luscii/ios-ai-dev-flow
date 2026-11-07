@@ -134,7 +134,7 @@ struct DerivedDataTests {
     }
     #expect(
       messages.contains(
-        "App 'Summit.app' not found in \(fixture.root)/home/Library/Developer/Xcode/DerivedData/Summit-mine"
+        "App 'Summit.app' not found in this checkout's DerivedData or its build gate's (config=Dev-Debug, sdk=iphonesimulator)"
       )
     )
 
@@ -143,6 +143,75 @@ struct DerivedDataTests {
       Xcode.app(named: "Summit", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx)
         == "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/Summit-mine/Build/Products/Dev-Debug-iphonesimulator/Summit.app"
     )
+  }
+
+  @Test func `the app run launches is the one built last, the gate's or Xcode's, never an unverified gate's`() throws {
+    let fixture = Fixture()
+    try FileManager.default.createDirectory(
+      atPath: "\(fixture.root)/Summit.xcworkspace", withIntermediateDirectories: true,
+    )
+    Self.derivedDataFolder(fixture, "Summit-mine", workspace: "\(fixture.root)/Summit.xcworkspace")
+    Self.builtApp(fixture, "Summit-mine", "Dev-Debug-iphonesimulator")
+    let ctx = fixture.context
+    let xcode =
+      "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/Summit-mine/Build/Products/Dev-Debug-iphonesimulator/Summit.app"
+    let gate = "\(Xcode.gateFolder(ctx))/Build/Products/Dev-Debug-iphonesimulator/Summit.app"
+    try FileManager.default.createDirectory(atPath: gate, withIntermediateDirectories: true)
+    let dated = { (path: String, age: TimeInterval) in
+      try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: path)
+    }
+
+    try dated(xcode, 600)
+    try dated(gate, 60)
+    #expect(Xcode.app(named: "Summit", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx) == gate)
+    try dated(xcode, 10)
+    #expect(Xcode.app(named: "Summit", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx) == xcode)
+    try dated(gate, 1)
+    FileManager.default.createFile(atPath: "\(Xcode.gateFolder(ctx))/\(Xcode.gateMarker)", contents: nil)
+    #expect(Xcode.app(named: "Summit", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx) == xcode)
+  }
+
+  @Test func `the Mac launches a copy of the gate's app of its own, and the cleanup deletes the gate's folders`() throws
+  {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let gate = Xcode.gateFolder(ctx)
+    let app = "\(gate)/Build/Products/Debug/Summit.app"
+    try FileManager.default.createDirectory(atPath: "\(app)/Contents/MacOS", withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: "\(app)/Contents/MacOS/Summit", contents: Data("app".utf8))
+
+    let first = try Xcode.launchCopy(of: app, ctx)
+    let second = try Xcode.launchCopy(of: app, ctx)
+    #expect(first.hasPrefix("\(gate)-run/") && second.hasPrefix("\(gate)-run/") && first != second)
+    #expect(ctx.fileExists("\(first)/Contents/MacOS/Summit") && ctx.fileExists("\(second)/Contents/MacOS/Summit"))
+    #expect(
+      try Xcode.launchCopy(of: "\(fixture.root)/elsewhere/Summit.app", ctx) == "\(fixture.root)/elsewhere/Summit.app"
+    )
+    #expect(try Xcode.removeGate(ctx))
+    #expect(ctx.directoryExists(gate) == false && ctx.directoryExists("\(gate)-run") == false)
+    #expect(try Xcode.removeGate(ctx) == false)
+  }
+
+  @Test func `the cleanup waits for a gate build that holds the lock, and deletes what it made under it`() throws {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let gate = Xcode.gateFolder(ctx)
+    try FileManager.default.createDirectory(
+      atPath: (gate as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    let lock = open("\(gate).lock", O_CREAT | O_RDWR, 0o644)
+    #expect(flock(lock, LOCK_EX) == 0)
+    // The build makes its folder and a Mac launch's copy only after the cleanup started waiting
+    Thread.detachNewThread {
+      Thread.sleep(forTimeInterval: 0.5)
+      try? FileManager.default.createDirectory(atPath: "\(gate)/Build", withIntermediateDirectories: true)
+      try? FileManager.default.createDirectory(atPath: "\(gate)-run/launch", withIntermediateDirectories: true)
+      flock(lock, LOCK_UN)
+      close(lock)
+    }
+
+    #expect(try Xcode.removeGate(ctx))
+    #expect(ctx.directoryExists(gate) == false && ctx.directoryExists("\(gate)-run") == false)
   }
 
   @Test func `a checkout with no workspace runs the app its Xcode project built`() {

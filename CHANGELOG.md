@@ -12,6 +12,10 @@ Fixes from the audit of 3.0.0. No project migrates.
 - `merged.sh` records a merge whose PR head holds the branch's commits as the same patches, as after GitHub's "Update with rebase", where it said they were in no PR.
 - The report's neutralizing leaves no `@claude` or `@codex` behind several `@`.
 - The size count, publish's Size, the pre-push hook and `mark-viewed.sh` read the size rules from the config the task started with, as every gate does, so a branch's own edit of them applies from its next task on. A checkout without a task reads its own.
+- `build.sh`, the zero-warnings gate, builds into a DerivedData folder of its own per checkout, under `~/Library/Developer/Xcode/DerivedData/dev-flow-gate/`, and keeps it only while its last build left no warning. An incremental build lists only the warnings of the files it recompiles, so a warned file that Xcode, `test.sh` or the previews had compiled passed the gate. A worktree's first gate build, and the one after a build that failed, warned or was interrupted, is a full build. One gate build runs at a time per checkout. `run.sh` launches the app built last, the gate's or Xcode's, and on the Mac a copy of the gate's. `clean-derived.sh` and `clean.sh` delete the gate's folder.
+- `generate --auto` regenerates when a Swift file git lists is added, removed or renamed, whatever glob takes it in, one a helper builds by interpolation included, and when `Workspace.swift`, `Tuist/Package.swift` or a file in `Tuist/ProjectDescriptionHelpers/` changes. An edit of a file's contents still regenerates nothing.
+- `check --all` runs Sourcery for every top-level folder with a `.sourcery.yml`, as the incremental pass does, not only the Kits.
+- `kit-deps` reads Project.swift's test targets as `tuist dump project` evaluates the manifest, so a target a helper names is checked. Without Tuist, a test target whose name isn't a literal fails the check, naming it. A dependency list is read past a condition's nested brackets, and a `.target(name:)` among a target's dependencies no longer reads as a target.
 
 ## 3.0.0
 
