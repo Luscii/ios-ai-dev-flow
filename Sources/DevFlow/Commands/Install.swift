@@ -225,7 +225,10 @@ struct Setup {
     // The Apple rules go to a project with the Apple set; the checks are the project's own
     let appleRules = apple ? try read("Templates/AGENTS-apple.md") : ""
     let config = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))) ?? .null
-    let checks = ((try? Steps.checks(config)) ?? []).compactMap { $0["command"].string }.map { "`\($0)`" }
+    // Each by its name, which task.sh check takes, with its command
+    let checks = ((try? Steps.checks(config)) ?? []).compactMap { check in
+      check["command"].string.map { "\(check["name"].string ?? "") (`\($0)`)" }
+    }
     let rules = try read("Templates/AGENTS.md")
       .replacing("{{commands}}", with: table.joined(separator: "\n"))
       .replacing("{{apple}}\n", with: appleRules)

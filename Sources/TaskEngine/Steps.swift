@@ -1,7 +1,7 @@
 import Foundation
 
 /// The steps the flow calls at a stage, which a project supplies under `steps` in .dev/config.json: `check`, a
-/// list run at S5 and S8, and `verify-ui` (S6), `after-merge` (S10), `validate-release` (S11) and `deploy`
+/// list run at S5, whose results S8 reads, and `verify-ui` (S6), `after-merge` (S10), `validate-release` (S11) and `deploy`
 /// (S12), each a command or a reasoned skip, or `Scripts/<name>.sh` by convention. What reads only the config is
 /// here, so the gates, the commands and doctor share one validation; what reads the filesystem or runs a
 /// command is DevFlow's extension of this type.

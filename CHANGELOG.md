@@ -4,7 +4,7 @@ Versions a project pins by tag. Every change that a project will see goes under 
 
 ## Unreleased
 
-Fixes from the audit of 3.0.0. No project migrates.
+Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the AGENTS.md block.
 
 - `merged.sh` tags a merge with the version its changelog names first only when its first parent's names another, so only the merge that brings the version in releases it. A fix merged after a release and recorded first was tagged with the release's version. A heading such as `## 2.0.0-beta.1` names no version.
 - `publish.sh` updates a PR whose body GitHub's editor saved with `\r\n` line endings, keeping its sections and screenshots, where it refused it as missing every heading.
@@ -30,6 +30,11 @@ Fixes from the audit of 3.0.0. No project migrates.
 - The changed and untracked paths are read NUL-separated, so a path with a quote, a backslash or a tab is no longer quoted past the detectors.
 - A diff of a file with Windows line endings yields every hunk, and a ticket note with them starts.
 - `review.sh --context` and `task.sh design <file>` read a relative path from the folder the script runs in, as `flow.sh`, `evidence.sh` and `publish.sh` do.
+- `task.sh --release <version> <command>`, as the process doc and the AGENTS.md block wrote it, works: `--release` reads the same before the command as after it.
+- The AGENTS.md block names each check by its name, which `task.sh check <name>` takes, with its command, and says S8 reads S5's results.
+- The process doc and the steps' comment say S8 reads the checks' results on the commit rather than running them again. They name a task's file as its branch with `/` turned into `-`, and `--body` as a file, and point dev-flow's own checkout at `Templates/pull_request_template.md`, as the `opening-pr` skill does.
+- `validate-ui` says only Codex's block allows Xcode's calls without asking, and what a Claude subagent does at a prompt.
+- `dev deploy --help` names `dev deploy`.
 - A simulator is found by its whole name, followed by its UDID as `simctl` lists it, so "Summit race" no longer matches "WildSummit race" or "Summit race (archive)". `simulators.sh delete` could delete another project's simulator, and `test.sh` take "QuickNotes Tests" for "Notes Tests".
 - A worktree is told from the main checkout by absolute git paths, so the main checkout of a project kept in a subfolder of its repository no longer reads as a worktree, whose `clean-derived.sh` deleted its DerivedData. Its worktrees' simulators are named after each worktree's folder, where all of them shared the subfolder's.
 - With no "<name>" simulator to copy, a worktree creates one of its own like the newest runtime's first iPhone, where every worktree ran on that one iPhone. The main checkout still uses it.
