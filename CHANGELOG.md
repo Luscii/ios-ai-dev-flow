@@ -47,6 +47,9 @@ Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the A
 - `(( … ))` is arithmetic, whose `<<` shifts, not a heredoc that swallowed the rest of the command, unless it holds a substitution, whose commands are read as any others.
 - A `gh api` call naming a merge or an approval passes when it's plainly a read: no method, field or input option in any spelling, and not GraphQL, whose reads and writes share one form. A REST read of a PR's merge or review state, such as `--jq .merged`, passes, as the developer chose. A GraphQL one is denied, and `gh pr view --json` reads the same.
 - A `pre-merge-commit` hook refuses a merge commit on `main` or `master`, for which git runs no pre-commit. `dev install` and `./Scripts/setup-hooks.sh` install it.
+- `review.sh code -h` and `review.sh architecture --help` show the usage and exit 0, where they failed on `-h` as an unknown option.
+- A Claude reviewer's run counts as its configured model only by the whole id, or the id with a date suffix as earlier Claude models report it, so a reviewer configured as `claude-opus-5` no longer passes a run on `claude-opus-5-5`.
+- `flow.sh start` saves the task with its ticket in one write, so an interrupt can't leave a task without the ticket, which no later run can record.
 
 ## 3.0.0
 

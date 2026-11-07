@@ -12,7 +12,8 @@ public enum ReviewCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    guard let command = arguments.first, Usage.asked(arguments) == false else {
+    // Every review's kind answers -h and --help too, as task.sh's commands do
+    guard let command = arguments.first, arguments.contains("-h") == false, arguments.contains("--help") == false else {
       throw Usage.show(usage)
     }
 
@@ -317,6 +318,13 @@ struct Review {
     return seconds % 60 == 0 ? "\(seconds / 60) minutes" : "\(seconds) seconds"
   }
 
+  /// Whether a Claude run's model is the one asked for: its whole id, or the id with the date suffix earlier
+  /// models report for one given without it, as claude-sonnet-4-5-20250929 for claude-sonnet-4-5. An id that only
+  /// starts with it, as claude-opus-5-5 does with claude-opus-5, is another model
+  static func ran(on id: String, as model: String) -> Bool {
+    id == model || id.hasPrefix(model) && id.dropFirst(model.count).wholeMatch(of: /-\d{8}/) != nil
+  }
+
   /// The review, from the handoff to the reviewer's answer and what it decides; returns the exit code
   mutating func perform() throws -> Int32 {
     try FileManager.default.createDirectory(atPath: "\(directory)/context", withIntermediateDirectories: true)
@@ -451,7 +459,7 @@ struct Review {
     }
     if cli == "claude" {
       let models = answer["modelUsage"].fields.keys.sorted()
-      if models.contains(where: { $0.hasPrefix(model) }) == false {
+      if models.contains(where: { Self.ran(on: $0, as: model) }) == false {
         return finish("failed", "It didn't run on \(model): \(models.joined(separator: ", ")).", 1)
       }
     }
