@@ -26,6 +26,14 @@ Fixes from the audit of 3.0.0. No project migrates.
 - The timings count the PR stage's time after a publish that left it active, and a return from a block to the same stage is no new visit.
 - The hint in a worktree without a task names `flow.sh start --ticket <note> | --no-ticket`, which records the ticket and checks it's ready, or `task.sh start --release` for a release. A design changed after its review names `task.sh back S2` first, and S6 says when a check failed on the same commit rather than that HEAD moved.
 - Shell gains `stream(…, timeout:)` and `capture(…, timeout:)`, and TaskEngine `finishRun(reviewID:run:…)`, beside the signatures they keep.
+- A simulator is found by its whole name, followed by its UDID as `simctl` lists it, so "Summit race" no longer matches "WildSummit race" or "Summit race (archive)". `simulators.sh delete` could delete another project's simulator, and `test.sh` take "QuickNotes Tests" for "Notes Tests".
+- A worktree is told from the main checkout by absolute git paths, so the main checkout of a project kept in a subfolder of its repository no longer reads as a worktree, whose `clean-derived.sh` deleted its DerivedData. Its worktrees' simulators are named after each worktree's folder, where all of them shared the subfolder's.
+- With no "<name>" simulator to copy, a worktree creates one of its own like the newest runtime's first iPhone, where every worktree ran on that one iPhone. The main checkout still uses it.
+- `build.sh --device` reads only the connected devices, not those under "Devices Offline".
+- The DerivedData lookup reads every folder's `info.plist`, so it finds a project whose name has spaces, a checkout reached through a symlink, and Xcode's custom DerivedData location. When it finds none, `clean-derived.sh` names the location and the workspace it searched.
+- The Watch simulator is the newest Series, the largest case among them, where it took the oldest.
+- `clean.sh` stays out of a git submodule, whose tracked `Package.resolved` it deleted.
+- `logs.sh` streams the log of the checkout's simulator, where the app logs, and the Mac's for a Mac-only app or with `--mac`.
 
 ## 3.0.0
 

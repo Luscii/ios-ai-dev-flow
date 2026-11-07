@@ -79,8 +79,7 @@ public struct TestOptions {
   public static func resolveTestSimulator(_ ctx: Context) -> String? {
     let listing = ctx.capture(["xcrun", "simctl", "list", "devices", "available"], errorOutput: .discard).lines
     let simulator = simulator(ctx)
-    let pattern = "^\\s*\(NSRegularExpression.escapedPattern(for: simulator)) \\("
-    if listing.contains(where: { $0.range(of: pattern, options: .regularExpression) != nil }) {
+    if Simulators.named(simulator, in: listing) != nil {
       return simulator
     }
     guard let base = Simulators.resolveDefault(ctx) else {

@@ -42,6 +42,7 @@ case "\$2 \$3" in
         | group_by(.runtime) | map({key: .[0].runtime, value: map(del(.runtime))}) | {devices: from_entries}' "\$D"
     else
       echo "== Devices =="
+      echo "-- iOS 27.0 --"
       awk -F'|' '{ print "    " \$1 " (" \$2 ") (Shutdown)" }' "\$D"
     fi
     ;;
@@ -64,10 +65,17 @@ case "\$2 \$3" in
     grep -v "\$3" "\$P" > "\$P.next"; mv "\$P.next" "\$P"
     ;;
   "shutdown "*) ;;
+  "spawn "*) ;;
   *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
 esac
 EOF
 chmod +x "$TMP/bin/xcrun"
+# A log stand-in, so logs.sh streams nothing real
+cat > "$TMP/bin/log" <<EOF
+#!/bin/bash
+echo "log \$*" >> "$TMP/calls.log"
+EOF
+chmod +x "$TMP/bin/log"
 
 PHONE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"
 IOS="com.apple.CoreSimulator.SimRuntime.iOS-27-0"
@@ -185,6 +193,36 @@ output="$(simulators "$WORKTREE" watch)"
 status=$?
 expect "Without a watchOS runtime the Watch can't be created" test "$status" -eq 1 -a "$(calls pair)" = "0" \
   -a -n "$(grep -F "No watchOS runtime" <<< "$output")"
+
+# Without a Summit simulator, the main checkout runs on the newest runtime's iPhone, and each worktree on one of
+# its own like it, so parallel tickets never install over each other
+git -C "$MAIN" worktree add --quiet -b feat/climb "$MAIN/.worktrees/climb"
+reset
+echo "iPhone 17 Pro Max|$SUMMIT_UDID|$PHONE_TYPE|$IOS" > "$TMP/devices"
+output="$(simulators "$MAIN" phone)"
+status=$?
+expect "Without a Summit simulator, the main checkout runs on the stock iPhone" test "$status" -eq 0 \
+  -a "$output" = "iPhone 17 Pro Max" -a "$(calls create)" = "0"
+race="$(simulators "$WORKTREE" phone)"
+climb="$(simulators "$MAIN/.worktrees/climb" phone)"
+output="$race $climb"
+expect "Each worktree gets a simulator of its own, like the stock iPhone" test "$(tail -1 <<< "$race")" = "Summit race" \
+  -a "$(tail -1 <<< "$climb")" = "Summit climb" -a "$(calls create)" = "2" \
+  -a -n "$(grep -xF "xcrun simctl create Summit climb $PHONE_TYPE $IOS" "$TMP/calls.log")"
+
+# logs.sh streams the log of the checkout's simulator, where the app logs, and the Mac's with --mac
+cp "$SCRIPTS/logs.sh" "$WORKTREE/Scripts/"
+reset
+output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" PROJECT_ROOT="" ./Scripts/logs.sh 2>&1)"
+status=$?
+R="$(udid_of "Summit race")"
+expect "logs.sh streams the worktree's simulator's log" test "$status" -eq 0 -a -n "$R" \
+  -a -n "$(grep -F "xcrun simctl spawn $R log stream --predicate process == \"Summit\"" "$TMP/calls.log")"
+: > "$TMP/calls.log"
+output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" PROJECT_ROOT="" ./Scripts/logs.sh --mac 2>&1)"
+status=$?
+expect "logs.sh --mac streams the Mac's log" test "$status" -eq 0 -a "$(calls spawn)" = "0" \
+  -a -n "$(grep -F "log stream --predicate process == \"Summit\"" "$TMP/calls.log")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

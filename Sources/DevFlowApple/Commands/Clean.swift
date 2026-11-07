@@ -179,7 +179,9 @@ public enum CleanDerivedCommand {
       }
       Log.success("Deleted this worktree's DerivedData, \((derivedData as NSString).lastPathComponent)")
     } else {
-      Log.success("This worktree has no DerivedData to delete")
+      Log.success(
+        "This worktree has no DerivedData to delete: no folder in \(Xcode.derivedDataLocation(ctx)) is \(Xcode.container(ctx))'s"
+      )
     }
     // The build gate's own DerivedData and the Mac launches' copies of its app, under its lock, which waits for a
     // gate build or a launch to finish
@@ -218,7 +220,11 @@ extension Context {
     while let path = enumerator.nextObject() as? String {
       paths.append(path)
       let directory = enumerator.fileAttributes?[.type] as? FileAttributeType == .typeDirectory
-      if directory, (path as NSString).lastPathComponent.hasPrefix(".") {
+      // Nor into a submodule, a folder with its own .git, whose files git asked from here doesn't list
+      if directory,
+        (path as NSString).lastPathComponent.hasPrefix(".")
+          || FileManager.default.fileExists(atPath: "\(root)/\(path)/.git")
+      {
         enumerator.skipDescendants()
       }
     }

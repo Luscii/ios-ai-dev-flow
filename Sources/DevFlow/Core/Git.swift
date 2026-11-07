@@ -51,7 +51,15 @@ extension Context {
 
   /// Whether the root is a linked worktree: only the main checkout's git directory is the one its worktrees share
   public var isLinkedWorktree: Bool {
-    git(["rev-parse", "--git-dir"]) != git(["rev-parse", "--git-common-dir"])
+    // Both absolute: in a project kept in a subfolder of its repository, git prints one absolute and one relative
+    let directories = git(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])?.split(
+      separator: "\n"
+    )
+    guard let directories, directories.count == 2 else {
+      return false
+    }
+
+    return directories[0] != directories[1]
   }
 
   /// Runs work with GIT_INDEX_FILE naming a throwaway copy of the index that holds the whole worktree, untracked
