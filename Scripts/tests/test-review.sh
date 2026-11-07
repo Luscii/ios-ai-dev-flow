@@ -705,6 +705,16 @@ expect "An MCP listing past the time limit is stopped with its child, and its ru
   test "$status" -eq 1 -a "$took" -lt 15 -a "$(state '.reviews[0].runs[0].status')" = "failed" \
   -a -n "$(state '.reviews[0].runs[0].reason' | grep -F "listing timed out after 2 seconds")"
 
+# A relative --context is read from the folder review.sh runs in, as flow.sh's, evidence.sh's and publish.sh's are
+reset claude-opus-5-5 high
+at_s7
+mkdir -p "$TMP/notes/deeper"
+printf '# Notes\n' > "$TMP/notes/notes.md"
+output="$(cd "$TMP/notes/deeper" && review_from claude code --context ../notes.md)"
+status=$?
+expect "A relative --context is read from the folder the script runs in" test "$status" -eq 0 \
+  -a -z "$(grep -F -- "--context needs a file" <<< "$output")"
+
 # Interrupted: the reviewer stops, the run is marked interrupted, and its session can still be resumed
 reset claude-opus-5-5 high
 at_s7

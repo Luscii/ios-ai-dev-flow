@@ -26,6 +26,10 @@ Fixes from the audit of 3.0.0. No project migrates.
 - The timings count the PR stage's time after a publish that left it active, and a return from a block to the same stage is no new visit.
 - The hint in a worktree without a task names `flow.sh start --ticket <note> | --no-ticket`, which records the ticket and checks it's ready, or `task.sh start --release` for a release. A design changed after its review names `task.sh back S2` first, and S6 says when a check failed on the same commit rather than that HEAD moved.
 - Shell gains `stream(…, timeout:)` and `capture(…, timeout:)`, and TaskEngine `finishRun(reviewID:run:…)`, beside the signatures they keep.
+- The gates read git the same whatever the developer's git config says. Every git call the tools parse runs with colors off and a patch's `a/` and `b/` prefixes, and a parsed or saved patch with no external diff driver, so `color.ui=always` no longer hides every changed line from risk detection, and the reviewer's diffs carry no color codes. The dirty checks see untracked files under `status.showUntrackedFiles=no`.
+- The changed and untracked paths are read NUL-separated, so a path with a quote, a backslash or a tab is no longer quoted past the detectors.
+- A diff of a file with Windows line endings yields every hunk, and a ticket note with them starts.
+- `review.sh --context` and `task.sh design <file>` read a relative path from the folder the script runs in, as `flow.sh`, `evidence.sh` and `publish.sh` do.
 
 ## 3.0.0
 
