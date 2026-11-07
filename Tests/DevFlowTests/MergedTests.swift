@@ -117,26 +117,65 @@ struct MergedTests {
     #expect(Merged.estimate(Self.note(estimate: nil) + "estimate: 250\n") == nil)
   }
 
-  @Test func `the note is done, with the comment under its Comments, and a status in its body left alone`() {
-    let done = Merged.done(Self.note(estimate: "250"), comment: Self.comment, marker: Self.marker)
+  @Test func `the note is done, with the comment and the run's review, and a status in its body left alone`() {
+    let done = Merged.done(Self.note(estimate: "250"), comment: Self.comment, marker: Self.marker, review: Self.review)
     #expect(done.hasPrefix("---\ndate: 2026-11-03\ntype: task\nstatus: done\nestimate: 250\n"))
     #expect(done.contains("ready-for-agent") == false)
     #expect(done.contains("\nstatus: in the body\n"))
-    #expect(done.hasSuffix("## Comments\n\n\(Self.comment)\n"))
+    #expect(done.hasSuffix("## Comments\n\n\(Self.comment)\n\n\(Self.review)\n"))
   }
 
   @Test func `a note done already keeps its one comment`() {
-    let done = Merged.done(Self.note(estimate: "250"), comment: Self.comment, marker: Self.marker)
-    #expect(Merged.done(done, comment: Self.comment, marker: Self.marker) == done)
+    let done = Merged.done(Self.note(estimate: "250"), comment: Self.comment, marker: Self.marker, review: Self.review)
+    #expect(Merged.done(done, comment: Self.comment, marker: Self.marker, review: Self.review) == done)
   }
 
   @Test func `a note without Comments gets them, and one without a last newline gets it`() {
-    let done = Merged.done(Self.note(estimate: nil, comments: false), comment: Self.comment, marker: Self.marker)
-    #expect(done.hasSuffix("status: in the body\n\n## Comments\n\n\(Self.comment)\n"))
+    let done = Merged.done(
+      Self.note(estimate: nil, comments: false), comment: Self.comment, marker: Self.marker, review: Self.review,
+    )
+    #expect(done.hasSuffix("status: in the body\n\n## Comments\n\n\(Self.comment)\n\n\(Self.review)\n"))
     let bare = Merged.done(
       "---\nstatus: ready-for-agent\n---\n\n# Race splits", comment: Self.comment, marker: Self.marker,
+      review: Self.review,
     )
-    #expect(bare == "---\nstatus: done\n---\n\n# Race splits\n\n## Comments\n\n\(Self.comment)\n")
+    #expect(bare == "---\nstatus: done\n---\n\n# Race splits\n\n## Comments\n\n\(Self.comment)\n\n\(Self.review)\n")
+  }
+
+  @Test func `a later run writes the run's review again in place, keeping the comments after it`() {
+    let done = Merged.done(Self.note(estimate: "250"), comment: Self.comment, marker: Self.marker, review: Self.review)
+    let later = "\n### 2026-11-05 — Follow-up\n\nThe splits shipped.\n"
+    let reviewed = "The run's review: logged [[summit-07-sync]]."
+    #expect(
+      Merged.done(done + later, comment: Self.comment, marker: Self.marker, review: reviewed)
+        == done.replacing(Self.review, with: reviewed) + later
+    )
+    #expect(
+      Merged.done(done, comment: Self.comment, marker: Self.marker, review: reviewed)
+        == done.replacing(Self.review, with: reviewed)
+    )
+  }
+
+  @Test func `a comment an earlier version wrote gets the run's review after its size line`() {
+    let earlier = Self.note(estimate: "250") + "\n\(Self.comment)\n\n### 2026-11-05 — Follow-up\n"
+    #expect(
+      Merged.done(earlier, comment: Self.comment, marker: Self.marker, review: Self.review).hasSuffix(
+        "\(Self.comment)\n\n\(Self.review)\n\n### 2026-11-05 — Follow-up\n"
+      )
+    )
+  }
+
+  @Test func `the run's review gives its outcome, and an unreviewed run's notes and anomalies`() throws {
+    let record = ["2026-11-04T10:00:00Z · Note at S5: The suites failed on a busy computer"]
+    #expect(
+      Merged.review(RunLog(entries: []), record: record)
+        == "The run's review: not reviewed. Its notes and anomalies:\n\n- 2026-11-04T10:00:00Z · Note at S5: The suites failed on a busy computer"
+    )
+    #expect(Merged.review(RunLog(entries: []), record: []) == "The run's review: not reviewed.")
+    let reviewed = try RunLog(entries: [
+      RunLog(entries: []).review(logged: [], nothing: "the notes", at: "2026-11-04T11:00:00Z")
+    ])
+    #expect(Merged.review(reviewed, record: record) == "The run's review: nothing to log, having looked at the notes.")
   }
 
   // MARK: Private
@@ -144,6 +183,8 @@ struct MergedTests {
   private static let marker = "PR #151, merged as"
   private static let comment =
     "### 2026-11-04 — Merged\n\nPR #151, merged as `abc1234`: 3 counted lines against the estimate of 250."
+  private static let review =
+    "The run's review: not reviewed. Its notes and anomalies:\n\n- 2026-11-04T10:00:00Z · Note at S5: The suites failed"
 
   /// A backlog with a ticked line, an open one with trailing spaces, an alias link, a link outside a task line,
   /// an indented task line and a second one for the same note, and a note whose name another's starts with

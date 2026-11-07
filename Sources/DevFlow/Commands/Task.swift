@@ -340,6 +340,58 @@ public struct Task {
 
   // MARK: Internal
 
+  /// The run's log beside the task's state, which task.sh and the agents' hook only append to, so no command saving
+  /// a copy of the state it loaded earlier writes over it: the notes, the hook's denials and the review's outcome
+  var runLogPath: String {
+    "\(directory)/run.jsonl"
+  }
+
+  /// The run's log as it is now, an entry per line, each read on its own, passing over blank lines and any that
+  /// doesn't read, as one a write cut short leaves, even in the middle of a character
+  func runLog() -> RunLog {
+    let bytes = FileManager.default.contents(atPath: runLogPath) ?? Data()
+    return RunLog(
+      entries: bytes.split(separator: UInt8(ascii: "\n")).compactMap {
+        try? JSONDecoder().decode(JSON.self, from: Data($0))
+      }
+    )
+  }
+
+  /// Appends the entry made from the log as it is, under the log's lock, so no other append comes between its check
+  /// and its write: one write at the file's end, framed by newlines, so a fragment before it stays a line of its own
+  func log(_ entry: (RunLog) throws -> JSON) throws {
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    let file = open(runLogPath, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+    guard file >= 0 else {
+      throw Failure("Couldn't open \(ctx.relative(runLogPath))")
+    }
+
+    defer { close(file) }
+    guard flock(file, LOCK_EX) == 0 else {
+      throw Failure("Couldn't lock \(ctx.relative(runLogPath))")
+    }
+
+    let line = try Array("\n\(TaskCommand.compact(entry(runLog())))\n".utf8)
+    guard line.withUnsafeBytes({ write(file, $0.baseAddress, $0.count) }) == line.count else {
+      throw Failure("Couldn't write \(ctx.relative(runLogPath))")
+    }
+  }
+
+  /// The run's notes and anomalies, oldest first, and its review's outcome, for the run's review, with how to record
+  /// the outcome while the task's record stays to take it
+  func reportRun(recordable: Bool) throws {
+    let log = runLog()
+    let record = try load().runRecord(log)
+    Log.info(record.isEmpty ? "The run has no notes or anomalies" : "The run's notes and anomalies, oldest first:")
+    record.forEach { Log.write("- \($0)") }
+    Log.info("The run's review: \(log.outcome)")
+    if recordable, log.reviewed == false {
+      Log.write(
+        "Record it once reviewed: task.sh run-review --logged <ticket note>..., or --nothing-to-log --reason <what it looked at>"
+      )
+    }
+  }
+
   /// Saves a new task as start(model:effort:call:noHook:) does, with its ticket, a note's path or "" for a chore
   /// with none, which every review gets, in the same write, so an interrupt can't leave the task without it
   func start(model: String, effort: String, call: [String], noHook: String, ticket: String?) throws -> TaskState {
@@ -488,15 +540,18 @@ public enum TaskCommand {
     var noHook = false
     var amend = false
     var summary = false
+    var nothingToLog = false
     var positional: [String] = []
     var risks: [String] = []
     var unchanged: [String] = []
     var fixes: [String] = []
+    var logged: [String] = []
     while let argument = rest.popFirst() {
       switch argument {
       case "--by",
         "--effort",
         "--fix",
+        "--logged",
         "--logic-unchanged",
         "--model",
         "--no-changelog-reason",
@@ -524,6 +579,8 @@ public enum TaskCommand {
           unchanged.append(value)
         case "--fix":
           fixes.append(value)
+        case "--logged":
+          logged.append(value)
         case "--no-ui-reason":
           noUIReason = value
         case "--no-changelog-reason":
@@ -552,6 +609,9 @@ public enum TaskCommand {
       case "--summary":
         summary = true
 
+      case "--nothing-to-log":
+        nothingToLog = true
+
       case _ where argument.hasPrefix("-"):
         throw Failure("Unknown option: \(argument)")
 
@@ -563,6 +623,11 @@ public enum TaskCommand {
     if noHook, command != "start" || reason.isEmpty {
       throw Failure(
         "--no-hook starts a task, saying why no agents' hook sees the start: start --no-hook --reason <why>"
+      )
+    }
+    if logged.isEmpty == false || nothingToLog, command != "run-review" {
+      throw Failure(
+        "--logged and --nothing-to-log record the run's review: run-review --logged <note>..., or run-review --nothing-to-log --reason <what it looked at>"
       )
     }
     let task = try Task.current(release: release, ctx)
@@ -606,6 +671,10 @@ public enum TaskCommand {
       }
       try task.stage(id, status, reason: reason, noTests: noTests ? reason : "", sharedPR: sharedPR)
       try task.show(task.load())
+      // A release's run is reviewed once its last stage completes, from its record, which no worktree takes with it
+      if task.kind == "release", id == "S12", status == "completed" {
+        try task.reportRun(recordable: true)
+      }
 
     case "classify" where amend:
       var state = try task.load()
@@ -849,6 +918,28 @@ public enum TaskCommand {
       let state = try task.load()
       Log.write(state.timingsText(end: Date().timeIntervalSince1970, summary: summary))
 
+    case "note":
+      let state = try task.load()
+      try task.log { _ in try RunLog.note(positional.joined(separator: " "), stage: state.currentStage, at: state.now) }
+      Log.success("Noted at \(state.currentStage), for the run's review")
+
+    case "run-review" where logged.isEmpty && nothingToLog == false:
+      try task.reportRun(recordable: true)
+
+    case "run-review":
+      _ = try task.load()
+      if nothingToLog, reason.isEmpty {
+        throw Failure("Say what the run's review looked at: run-review --nothing-to-log --reason <what it looked at>")
+      }
+      let notes = logged.map(ctx.absolute)
+      if let missing = notes.first(where: { FileManager.default.isReadableFile(atPath: $0) == false }) {
+        throw Failure(
+          "No ticket note can be read at \(missing): --logged names the note each logged finding was written to"
+        )
+      }
+      try task.log { try $0.review(logged: notes, nothing: nothingToLog ? reason : "", at: Shell.now()) }
+      Log.success("The run's review is recorded: \(task.runLog().outcome)")
+
     default:
       throw Failure("Unknown command: \(command). See: task.sh --help")
     }
@@ -916,6 +1007,10 @@ public enum TaskCommand {
                                                the effort once the session reads it
       timings [--summary]                      Where the task's time went: each stage, the reviews, the checks, and
                                                waiting on the developer, replayed from its events. --summary is one line
+      note "<what happened>"                   Note at once what broke or needed a workaround, for the run's review
+      run-review [--logged <note>... | --nothing-to-log --reason <what it looked at>]
+                                               List the run's notes and anomalies, or record its review once: the
+                                               tickets it logged, or none. merged.sh writes it in the ticket's note
       path                                     Print where the task's state is saved
       reviewer                                 Print the reviewer the saved settings choose, for review.sh
 

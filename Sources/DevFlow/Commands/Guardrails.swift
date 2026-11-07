@@ -16,11 +16,18 @@ public enum PreToolUseCommand {
   public static func run(_: [String], ctx: Context) throws {
     let call = try? JSONDecoder().decode(JSON.self, from: FileHandle.standardInput.readDataToEndOfFile())
     let cwd = call?["cwd"].string ?? ctx.callerDirectory
+    // Each denial goes on the run's log of the task of each worktree the call runs in or names, for the run's review
+    func denied(_ reason: String, _ what: String, _ places: [String] = []) -> Exit {
+      logDenial(what, reason: reason, places: [cwd] + places, ctx: ctx)
+      return deny(reason)
+    }
     // Claude Code's file tools: a write under a worktree's .dev/tasks/ forges the flow's records, which only its
     // scripts write. Any other path passes
     if let tool = call?["tool_name"].string, fileTools.contains(tool) {
-      if let reason = fileDenial(call?["tool_input"] ?? .null, cwd: cwd, home: ctx.home) {
-        throw deny(reason)
+      let input = call?["tool_input"] ?? .null
+      if let reason = fileDenial(input, cwd: cwd, home: ctx.home) {
+        let path = input["file_path"].string ?? input["notebook_path"].string ?? ""
+        throw denied(reason, "\(tool) \(path)", [resolve(path, from: cwd, home: ctx.home)])
       }
       return
     }
@@ -28,13 +35,17 @@ public enum PreToolUseCommand {
     // observed, so a patch the hook can't read is denied
     if call?["tool_name"].string == "apply_patch" {
       guard let patch = call?["tool_input"]["command"].string else {
-        throw deny(
-          "the hook couldn't read the patch it was given, so it can't tell whether it writes a task's records. Tell the developer: the agent's hook input may have changed, which a newer dev-flow reads."
+        throw denied(
+          "the hook couldn't read the patch it was given, so it can't tell whether it writes a task's records. Tell the developer: the agent's hook input may have changed, which a newer dev-flow reads.",
+          "apply_patch",
         )
       }
 
       if let reason = patchDenial(patch, cwd: cwd, home: ctx.home) {
-        throw deny(reason)
+        let paths = patchPaths(patch)
+        throw denied(
+          reason, "apply_patch \(paths.joined(separator: " "))", paths.map { resolve($0, from: cwd, home: ctx.home) },
+        )
       }
       return
     }
@@ -44,13 +55,14 @@ public enum PreToolUseCommand {
       return
     }
     guard let command = call?["tool_input"]["command"].string else {
-      throw deny(
-        "the hook couldn't read the shell command it was given, so it can't tell whether the command is allowed. Tell the developer: the agent's hook input may have changed, which a newer dev-flow reads."
+      throw denied(
+        "the hook couldn't read the shell command it was given, so it can't tell whether the command is allowed. Tell the developer: the agent's hook input may have changed, which a newer dev-flow reads.",
+        call?["tool_name"].string ?? "A call",
       )
     }
 
     if let reason = denial(of: command, cwd: cwd, home: ctx.home) {
-      throw deny(reason)
+      throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
     }
     for start in starts(in: command, cwd: cwd, home: ctx.home) {
       HookStamp.write(start.call, session: call?["session_id"].string ?? "", root: start.root)
@@ -107,10 +119,61 @@ public enum PreToolUseCommand {
   /// Why a Codex patch is denied: a file under a worktree's .dev/tasks/ that one of its headers adds, updates,
   /// deletes or moves a file to
   static func patchDenial(_ patch: String, cwd: String, home: String) -> String? {
-    let paths = patch.split(separator: "\n").compactMap { line in
+    patchPaths(patch).contains { isRecord(resolve($0, from: cwd, home: home)) } ? records : nil
+  }
+
+  /// The files a Codex patch's headers add, update, delete or move a file to
+  static func patchPaths(_ patch: String) -> [String] {
+    patch.split(separator: "\n").compactMap { line in
       line.firstMatch(of: /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/).map { String($0.1) }
     }
-    return paths.contains { isRecord(resolve($0, from: cwd, home: home)) } ? records : nil
+  }
+
+  /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
+  /// commands runs in, from the one it starts in and each cd or pushd before it, each word read from there as a path,
+  /// as git -C reads a folder's bare name, and the files its redirections write
+  static func places(of command: String, cwd: String, home: String) -> [String] {
+    let shell = ShellCommands(command)
+    var folder = cwd
+    var places = shell.writes.map { resolve($0, from: cwd, home: home) }
+    for words in shell.commands {
+      let moving = movement(words)
+      if ["cd", "pushd"].contains(moving.first ?? ""),
+        let target = moving.dropFirst().first(where: { $0.hasPrefix("-") == false })
+      {
+        folder = resolve(target, from: folder, home: home)
+      }
+      places += [folder] + words.map { resolve($0, from: folder, home: home) }
+    }
+    return places
+  }
+
+  /// Logs a denial on the run's log of the task of each checkout a place is in, its nearest folder with the flow's
+  /// config: the task of the checkout's branch, which a detached HEAD, main, or a release doesn't have. Best effort and
+  /// silent, so the denial stands as it is
+  static func logDenial(_ call: String, reason: String, places: [String], ctx: Context) {
+    var roots: [String] = []
+    for place in places {
+      var folder = place
+      while folder.count > 1, FileManager.default.fileExists(atPath: "\(folder)/\(Project.configFile)") == false {
+        folder = (folder as NSString).deletingLastPathComponent
+      }
+      if folder.count > 1, roots.contains(folder) == false {
+        roots.append(folder)
+      }
+    }
+    for root in roots {
+      let checkout = Context(
+        root: root, scripts: "\(root)/Scripts", callerDirectory: root, environment: ctx.environment,
+      )
+      guard let task = try? Task.current(checkout), task.exists, let state = try? task.load() else {
+        continue
+      }
+
+      try? task.log { _ in
+        RunLog.denial(command: call, reason: reason, stage: state.currentStage, at: state.now)
+      }
+    }
   }
 
   /// The starts a command runs, flow.sh's or task.sh's, each with its call as the start gets it and the worktree it

@@ -141,6 +141,25 @@ public struct Context: Sendable {
 
   // MARK: Internal
 
+  /// The file this computer keeps dev-flow's own settings in, outside any project, as git keeps its global config
+  var settingsFile: String {
+    "\(home)/.config/dev-flow/settings"
+  }
+
+  /// dev-flow's own vault folder on this computer, where a run's review logs the framework's findings from any
+  /// project: DEV_FLOW_FRAMEWORK_VAULT in the settings file, a whole path from / or ~/, ~/ read from HOME. Nil when it
+  /// names none
+  var frameworkVault: String? {
+    Self.setting("DEV_FLOW_FRAMEWORK_VAULT", in: settingsFile).flatMap { folder in
+      folder.hasPrefix("~/") ? "\(home)\(folder.dropFirst())" : folder.hasPrefix("/") ? folder : nil
+    }
+  }
+
+  /// Why no dev-flow vault is found, with the line that sets it and its file. Read only when frameworkVault is nil
+  var frameworkVaultUnset: String {
+    "No dev-flow vault is set for this computer, so a run's review logs dev-flow's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow's notes, from / or ~/> in \(settingsFile)"
+  }
+
   /// A line of this clone's .dev/.env, the vault's file, or nil when it's missing or empty: how this computer
   /// runs a family's models, for one (Agents)
   func setting(_ name: String) -> String? {

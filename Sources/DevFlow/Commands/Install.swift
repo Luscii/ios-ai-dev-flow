@@ -753,6 +753,14 @@ public enum DoctorCommand {
     }
     problems += configProblems(ctx)
     computerWarnings(ctx).forEach { Log.warning($0) }
+    // dev-flow's own vault is optional: without it, a run's review logs dev-flow's findings in the project's backlog
+    if let vault = ctx.frameworkVault, ctx.directoryExists(vault) == false {
+      Log.info(
+        "The dev-flow vault folder \(vault) doesn't exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in \(ctx.settingsFile)"
+      )
+    } else if ctx.frameworkVault == nil {
+      Log.info(ctx.frameworkVaultUnset)
+    }
     if let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)")) {
       Log.info(
         "Steps: \(Steps.names.lazy.map { Steps.describe($0, config: config, ctx: ctx) }.joined(separator: "; "))"
@@ -796,8 +804,9 @@ public enum DoctorCommand {
     lacks for the flow: mise, gh, the review command of each family the reviewers are of, signed in for codex and
     claude where a reviewer runs, in the environment DEV_FLOW_REVIEWER_ENV adds to, the vault the main
     checkout's .dev/.env sets and its folder, and Xcode's permission when the project's agents use its MCP
-    server. It also warns of a project.vault in the config, which .dev/.env holds now. In the framework's own
-    checkout, it checks what install writes there.
+    server. It also warns of a project.vault in the config, which .dev/.env holds now, and notes when this computer
+    names no dev-flow vault, DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings, or one that isn't a folder.
+    In the framework's own checkout, it checks what install writes there.
     """
 
   /// What this computer lacks for the flow that doctor can check, as the README's "A new computer" lists it:
@@ -1035,6 +1044,14 @@ public enum ConfigCommand {
 
       value = .string(vault)
     }
+    // dev-flow's own vault is this computer's, in its settings file outside any project
+    if key == "frameworkVault" {
+      guard let vault = ctx.frameworkVault else {
+        throw Failure(ctx.frameworkVaultUnset)
+      }
+
+      value = .string(vault)
+    }
     if value == .null {
       value = key.split(separator: ".").reduce(json) { $0[String($1)] }
     }
@@ -1074,6 +1091,8 @@ public enum ConfigCommand {
     name: command each. scheme, configuration, testScheme and devBundleID print the build names the Apple
     commands use: the config's, or Xcode's defaults (the app's name, Debug, the scheme, and bundleID). The
     vault prints as this clone's folder: DEV_FLOW_VAULT in the main checkout's .dev/.env, or else a whole path
-    the config names. Exits 1 for a key the file lacks, and for the vault when neither sets it.
+    the config names. frameworkVault prints dev-flow's own vault folder on this computer, where a run's review logs
+    dev-flow's findings: DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings. Exits 1 for a key the file
+    lacks, and for either vault when nothing sets it.
     """
 }

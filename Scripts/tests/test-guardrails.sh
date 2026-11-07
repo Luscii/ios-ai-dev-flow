@@ -37,10 +37,16 @@ check() {
   fi
 }
 
-# The hook, given what's on stdin
+# The hook, given what's on stdin, run from the stand-in, the folder an input without its cwd reads as the call's: a
+# denial in a ticket's worktree goes on its run's log, which the checkout running this suite never takes from a case
 hook() {
-  "$REPO/Scripts/dev" pre-tool-use
+  (cd "$REPO" && ./Scripts/dev pre-tool-use)
 }
+# The run logs of the checkout running the suite, and of the folder it runs from, as they are
+logs() {
+  cat "$SCRIPTS"/../.dev/tasks/*/run.jsonl "$PWD"/.dev/tasks/*/run.jsonl 2> /dev/null | cksum
+}
+LOGS="$(logs)"
 
 # A shell command as each family's PreToolUse hook gets it, run from the folder given or the stand-in's: Claude
 # Code's input, and Codex's, with its own fields
@@ -231,6 +237,8 @@ mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } 
   "gh api repos/o/r/pulls/1/reviews -f event=COMMENT -f body='Please approve after CI passes'"; do
   check "gh api that could merge or approve is denied: $write" 2 "Only the developer merges or approves a PR" claude "$write"
 done
+
+check "No case logs a denial on a task of the checkout running the suite" 0 - test "$(logs)" = "$LOGS"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

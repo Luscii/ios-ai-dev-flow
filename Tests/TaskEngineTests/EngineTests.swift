@@ -1260,3 +1260,199 @@ struct AuditFixTests {
     #expect(timings.spent["PR"] == 180)
   }
 }
+
+// MARK: - RunReviewTests
+
+struct RunReviewTests {
+  /// A routine task through S9's start, as its record holds them: each run, return and escape a run can have, the
+  /// ones that aren't anomalies among them, each at its own minute
+  static func eventful() throws -> TaskState {
+    var state = try started()
+    try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
+    let at = { (minute: Int) in JSON.string("2026-10-26T10:\(minute < 10 ? "0" : "")\(minute):00Z") }
+    state.json["created"] = at(1)
+    state.json["hook"] = ["none": "The developer started it from their own shell"]
+    state.json["events"] = [
+      ["event": "classify", "as": "routine", "unchanged": ["sync"], "reason": "A formatter's pass", "at": at(2)],
+      ["event": "classify", "as": "routine", "unchanged": [], "reason": "Routine", "at": at(2)],
+      [
+        "event": "back", "stage": "S2", "reason": "Architecture review 1 sent design v1 back", "fixing": [],
+        "at": at(3),
+      ],
+      ["event": "back", "stage": "S4", "reason": "Fix F1", "fixing": ["F1"], "at": at(4)],
+      ["event": "back", "stage": "S4", "reason": "HEAD moved after the checks", "fixing": [], "at": at(5)],
+      ["event": "back", "stage": "S4", "reason": "Rename the screen", "fixing": [], "by": "developer", "at": at(30)],
+    ]
+    let s4 = try state.position("S4")
+    state.json["stages"][s4]["tests"] = ["none": "Only a comment", "sources": ["Summit/Race.swift"]]
+    state.json["stages"][s4]["at"] = at(12)
+    state.json["stages"][s4]["history"] = [
+      ["status": "completed", "tests": ["none": "Only a comment", "sources": ["Summit/Race.swift"]], "at": at(6)],
+      [
+        "status": "completed", "sharedPR": ["reason": "The model and its migration", "paths": ["SyncKit/Store.swift"]],
+        "at": at(7),
+      ],
+    ]
+    state.json["checks"] = [
+      ["name": "build", "commit": "abc1234def", "status": "passed", "at": at(8)],
+      ["name": "test", "commit": "abc1234def", "status": "failed", "reason": "It exited with 1", "at": at(9)],
+      [
+        "name": "format", "commit": "abc1234def", "status": "changed-sources",
+        "reason": "It changed the sources. Commit its changes if they're right, and check the new commit", "at": at(10),
+      ],
+    ]
+    state.json["steps"] = [
+      ["name": "verify-ui", "stage": "S6", "status": "failed", "exit": 3, "at": at(11)],
+      ["name": "after-merge", "stage": "S10", "status": "passed", "exit": 0, "at": at(40)],
+    ]
+    state.json["reviews"] = [
+      [
+        "id": 1, "type": "code",
+        "runs": [
+          [
+            "run": 1, "status": "failed", "reason": "It timed out after 30 minutes, and was stopped.",
+            "started": at(13), "finished": at(14),
+          ],
+          ["run": 2, "status": "interrupted", "reason": "It stopped before answering.", "started": at(15)],
+          ["run": 3, "status": "answered", "reason": "Accepted", "started": at(16), "finished": at(17)],
+        ],
+      ]
+    ]
+    state.json["candidates"] = [
+      [
+        "id": 1, "at": at(18), "changelog": ["reason": "Only a suite changed"],
+        "ui": [
+          "applies": false, "reason": "No screen", "detected": ["Text(\"Splits\")"],
+          "override": "The label's text is the same",
+        ],
+      ],
+      [
+        "id": 2, "at": at(19),
+        "ui": [
+          "applies": true, "captures": [],
+          "previews": ["files": ["Summit/Race.swift"], "uncovered": ["Summit/Race.swift"], "reason": "It has none"],
+        ],
+      ],
+      ["id": 3, "at": at(20), "ui": ["applies": false, "reason": "Only the store changed"]],
+    ]
+    state.json["sizeApprovals"] = [
+      [
+        "reason": "One ticket, the developer's choice", "count": 620, "limit": 500, "commit": "c", "base": "b",
+        "at": at(21),
+      ]
+    ]
+    return state
+  }
+
+  @Test func `a note is one line at its stage and time, and an empty one is refused`() throws {
+    #expect(
+      try RunLog.note("The start refused\n   the variable's path \n", stage: "S1", at: "2026-10-26T10:00:00Z") == [
+        "kind": "note", "text": "The start refused the variable's path", "stage": "S1", "at": "2026-10-26T10:00:00Z",
+      ]
+    )
+    for empty in ["", " \n\t "] {
+      #expect(throws: TaskError("Say what broke or needed a workaround: note \"<what happened>\"")) {
+        try RunLog.note(empty, stage: "S1", at: "2026-10-26T10:00:00Z")
+      }
+    }
+  }
+
+  @Test func `a denial keeps its call's first line, cut at 200 characters`() {
+    let denial = { (command: String) in
+      RunLog.denial(
+        command: command, reason: "A push goes through publish.sh", stage: "S5", at: "2026-10-26T10:00:00Z",
+      )
+    }
+    #expect(
+      denial("git push origin HEAD\n") == [
+        "kind": "denial", "command": "git push origin HEAD", "reason": "A push goes through publish.sh",
+        "stage": "S5", "at": "2026-10-26T10:00:00Z",
+      ]
+    )
+    #expect(denial("cat > x <<EOF\nlines\nEOF")["command"] == "cat > x <<EOF…")
+    #expect(denial(String(repeating: "a", count: 201))["command"].string == String(repeating: "a", count: 200) + "…")
+  }
+
+  @Test func `the run's record lists each anomaly with the log's entries, oldest first, and nothing else`() throws {
+    let log = RunLog(entries: [
+      ["kind": "note", "text": "The suites failed on a busy computer", "stage": "S5", "at": "2026-10-26T10:09:00Z"],
+      [
+        "kind": "denial", "command": "git push", "reason": "A push goes through publish.sh", "stage": "S8",
+        "at": "2026-10-26T10:22:00Z",
+      ],
+      ["kind": "review", "logged": [], "nothing": "The record", "at": "2026-10-26T10:50:00Z"],
+    ])
+    #expect(
+      try Self.eventful().runRecord(log) == [
+        "2026-10-26T10:01:00Z · Started with --no-hook: The developer started it from their own shell",
+        "2026-10-26T10:02:00Z · Classified with --logic-unchanged sync: A formatter's pass",
+        "2026-10-26T10:05:00Z · Back to S4: HEAD moved after the checks",
+        "2026-10-26T10:06:00Z · S4 completed with --no-tests for Summit/Race.swift: Only a comment",
+        "2026-10-26T10:07:00Z · S4 completed with --shared-pr for SyncKit/Store.swift: The model and its migration",
+        "2026-10-26T10:09:00Z · Note at S5: The suites failed on a busy computer",
+        "2026-10-26T10:09:00Z · Check test on abc1234: failed. It exited with 1",
+        "2026-10-26T10:10:00Z · Check format on abc1234: changed-sources. It changed the sources. Commit its changes if they're right, and check the new commit",
+        "2026-10-26T10:11:00Z · Step verify-ui at S6 exited with 3",
+        "2026-10-26T10:14:00Z · Review 1 (code) run 1: failed. It timed out after 30 minutes, and was stopped.",
+        "2026-10-26T10:15:00Z · Review 1 (code) run 2: interrupted. It stopped before answering.",
+        "2026-10-26T10:18:00Z · Candidate 1 passed ui.detect with --no-ui-reason: The label's text is the same",
+        "2026-10-26T10:18:00Z · Candidate 1 passed with --no-changelog-reason: Only a suite changed",
+        "2026-10-26T10:19:00Z · Candidate 2 passed with --no-preview for Summit/Race.swift: It has none",
+        "2026-10-26T10:21:00Z · PR_SIZE_OVERRIDE approved 620 counted lines past the 500-line limit: One ticket, the developer's choice",
+        "2026-10-26T10:22:00Z · The agents' hook denied git push at S8: A push goes through publish.sh",
+        "2026-10-26T10:30:00Z · Back to S4, as the developer asked: Rename the screen",
+      ]
+    )
+    #expect(try started().runRecord(RunLog(entries: [])).isEmpty)
+  }
+
+  @Test func `the review is recorded once, with the tickets it logged or what it looked at`() throws {
+    let at = "2026-10-26T10:00:00Z"
+    let empty = RunLog(entries: [])
+    #expect(empty.outcome == "not reviewed")
+    #expect(empty.reviewed == false)
+    let neither = TaskError(
+      "Record the tickets the run's review logged, or that it logged none and what it looked at: run-review --logged <note>... or run-review --nothing-to-log --reason <what it looked at>"
+    )
+    #expect(throws: neither) { try empty.review(logged: [], nothing: "", at: at) }
+    #expect(throws: neither) { try empty.review(logged: ["/vault/issues/a.md"], nothing: "The record", at: at) }
+    let logged = try empty.review(
+      logged: ["/vault/dev-flow/issues/dev-flow-41-hook-variables.md", "/vault/summit/issues/summit-07-sync.md"],
+      nothing: "", at: at,
+    )
+    #expect(
+      logged == [
+        "kind": "review",
+        "logged": ["/vault/dev-flow/issues/dev-flow-41-hook-variables.md", "/vault/summit/issues/summit-07-sync.md"],
+        "nothing": .null, "at": .string(at),
+      ]
+    )
+    let reviewed = RunLog(entries: [logged])
+    #expect(reviewed.outcome == "logged [[dev-flow-41-hook-variables]], [[summit-07-sync]]")
+    #expect(reviewed.reviewed)
+    #expect(
+      throws: TaskError(
+        "The run's review is recorded already: logged [[dev-flow-41-hook-variables]], [[summit-07-sync]]"
+      )
+    ) {
+      try reviewed.review(logged: [], nothing: "The record", at: at)
+    }
+    let clean = try RunLog(entries: [empty.review(logged: [], nothing: "the notes and anomalies, none", at: at)])
+    #expect(clean.outcome == "nothing to log, having looked at the notes and anomalies, none")
+  }
+
+  @Test func `the task is at its active or blocked stage, else the first pending one, else the last`() throws {
+    var state = try started()
+    #expect(state.currentStage == "S1")
+    try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
+    #expect(state.currentStage == "S4")
+    try state.setStage(
+      "S4", "blocked", reason: "Waiting", designSha: "missing", detected: [], head: "abc", material: [],
+    )
+    #expect(state.currentStage == "S4")
+    for index in state.stages.indices {
+      state.json["stages"][index]["status"] = "completed"
+    }
+    #expect(state.currentStage == "S10")
+  }
+}

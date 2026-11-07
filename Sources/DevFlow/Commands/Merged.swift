@@ -84,13 +84,19 @@ public enum MergedCommand {
 
     try task.stage("S10", "completed")
     try task.afterMerge(merge: merge)
+    // The run's record goes with the worktree, so its review goes in the ticket's note, read once the step is done
+    try task.reportRun(recordable: false)
+    let log = task.runLog()
+    let review = try Merged.review(log, record: task.load().runRecord(log))
     // The framework's merge that tags its version releases it, which its task line says, and its main checkout
     // takes it in, all read before the worktree is gone
     let framework = ctx.isFramework
     if let note, let backlog {
       let size = try PRSizeCommand.count(ctx, commit: head, base: "\(merge)^1")
       let release = framework ? releaseNote(ctx, merge: merge, date: date, pr: number) : nil
-      try markDone(note, backlog: backlog, pr: number, merge: merge, date: date, size: size, release: release)
+      try markDone(
+        note, backlog: backlog, pr: number, merge: merge, date: date, size: size, release: release, review: review,
+      )
     } else {
       Log.info("No ticket to mark done: the task started without one")
     }
@@ -121,9 +127,11 @@ public enum MergedCommand {
     origin/main, that the PR's head holds every commit of the branch, with no change uncommitted, that the ticket's task
     line is in the vault's backlog, and that Xcode doesn't have the worktree's workspace open. Then it records
     S10, which tags the framework's merge in its own repository with the version its merge commit's changelog
-    names, and runs the project's after-merge step, ticks
+    names, and runs the project's after-merge step, prints the run's notes and anomalies, ticks
     the ticket's task line with the merge date, sets its note's status to done with the PR's counted size against
-    its estimate in its Comments, removes the worktree and its branch from the main checkout, and reminds you to
+    its estimate in its Comments, then the run's review: the tickets it logged, nothing to log, or not reviewed,
+    with the run's notes and anomalies, written again on each run. It removes the worktree and its branch from the
+    main checkout, and reminds you to
     ask the developer to run /compact. In the framework's own repository, the task line of a merge that tags a
     version says it's released as that version, and the main checkout's main is pulled from origin/main, when
     the checkout has main checked out. One run at a time per repository: another waits for it.
@@ -211,9 +219,10 @@ public enum MergedCommand {
   }
 
   /// The ticket done: its task line ticked with the merge date, its note's status done, and the PR's counted size
-  /// against its estimate in its Comments, each file written whole and only when it changes
+  /// against its estimate in its Comments, with the run's review, each file written whole and only when it changes
   private static func markDone(
     _ note: String, backlog: String, pr number: Int, merge: String, date: String, size: Int, release: String?,
+    review: String,
   ) throws {
     let tasks = try contents(of: backlog)
     let ticked = Merged.tick(tasks, note: Merged.name(note), date: date, release: release)
@@ -224,7 +233,7 @@ public enum MergedCommand {
       ?? ". The ticket gives no estimate (`estimate:` in its frontmatter)."
     let marker = "PR #\(number), merged as"
     let comment = "### \(date) — Merged\n\n\(marker) `\(merge.prefix(7))`: \(size) counted lines\(against)"
-    try save(Merged.done(text, comment: comment, marker: marker), over: text, to: note)
+    try save(Merged.done(text, comment: comment, marker: marker, review: review), over: text, to: note)
   }
 
   /// The release note of a framework's merge that its own changelog's version tags: released as X.Y.Z (tagged <date>
@@ -281,6 +290,9 @@ public enum MergedCommand {
 /// What merged reads and writes without git or GitHub: Xcode's open workspaces, the merge's date, and the
 /// ticket's records in the vault as the writing-tickets skill writes them
 enum Merged {
+  /// What leads the run's review in the merge's comment
+  static let reviewLead = "The run's review:"
+
   /// The paths of the workspaces Xcode's MCP server status lists open, or nil when it can't tell. None while the
   /// server isn't running. Otherwise each entry of openWorkspaces is a WorkspaceStatus, as Xcode 27.2 declares it,
   /// with its absolute path, and an entry of any other shape leaves the status unreadable.
@@ -360,20 +372,37 @@ enum Merged {
   }
 
   /// The note with its frontmatter's status done, and the comment appended under its Comments, the template's
-  /// last section, added when the note has none, unless the note holds the marker already
-  static func done(_ note: String, comment: String, marker: String) -> String {
+  /// last section, added when the note has none, unless the note holds the marker already. The run's review follows
+  /// the comment, a block from its lead to the next comment or the note's end, which each run writes again, so a run
+  /// after one that stopped leaves the latest
+  static func done(_ note: String, comment: String, marker: String, review: String) -> String {
     var lines = note.components(separatedBy: "\n")
     if let range = frontmatter(lines), let status = lines[range].firstIndex(where: { $0.hasPrefix("status:") }) {
       lines[status] = "status: done"
     }
-    var text = lines.joined(separator: "\n")
-    guard text.contains(marker) == false else {
-      return text
+    guard let merged = lines.firstIndex(where: { $0.contains(marker) }) else {
+      var text = lines.joined(separator: "\n")
+      text += text.hasSuffix("\n") ? "" : "\n"
+      text += lines.contains("## Comments") ? "" : "\n## Comments\n"
+      return text + "\n\(comment)\n\n\(review)\n"
     }
 
-    text += text.hasSuffix("\n") ? "" : "\n"
-    text += lines.contains("## Comments") ? "" : "\n## Comments\n"
-    return text + "\n\(comment)\n"
+    let end = lines[(merged + 1)...].firstIndex { $0.hasPrefix("### ") } ?? lines.count
+    let block = review.components(separatedBy: "\n") + [""]
+    if let start = lines[(merged + 1)..<end].firstIndex(where: { $0.hasPrefix(reviewLead) }) {
+      lines.replaceSubrange(start..<end, with: block)
+    } else {
+      lines.insert(contentsOf: [""] + block.dropLast(), at: merged + 1)
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// The run's review in the merge's comment: its outcome, and an unreviewed run's notes and anomalies, which the
+  /// worktree's removal would delete
+  static func review(_ log: RunLog, record: [String]) -> String {
+    let lines = log.reviewed ? [] : record
+    return "\(reviewLead) \(log.outcome)."
+      + (lines.isEmpty ? "" : " Its notes and anomalies:\n\n" + lines.lazy.map { "- \($0)" }.joined(separator: "\n"))
   }
 
   /// The lines of the frontmatter that opens a note, between its --- lines
