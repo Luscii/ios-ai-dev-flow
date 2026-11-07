@@ -58,6 +58,7 @@ Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the A
 - `review.sh code -h` and `review.sh architecture --help` show the usage and exit 0, where they failed on `-h` as an unknown option.
 - A Claude reviewer's run counts as its configured model only by the whole id, or the id with a date suffix as earlier Claude models report it, so a reviewer configured as `claude-opus-5` no longer passes a run on `claude-opus-5-5`.
 - `flow.sh start` saves the task with its ticket in one write, so an interrupt can't leave a task without the ticket, which no later run can record.
+- The process doc says a command that takes minutes, such as the suites or a `flow.sh` that runs a review, runs as a background task where the CLI has one, such as Claude's `run_in_background`, and the agent waits for its notification.
 
 ## 3.0.0
 
