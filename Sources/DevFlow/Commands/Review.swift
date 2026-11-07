@@ -49,11 +49,13 @@ public enum ReviewCommand {
         guard let value = rest.popFirst() else {
           throw Failure("--context needs a file: none given")
         }
-        guard ctx.fileExists(value.hasPrefix("/") ? value : "\(ctx.root)/\(value)") else {
+
+        // From the folder the script runs in, as flow.sh, evidence.sh and publish.sh read theirs
+        guard ctx.fileExists(ctx.absolute(value)) else {
           throw Failure("--context needs a file: \(value)")
         }
 
-        context.append(value)
+        context.append(ctx.absolute(value))
 
       default:
         throw Failure("Unknown option: \(argument)")
@@ -330,7 +332,7 @@ struct Review {
       since = "\(directory)/since-candidate-\(reviewed["id"].int ?? 0).diff"
       let from = reviewed["commit"].string ?? ""
       let to = candidateRecord["commit"].string ?? ""
-      let diff = ctx.capture(["git", "diff", from, to], errorOutput: .terminal)
+      let diff = ctx.gitOutput(["diff", "--no-ext-diff", from, to], errorOutput: .terminal)
       guard diff.succeeded else {
         throw Failure(
           "Couldn't diff candidate \(reviewed["id"].int ?? 0) (\(from.prefix(7))) and this one, so the reviewer can't see what changed since"

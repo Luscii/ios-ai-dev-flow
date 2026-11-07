@@ -59,7 +59,7 @@ public enum MergedCommand {
       }
     }
     if ctx.isDirty {
-      let status = ctx.gitOutput(["status", "--porcelain"]).lines.joined(separator: ", ")
+      let status = ctx.gitOutput(["status", "--porcelain", "--untracked-files=normal"]).lines.joined(separator: ", ")
       problems.append("The worktree has changes no commit holds, which removing it would lose: \(status)")
     }
     if ctx.isLinkedWorktree == false {

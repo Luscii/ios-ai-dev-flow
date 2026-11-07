@@ -668,6 +668,16 @@ expect "A reviewer with questions stops with exit 2, and blocks S7" test "$statu
   -a "$(state '.stages[6] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should the splits show the station names?" \
   -a "$(grep -c "station names" <<< "$output")" = "2"
 
+# A relative --context is read from the folder review.sh runs in, as flow.sh's, evidence.sh's and publish.sh's are
+reset claude-opus-5-5 high
+at_s7
+mkdir -p "$TMP/notes/deeper"
+printf '# Notes\n' > "$TMP/notes/notes.md"
+output="$(cd "$TMP/notes/deeper" && review_from claude code --context ../notes.md)"
+status=$?
+expect "A relative --context is read from the folder the script runs in" test "$status" -eq 0 \
+  -a -z "$(grep -F -- "--context needs a file" <<< "$output")"
+
 # Interrupted: the reviewer stops, the run is marked interrupted, and its session can still be resumed
 reset claude-opus-5-5 high
 at_s7

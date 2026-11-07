@@ -16,8 +16,11 @@ extension Context {
     for (name, value) in variables {
       environment[name] = value
     }
+    // Whatever the developer's git config says, the output keeps the shape every reader below parses: no colors,
+    // and a patch's a/ and b/ prefixes
+    let shape = ["-c", "color.ui=never", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false"]
     return Shell.capture(
-      ["git"] + arguments, in: directory ?? root, environment: environment, errorOutput: errorOutput,
+      ["git"] + shape + arguments, in: directory ?? root, environment: environment, errorOutput: errorOutput,
     )
   }
 
@@ -40,9 +43,9 @@ extension Context {
     git(["rev-parse", "HEAD"])
   }
 
-  /// Whether the worktree has changes, untracked files included
+  /// Whether the worktree has changes, untracked files included, whatever status.showUntrackedFiles says
   public var isDirty: Bool {
-    guard let status = git(["status", "--porcelain"]) else {
+    guard let status = git(["status", "--porcelain", "--untracked-files=normal"]) else {
       return true
     }
 

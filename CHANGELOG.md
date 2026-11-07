@@ -2,6 +2,15 @@
 
 Versions a project pins by tag. Every change that a project will see goes under Unreleased: a stricter gate, or an optional config key whose absence keeps the old behavior, is a minor version; a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
 
+## Unreleased
+
+Fixes from the audit of 3.0.0. No project migrates.
+
+- The gates read git the same whatever the developer's git config says. Every git call the tools parse runs with colors off and a patch's `a/` and `b/` prefixes, and a parsed or saved patch with no external diff driver, so `color.ui=always` no longer hides every changed line from risk detection, and the reviewer's diffs carry no color codes. The dirty checks see untracked files under `status.showUntrackedFiles=no`.
+- The changed and untracked paths are read NUL-separated, so a path with a quote, a backslash or a tab is no longer quoted past the detectors.
+- A diff of a file with Windows line endings yields every hunk, and a ticket note with them starts.
+- `review.sh --context` and `task.sh design <file>` read a relative path from the folder the script runs in, as `flow.sh`, `evidence.sh` and `publish.sh` do.
+
 ## 3.0.0
 
 The final review's fixes: every gate holds on every path, an Apple project on Xcode's defaults builds and tests with no app's names, the agents' hook fails closed for any CLI, and dev-flow's own checkout runs the hooks and skills it ships. Defaults change, so a project on 2.2.0 migrates as below.

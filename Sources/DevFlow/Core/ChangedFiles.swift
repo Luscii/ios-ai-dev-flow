@@ -23,8 +23,9 @@ public struct ChangedFiles {
 
   /// Every path changed since the base: committed, staged, unstaged, and untracked, deletions included
   public func changedPaths() -> [String] {
-    let changed = ctx.gitOutput(["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base]).lines
-    let untracked = ctx.gitOutput(["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"]).lines
+    // NUL-separated, as git writes every path: without -z it quotes one with a quote, a backslash or a tab
+    let changed = ctx.paths(["diff", "--name-only", "--no-renames", "-z", base])
+    let untracked = ctx.paths(["ls-files", "--others", "--exclude-standard", "-z"])
     return Array(Set(changed + untracked)).sorted()
   }
 
@@ -328,7 +329,8 @@ public struct ChangedFiles {
   /// a side whose count is 0, and one when its count is left out. And the base line it comes after: the one a pure
   /// insertion follows, or the one before the first it removes
   static func hunks(_ diff: String) -> [Hunk] {
-    diff.split(separator: "\n").compactMap { line in
+    // A line ends at "\n" or "\r\n", which a file saved with Windows line endings keeps in its diff
+    diff.split(whereSeparator: \.isNewline).compactMap { line in
       guard let match = line.firstMatch(of: #/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/#) else {
         return nil
       }
@@ -418,9 +420,7 @@ public struct ChangedFiles {
   /// hunks with no context, its text at the base, nil when it has none, and its text now. An untracked file is all
   /// added.
   func touchesPublic(project: Project, _ check: ([Hunk], _ base: String?, _ now: String) -> Bool) -> Bool {
-    let untracked = Set(
-      ctx.gitOutput(["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"]).lines
-    )
+    let untracked = Set(ctx.paths(["ls-files", "--others", "--exclude-standard", "-z"]))
     return changedPaths().contains { path in
       guard path.hasSuffix(".swift"), Self.package(of: path, ctx, base: base) != nil,
         CountedFiles.isTest(path, project: project) == false
@@ -433,7 +433,7 @@ public struct ChangedFiles {
       let hunks =
         untracked.contains(path)
         ? [(removed: nil, added: 1...Int.max, after: 0)]
-        : Self.hunks(ctx.gitOutput(["diff", "-U0", "--no-renames", base, "--", path]).stdout)
+        : Self.hunks(ctx.gitOutput(["diff", "--no-ext-diff", "-U0", "--no-renames", base, "--", path]).stdout)
       return check(hunks, before.succeeded ? before.stdout : nil, now)
     }
   }
