@@ -100,6 +100,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use`. Codex runs no project hook until you do, and asks again after the hook's entry changes; until then, a task's start there is refused, since no hook stamps it. Claude Code runs the hook from the project's settings.
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.
+- Optionally, dev-flow's own vault folder, where a run's review logs dev-flow's findings from any project, once per computer in `~/.config/dev-flow/settings`: `DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow`, a whole path from `/` or `~/`. Without it, those findings go in the project's backlog. `dev config frameworkVault` prints it, and `dev doctor` notes when it's missing.
 
 ## Tests
 

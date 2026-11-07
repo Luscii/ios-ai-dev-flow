@@ -706,6 +706,96 @@ expect "A validate-release that passes completes S11" test "$status" -eq 0 \
   -a "$(jq -r '.stages[0].status' "$REPO/.dev/tasks/release-1.26.0.json")" = "completed" \
   -a "$(jq -r '.steps[-1] | "\(.name) \(.stage) \(.status)"' "$REPO/.dev/tasks/release-1.26.0.json")" = "validate-release S11 passed"
 
+# The run's record, for the run's review: the session's notes, the agents' hook's denials in the worktree and the
+# review's outcome go in the run's log beside the state, which no save of the state writes over, and the anomalies
+# come from the state
+RUNLOG="$REPO/.dev/tasks/chore-race-screen/run.jsonl"
+reset
+task start --model claude-opus-5-5 --effort high > /dev/null
+before="$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
+output="$(task note "The start refused" "the variable's path")"
+status=$?
+expect "A note is logged as one line with the stage, and leaves the state as it was" test "$status" -eq 0 \
+  -a "$(jq -sr '.[0] | "\(.kind) \(.stage) \(.text)"' "$RUNLOG")" = "note S1 The start refused the variable's path" \
+  -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" -a -n "$(grep -F "Noted at S1" <<< "$output")"
+output="$(task note " ")"
+status=$?
+expect "An empty note is refused" test "$status" -eq 1 -a -n "$(grep -F "Say what broke or needed a workaround" <<< "$output")"
+hook_sees "$REPO" git push --no-verify > /dev/null 2>&1
+from=$?
+hook_sees "$TMP" git -C "$REPO" commit --no-verify -m Splits > /dev/null 2>&1
+naming=$?
+hook_sees "$TMP" git push --no-verify > /dev/null 2>&1
+elsewhere=$?
+expect "The hook's denials in the worktree are logged on its task, from it or naming it, and one elsewhere on none" \
+  test "$from $naming $elsewhere" = "2 2 2" \
+  -a "$(jq -sr '[.[] | select(.kind == "denial") | .command] | join("; ")' "$RUNLOG")" = "git push --no-verify; git -C $REPO commit --no-verify -m Splits" \
+  -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
+task classify routine --reason "A fix on an established pattern" > /dev/null
+task stage S4 active > /dev/null
+commit RaceScreen.swift "struct RaceScreen {}"
+task stage S4 completed > /dev/null
+task stage S5 active > /dev/null
+echo "exit 1" > "$TMP/checks/test"
+task check > /dev/null
+echo "true" > "$TMP/checks/test"
+checked="$(git -C "$REPO" rev-parse HEAD | cut -c 1-7)"
+output="$(task run-review)"
+status=$?
+lines="$(grep '^- ' <<< "$output")"
+expect "run-review lists the notes, the denials and a failed check, oldest first, with no review yet" \
+  test "$status" -eq 0 -a "$(wc -l <<< "$lines" | tr -d ' ')" = "4" \
+  -a -n "$(head -n 1 <<< "$lines" | grep -F "Note at S1: The start refused the variable's path")" \
+  -a -n "$(tail -n 1 <<< "$lines" | grep -F "Check test on $checked: failed. It exited with 1")" \
+  -a -n "$(grep -F "The run's review: not reviewed" <<< "$output")" -a -n "$(grep -F "Record it once reviewed" <<< "$output")"
+output="$(task run-review --logged "$TMP/missing.md")"
+status=$?
+expect "--logged refuses a note it can't read, naming it" test "$status" -eq 1 \
+  -a -n "$(grep -F "No ticket note can be read at $TMP/missing.md" <<< "$output")"
+output="$(task run-review --nothing-to-log)"
+status=$?
+expect "--nothing-to-log needs what the review looked at" test "$status" -eq 1 \
+  -a -n "$(grep -F "Say what the run's review looked at" <<< "$output")"
+output="$(task status --logged "$TMP/ticket.md")"
+status=$?
+expect "--logged and --nothing-to-log belong to run-review" test "$status" -eq 1 \
+  -a -n "$(grep -F -- "--logged and --nothing-to-log record the run's review" <<< "$output")"
+cp "$TMP/ticket.md" "$TMP/summit-07-sync.md"
+(task run-review --logged "$TMP/summit-07-sync.md" > "$TMP/first.out"; echo "$?" > "$TMP/first.status") &
+(task run-review --nothing-to-log --reason "The record" > "$TMP/second.out"; echo "$?" > "$TMP/second.status") &
+wait
+expect "Two outcomes at once: one is recorded, the other refused, and the log holds one" \
+  test "$(cat "$TMP/first.status" "$TMP/second.status" | sort | tr '\n' ' ')" = "0 1 " \
+  -a "$(jq -s '[.[] | select(.kind == "review")] | length' "$RUNLOG")" = "1" \
+  -a -n "$(cat "$TMP/first.out" "$TMP/second.out" | grep -F "The run's review is recorded already")"
+
+# A log ending in a fragment, as a write cut short leaves, still reads what's appended after it
+reset
+task start --model claude-opus-5-5 --effort high > /dev/null
+mkdir -p "$REPO/.dev/tasks/chore-race-screen"
+printf '{"kind": "note", "text": "Cut sh' > "$RUNLOG"
+task note "After the fragment" > /dev/null
+task run-review --nothing-to-log --reason "the record after a fragment" > /dev/null
+output="$(task run-review)"
+expect "A fragment at the log's end leaves the note and the outcome appended after it readable" \
+  test -n "$(grep -F "Note at S1: After the fragment" <<< "$output")" \
+  -a -n "$(grep -F "The run's review: nothing to log, having looked at the record after a fragment" <<< "$output")"
+
+# A release's S12, once completed, prints the run's record and outcome, which the release's own record keeps after it
+task start --release 1.27.0 --model claude-opus-5-5 --effort high > /dev/null
+task note --release 1.27.0 "The archive's upload stalled" > /dev/null
+task stage S11 completed --release 1.27.0 > /dev/null
+task stage S12 active --release 1.27.0 > /dev/null
+output="$(task stage S12 completed --release 1.27.0)"
+status=$?
+expect "A release's S12 completion prints its notes, not reviewed yet, and how to record the review" \
+  test "$status" -eq 0 -a -n "$(grep -F "Note at S11: The archive's upload stalled" <<< "$output")" \
+  -a -n "$(grep -F "The run's review: not reviewed" <<< "$output")" -a -n "$(grep -F "Record it once reviewed" <<< "$output")"
+output="$(task run-review --release 1.27.0 --nothing-to-log --reason "the release's record")"
+status=$?
+expect "A release's review is recorded after its S12, on its own log" test "$status" -eq 0 \
+  -a "$(jq -sr '.[-1].kind' "$REPO/.dev/tasks/release-1.27.0/run.jsonl")" = "review"
+
 # Checks run on a commit, record each result with it, and S5 completes only when every one passed on it
 reset
 task start --model claude-opus-5-5 --effort high > /dev/null

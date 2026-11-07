@@ -15,6 +15,11 @@ TMP="$(cd "$TMP" && pwd -P)"
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# A home of the suite's own, whose dev-flow settings name dev-flow's vault, a folder that exists, as a computer set up
+# for the flow has them, so no case reads the computer's own
+export HOME="$TMP/home"
+mkdir -p "$HOME/.config/dev-flow" "$TMP/vaults/dev-flow"
+echo "DEV_FLOW_FRAMEWORK_VAULT=$TMP/vaults/dev-flow" > "$HOME/.config/dev-flow/settings"
 
 # A stand-in framework at version 1.2.0, with the files install reads: a git repository that is its own origin,
 # with a later tag than its changelog names
@@ -206,6 +211,19 @@ status=$?
 expect "doctor passes a set-up project, naming the override and the latest tag" '[ "$status" -eq 0 ] \
   && grep -q "override is in use, DEV_FLOW_PATH=$FW" <<< "$output" && grep -q "dev-flow 1.2.0, the latest tag is 1.3.0" <<< "$output" \
   && ! grep -q "signed in\|vault\|installed" <<< "$output"'
+# dev-flow's own vault is optional, so doctor only notes it when it's missing or isn't a folder here
+cp "$HOME/.config/dev-flow/settings" "$TMP/settings.kept"
+echo "DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow" > "$HOME/.config/dev-flow/settings"
+output="$(dev doctor)"
+status=$?
+expect "doctor notes a dev-flow vault that isn't a folder here, and passes" '[ "$status" -eq 0 ] \
+  && grep -qF "The dev-flow vault folder $HOME/Notes/dev-flow doesn'"'"'t exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in $HOME/.config/dev-flow/settings" <<< "$output"'
+rm "$HOME/.config/dev-flow/settings"
+output="$(dev doctor)"
+status=$?
+unset_line="No dev-flow vault is set for this computer, so a run's review logs dev-flow's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow's notes, from / or ~/> in $HOME/.config/dev-flow/settings"
+expect "doctor notes it's unset, and passes" '[ "$status" -eq 0 ] && grep -qF "$unset_line" <<< "$output"'
+mv "$TMP/settings.kept" "$HOME/.config/dev-flow/settings"
 
 # The hooks install wrote run: the set-up project's pre-commit refuses a commit on main
 output="$(git -C "$PROJECT" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m "On main" 2>&1)"
@@ -611,6 +629,16 @@ cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 output="$(dev config nothing)"
 status=$?
 expect "config exits 1 for a key the file lacks" '[ "$status" -eq 1 ] && grep -q "has no nothing" <<< "$output"'
+# dev-flow's own vault is this computer's, in its settings outside any project
+expect "config prints dev-flow's vault from this computer's settings" '[ "$(dev config frameworkVault)" = "$TMP/vaults/dev-flow" ]'
+cp "$HOME/.config/dev-flow/settings" "$TMP/settings.kept"
+echo "DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow" > "$HOME/.config/dev-flow/settings"
+expect "config prints it from ~ with the home folder in its place" '[ "$(dev config frameworkVault)" = "$HOME/Notes/dev-flow" ]'
+rm "$HOME/.config/dev-flow/settings"
+output="$(dev config frameworkVault)"
+status=$?
+expect "config exits 1 without it, naming the line and the file" '[ "$status" -eq 1 ] && grep -qF "$unset_line" <<< "$output"'
+mv "$TMP/settings.kept" "$HOME/.config/dev-flow/settings"
 # The size rules and the sync list a config leaves out print as the engine reads them, as the skills call them
 jq 'del(.size, .sync)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
 expect "config prints the size rules and the sync list the engine uses when a config leaves them out" \

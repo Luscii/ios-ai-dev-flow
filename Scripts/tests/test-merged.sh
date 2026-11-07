@@ -66,7 +66,17 @@ STUB
 cat > "$TMP/after-merge" <<STUB
 cp .dev/tasks/*.json "$TMP/after/"
 echo "after-merge in \$(pwd -P)" >> "$TMP/after/calls.log"
+[ ! -e "$TMP/fake/during-step" ] || bash "$TMP/during-step"
 [ ! -e "$TMP/fake/fail-after-merge" ]
+STUB
+# What a case does while the step runs, as a session goes on meanwhile: a note, and a call the agents' hook denies in
+# the worktree
+cat > "$TMP/during-step" <<'STUB'
+./Scripts/task.sh note "Noted while after-merge ran" > /dev/null
+python3 -I -c 'import json, os; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+  "session_id": "s1", "cwd": os.getcwd(), "tool_input": {"command": "git push --no-verify"}}))' \
+  | "$DEV_FLOW_TOOL" pre-tool-use 2> /dev/null
+exit 0
 STUB
 chmod +x "$TMP/bin/gh" "$TMP/bin/xcrun"
 export PATH="$TMP/bin:$PATH"
@@ -427,8 +437,9 @@ expect "Every problem is named at once" '[ "$status" -eq 2 ] && says "Nothing wa
 rm "$WT/Summit/Draft.swift"
 cp "$TMP/merged-answer.json" "$TMP/fake/pr-151.json"
 
-# The whole sequence on a merge commit, with another checkout's workspace open in Xcode
+# The whole sequence on a merge commit, with another checkout's workspace open in Xcode, and a note of the run
 xcode "$MAIN/Summit.xcworkspace"
+run task.sh note "The splits suite needed a second run"
 output="$(merged)"
 status=$?
 expect "The merge is recorded, completing the developer's review, and after-merge runs in the worktree" \
@@ -441,6 +452,11 @@ expect "The ticket's task line is ticked with the merge's date, no release in a 
 comment="PR #151, merged as \`${MERGE:0:7}\`: $SIZE counted lines against the estimate of 250."
 expect "The note is done, with the PR's counted size against its estimate, the count pr-size gave" \
   '[ "$SIZE" = "3" ] && done_with race-splits-01-screen "$comment"'
+block="The run's review: not reviewed. Its notes and anomalies:"
+NOTE="$TMP/vault/summit/issues/race-splits-01-screen.md"
+expect "The run's notes are printed, and kept after the comment under not reviewed, since the worktree goes" \
+  'says "Note at S9: The splits suite needed a second run" && grep -qxF "$block" "$NOTE" \
+    && grep -qE "^- [0-9T:-]+Z · Note at S9: The splits suite needed a second run$" "$NOTE"'
 expect "The worktree and its branch are removed, and the reminder to run /compact comes last" \
   'gone && says "its ticket is done, and its worktree and branch are removed" \
     && [ "$(tail -n 1 <<< "$output")" = "End your reply by asking the developer to run /compact, so the next ticket starts from a short context." ]'
@@ -450,6 +466,8 @@ clean
 ready race-squash race-splits-01-screen 152
 merge squash
 jq --arg vault "$TMP/vault/summit" '.project.vault = $vault' "$TMP/config.json" > "$WT/.dev/config.json"
+printf '# The hook reads no variables\n' > "$TMP/vault/summit/issues/summit-41-hook-variables.md"
+run task.sh run-review --logged "$TMP/vault/summit/issues/summit-41-hook-variables.md"
 mv "$MAIN/.dev/.env" "$TMP/env.saved"
 output="$(merged)"
 status=$?
@@ -459,6 +477,9 @@ expect "A squash merge counts the size pr-size gave at the PR's head, and its br
   '[ "$status" -eq 0 ] && done_with race-splits-01-screen "$comment" && ticked race-splits-01-screen && gone'
 expect "The vault is found as the config's whole path without the file, as configs named it before 1.6.0" \
   'ticked race-splits-01-screen'
+logged="The run's review: logged [[summit-41-hook-variables]]."
+expect "A reviewed run's comment gives the tickets its review logged, and no notes or anomalies" \
+  'grep -qxF "$logged" "$NOTE" && ! grep -qF "Its notes and anomalies" "$NOTE"'
 
 # A PR whose head the developer moved past the branch on GitHub holds every commit of the branch, which merged fetches
 # to compare: the merge is recorded
@@ -494,6 +515,20 @@ output="$(merged)"
 status=$?
 expect "A task without a ticket marks nothing in the vault" \
   '[ "$status" -eq 0 ] && says "No ticket to mark done" && untouched && gone'
+
+# A note and a denial while the after-merge step runs, which saves the state it loaded before the step: the run's log,
+# which no save of the state writes over, keeps both for the ticket's note
+clean
+ready race-step race-splits-01-screen 157
+merge
+touch "$TMP/fake/during-step"
+output="$(merged)"
+status=$?
+rm "$TMP/fake/during-step"
+denied="· The agents' hook denied git push --no-verify at S10: "
+expect "A note and a denial logged while the after-merge step runs are in the ticket's note" \
+  '[ "$status" -eq 0 ] && gone && grep -qE "· Note at S10: Noted while after-merge ran$" "$NOTE" \
+    && grep -qF "$denied" "$NOTE"'
 
 # A step that fails stops there; the run after the fix redoes what's done without doing it twice
 clean
@@ -531,11 +566,18 @@ status=$?
 expect "A worktree git won't remove stops the run, with the ticket done and the worktree kept" \
   '[ "$status" -eq 1 ] && says "once fixed, run merged.sh again" && ticked race-splits-01-screen && [ -d "$WT" ]'
 git -C "$MAIN" worktree unlock "$WT"
+stopped="$(grep -F "The run's review:" "$NOTE")"
+run task.sh note "The worktree was locked"
+run task.sh run-review --nothing-to-log --reason "the record, with the lock noted"
 output="$(merged)"
 status=$?
 comment="PR #151, merged as \`${MERGE:0:7}\`: 3 counted lines against the estimate of 250."
 expect "The run after it removes the worktree, with one stamp on the line and one comment on the note" \
   '[ "$status" -eq 0 ] && ticked race-splits-01-screen && done_with race-splits-01-screen "$comment" && gone'
+reviewed="The run's review: nothing to log, having looked at the record, with the lock noted."
+expect "and writes the run's review again, as recorded since the run that stopped" \
+  '[ "$stopped" = "The run'"'"'s review: not reviewed." ] && grep -qxF "$reviewed" "$NOTE" \
+    && [ "$(grep -c "The run'"'"'s review:" "$NOTE")" = "1" ]'
 
 # Two tickets merged at once in two worktrees: each run waits for the repository's lock, so neither writes over
 # the other's tick
