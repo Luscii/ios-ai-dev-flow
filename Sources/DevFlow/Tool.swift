@@ -47,6 +47,11 @@ public enum Tool {
       run: MergedCommand.run,
     ),
     Command(
+      name: "changes",
+      summary: "The changelog's entries waiting for a release, one file per PR (dev-flow's own checkout)",
+      run: ChangesCommand.run,
+    ),
+    Command(
       name: "mark-viewed", summary: "Tick a PR's uncounted files as viewed on GitHub (publish runs it)",
       run: MarkViewedCommand.run,
     ),

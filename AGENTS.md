@@ -121,7 +121,7 @@ hard rules:
 - When the developer says a PR merged, run `./Scripts/merged.sh` in its worktree. It
   checks the merge on GitHub and `origin/main` first, then records S10, which tags
   the merge commit with the version its `CHANGELOG.md` names first and pushes the tag,
-  once per version: a PR that releases renames Unreleased to its version. Then it
+  once per version: a release's PR writes its version with `changes.sh release`. Then it
   marks the ticket done in the vault, with its counted size against its estimate,
   and removes the worktree and local branch. Here, it also writes the release on the
   ticket's task line, "released as X.Y.Z (tagged <date> as `<sha>`, PR #N)", and
@@ -135,15 +135,30 @@ hard rules:
   absent. They assume no app's architecture either: a skill for one, such as the
   layout of its packages, is each project's own. A skill names one outside its set
   only with what to do without it. `Scripts/tests/test-skills.sh` checks them.
-- Every change that a project will see goes in `CHANGELOG.md` under Unreleased: a
-  stricter gate, or an optional config key whose absence keeps the old behavior, is
-  a minor version; a change a project must migrate (a renamed, removed or required
-  config key, a default a project may rely on, the `.dev/` layout, a step's
-  contract, the engine's public API, or a removed skill) a major one, whose entry
-  writes out the migration: the commands and config edits, with those that must run
-  on the version before, such as copying a removed skill while its link still
-  resolves, as commands to run before the bump. A release also pins its version in
-  `Templates/Tool/Package.swift`, which `test-install.sh` checks.
+- Every change that a project will see goes in its PR's own file in `Changes/`,
+  named after its branch with `-` for `/`, never in `CHANGELOG.md` itself, so no
+  merge makes another open PR conflict. Its first line names its kind,
+  `Kind: patch`, `Kind: minor` or `Kind: major`: a fix that changes no contract is
+  a patch; a stricter gate, or an optional config key whose absence keeps the old
+  behavior, a minor version; a change a project must migrate (a renamed, removed
+  or required config key, a default a project may rely on, the `.dev/` layout, a
+  step's contract, the engine's public API, or a removed skill) a major one, whose
+  entry writes out the migration: the commands and config edits, with those that
+  must run on the version before, such as copying a removed skill while its link
+  still resolves, as commands to run before the bump. The entry's bullets follow,
+  and a dated decision for the process doc's History goes under a `## History`
+  line, as `- **YYYY-MM-DD**: <the decision>`. `task.sh candidate` refuses a
+  branch that doesn't add its file, unless `--no-changelog-reason <why>` says why
+  it needs none.
+- A release's PR gathers the files with `./Scripts/changes.sh release` on its
+  branch: it names the version from the largest kind, writes the entries under it
+  in `CHANGELOG.md` in the order their PRs merged, puts the History entries in the
+  process doc, and deletes the files. Write the version's intro under its heading,
+  and pin the version in `Templates/Tool/Package.swift`, which `test-install.sh`
+  checks. Between the release PR's candidate and its merge, the developer merges no
+  other PR. If one merges anyway, the release goes back to S4: revert its commits,
+  merge `origin/main`, run `changes.sh release` again, and write the intro and the
+  pin again.
 
 ## Commands
 
@@ -164,6 +179,7 @@ swift test                   # Run the Swift suites; the S5 check
 ./Scripts/evidence.sh        # Keep a task's captures (unused here: nothing is visual)
 ./Scripts/publish.sh         # Open or update the PR once the final local gate passes
 ./Scripts/merged.sh          # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed
+./Scripts/changes.sh         # Gather the PRs' changelog files into a release: changes.sh release
 ./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
 ./Scripts/setup-hooks.sh     # Install the git hooks (pre-commit: no commit on main; pre-push: main, publish's pushes, size limit)
 ./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start a session in it

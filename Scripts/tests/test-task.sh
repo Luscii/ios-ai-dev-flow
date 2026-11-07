@@ -822,6 +822,125 @@ expect "The candidate records the commit, its base, its checks, and its diff" te
   -a "$(state '.stages[5] | "\(.status) \(.candidate)"')" = "completed $CANDIDATE" \
   -a -n "$(grep -F "[x] S6  Review candidate snapshot · session: claude-opus-5-5 at high · $CANDIDATE" <<< "$output")" \
   -a -n "$(grep "^+struct RaceScreen {}" "$(state '.candidates[0].diff')")"
+expect "A project's candidate records no changelog reason, since only the framework keeps changelog files" \
+  test "$(state '.candidates[0].changelog')" = "null"
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed")"
+status=$?
+expect "In a project, --no-changelog-reason is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F -- "--no-changelog-reason is for a branch of dev-flow's own checkout" <<< "$output")"
+
+# In the framework's own checkout, the branch adds its changelog entry, Changes/<branch>.md, which the candidate
+# reads as the release does, or says why it needs none. A release's branch, which deletes files and whose merge with
+# origin/main leaves none, needs none. The stand-in is the framework's while it has Sources/DevFlow/Tool.swift, and
+# these cases leave the branch and origin/main as they found them
+case_head="$(git -C "$REPO" rev-parse HEAD)"
+old_main="$(git -C "$REPO" rev-parse origin/main)"
+cp "$REPO/.git/info/exclude" "$TMP/exclude"
+printf '/Sources/DevFlow/Tool.swift\n' >> "$REPO/.git/info/exclude"
+mkdir -p "$REPO/Sources/DevFlow" && echo "// The tool" > "$REPO/Sources/DevFlow/Tool.swift"
+# git_commit <message>: commits everything on the branch checked out
+git_commit() {
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "$1"
+}
+# entry <content>: commits the branch's changelog file with the content given
+entry() {
+  mkdir -p "$REPO/Changes"
+  printf '%b' "$1" > "$REPO/Changes/chore-race-screen.md"
+  git_commit "The changelog entry"
+}
+# on_main <file> <content>...: pushes another PR's changelog files to origin/main, and merges it into the branch
+on_main() {
+  git -C "$REPO" checkout --quiet -B others origin/main
+  mkdir -p "$REPO/Changes"
+  while [ "$#" -gt 1 ]; do
+    printf '%b' "$2" > "$REPO/Changes/$1"
+    shift 2
+  done
+  git_commit "Other PRs' entries"
+  git -C "$REPO" push --quiet origin HEAD:main
+  git -C "$REPO" checkout --quiet chore/race-screen
+  git -C "$REPO" branch --quiet -D others
+  git -C "$REPO" fetch --quiet origin main
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com merge --quiet --no-edit origin/main
+}
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A framework branch without its changelog entry is refused, naming the file and the flag" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "This branch adds no changelog entry. Write it in Changes/chore-race-screen.md" <<< "$output")" \
+  -a -n "$(grep -F -- "--no-changelog-reason <why>" <<< "$output")"
+output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed")"
+status=$?
+expect "--no-changelog-reason passes it, and the candidate records why" \
+  test "$status" -eq 0 -a "$(state '.candidates[0].changelog.reason')" = "Only a suite changed"
+reset
+entry '- No kind\n'
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A changelog file the release couldn't read is refused, naming it" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "Changes/chore-race-screen.md names no kind on its first line" <<< "$output")"
+reset
+entry 'Kind: minor\n\n- The race screen shows the splits\n'
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed")"
+status=$?
+expect "--no-changelog-reason on a branch that adds its entry is refused" \
+  test "$status" -eq 1 -a -n "$(grep -F "and this one adds Changes/chore-race-screen.md" <<< "$output")"
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A branch that adds its entry passes, with no reason recorded" \
+  test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null"
+# Two other PRs' files reach origin/main, and the branch takes them in. Deleting one of them, with its own file, is
+# no release; deleting both is
+on_main feat-other.md 'Kind: patch\n\n- Other\n' fix-more.md 'Kind: patch\n\n- More\n'
+git -C "$REPO" rm --quiet Changes/feat-other.md Changes/chore-race-screen.md
+git_commit "Gather one"
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A branch that deletes another PR's file but leaves one is no release, and needs its entry" \
+  test "$status" -eq 1 -a -n "$(grep -F "This branch adds no changelog entry" <<< "$output")"
+git -C "$REPO" rm --quiet Changes/fix-more.md
+git_commit "Gather all"
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A release's branch, which deletes every file and whose merge with origin/main leaves none, needs none" \
+  test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null"
+# An earlier PR of this branch's name left its file waiting on origin/main: the branch can't add its own, nor pass
+# by changing that one, which would lose its entry
+on_main chore-race-screen.md 'Kind: patch\n\n- An earlier PR of this name\n'
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A branch whose file an earlier PR's waiting entry holds is refused, naming a fresh branch" \
+  test "$status" -eq 1 \
+  -a -n "$(grep -F "Changes/chore-race-screen.md holds an earlier PR's entry, waiting for its release" <<< "$output")" \
+  -a -n "$(grep -F "wt.sh new <type>/<slug>" <<< "$output")"
+printf -- '- This PR'"'"'s entry\n' >> "$REPO/Changes/chore-race-screen.md"
+git_commit "Change the earlier entry"
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "and changing that file doesn't pass for the branch's own entry" \
+  test "$status" -eq 1 -a -n "$(grep -F "holds an earlier PR's entry" <<< "$output")"
+git -C "$REPO" push --quiet --force origin "$old_main:main"
+git -C "$REPO" fetch --quiet origin main
+git -C "$REPO" checkout --quiet -B chore/race-screen "$case_head"
+rm -rf "$REPO/Sources/DevFlow" "$REPO/Changes"
+rmdir "$REPO/Sources" 2> /dev/null
+cp "$TMP/exclude" "$REPO/.git/info/exclude"
 
 # A visual candidate runs the project's verify-ui step with the commit and a folder for its captures, which go
 # into the evidence once the worktree still holds exactly the commit; a skip leaves the agent's own captures

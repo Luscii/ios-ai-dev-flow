@@ -1010,12 +1010,13 @@ expect "A review by the old reviewer isn't resumed after a switch" test "$status
   -a "$(grep -c "reviewer changed since review 1" <<< "$output")" = "1"
 
 # The handoff shows each escape the session took, for the reviewer to check that it holds: no test with the
-# change, what keeps every screen the same though ui.detect matched, a start no agents' hook saw, and the changed
-# files with previews that no preview capture names
+# change, what keeps every screen the same though ui.detect matched, a start no agents' hook saw, no changelog
+# entry, and the changed files with previews that no preview capture names
 reset claude-opus-5-5 high
 at_s7
 jq '(.stages[] | select(.id == "S4")).tests = {none: "Only a comment changed", sources: ["RaceSplits.swift"]}
   | .candidates[-1].ui += {detected: ["+  Text(\"Splits\")"], override: "The splits row of a test target"}
+  | .candidates[-1].changelog = {reason: "Only a suite changed"}
   | .hook = {none: "This CLI runs no hooks"}' \
   "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 code_result "[]"
@@ -1025,8 +1026,9 @@ grep -qxF -- "- S4 completed with no test added or changed, though the changes t
   && grep -qxF -- "- The changes match the project's ui.detect, which names what a screen shows: +  Text(\"Splits\"). The session says what keeps every screen the same: The splits row of a test target. Check that it holds, and report as a code finding anything showing that a screen did change." "$HANDOFF" \
   && grep -qF "· no tests: Only a comment changed" "$HANDOFF" \
   && grep -qxF -- "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: This CLI runs no hooks. Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes." "$HANDOFF" \
-  && grep -qxF "Started without the agents' hook seeing it: This CLI runs no hooks" "$HANDOFF"
-expect "The handoff shows the no-tests reason, the UI override and the start without the hook, for the reviewer to check" \
+  && grep -qxF "Started without the agents' hook seeing it: This CLI runs no hooks" "$HANDOFF" \
+  && grep -qxF -- "- The branch adds no changelog entry in Changes/. The session says why it needs none: Only a suite changed. Check that it holds, and report a finding for a change a project sees that needs one." "$HANDOFF"
+expect "The handoff shows the no-tests reason, the UI override, the start without the hook and no changelog entry, for the reviewer to check" \
   test $? -eq 0
 reset claude-opus-5-5 high
 printf "shot" > "$TMP/splits.png"

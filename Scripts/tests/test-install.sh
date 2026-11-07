@@ -142,10 +142,11 @@ $output"
 # of both sets as links, the doc, the templates, and the block of AGENTS.md after the project's own lines
 output="$(dev install)"
 status=$?
-expect "install sets an empty project up" '[ "$status" -eq 0 ] \
+expect "install sets an empty project up, with no shim for changes, since only the framework keeps changelog files" '[ "$status" -eq 0 ] \
   && [ "$(readlink "$PROJECT/.dev/framework")" = "$FW" ] \
   && [ -x "$PROJECT/Scripts/task.sh" ] && [ -x "$PROJECT/Scripts/build.sh" ] && [ ! -e "$PROJECT/Scripts/pre-push.sh" ] \
   && [ ! -e "$PROJECT/Scripts/pre-tool-use.sh" ] && [ ! -e "$PROJECT/Scripts/pre-commit.sh" ] \
+  && [ ! -e "$PROJECT/Scripts/changes.sh" ] \
   && [ -x "$PROJECT/Scripts/hooks/pre-commit" ] && [ -x "$PROJECT/Scripts/hooks/pre-push" ] && [ -x "$PROJECT/Scripts/hooks/pre-merge-commit" ] \
   && [ "$(git -C "$PROJECT" config core.hooksPath)" = "Scripts/hooks" ]'
 expect "The shims run the bootstrap's command" \
@@ -671,11 +672,11 @@ status=$?
 expect "install in the framework's own checkout sets only the git hooks, the rest as the repository commits it" \
   '[ "$status" -eq 0 ] && grep -q "core.hooksPath = Scripts/hooks" <<< "$output" && grep -q ": 1 changed" <<< "$output" \
   && [ -z "$(git -C "$SELF" status --porcelain)" ]'
-rm -rf "$SELF/.agents" "$SELF/.claude" "$SELF/.codex" "$SELF/Scripts/flow.sh"
+rm -rf "$SELF/.agents" "$SELF/.claude" "$SELF/.codex" "$SELF/Scripts/flow.sh" "$SELF/Scripts/changes.sh"
 output="$(self install)"
 status=$?
-expect "There, it writes back the shims, the process skills linked from its own Skills/ and the agents' hooks, and nothing else" \
-  '[ "$status" -eq 0 ] && [ -z "$(git -C "$SELF" status --porcelain)" ] \
+expect "There, it writes back the shims, changes.sh's included, the process skills linked from its own Skills/ and the agents' hooks, and nothing else" \
+  '[ "$status" -eq 0 ] && [ -z "$(git -C "$SELF" status --porcelain)" ] && [ -x "$SELF/Scripts/changes.sh" ] \
   && [ "$(readlink "$SELF/.agents/skills/opening-pr")" = "../../Skills/process/opening-pr" ] \
   && cmp -s "$SELF/.claude/skills/opening-pr/SKILL.md" "$SCRIPTS/../Skills/process/opening-pr/SKILL.md"'
 output="$(self doctor)"
