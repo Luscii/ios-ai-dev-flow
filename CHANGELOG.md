@@ -55,6 +55,7 @@ Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the A
 - The Watch simulator is the newest Series, the largest case among them, where it took the oldest.
 - `clean.sh` stays out of a git submodule, whose tracked `Package.resolved` it deleted.
 - `logs.sh` streams the log of the checkout's simulator, where the app logs, and the Mac's for a Mac-only app or with `--mac`.
+- The process doc says a command that takes minutes, such as the suites or a `flow.sh` that runs a review, runs as a background task where the CLI has one, such as Claude's `run_in_background`, and the agent waits for its notification.
 
 ## 3.0.0
 
