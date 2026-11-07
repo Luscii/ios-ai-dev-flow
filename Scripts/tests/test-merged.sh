@@ -754,6 +754,40 @@ status=$?
 expect "A head GitHub rebased, with the branch's commits as the same patches, records the merge" \
   '[ "$status" -eq 0 ] && ticked race-splits-01-screen && gone'
 
+# A branch with a merge of its own, whose changes no patch compares, holds more than the head GitHub rebased: its
+# merge's own edit is in no PR, so the worktree stays
+clean
+ready race-merged-here race-splits-01-screen 169
+base="$(git -C "$WT" rev-parse HEAD~1)"
+side_blob="$(echo "// The side" | git -C "$WT" hash-object -w --stdin)"
+own_blob="$(echo "// Only in the merge" | git -C "$WT" hash-object -w --stdin)"
+GIT_INDEX_FILE="$TMP/index" git -C "$WT" read-tree "$base"
+GIT_INDEX_FILE="$TMP/index" git -C "$WT" update-index --add --cacheinfo "100644,$side_blob,Side.swift"
+side="$(git -C "$WT" -c user.name=Test -c user.email=test@example.com commit-tree -p "$base" -m "The side" \
+  "$(GIT_INDEX_FILE="$TMP/index" git -C "$WT" write-tree)")"
+GIT_INDEX_FILE="$TMP/index" git -C "$WT" read-tree HEAD
+GIT_INDEX_FILE="$TMP/index" git -C "$WT" update-index --add --cacheinfo "100644,$side_blob,Side.swift"
+GIT_INDEX_FILE="$TMP/index" git -C "$WT" update-index --add --cacheinfo "100644,$own_blob,Unpublished.swift"
+local_merge="$(git -C "$WT" -c user.name=Test -c user.email=test@example.com commit-tree -p HEAD -p "$side" \
+  -m "Merge the side" "$(GIT_INDEX_FILE="$TMP/index" git -C "$WT" write-tree)")"
+rm "$TMP/index"
+own="$(git -C "$WT" rev-parse HEAD)"
+git -C "$WT" reset --quiet --hard "$local_merge"
+echo "// Newest" > "$MAIN/Newest.swift"
+git -C "$MAIN" add Newest.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Newest main"
+git -C "$MAIN" push --quiet origin main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet --detach "$TMP/rebased" origin/main
+git -C "$TMP/rebased" -c user.name=Test -c user.email=test@example.com cherry-pick --quiet "$own" "$side" > /dev/null
+rebased="$(git -C "$TMP/rebased" rev-parse HEAD)"
+git -C "$MAIN" worktree remove --force "$TMP/rebased"
+merge "" "$rebased"
+output="$(merged)"
+status=$?
+expect "A branch whose own merge holds an edit the rebased head lacks keeps its worktree" '[ "$status" -eq 1 ] \
+  && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
 echo
 if [ "$failures" -eq 0 ]; then
   echo "All merged tests passed."

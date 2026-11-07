@@ -761,6 +761,13 @@ output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
 status=$?
 expect "A branch's own raise of its size limit doesn't pass its task's size check" test "$status" -eq 1 \
   -a -n "$(grep -F "over the 500-line limit" <<< "$output")"
+cp "$REPO/.dev/tasks/chore-race-screen.json" "$TMP/state.saved"
+echo "{" > "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
+status=$?
+expect "A task whose state can't be read refuses the size check, rather than count by the branch's rules" \
+  test "$status" -eq 1 -a -z "$(grep -F "PR size:" <<< "$output")"
+cp "$TMP/state.saved" "$REPO/.dev/tasks/chore-race-screen.json"
 cp "$TMP/config.saved" "$REPO/.dev/config.json"
 
 # An approval a check records, as an app's check.sh runs pr-size.sh under task.sh check or flow.sh, outlives the

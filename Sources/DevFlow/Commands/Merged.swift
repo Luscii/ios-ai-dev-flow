@@ -130,10 +130,13 @@ public enum MergedCommand {
     """
 
   /// Whether every commit the branch has past its merge base with the head is in the head as the same patch: git
-  /// cherry marks one the head lacks with "+". A cherry that fails holds nothing
+  /// cherry marks one the head lacks with "+". It leaves merge commits out, whose own changes no patch compares, so
+  /// a branch with a merge the head lacks holds something the PR may not. A git that fails holds nothing
   static func holdsPatches(of branch: String, in head: String, _ ctx: Context) -> Bool {
+    let merges = ctx.gitOutput(["rev-list", "--merges", "\(head)..\(branch)"])
     let cherry = ctx.gitOutput(["cherry", head, branch])
-    return cherry.succeeded && cherry.lines.contains { $0.hasPrefix("+") } == false
+    return merges.succeeded && merges.text.isEmpty && cherry.succeeded
+      && cherry.lines.contains { $0.hasPrefix("+") } == false
   }
 
   // MARK: Private

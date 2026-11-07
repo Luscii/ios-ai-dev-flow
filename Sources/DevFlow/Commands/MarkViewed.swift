@@ -20,7 +20,7 @@ public enum MarkViewedCommand {
     // PR has this worktree's last commit: GitHub takes a few seconds to take in a push
     let headSha = ctx.headCommit ?? ""
     // The size's rules, so the files ticked are exactly the ones the size leaves out
-    let project = PRSizeCommand.sizeProject(ctx)
+    let project = try PRSizeCommand.sizeProject(ctx)
     let interval = Double(ctx.environment["DEV_FLOW_POLL_INTERVAL"] ?? "") ?? 2
     var prHead = ""
     for _ in 1...15 {
