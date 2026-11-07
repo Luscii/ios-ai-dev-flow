@@ -10,7 +10,7 @@ Fixes from the audit of 3.0.0. No project migrates: `dev install` writes the new
 - It follows a `cd` or `pushd` after `{`, `if`, `then`, `do`, `while`, `until` or `!` into a task's records, which it missed.
 - A `.dev/tasks/` in a folder that exists without a `.dev/config.json`, such as a test fixture's, holds no task's records, so it's written freely. A folder that doesn't exist yet still counts, as the hook fails closed.
 - `(( … ))` is arithmetic, whose `<<` shifts, not a heredoc that swallowed the rest of the command, unless it holds a substitution, whose commands are read as any others.
-- `gh api` is denied only when it merges or approves: a PUT or POST to a pull's `/merge`, GraphQL's `mergePullRequest`, `enablePullRequestAutoMerge` or an approving review, and a review posted with `event=APPROVE`. A query that reads a PR's merge or review state passes, as the developer chose.
+- A `gh api` call naming a merge or an approval passes when it's plainly a read: no method, field or input option in any spelling, and not GraphQL, whose reads and writes share one form. A REST read of a PR's merge or review state, such as `--jq .merged`, passes, as the developer chose. A GraphQL one is denied, and `gh pr view --json` reads the same.
 - A `pre-merge-commit` hook refuses a merge commit on `main` or `master`, for which git runs no pre-commit. `dev install` and `./Scripts/setup-hooks.sh` install it.
 
 ## 3.0.0

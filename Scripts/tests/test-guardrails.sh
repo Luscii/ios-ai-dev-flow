@@ -209,12 +209,11 @@ check "arithmetic holding a substitution is read as any command" 2 "Only the dev
 check "nested subshells written ((…); (…)) aren't arithmetic, and are read as commands" 2 "Only the developer merges a PR" \
   claude '((gh pr merge 1); (true))'
 check "nor is one that writes a task's records" 2 "$records" claude '((true); (echo x > .dev/tasks/t.json))'
+# gh api naming a merge or an approval passes only as a plain read: no method, field or input option in any
+# spelling, and not GraphQL, whose reads and writes share one form, as the developer chose ("Fail closed, simpler")
 for read in "gh api repos/o/r/pulls/1 --jq .merged" "gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state == \"APPROVED\")'" \
-  "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 1) { mergeable } } }'" \
-  "gh api repos/o/r/pulls/1 --jq '{mergePullRequest: .merged}'" \
-  "gh api graphql -f query='query { search(query: \"mergePullRequest\", type: ISSUE, first: 10) { issueCount } }'" \
-  "gh api graphql -f query='query { viewer { login } } # not mergePullRequest'"; do
-  check "gh api reading a PR's merge or reviews passes: $read" 0 - claude "$read"
+  "gh api repos/o/r/pulls/1 --jq '{mergePullRequest: .merged}'" "gh api -i repos/o/r/pulls/1/merge"; do
+  check "gh api reading a PR's merge or reviews over REST passes: $read" 0 - claude "$read"
 done
 for write in "gh api -X PUT repos/o/r/pulls/1/merge" "gh api repos/o/r/pulls/1/merge -f merge_method=squash" \
   "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'" \
@@ -223,8 +222,14 @@ for write in "gh api -X PUT repos/o/r/pulls/1/merge" "gh api repos/o/r/pulls/1/m
   "gh api --method=PUT repos/o/r/pulls/1/merge" "gh api repos/o/r/pulls/1/merge -fmerge_method=squash" \
   "gh api repos/o/r/pulls/1/reviews -fevent=APPROVE" "gh api repos/o/r/pulls/1/reviews --field=event=APPROVE" \
   "gh api -iXPUT repos/o/r/pulls/1/merge" "gh api -if event=APPROVE repos/o/r/pulls/1/reviews" \
-  "gh api graphql -F query=@merge.graphql"; do
-  check "gh api merging or approving is denied: $write" 2 "Only the developer merges or approves a PR" claude "$write"
+  "gh api -X=PUT repos/o/r/pulls/1/merge" "gh api graphql -F query=@merge.graphql" \
+  "gh api graphql -f=query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'" \
+  "gh api graphql -f query='# \"\"\"
+mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }
+# \"\"\"'" \
+  "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 1) { mergeable } } }'" \
+  "gh api repos/o/r/pulls/1/reviews -f event=COMMENT -f body='Please approve after CI passes'"; do
+  check "gh api that could merge or approve is denied: $write" 2 "Only the developer merges or approves a PR" claude "$write"
 done
 
 echo ""
