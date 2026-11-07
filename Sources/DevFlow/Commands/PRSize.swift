@@ -92,7 +92,7 @@ public enum PRSizeCommand {
   @discardableResult
   public static func check(_ ctx: Context, commit: String) throws -> Int {
     let total = try count(ctx, commit: commit)
-    let project = ctx.project
+    let project = try sizeProject(ctx)
     let target = project.sizeTarget
     let limit = project.sizeLimit
     let summary = "\(total) / \(target) added lines of logic and infrastructure"
@@ -176,7 +176,7 @@ public enum PRSizeCommand {
     }
 
     var files: [(added: Int, path: String)] = []
-    let project = project ?? ctx.project
+    let project = try project ?? sizeProject(ctx)
     for (added, path) in parse(numstat.stdout) where CountedFiles.isCounted(path, project: project) {
       Log.debug("\(added)\t\(path)")
       files.append((added, path))
@@ -209,6 +209,17 @@ public enum PRSizeCommand {
                                    and pushes pass up to that count
       DEBUG=1                      List the count per file
     """
+
+  /// The project whose size rules count: the config the worktree's task started with, as every gate reads it, so a
+  /// branch's own edit of its size rules applies from its next task on. The checkout's where there's no task, and
+  /// a task whose state can't be read refuses, rather than count by rules the branch may have changed
+  static func sizeProject(_ ctx: Context) throws -> Project {
+    guard let task = try? Task.current(ctx), task.exists else {
+      return ctx.project
+    }
+
+    return try Project(json: task.load().config)
+  }
 
   /// Added lines per changed file, from git's -z numstat: a rename is "added<TAB>deleted<TAB>" followed by the
   /// old and new paths as separate fields, so moved files count only their changed lines. Binary files are

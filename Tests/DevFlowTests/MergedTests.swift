@@ -74,6 +74,12 @@ struct MergedTests {
     )
   }
 
+  @Test func `a changelog's version is the first heading that names one alone, whatever its line endings`() {
+    #expect(Framework.version(in: "# Changelog\n\n## Unreleased\n\n## 2.0.0-beta.1\n\n## 1.9.0\n") == "1.9.0")
+    #expect(Framework.version(in: "# Changelog\r\n\r\n## 1.9.1 \r\n\r\n- A fix\r\n") == "1.9.1")
+    #expect(Framework.version(in: "# Changelog\n\n## 1.9.0.1\n") == nil)
+  }
+
   @Test func `a release's note goes after the title, before the link, unless the line has one`() throws {
     let release = "released as 1.6.0 (tagged 2026-11-04 as `abc1234`, PR #151)"
     let ticked = try #require(
