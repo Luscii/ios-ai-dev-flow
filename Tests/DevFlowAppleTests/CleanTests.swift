@@ -49,6 +49,14 @@ struct CleanTests {
     #expect(fixture.calls.isEmpty)
   }
 
+  @Test func `a submodule's files stay, which git asked from the superproject doesn't list`() throws {
+    let fixture = Self.checkout(tuist: true)
+    fixture.write("Vendor/Lib/.git", "gitdir: ../../.git/modules/Lib\n")
+    fixture.write("Vendor/Lib/Package.resolved", "{}")
+    try Self.clean(fixture)
+    #expect(Self.exists(fixture, "Vendor/Lib/Package.resolved"))
+  }
+
   @Test func `without Project.swift, the project's files stay, tracked or not`() throws {
     let fixture = Self.checkout(tuist: false)
     try Self.clean(fixture)

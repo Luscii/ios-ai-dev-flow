@@ -336,3 +336,96 @@ struct BuildWarningsTests {
     try Xcode.build(scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
   }
 }
+
+// MARK: - AuditSimulatorTests
+
+/// The audit of 3.0.0's simulator, device and DerivedData fixes, each reproducing what it found
+struct AuditSimulatorTests {
+  static func context(_ fixture: Fixture, at root: String) -> Context {
+    Context(root: root, scripts: "\(root)/Scripts", callerDirectory: root, environment: fixture.context.environment)
+  }
+
+  @Test func `a simulator is its whole name followed by its UDID, never a longer name that starts with it`() {
+    let listing = [
+      "-- iOS 26.0 --",
+      "    Summit race (5C3A1F0E-0000-4000-8000-000000000001) (Shutdown)",
+      "    WildSummit race (5C3A1F0E-0000-4000-8000-000000000002) (Shutdown)",
+      "    Summit race 2 (5C3A1F0E-0000-4000-8000-000000000003) (Shutdown)",
+      "    Summit race (archive) (5C3A1F0E-0000-4000-8000-000000000004) (Shutdown)",
+      "    QuickNotes Tests (5C3A1F0E-0000-4000-8000-000000000005) (Booted)",
+    ]
+    #expect(Simulators.named("Summit race", in: listing)?.udid == "5C3A1F0E-0000-4000-8000-000000000001")
+    #expect(Simulators.named("Summit race (archive)", in: listing)?.udid == "5C3A1F0E-0000-4000-8000-000000000004")
+    #expect(Simulators.named("Notes Tests", in: listing) == nil)
+  }
+
+  @Test func `an offline device is no connected one`() {
+    let fixture = Fixture()
+    fixture.fakeTool(
+      "xcrun",
+      """
+      echo "== Devices =="
+      echo "The developer's Mac (26.0) (00000000-0000000000000000)"
+      echo "== Devices Offline =="
+      echo "The developer's iPhone (26.0) (00008140-000A1B2C3D4E5F60)"
+      echo "== Simulators =="
+      echo "iPhone 17 (26.0) (5C3A1F0E-0000-4000-8000-000000000001)"
+      """,
+    )
+    #expect(Simulators.connectedDevices(fixture.context).isEmpty)
+  }
+
+  @Test func `the newest Watch Series, then its largest case, ranks first`() {
+    let types = [
+      "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm",
+      "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-42mm",
+      "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-9-41mm",
+    ]
+    let newest = types.max {
+      SimulatorsCommand.seriesRank($0).lexicographicallyPrecedes(SimulatorsCommand.seriesRank($1))
+    }
+    #expect(newest == types[0])
+  }
+
+  @Test func `the DerivedData lookup finds a name with spaces, a root through a symlink, and a custom location`() throws
+  {
+    let fixture = Fixture()
+    let real = "\(fixture.root)/real"
+    fixture.write("real/.dev/config.json", #"{"project": {"name": "My App"}}"#)
+    try FileManager.default.createDirectory(atPath: "\(real)/My App.xcworkspace", withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: "\(fixture.root)/link", withDestinationPath: real)
+    let custom = "\(fixture.root)/custom-derived-data"
+    let preferences = "\(fixture.root)/home/Library/Preferences"
+    try FileManager.default.createDirectory(atPath: preferences, withIntermediateDirectories: true)
+    try FileManager.default.createFile(
+      atPath: "\(preferences)/com.apple.dt.Xcode.plist",
+      contents: PropertyListSerialization.data(
+        fromPropertyList: ["IDECustomDerivedDataLocation": custom], format: .xml, options: 0,
+      ),
+    )
+    let folder = "\(custom)/My_App-abcdefghij"
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    try FileManager.default.createFile(
+      atPath: "\(folder)/info.plist",
+      contents: PropertyListSerialization.data(
+        fromPropertyList: ["WorkspacePath": "\(real)/My App.xcworkspace"], format: .xml, options: 0,
+      ),
+    )
+
+    #expect(Xcode.derivedDataDirectory(Self.context(fixture, at: "\(fixture.root)/link"), quiet: true) == folder)
+  }
+
+  @Test func `a project in a subfolder of its repository tells its main checkout from a worktree`() {
+    let fixture = Fixture()
+    fixture.write("ios/.dev/config.json", #"{"project": {"name": "Summit"}}"#)
+    fixture.repository()
+    let main = Self.context(fixture, at: "\(fixture.root)/ios")
+    #expect(main.isLinkedWorktree == false)
+    #expect(Simulators.checkoutName(main) == "Summit")
+
+    fixture.git(["worktree", "add", "-q", "\(fixture.root)/.worktrees/race", "-b", "feat/race"])
+    let worktree = Self.context(fixture, at: "\(fixture.root)/.worktrees/race/ios")
+    #expect(worktree.isLinkedWorktree)
+    #expect(Simulators.checkoutName(worktree) == "Summit race")
+  }
+}

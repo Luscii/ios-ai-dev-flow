@@ -96,7 +96,7 @@ Tap there from the app's first screen, so every check takes the same path throug
 - **Inspect and interact**: use the `rocketsim` skill/CLI, when the computer has it, to snapshot the accessibility tree, then tap, type, swipe, or capture the simulator. Take a fresh snapshot before acting on element IDs because they are ephemeral.
 - **Screenshot fallback**: `xcrun simctl io "$P" screenshot <screenshots>/<what>.png`, into the folder the screenshots go to, such as one in the scratchpad, then inspect the image rather than trusting capture success.
 - **UI fallback**: without RocketSim, or when it cannot expose the required control, use Computer Use on the Simulator window. Prefer a dataset or launch arguments over long click paths.
-- **Logs**: `./Scripts/logs.sh` streams console output filtered to the app's process (run in background, reproduce, then stop it).
+- **Logs**: `./Scripts/logs.sh` streams the checkout's simulator's console output filtered to the app's process, or the Mac's with `--mac` (run in background, reproduce, then stop it).
 - **Dynamic Type / dark mode / locale**: `xcrun simctl ui "$P" appearance dark`, `xcrun simctl ui "$P" content_size extra-extra-large`; relaunch with `-AppleLanguages (es)` via `xcrun simctl launch "$P" "<devBundleID>" -AppleLanguages "(es)"`, once the app ships in that language.
 
 ## Other platforms

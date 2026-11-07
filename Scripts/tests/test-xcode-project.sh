@@ -98,8 +98,12 @@ case "\$1" in
   *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
 esac
 EOF
+# Another app's simulators, whose names end with this one's, listed after them, so a build or a test that took a
+# longer name for its own runs on the wrong UDID
 printf '%s\n' '== Devices ==' '-- iOS 27.0 --' '    Lantern (11111111-1111-4111-8111-111111111111) (Shutdown)' \
-  '    Lantern Tests (22222222-2222-4222-8222-222222222222) (Shutdown)' > "$TMP/devices"
+  '    Lantern Tests (22222222-2222-4222-8222-222222222222) (Shutdown)' \
+  '    MiniLantern (33333333-3333-4333-8333-333333333333) (Shutdown)' \
+  '    MiniLantern Tests (44444444-4444-4444-8444-444444444444) (Shutdown)' > "$TMP/devices"
 # xcbeautify passes the output through, so the developer's own never reads the stand-ins'
 printf '#!/bin/bash\necho "xcbeautify $*" >> "%s/calls.log"\nexec cat\n' "$TMP" > "$TMP/bin/xcbeautify"
 # mise runs the pinned tool from the PATH, so the tools are these stand-ins, not the computer's, in the folder it

@@ -138,12 +138,20 @@ public enum SimulatorsCommand {
       .sorted { version($0).lexicographicallyPrecedes(version($1)) }
     guard let newest = watchOS.last, let identifier = newest["identifier"] as? String,
       let types = newest["supportedDeviceTypes"] as? [[String: Any]],
-      let series = types.compactMap({ $0["identifier"] as? String }).filter({ $0.contains("Apple-Watch-Series") }).last
+      let series = types.compactMap({ $0["identifier"] as? String })
+        .filter({ $0.contains("Apple-Watch-Series") })
+        .max(by: { seriesRank($0).lexicographicallyPrecedes(seriesRank($1)) })
     else {
       return nil
     }
 
     return (series, identifier)
+  }
+
+  /// A Watch's Series, then its case size, from an identifier as ...Apple-Watch-Series-10-46mm, newest and largest
+  /// last: simctl lists the types newest first
+  static func seriesRank(_ identifier: String) -> [Int] {
+    identifier.split(separator: "-").compactMap { Int($0.replacing("mm", with: "")) }
   }
 
   static func isPaired(watch: String, phone: String, _ ctx: Context) -> Bool {
