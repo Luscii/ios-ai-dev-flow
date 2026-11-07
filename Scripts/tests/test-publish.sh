@@ -390,10 +390,15 @@ task stage S8 active > /dev/null
 task stage S8 completed > /dev/null
 LAST="$(git -C "$REPO" rev-parse HEAD)"
 sized
+# The developer edited the body on GitHub, whose editor saves it with "\r\n" line endings
+perl -pi -e 's/\n/\r\n/' "$TMP/fake/body.md"
 output="$(publish)"
 status=$?
 expect "The change the developer asked for updates the PR" test "$status" -eq 0 \
   -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$LAST"
+expect "A body GitHub saved with \r\n line endings is kept, with one report and none of them" \
+  test "$(grep -c "## Local review" "$TMP/fake/body.md")" = "1" -a -z "$(grep $'\r' "$TMP/fake/body.md")" \
+  -a -n "$(grep -F "The developer reviews a finished candidate." "$TMP/fake/body.md")"
 expect "The report says the candidate is the developer's change, not independently reviewed" \
   has "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: Rename the Splits section." "$TMP/fake/body.md"
 expect "The report names the last independent review and its candidate" \
@@ -745,6 +750,25 @@ task stage S8 active > /dev/null
 task stage S8 completed > /dev/null
 sized
 refused "A count past the approval needs the developer's approval again" "past the $APPROVED lines the developer approved"
+
+# The size rules are the config's the task started with, as every gate's: a branch's own raise of its limit, or a
+# rule that leaves its sources out, passes no size check of its task, and mark-viewed ticks none of them
+reset
+for i in $(seq 1 600); do echo "let split$i = $i"; done > "$REPO/Splits.swift"
+cp "$REPO/.dev/config.json" "$TMP/config.saved"
+jq '.size.limit = 2000 | .size.uncounted = ["Splits.swift"]' "$TMP/config.saved" > "$REPO/.dev/config.json"
+output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
+status=$?
+expect "A branch's own raise of its size limit doesn't pass its task's size check" test "$status" -eq 1 \
+  -a -n "$(grep -F "over the 500-line limit" <<< "$output")"
+cp "$REPO/.dev/tasks/chore-race-screen.json" "$TMP/state.saved"
+echo "{" > "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
+status=$?
+expect "A task whose state can't be read refuses the size check, rather than count by the branch's rules" \
+  test "$status" -eq 1 -a -z "$(grep -F "PR size:" <<< "$output")"
+cp "$TMP/state.saved" "$REPO/.dev/tasks/chore-race-screen.json"
+cp "$TMP/config.saved" "$REPO/.dev/config.json"
 
 # An approval a check records, as an app's check.sh runs pr-size.sh under task.sh check or flow.sh, outlives the
 # check's own record

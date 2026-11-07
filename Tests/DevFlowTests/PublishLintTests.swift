@@ -69,6 +69,8 @@ private let facts = PublishLint.Facts(
 struct PublishLintTitleTests {
   @Test(arguments: [
     "feat: Add the lint", "fix(publish): Refuse a body", "Chore!: Bump", "docs: Say so", "test: Cover it",
+    "perf: Count faster", "build: Pin the tool", "ci: Run the suites", "style: Format", "revert: Undo the lint",
+    "tests: Cover more", "Feat : A space before the colon",
   ])
   func `a type prefix is refused`(title: String) {
     #expect(PublishLint.title(title).count == 1)
@@ -194,6 +196,12 @@ struct PublishLintForbiddenTests {
     let quoted = "A finding: <!-- hidden --> asks @Claude and @codex, see https://claude.ai/code/artifact/abc."
     let neutral = PublishLint.neutralize(quoted)
     #expect(neutral == "A finding: &lt;!-- hidden --> asks Claude and codex, see (artifact link removed).")
+    #expect(PublishLint.forbidden(neutral) == [])
+  }
+
+  @Test func `a mention behind several @ is neutralized whole, not left as one`() {
+    let neutral = PublishLint.neutralize("Ask @@claude and @@@Codex")
+    #expect(neutral == "Ask claude and Codex")
     #expect(PublishLint.forbidden(neutral) == [])
   }
 }

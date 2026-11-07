@@ -32,6 +32,16 @@ public enum CleanCommand {
         failed += 1
       }
     }
+    // The build gate's own DerivedData and the Mac launches' copies of its app, under its lock
+    let gate = Xcode.gateFolder(ctx)
+    if dryRun {
+      if ctx.directoryExists(gate) {
+        Log.info("Would remove: \(gate)")
+      }
+    } else if (try? Xcode.removeGate(ctx)) == nil {
+      Log.warning("Couldn't delete the build gate's DerivedData, \(gate)")
+      failed += 1
+    }
 
     // Generated Xcode files: the workspace and the project Tuist generates from its Project.swift, and .swiftpm, each
     // only when git tracks nothing in it
@@ -170,6 +180,11 @@ public enum CleanDerivedCommand {
       Log.success("Deleted this worktree's DerivedData, \((derivedData as NSString).lastPathComponent)")
     } else {
       Log.success("This worktree has no DerivedData to delete")
+    }
+    // The build gate's own DerivedData and the Mac launches' copies of its app, under its lock, which waits for a
+    // gate build or a launch to finish
+    if try Xcode.removeGate(ctx) {
+      Log.success("Deleted this worktree's build gate's DerivedData")
     }
     // The worktree's simulators go with it
     try SimulatorsCommand.run(["delete"], ctx: ctx)

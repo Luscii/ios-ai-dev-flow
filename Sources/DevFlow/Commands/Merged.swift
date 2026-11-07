@@ -52,7 +52,10 @@ public enum MergedCommand {
         problems.append(
           "PR #\(number)'s head \(head.prefix(7)) isn't the branch's \(current.prefix(7)), and couldn't be fetched to compare them (pull/\(number)/head): run merged.sh again once it fetches"
         )
-      } else if ctx.gitOutput(["merge-base", "--is-ancestor", current, head]).succeeded == false {
+      } else if ctx.gitOutput(["merge-base", "--is-ancestor", current, head]).succeeded == false,
+        // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of the same patches
+        holdsPatches(of: current, in: head, ctx) == false
+      {
         problems.append(
           "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer what becomes of them"
         )
@@ -125,6 +128,16 @@ public enum MergedCommand {
     version says it's released as that version, and the main checkout's main is pulled from origin/main, when
     the checkout has main checked out. One run at a time per repository: another waits for it.
     """
+
+  /// Whether every commit the branch has past its merge base with the head is in the head as the same patch: git
+  /// cherry marks one the head lacks with "+". It leaves merge commits out, whose own changes no patch compares, so
+  /// a branch with a merge the head lacks holds something the PR may not. A git that fails holds nothing
+  static func holdsPatches(of branch: String, in head: String, _ ctx: Context) -> Bool {
+    let merges = ctx.gitOutput(["rev-list", "--merges", "\(head)..\(branch)"])
+    let cherry = ctx.gitOutput(["cherry", head, branch])
+    return merges.succeeded && merges.text.isEmpty && cherry.succeeded
+      && cherry.lines.contains { $0.hasPrefix("+") } == false
+  }
 
   // MARK: Private
 
