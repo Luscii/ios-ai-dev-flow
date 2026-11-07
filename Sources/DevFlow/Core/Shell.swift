@@ -132,11 +132,14 @@ private final class Deadline: @unchecked Sendable {
       }
 
       kill(-pid, SIGTERM)
-      Thread.sleep(forTimeInterval: 10)
-      // The group's id is no new process's while any of the group lives
+      // Up to ten seconds for the group to go, then SIGKILL. Its id is no new process's while any of it lives
+      for _ in 0..<50 where kill(-pid, 0) == 0 {
+        Thread.sleep(forTimeInterval: 0.2)
+      }
       if kill(-pid, 0) == 0 {
         kill(-pid, SIGKILL)
       }
+      escalated.signal()
     }
   }
 
@@ -152,9 +155,17 @@ private final class Deadline: @unchecked Sendable {
     lock.withLock { ended = true }
   }
 
+  /// Waits, once the limit passed, until its signals stopped the whole group, so none of it outlives the caller
+  func settle() {
+    if passed {
+      escalated.wait()
+    }
+  }
+
   // MARK: Private
 
   private let lock: NSLock = .init()
+  private let escalated: DispatchSemaphore = .init(value: 0)
   private var ended = false
   private var expired = false
 
@@ -224,8 +235,10 @@ public enum Shell {
     }
     var data = output.fileHandleForReading.readDataToEndOfFile()
     let status = child.wait()
-    deadline?.end()
+    // The limit lasts until both streams close, which a child the tool left behind may hold open
     reading.wait()
+    deadline?.end()
+    deadline?.settle()
     Interrupts.shared.holdIfInterrupted()
     if errorOutput == .merge {
       data += errors.data
@@ -269,6 +282,7 @@ public enum Shell {
     let deadline = timeout.map { Deadline(pid: child.pid, after: $0) }
     let status = child.wait()
     deadline?.end()
+    deadline?.settle()
     Interrupts.shared.holdIfInterrupted()
     return (status, deadline?.passed ?? false)
   }

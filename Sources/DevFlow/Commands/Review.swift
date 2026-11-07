@@ -502,8 +502,15 @@ struct Review {
         findings.contains { $0["severity"].isIn("Critical", "High") }
         ? "changes-required" : (questions.isEmpty == false ? "needs-input" : "accepted")
       let medium = findings.count(where: { $0["severity"].string == "Medium" })
-      try task.update {
-        try $0.recordArchitectureReview(reviewID: reviewID, run: run, design: design, outcome: outcome, medium: medium)
+      // A refused answer, as one of a design recorded again since, fails its run, as a code review's does
+      do {
+        try task.update {
+          try $0.recordArchitectureReview(
+            reviewID: reviewID, run: run, design: design, outcome: outcome, medium: medium,
+          )
+        }
+      } catch let error as TaskError {
+        return finish("failed", error.message, 1)
       }
       let version = "design v\(design["version"].int ?? 0)"
       switch outcome {
