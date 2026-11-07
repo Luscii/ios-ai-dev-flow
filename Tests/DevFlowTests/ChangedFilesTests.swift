@@ -164,9 +164,10 @@ struct ChangedFilesTests {
 
 /// The gates read git the same whatever the developer's git config says, and text the same whatever its line endings
 struct GitOutputTests {
-  @Test func `a diff keeps its shape under color ui always and diff noprefix`() {
+  @Test(arguments: ["color.ui", "color.diff"])
+  func `a diff keeps its shape under colors always and diff noprefix`(color: String) {
     let fixture = ChangedFilesTests.repository()
-    fixture.git(["config", "color.ui", "always"])
+    fixture.git(["config", color, "always"])
     fixture.git(["config", "diff.noprefix", "true"])
     fixture.write("ModelKit/Sources/ModelKit/Plain.swift", "struct Plain { let a = 1 }\n")
     let diff = fixture.context.gitOutput(["diff", "-U0", "origin/main"]).stdout

@@ -17,8 +17,10 @@ extension Context {
       environment[name] = value
     }
     // Whatever the developer's git config says, the output keeps the shape every reader below parses: no colors,
-    // and a patch's a/ and b/ prefixes
-    let shape = ["-c", "color.ui=never", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false"]
+    // color.diff's included, which color.ui doesn't override, and a patch's a/ and b/ prefixes
+    let shape = [
+      "-c", "color.ui=never", "-c", "color.diff=never", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
+    ]
     return Shell.capture(
       ["git"] + shape + arguments, in: directory ?? root, environment: environment, errorOutput: errorOutput,
     )
