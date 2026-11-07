@@ -47,12 +47,21 @@ public enum LogsCommand {
       throw Usage.show(usage)
     }
     let process = ctx.project.name
+    var command = [
+      "log", "stream", "--predicate", "process == \"\(process)\"", "--level", "debug", "--style", "compact",
+    ]
+    // An app on a simulator logs in the simulator, which a Mac-only app or --mac reads the Mac's log in place of
+    if arguments.contains("--mac") == false, ctx.project.isMacOnly == false {
+      guard let simulator = Simulators.resolveDefault(ctx), let udid = Simulators.udid(of: simulator, ctx) else {
+        throw Exit(1)
+      }
+
+      Log.info("On the \(simulator) simulator")
+      command = ["xcrun", "simctl", "spawn", udid] + command
+    }
     Log.info("Streaming logs for: \(process)")
     Log.separator()
-    let code = Shell.exec(
-      ["log", "stream", "--predicate", "process == \"\(process)\"", "--level", "debug", "--style", "compact"],
-      environment: ctx.environment,
-    )
+    let code = Shell.exec(command, environment: ctx.environment)
     throw Exit(code)
   }
 
@@ -61,9 +70,10 @@ public enum LogsCommand {
   static let usage = """
     Usage: logs.sh [OPTIONS]
 
-    Stream console logs for the app
+    Stream console logs for the app: from this checkout's simulator, or the Mac's for a Mac-only app or --mac
 
     Options:
+      --mac         Stream the Mac's log
       -h, --help    Show this help message
 
     Notes:

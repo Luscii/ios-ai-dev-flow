@@ -127,21 +127,22 @@ public enum Xcode {
   /// the project it belongs to
   public static func derivedDataDirectory(_ ctx: Context, quiet: Bool = false) -> String? {
     let workspacePath = "\(ctx.root)/\(container(ctx))"
-    let derivedData = "\(ctx.home)/Library/Developer/Xcode/DerivedData"
-    let folders = ((try? FileManager.default.contentsOfDirectory(atPath: derivedData)) ?? [])
-      .filter { $0.hasPrefix("\(ctx.project.name)-") }
-      .sorted()
+    let derivedData = derivedDataLocation(ctx)
+    // Every folder's info.plist, since Xcode writes a name's spaces as _, compared through their symlinks
+    let resolved = { (path: String) in URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+    let wanted = resolved(workspacePath)
+    let folders = ((try? FileManager.default.contentsOfDirectory(atPath: derivedData)) ?? []).sorted()
     for folder in folders {
       let directory = "\(derivedData)/\(folder)"
       if let data = FileManager.default.contents(atPath: "\(directory)/info.plist"),
         let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-        plist["WorkspacePath"] as? String == workspacePath
+        (plist["WorkspacePath"] as? String).map(resolved) == wanted
       {
         return directory
       }
     }
     if quiet == false {
-      Log.error("No DerivedData folder for \(workspacePath)")
+      Log.error("No DerivedData folder for \(workspacePath) in \(derivedData)")
       Log.info("Build this checkout first: ./Scripts/build.sh", to: .stderr)
     }
     return nil
@@ -194,6 +195,19 @@ public enum Xcode {
 
   /// The marker a gate build leaves in its folder until it's verified clean: a folder with it is deleted first
   static let gateMarker = ".dev-flow-gate-unverified"
+
+  /// Where Xcode keeps DerivedData: the custom location its settings name, IDECustomDerivedDataLocation, read
+  /// from this user's preferences under HOME, or its default
+  static func derivedDataLocation(_ ctx: Context) -> String {
+    let preferences = "\(ctx.home)/Library/Preferences/com.apple.dt.Xcode.plist"
+    if let data = FileManager.default.contents(atPath: preferences),
+      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+      let custom = plist["IDECustomDerivedDataLocation"] as? String, custom.isEmpty == false
+    {
+      return custom.hasPrefix("~/") ? ctx.home + custom.dropFirst() : custom
+    }
+    return "\(ctx.home)/Library/Developer/Xcode/DerivedData"
+  }
 
   /// The zero-warnings gate's own DerivedData, one per checkout, by the SHA-256 of its resolved root, outside it.
   /// It holds only the products of gate builds that left no warning, so a file a gate build doesn't recompile had

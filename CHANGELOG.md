@@ -47,6 +47,14 @@ Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the A
 - `(( … ))` is arithmetic, whose `<<` shifts, not a heredoc that swallowed the rest of the command, unless it holds a substitution, whose commands are read as any others.
 - A `gh api` call naming a merge or an approval passes when it's plainly a read: no method, field or input option in any spelling, and not GraphQL, whose reads and writes share one form. A REST read of a PR's merge or review state, such as `--jq .merged`, passes, as the developer chose. A GraphQL one is denied, and `gh pr view --json` reads the same.
 - A `pre-merge-commit` hook refuses a merge commit on `main` or `master`, for which git runs no pre-commit. `dev install` and `./Scripts/setup-hooks.sh` install it.
+- A simulator is found by its whole name, followed by its UDID as `simctl` lists it, so "Summit race" no longer matches "WildSummit race" or "Summit race (archive)". `simulators.sh delete` could delete another project's simulator, and `test.sh` take "QuickNotes Tests" for "Notes Tests".
+- A worktree is told from the main checkout by absolute git paths, so the main checkout of a project kept in a subfolder of its repository no longer reads as a worktree, whose `clean-derived.sh` deleted its DerivedData. Its worktrees' simulators are named after each worktree's folder, where all of them shared the subfolder's.
+- With no "<name>" simulator to copy, a worktree creates one of its own like the newest runtime's first iPhone, where every worktree ran on that one iPhone. The main checkout still uses it.
+- `build.sh --device` reads only the connected devices, not those under "Devices Offline".
+- The DerivedData lookup reads every folder's `info.plist`, so it finds a project whose name has spaces, a checkout reached through a symlink, and Xcode's custom DerivedData location. When it finds none, `clean-derived.sh` names the location and the workspace it searched.
+- The Watch simulator is the newest Series, the largest case among them, where it took the oldest.
+- `clean.sh` stays out of a git submodule, whose tracked `Package.resolved` it deleted.
+- `logs.sh` streams the log of the checkout's simulator, where the app logs, and the Mac's for a Mac-only app or with `--mac`.
 - `review.sh code -h` and `review.sh architecture --help` show the usage and exit 0, where they failed on `-h` as an unknown option.
 - A Claude reviewer's run counts as its configured model only by the whole id, or the id with a date suffix as earlier Claude models report it, so a reviewer configured as `claude-opus-5` no longer passes a run on `claude-opus-5-5`.
 - `flow.sh start` saves the task with its ticket in one write, so an interrupt can't leave a task without the ticket, which no later run can record.

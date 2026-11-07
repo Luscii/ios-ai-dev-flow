@@ -68,7 +68,7 @@ public enum Simulators {
   /// check_simulator_exists: whether a simulator with the name is listed, with the iPhones listed when it isn't
   public static func check(_ name: String, _ ctx: Context) -> Bool {
     let listing = available(ctx)
-    guard listing.contains(where: { $0.contains("\(name) (") }) else {
+    guard named(name, in: listing) != nil else {
       Log.error("Simulator '\(name)' not found")
       Log.info("Available simulators:")
       for line in listing where line.contains("iPhone") {
@@ -90,10 +90,9 @@ public enum Simulators {
   /// Waits for the simulator to boot, a second at a time
   public static func waitForBoot(_ name: String, maxWait: Int = 30, _ ctx: Context) -> Bool {
     Log.debug("Waiting for simulator to boot...")
-    let booted = try? NSRegularExpression(pattern: "\(NSRegularExpression.escapedPattern(for: name)) \\(.*Booted")
     for waited in 0..<maxWait {
-      let listing = ctx.capture(["xcrun", "simctl", "list", "devices"], errorOutput: .terminal).stdout
-      if let booted, booted.firstMatch(in: listing, range: NSRange(listing.startIndex..., in: listing)) != nil {
+      let listing = ctx.capture(["xcrun", "simctl", "list", "devices"], errorOutput: .terminal).lines
+      if named(name, in: listing)?.line.contains("(Booted)") == true {
         Log.debug("Simulator booted in \(waited)s")
         return true
       }
@@ -107,16 +106,18 @@ public enum Simulators {
   /// worktree one of its own, "<name> <worktree folder>", so two tickets' checks never install over each other.
   /// Its Watch pair is "<name> Watch". See "Parallel agents" in Docs/development-process.md.
   public static func checkoutName(_ ctx: Context) -> String {
-    if ctx.isLinkedWorktree {
-      "\(ctx.project.name) \((ctx.root as NSString).lastPathComponent)"
-    } else {
-      ctx.project.name
+    guard ctx.isLinkedWorktree else {
+      return ctx.project.name
     }
+
+    // The worktree's own folder, the top of its repository, even where the project is a subfolder of it
+    let top = ctx.git(["rev-parse", "--show-toplevel"]) ?? ctx.root
+    return "\(ctx.project.name) \((top as NSString).lastPathComponent)"
   }
 
   /// Whether an available simulator has exactly that name
   public static func exists(_ name: String, _ ctx: Context) -> Bool {
-    available(ctx).contains { $0.contains("    \(name) (") }
+    named(name, in: available(ctx)) != nil
   }
 
   /// Creates a simulator with the base simulator's device type and runtime, and returns its UDID
@@ -194,6 +195,11 @@ public enum Simulators {
       return nil
     }
 
+    // A worktree gets one of its own, like it, so parallel tickets never install over each other
+    if name != ctx.project.name {
+      return createLike(name, chosen, ctx) != nil ? name : nil
+    }
+
     Log.debug("Using available simulator: \(chosen)", to: .stderr)
     return chosen
   }
@@ -201,13 +207,8 @@ public enum Simulators {
   /// The simulator's UDID. simctl lists runtimes oldest to newest, so the last match is the newest runtime's
   /// when a name exists more than once.
   public static func udid(of name: String, _ ctx: Context) -> String? {
-    let line = available(ctx).last { $0.contains("\(name) (") } ?? ""
-    let pattern = #"\(([0-9A-Fa-f-]{36})\)"#
-    if let regex = try? NSRegularExpression(pattern: pattern),
-      let match = regex.matches(in: line, range: NSRange(line.startIndex..., in: line)).last,
-      let range = Range(match.range(at: 1), in: line)
-    {
-      return String(line[range])
+    if let found = named(name, in: available(ctx)) {
+      return found.udid
     }
     Log.error("Could not resolve the UDID for simulator '\(name)'")
     return nil
@@ -220,8 +221,9 @@ public enum Simulators {
       return []
     }
 
+    // Up to the next section, "== Devices Offline ==" or "== Simulators ==", so an offline iPhone isn't taken
     let rest = listing[start...]
-    let end = rest.firstIndex(of: "== Simulators ==") ?? rest.endIndex
+    let end = rest.dropFirst().firstIndex { $0.hasPrefix("==") } ?? rest.endIndex
     return rest[..<end].filter {
       $0.hasPrefix("==") == false && $0.isEmpty == false && $0.lowercased().contains("iphone")
     }
@@ -298,6 +300,26 @@ public enum Simulators {
   }
 
   // MARK: Internal
+
+  /// The listing's line of the simulator with exactly that name, and its UDID: past its indent, the whole name
+  /// followed by the device's UDID in parentheses, as simctl lists a device, so a name that only starts with it, as
+  /// "Summit race 2" or "Summit race (archive)" does for "Summit race", never matches. The last such line, which is
+  /// the newest runtime's, since simctl lists runtimes oldest to newest
+  static func named(_ name: String, in listing: [String]) -> (line: String, udid: String)? {
+    let pattern = #"^\s+"# + NSRegularExpression.escapedPattern(for: name) + #" \(([0-9A-Fa-f-]{36})\) \("#
+    guard let regex = try? NSRegularExpression(pattern: pattern) else {
+      return nil
+    }
+
+    for line in listing.reversed() {
+      if let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+        let range = Range(match.range(at: 1), in: line)
+      {
+        return (line, String(line[range]))
+      }
+    }
+    return nil
+  }
 
   /// The simulators simctl lists as available
   static func available(_ ctx: Context) -> [String] {
