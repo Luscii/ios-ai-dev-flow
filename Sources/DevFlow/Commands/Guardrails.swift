@@ -382,12 +382,13 @@ public enum PreToolUseCommand {
   }
 
   /// Whether gh api's arguments merge or approve a PR, rather than read its state: a PUT, POST or PATCH to a pull's
-  /// /merge, a review posted with event APPROVE, and a GraphQL query whose fields merge, auto-merge or approve. gh api
-  /// reads with GET unless it's given a method, a field or an input. Each option's value is read as gh reads it,
-  /// apart or attached, so a jq filter or a header never reads as the request
+  /// /merge, a review posted with event APPROVE, and a GraphQL mutation that merges, auto-merges or approves. gh api
+  /// reads with GET unless it's given a method, a field or an input. Its options are read as gh reads them: a long
+  /// one's value apart or after =, and short ones clustered as getopt reads them, so a jq filter or a header never
+  /// reads as the request
   private static func mergesOrApproves(_ arguments: [String]) -> Bool {
     let lowered = arguments.map { $0.lowercased() }
-    let valued: Set = ["-h", "--header", "-q", "--jq", "-t", "--template", "--hostname", "-p", "--preview", "--cache"]
+    let valuedLong: Set = ["--header", "--jq", "--template", "--hostname", "--preview", "--cache"]
     var path = ""
     var method: String?
     var fields: [String] = []
@@ -396,44 +397,77 @@ public enum PreToolUseCommand {
     while index < lowered.count {
       let word = lowered[index]
       let next = index + 1 < lowered.count ? lowered[index + 1] : ""
-      if ["-x", "--method"].contains(word) {
-        method = next
-        index += 2
-      } else if ["-f", "--field", "--raw-field"].contains(word) {
-        fields.append(next)
-        index += 2
-      } else if word == "--input" || valued.contains(word) {
-        input = input || word == "--input"
-        index += 2
-      } else {
-        if word.hasPrefix("--method=") {
-          method = String(word.dropFirst("--method=".count))
-        } else if word.hasPrefix("-x") {
-          method = String(word.dropFirst(2))
-        } else if word.hasPrefix("--field=") || word.hasPrefix("--raw-field=") {
-          fields.append(String(word.drop { $0 != "=" }.dropFirst()))
-        } else if word.hasPrefix("-f"), word.hasPrefix("--") == false {
-          fields.append(String(word.dropFirst(2)))
-        } else if word.hasPrefix("--input=") {
-          input = true
-        } else if word.hasPrefix("-") == false, path.isEmpty {
-          path = word
+      index += 1
+      if word.hasPrefix("--") {
+        let (name, attached) =
+          word.firstIndex(of: "=").map { (String(word[..<$0]), String(word[word.index(after: $0)...])) }
+          ?? (word, nil)
+        guard
+          name == "--method" || name == "--field" || name == "--raw-field" || name == "--input"
+            || valuedLong.contains(name)
+        else {
+          continue
         }
-        index += 1
+
+        let value = attached ?? next
+        index += attached == nil ? 1 : 0
+        switch name {
+        case "--method":
+          method = value
+        case "--field",
+          "--raw-field":
+          fields.append(value)
+        case "--input":
+          input = true
+        default:
+          break
+        }
+      } else if word.hasPrefix("-"), word.count > 1 {
+        // A cluster: boolean options, then one that takes the rest of the word, or the next one
+        var rest = word.dropFirst()
+        cluster: while let option = rest.first {
+          rest = rest.dropFirst()
+          guard "xfhqtp".contains(option) else {
+            continue
+          }
+
+          let value = rest.isEmpty ? next : String(rest)
+          index += rest.isEmpty ? 1 : 0
+          if option == "x" {
+            method = value
+          } else if option == "f" {
+            fields.append(value)
+          }
+          break cluster
+        }
+      } else if path.isEmpty {
+        path = word
       }
     }
     if path == "graphql" {
-      // A mutation in the query's fields; an input file it can't read fails closed
-      let query = fields.joined(separator: " ")
-      return input || query.contains("mergepullrequest") || query.contains("enablepullrequestautomerge")
-        || (query.contains("addpullrequestreview") || query.contains("submitpullrequestreview"))
-          && query.contains("approve")
+      // The query's operations, its strings and comments left out, so a name a search string holds is no field.
+      // A query in a file, or an input, can't be read, so it fails closed
+      let queries = fields.filter { $0.hasPrefix("query=") }.map { String($0.dropFirst("query=".count)) }
+      let operations = queries.map(Self.operations).joined(separator: " ")
+      let names = (fields.joined(separator: " ") + " " + operations)
+      return input || queries.contains { $0.hasPrefix("@") }
+        || operations.contains(/\bmutation\b/)
+          && (operations.contains("mergepullrequest") || operations.contains("enablepullrequestautomerge")
+            || (operations.contains("addpullrequestreview") || operations.contains("submitpullrequestreview"))
+              && names.contains("approve"))
     }
     let writes = method.map { ["put", "post", "patch"].contains($0) } ?? (fields.isEmpty == false || input)
     if writes, path.contains(/\/pulls\/[^\/]+\/merge$/) {
       return true
     }
     return writes && path.contains(/\/pulls\/[^\/]+\/reviews/) && (input || fields.contains { $0.contains("approve") })
+  }
+
+  /// A GraphQL document with its block strings, strings and comments left out
+  private static func operations(_ document: String) -> String {
+    document.replacing(/"""[\s\S]*?"""/, with: " ")
+      .replacing(/"(?:\\.|[^"\\])*"/, with: " ")
+      .replacing(/#[^\n]*/, with: " ")
   }
 
   /// env's own arguments, up to the command it runs: its options, with the values -u, -C and -P take, and its

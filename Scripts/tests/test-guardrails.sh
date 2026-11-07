@@ -211,7 +211,9 @@ check "nested subshells written ((…); (…)) aren't arithmetic, and are read a
 check "nor is one that writes a task's records" 2 "$records" claude '((true); (echo x > .dev/tasks/t.json))'
 for read in "gh api repos/o/r/pulls/1 --jq .merged" "gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state == \"APPROVED\")'" \
   "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 1) { mergeable } } }'" \
-  "gh api repos/o/r/pulls/1 --jq '{mergePullRequest: .merged}'"; do
+  "gh api repos/o/r/pulls/1 --jq '{mergePullRequest: .merged}'" \
+  "gh api graphql -f query='query { search(query: \"mergePullRequest\", type: ISSUE, first: 10) { issueCount } }'" \
+  "gh api graphql -f query='query { viewer { login } } # not mergePullRequest'"; do
   check "gh api reading a PR's merge or reviews passes: $read" 0 - claude "$read"
 done
 for write in "gh api -X PUT repos/o/r/pulls/1/merge" "gh api repos/o/r/pulls/1/merge -f merge_method=squash" \
@@ -219,7 +221,9 @@ for write in "gh api -X PUT repos/o/r/pulls/1/merge" "gh api repos/o/r/pulls/1/m
   "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'" \
   "gh api repos/o/r/pulls/1/reviews -f event=APPROVE" "gh api -XPUT repos/o/r/pulls/1/merge" \
   "gh api --method=PUT repos/o/r/pulls/1/merge" "gh api repos/o/r/pulls/1/merge -fmerge_method=squash" \
-  "gh api repos/o/r/pulls/1/reviews -fevent=APPROVE" "gh api repos/o/r/pulls/1/reviews --field=event=APPROVE"; do
+  "gh api repos/o/r/pulls/1/reviews -fevent=APPROVE" "gh api repos/o/r/pulls/1/reviews --field=event=APPROVE" \
+  "gh api -iXPUT repos/o/r/pulls/1/merge" "gh api -if event=APPROVE repos/o/r/pulls/1/reviews" \
+  "gh api graphql -F query=@merge.graphql"; do
   check "gh api merging or approving is denied: $write" 2 "Only the developer merges or approves a PR" claude "$write"
 done
 
