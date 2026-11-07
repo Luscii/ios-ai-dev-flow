@@ -56,6 +56,8 @@ if [[ " \$* " == *" mcp list "* ]]; then
   # A listing the test fails or garbles, and one that names the server of the config CODEX_HOME holds when it reaches
   # the listing, disabled once the override is given
   if [ "\$(cat "$TMP/fake/listing")" = "fail" ]; then echo "listing failed" >&2; exit 1; fi
+  # A listing that hangs in a child it didn't exec, which holds the listing's output open
+  if [ "\$(cat "$TMP/fake/listing")" = "hang" ]; then sleep 30; exit 0; fi
   if [ "\$(cat "$TMP/fake/listing")" = "warn" ]; then echo "warning: a PATH alias shadows codex" >&2
   elif [ -s "$TMP/fake/listing" ]; then cat "$TMP/fake/listing"; exit 0; fi
   if [ -n "\${CODEX_HOME:-}" ]; then
@@ -599,9 +601,9 @@ at_s7
 fake listing fail
 output="$(review_from claude code --context "$TMP/ticket.md")"
 status=$?
-expect "A failed MCP listing stops the review before Codex starts" test "$status" -eq 1 \
-  -a -n "$(grep -F "Codex couldn't list its MCP servers" <<< "$output")" -a ! -e "$TMP/calls.log" \
-  -a "$(state '.reviews[0].runs | length')" = "0"
+expect "A failed MCP listing stops the review before Codex starts, and its run fails, for the next to retry" \
+  test "$status" -eq 1 -a -n "$(grep -F "Codex couldn't list its MCP servers" <<< "$output")" -a ! -e "$TMP/calls.log" \
+  -a "$(state '.reviews[0].runs | map(.status) | join(",")')" = "failed"
 fake listing "not json"
 output="$(review_from claude code --context "$TMP/ticket.md")"
 status=$?
@@ -667,6 +669,41 @@ expect "A reviewer with questions stops with exit 2, and blocks S7" test "$statu
   -a "$(state '.reviews[0].runs[0].status')" = "needs-input" \
   -a "$(state '.stages[6] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should the splits show the station names?" \
   -a "$(grep -c "station names" <<< "$output")" = "2"
+
+# A blank question asks nothing: the answer is malformed, so S7 is neither blocked nor completed on it, and the
+# flow doesn't run the review again and again
+reset claude-opus-5-5 high
+at_s7
+code_result '[]' '[]' '[" "]'
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "An answer with a blank question is refused as malformed, and leaves S7 active" test "$status" -eq 1 \
+  -a "$(state '.reviews[0].runs[0].status')" = "failed" -a "$(state '.stages[6].status')" = "active"
+
+# A reviewer past the time limit is stopped, and its run fails as timed out, which the next run retries
+reset claude-opus-5-5 high
+at_s7
+fake wait 30
+output="$(DEV_FLOW_REVIEW_TIMEOUT=2 review_from claude code --context "$TMP/ticket.md")"
+status=$?
+: > "$TMP/fake/wait"
+expect "A reviewer past the time limit is stopped, and its run fails as timed out" test "$status" -eq 1 \
+  -a "$(state '.reviews[0].runs[0].status')" = "failed" \
+  -a -n "$(state '.reviews[0].runs[0].reason' | grep -F "It timed out after 2 seconds, and was stopped")"
+
+# Codex's MCP listing past the time limit, in a child that holds its output open, is stopped with the child, and
+# the run it was preparing fails as timed out
+reset claude-opus-5-5 high
+at_s7
+fake listing hang
+started_at=$SECONDS
+output="$(DEV_FLOW_REVIEW_TIMEOUT=2 review_from claude code --context "$TMP/ticket.md")"
+status=$?
+took=$((SECONDS - started_at))
+: > "$TMP/fake/listing"
+expect "An MCP listing past the time limit is stopped with its child, and its run fails as timed out" \
+  test "$status" -eq 1 -a "$took" -lt 15 -a "$(state '.reviews[0].runs[0].status')" = "failed" \
+  -a -n "$(state '.reviews[0].runs[0].reason' | grep -F "listing timed out after 2 seconds")"
 
 # Interrupted: the reviewer stops, the run is marked interrupted, and its session can still be resumed
 reset claude-opus-5-5 high
@@ -909,7 +946,8 @@ reset
 output="$(review_from claude code)"
 status=$?
 expect "No saved task: refused, instead of guessing the session" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
-  -a "$(grep -c "No task is saved for chore-race-screen" <<< "$output")" = "1"
+  -a "$(grep -c "No task is saved for chore-race-screen" <<< "$output")" = "1" \
+  -a -n "$(grep -F "Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket>" <<< "$output")"
 reset claude-opus-5-5 high
 jq '.reviewer = .session' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/state.json"
 mv "$TMP/state.json" "$REPO/.dev/tasks/chore-race-screen.json"

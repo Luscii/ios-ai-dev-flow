@@ -25,6 +25,22 @@ public enum Steps {
       throw TaskError(".dev/config.json needs steps.check, a list of checks each with its name and command")
     }
 
+    // A check's results are kept by its name, so a second check of one name would never run, and pass with the first
+    let names = checks.compactMap { $0["name"].string }
+    let repeated = Set(names.filter { name in names.count(where: { $0 == name }) > 1 })
+    if repeated.isEmpty == false {
+      throw TaskError(
+        "steps.check names \(repeated.sorted().joined(separator: ", ")) more than once in .dev/config.json: give each check a name of its own"
+      )
+    }
+    if let empty = checks.first(where: {
+      $0["command"].string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true
+    }) {
+      throw TaskError(
+        "steps.check's \(empty["name"].string ?? "") has no command in .dev/config.json: give it the command it runs"
+      )
+    }
+
     return checks
   }
 

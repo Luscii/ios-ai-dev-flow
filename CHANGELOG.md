@@ -16,6 +16,16 @@ Fixes from the audit of 3.0.0. No project migrates.
 - `generate --auto` regenerates when a Swift file git lists is added, removed or renamed, whatever glob takes it in, one a helper builds by interpolation included, and when `Workspace.swift`, `Tuist/Package.swift` or a file in `Tuist/ProjectDescriptionHelpers/` changes. An edit of a file's contents still regenerates nothing.
 - `check --all` runs Sourcery for every top-level folder with a `.sourcery.yml`, as the incremental pass does, not only the Kits.
 - `kit-deps` reads Project.swift's test targets as `tuist dump project` evaluates the manifest, so a target a helper names is checked. Without Tuist, a test target whose name isn't a literal fails the check, naming it. A dependency list is read past a condition's nested brackets, and a `.target(name:)` among a target's dependencies no longer reads as a target.
+- A code review's answer is recorded only while S7 is active, and an architecture review's while S3 is, so a return to an earlier stage during the review no longer leaves the task stuck with a blocked S7 behind an active S4.
+- A reviewer's answer with a blank question is malformed. `[""]` read as no question while the engine counted one, so S7 was neither blocked nor completable, and `flow.sh` ran the review again and again.
+- A reviewer run, and Codex's MCP listing, that passes 30 minutes is stopped and recorded as failed, "timed out after 30 minutes", for the next `flow.sh` to retry. It used to hold the task's lock until interrupted.
+- The start and `doctor` refuse two checks with the same name, of which only the first ran while both passed, and a check with an empty command.
+- The start refuses a config without `risks`, with which no ticket could leave S1: `{}` names none.
+- A config number past `Int`'s range reads as no number, where it crashed the tool.
+- Completing S4 replaces an earlier completion's `--no-tests` and `--shared-pr` reasons. Recording a merge completes a blocked S9. A run's end is recorded on that run, not the review's last one.
+- The timings count the PR stage's time after a publish that left it active, and a return from a block to the same stage is no new visit.
+- The hint in a worktree without a task names `flow.sh start --ticket <note> | --no-ticket`, which records the ticket and checks it's ready, or `task.sh start --release` for a release. A design changed after its review names `task.sh back S2` first, and S6 says when a check failed on the same commit rather than that HEAD moved.
+- Shell gains `stream(…, timeout:)` and `capture(…, timeout:)`, and TaskEngine `finishRun(reviewID:run:…)`, beside the signatures they keep.
 
 ## 3.0.0
 

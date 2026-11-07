@@ -303,6 +303,18 @@ struct Review {
     return environment
   }
 
+  /// Whether the answer is the review's result, in its schema's shape
+  /// How long a reviewer's run may take, 30 minutes, which DEV_FLOW_REVIEW_TIMEOUT gives in seconds for the suites
+  static func timeout(_ ctx: Context) -> TimeInterval {
+    Double(ctx.environment["DEV_FLOW_REVIEW_TIMEOUT"] ?? "") ?? 30 * 60
+  }
+
+  /// The time limit in words
+  static func limit(_ ctx: Context) -> String {
+    let seconds = Int(timeout(ctx))
+    return seconds % 60 == 0 ? "\(seconds / 60) minutes" : "\(seconds) seconds"
+  }
+
   /// The review, from the handoff to the reviewer's answer and what it decides; returns the exit code
   mutating func perform() throws -> Int32 {
     try FileManager.default.createDirectory(atPath: "\(directory)/context", withIntermediateDirectories: true)
@@ -346,7 +358,20 @@ struct Review {
     let schema = "\(directory)/\(type)-review.schema.json"
     try ReviewSchemas.text(for: type).write(toFile: schema, atomically: true, encoding: .utf8)
     let cleanEnvironment = Review.environment(ctx)
-    let arguments = try reviewerArguments(handoff: handoff, schema: schema, environment: cleanEnvironment)
+    let arguments: [String]
+    do {
+      arguments = try reviewerArguments(handoff: handoff, schema: schema, environment: cleanEnvironment)
+    } catch {
+      // A failure preparing the reviewer, as Codex's MCP listing timing out, is this run's, recorded failed so the
+      // next flow.sh retries it
+      try task.update {
+        $0.startRun(
+          reviewID: reviewID, run: run, candidate: commit, design: design, handoff: handoff, result: resultPath,
+          log: logPath, coverage: .null,
+        )
+      }
+      return finish("failed", (error as? Failure)?.message ?? "\(error)", 1)
+    }
 
     // A code review starts only from exactly the candidate: its commit, its tree, and the material S6 wrote,
     // so a change made while the handoff was written can't become the baseline the review is checked against
@@ -389,9 +414,9 @@ struct Review {
     let cleanup = Interrupts.shared.push {
       _ = review.finish("interrupted", "It stopped before answering.", 130)
     }
-    let code = Shell.stream(
+    let (code, timedOut) = Shell.stream(
       arguments, in: ctx.root, environment: cleanEnvironment, output: out, errorOutput: log,
-      input: FileHandle.nullDevice,
+      input: FileHandle.nullDevice, timeout: Self.timeout(ctx),
     )
     try? out.close()
     try? log.close()
@@ -410,6 +435,11 @@ struct Review {
     let resultSize = (try? FileManager.default.attributesOfItem(atPath: resultPath))?[.size] as? Int ?? 0
     if fingerprint() != before {
       return finish("failed", "It changed the worktree, which only the owning session may do. See git status.", 1)
+    }
+    if timedOut {
+      return finish(
+        "failed", "It timed out after \(Self.limit(ctx)), and was stopped. The next flow.sh retries it.", 1,
+      )
     }
     if code != 0 {
       return finish("failed", "\(cli) exited with \(code).", 1)
@@ -472,8 +502,15 @@ struct Review {
         findings.contains { $0["severity"].isIn("Critical", "High") }
         ? "changes-required" : (questions.isEmpty == false ? "needs-input" : "accepted")
       let medium = findings.count(where: { $0["severity"].string == "Medium" })
-      try task.update {
-        try $0.recordArchitectureReview(reviewID: reviewID, run: run, design: design, outcome: outcome, medium: medium)
+      // A refused answer, as one of a design recorded again since, fails its run, as a code review's does
+      do {
+        try task.update {
+          try $0.recordArchitectureReview(
+            reviewID: reviewID, run: run, design: design, outcome: outcome, medium: medium,
+          )
+        }
+      } catch let error as TaskError {
+        return finish("failed", error.message, 1)
       }
       let version = "design v\(design["version"].int ?? 0)"
       switch outcome {
@@ -813,10 +850,14 @@ struct Review {
   /// answers something else stops the review: no reviewer starts on servers nobody checked
   func codexServers(enabled: Bool, overrides: [String], environment: [String: String]) throws -> [String] {
     let command = ["codex"] + overrides + ["mcp", "list", "--json"]
-    let listing = Context(
-      root: ctx.root, scripts: ctx.scripts, callerDirectory: ctx.callerDirectory, environment: environment,
+    let (listing, timedOut) = Shell.capture(
+      command, in: ctx.root, environment: environment, errorOutput: .capture, timeout: Self.timeout(ctx),
     )
-    .capture(command, in: ctx.root, errorOutput: .capture)
+    if timedOut {
+      throw Failure(
+        "Codex's MCP listing timed out after \(Self.limit(ctx)) (\(command.joined(separator: " "))), and was stopped"
+      )
+    }
     guard listing.succeeded else {
       let diagnostics = [listing.text, listing.stderr.trimmingCharacters(in: .newlines)].filter { $0.isEmpty == false }
       throw Failure(
@@ -852,7 +893,6 @@ struct Review {
     (try? JSON.read(file: URL(fileURLWithPath: outPath))) ?? .null
   }
 
-  /// Whether the answer is the review's result, in its schema's shape
   func isValid(_ result: JSON) -> Bool {
     func validFindings(_ findings: JSON) -> Bool {
       findings.array != nil
@@ -862,7 +902,10 @@ struct Review {
         }
     }
     guard result.object != nil, result["summary"].string != nil, result["questions"].array != nil,
-      result["questions"].elements.allSatisfy({ $0.string != nil })
+      // A blank question asks nothing, and would leave the stage neither blocked nor completable
+      result["questions"].elements.allSatisfy({
+        $0.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+      })
     else {
       return false
     }
@@ -921,7 +964,7 @@ struct Review {
     // Claude names its session before it starts, but has one only once a run reaches the model. A review whose
     // runs all failed before, as on an expired login, has none to resume, so the next run starts a new review.
     try? task.update {
-      $0.finishRun(reviewID: reviewID, status: status, reason: reason, reached: reached, session: ref)
+      $0.finishRun(reviewID: reviewID, run: run, status: status, reason: reason, reached: reached, session: ref)
     }
     let result = (try? String(contentsOfFile: resultPath, encoding: .utf8)) ?? ""
     let log = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
