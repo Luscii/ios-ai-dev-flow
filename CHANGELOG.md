@@ -6,6 +6,12 @@ Versions a project pins by tag. Every change that a project will see goes under 
 
 Fixes from the audit of 3.0.0. No project migrates: `dev install` writes the new git hook.
 
+- `merged.sh` tags a merge with the version its changelog names first only when its first parent's names another, so only the merge that brings the version in releases it. A fix merged after a release and recorded first was tagged with the release's version. A heading such as `## 2.0.0-beta.1` names no version.
+- `publish.sh` updates a PR whose body GitHub's editor saved with `\r\n` line endings, keeping its sections and screenshots, where it refused it as missing every heading.
+- The title rule also refuses `perf:`, `build:`, `ci:`, `style:`, `revert:` and `tests:`, and a space before the colon.
+- `merged.sh` records a merge whose PR head holds the branch's commits as the same patches, as after GitHub's "Update with rebase", where it said they were in no PR.
+- The report's neutralizing leaves no `@claude` or `@codex` behind several `@`.
+- The size count, publish's Size, the pre-push hook and `mark-viewed.sh` read the size rules from the config the task started with, as every gate does, so a branch's own edit of them applies from its next task on. A checkout without a task reads its own.
 - The agents' hook denies an assignment of `PR_SIZE_OVERRIDE` or `DEV_FLOW_PUBLISH` behind any wrapper, as `nohup env …`, `exec env …`, `xargs env …`, `mise exec -- env …` or `sudo -E NAME=…`, which it let through.
 - It follows a `cd` or `pushd` after `{`, `if`, `then`, `do`, `while`, `until` or `!` into a task's records, which it missed.
 - A `.dev/tasks/` in a folder that exists without a `.dev/config.json`, such as a test fixture's, holds no task's records, so it's written freely. A folder that doesn't exist yet still counts, as the hook fails closed.
