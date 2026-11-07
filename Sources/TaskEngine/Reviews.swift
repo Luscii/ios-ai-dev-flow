@@ -68,6 +68,17 @@ extension TaskState {
       )
     }
 
+    // Only review.sh's own run, still running, of the design recorded now: a design recorded again during the
+    // review is one its answer doesn't cover
+    let current = review(reviewID)["runs"].elements.last ?? .null
+    guard current["run"].int == run, current["status"] == "running", design["version"] == self.design["version"],
+      design["sha"] == self.design["sha"]
+    else {
+      throw TaskError(
+        "Review \(reviewID) run \(run) isn't the architecture review running on design v\(self.design["version"].int ?? 0), so its answer isn't recorded: the review runs again on that design"
+      )
+    }
+
     update(stage: s3) { stage in
       stage["review"] = [
         "id": .int(reviewID), "run": .int(run), "design": design["version"], "sha": design["sha"],

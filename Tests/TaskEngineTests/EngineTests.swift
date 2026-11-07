@@ -1091,6 +1091,35 @@ struct AuditFixTests {
     #expect(state.stageStatus("S4") == "active")
   }
 
+  @Test func `an architecture answer covers only the design recorded now, from the run that's running`() throws {
+    var state = try started()
+    try state.classify(as: "design", risks: ["schema"], reason: "A design", detected: [])
+    _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v1.md", sha: "d1")
+    for (stage, status) in [("S2", "completed"), ("S3", "active")] {
+      try state.setStage(stage, status, reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+    }
+    let first = state.design
+    state.startReview(id: 1, type: "architecture", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    state.startRun(
+      reviewID: 1, run: 1, candidate: "", design: first, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
+      log: "/tmp/run-1.log", coverage: .null,
+    )
+    // The session goes back to S2 and records v2 while v1's review runs, and S3 is active again
+    try state.back(to: "S2", reason: "A better design", fixes: [], by: "")
+    _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v2.md", sha: "d2")
+    for (stage, status) in [("S2", "completed"), ("S3", "active")] {
+      try state.setStage(stage, status, reason: "", designSha: "d2", detected: [], head: "abc1234def", material: [])
+    }
+
+    #expect(
+      throws: TaskError(
+        "Review 1 run 1 isn't the architecture review running on design v2, so its answer isn't recorded: the review runs again on that design"
+      )
+    ) {
+      try state.recordArchitectureReview(reviewID: 1, run: 1, design: first, outcome: "accepted", medium: 0)
+    }
+  }
+
   @Test func `a run's end is recorded on that run, not on the review's last`() throws {
     var state = try Self.reviewing()
     state.finishRun(reviewID: 1, run: 1, status: "failed", reason: "It stopped", reached: false, session: "")
@@ -1107,8 +1136,10 @@ struct AuditFixTests {
         "steps": ["check": [["name": "build", "command": "swift build"], ["name": "build", "command": "swift test"]]]
       ])
     }
-    #expect(throws: TaskError("steps.check's lint has no command in .dev/config.json: give it the command it runs")) {
-      try Steps.checks(["steps": ["check": [["name": "lint", "command": " "]]]])
+    for blank in [" ", "\n", " \n\t"] {
+      #expect(throws: TaskError("steps.check's lint has no command in .dev/config.json: give it the command it runs")) {
+        try Steps.checks(["steps": ["check": [["name": "lint", "command": .string(blank)]]]])
+      }
     }
   }
 
@@ -1164,6 +1195,7 @@ struct AuditFixTests {
       ["at": "2026-10-26T10:00:00Z", "event": "start"],
       ["at": "2026-10-26T10:01:00Z", "event": "stage", "stage": "S4", "status": "active"],
       ["at": "2026-10-26T10:02:00Z", "event": "stage", "stage": "S4", "status": "blocked"],
+      ["at": "2026-10-26T10:02:30Z", "event": "decide", "finding": "F1", "decision": "accept"],
       ["at": "2026-10-26T10:03:00Z", "event": "stage", "stage": "S4", "status": "active"],
       ["at": "2026-10-26T10:04:00Z", "event": "stage", "stage": "PR", "status": "active"],
       ["at": "2026-10-26T10:05:00Z", "event": "published", "pr": 1, "candidate": 1, "complete": false],

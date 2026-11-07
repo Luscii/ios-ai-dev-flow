@@ -45,7 +45,7 @@ private struct Child {
 
   init(
     _ arguments: [String], in directory: String?, environment: [String: String], input: FileHandle,
-    output: FileHandle, errorOutput: FileHandle,
+    output: FileHandle, errorOutput: FileHandle, group: Bool = false,
   ) throws {
     var actions: posix_spawn_file_actions_t?
     posix_spawn_file_actions_init(&actions)
@@ -77,8 +77,16 @@ private struct Child {
     var none = sigset_t()
     sigemptyset(&none)
     posix_spawnattr_setsigmask(&attributes, &none)
+    // A tool with a time limit leads a group of its own, so the limit stops whatever it started too
+    if group {
+      posix_spawnattr_setpgroup(&attributes, 0)
+    }
     posix_spawnattr_setflags(
-      &attributes, Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT),
+      &attributes,
+      Int16(
+        POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT
+          | (group ? POSIX_SPAWN_SETPGROUP : 0)
+      ),
     )
     let argv = (["env"] + arguments).map { strdup($0) } + [nil]
     let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -109,9 +117,10 @@ private struct Child {
 
 // MARK: - Deadline
 
-/// A time limit on a tool: past it, the tool gets SIGTERM, and SIGKILL ten seconds later while it still runs. On a
+/// A time limit on a tool, which leads a process group of its own: past it, the group gets SIGTERM, and SIGKILL ten
+/// seconds later while any of it still runs, as a child that outlives the tool and holds its output would. On a
 /// thread of its own, as the captures' readers are, since a global-queue block may never get a worker while the
-/// caller's thread waits. Ended once the tool is, so it never signals a process that took the tool's pid since
+/// caller's thread waits. A tool that ended first is never signaled
 private final class Deadline: @unchecked Sendable {
   // MARK: Lifecycle
 
@@ -122,10 +131,11 @@ private final class Deadline: @unchecked Sendable {
         return
       }
 
-      kill(pid, SIGTERM)
+      kill(-pid, SIGTERM)
       Thread.sleep(forTimeInterval: 10)
-      if lock.withLock({ ended == false }) {
-        kill(pid, SIGKILL)
+      // The group's id is no new process's while any of the group lives
+      if kill(-pid, 0) == 0 {
+        kill(-pid, SIGKILL)
       }
     }
   }
@@ -192,6 +202,7 @@ public enum Shell {
         output: output.fileHandleForWriting,
         errorOutput: errorPipe?.fileHandleForWriting
           ?? (errorOutput == .discard ? FileHandle.nullDevice : FileHandle.standardError),
+        group: timeout != nil,
       )
     } catch {
       return (Output(status: 127, stdout: "", stderr: "\(error)"), false)
@@ -249,6 +260,7 @@ public enum Shell {
       let child = try? Child(
         arguments, in: directory, environment: environment, input: input ?? FileHandle.standardInput,
         output: output ?? FileHandle.standardOutput, errorOutput: errorOutput ?? FileHandle.standardError,
+        group: timeout != nil,
       )
     else {
       return (127, false)

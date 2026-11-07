@@ -358,7 +358,20 @@ struct Review {
     let schema = "\(directory)/\(type)-review.schema.json"
     try ReviewSchemas.text(for: type).write(toFile: schema, atomically: true, encoding: .utf8)
     let cleanEnvironment = Review.environment(ctx)
-    let arguments = try reviewerArguments(handoff: handoff, schema: schema, environment: cleanEnvironment)
+    let arguments: [String]
+    do {
+      arguments = try reviewerArguments(handoff: handoff, schema: schema, environment: cleanEnvironment)
+    } catch {
+      // A failure preparing the reviewer, as Codex's MCP listing timing out, is this run's, recorded failed so the
+      // next flow.sh retries it
+      try task.update {
+        $0.startRun(
+          reviewID: reviewID, run: run, candidate: commit, design: design, handoff: handoff, result: resultPath,
+          log: logPath, coverage: .null,
+        )
+      }
+      return finish("failed", (error as? Failure)?.message ?? "\(error)", 1)
+    }
 
     // A code review starts only from exactly the candidate: its commit, its tree, and the material S6 wrote,
     // so a change made while the handoff was written can't become the baseline the review is checked against

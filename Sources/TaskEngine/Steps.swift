@@ -33,7 +33,9 @@ public enum Steps {
         "steps.check names \(repeated.sorted().joined(separator: ", ")) more than once in .dev/config.json: give each check a name of its own"
       )
     }
-    if let empty = checks.first(where: { $0["command"].string?.trimmingCharacters(in: .whitespaces).isEmpty == true }) {
+    if let empty = checks.first(where: {
+      $0["command"].string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true
+    }) {
       throw TaskError(
         "steps.check's \(empty["name"].string ?? "") has no command in .dev/config.json: give it the command it runs"
       )

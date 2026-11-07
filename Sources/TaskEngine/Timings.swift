@@ -93,7 +93,7 @@ extension TaskState {
       if let next, next != stage, stage != "blocked" || next != blockedFrom {
         visits[next, default: 0] += 1
       }
-      if next == "blocked" {
+      if next == "blocked", stage != "blocked" {
         blockedFrom = stage
       }
       stage = next
