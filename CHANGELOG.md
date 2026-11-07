@@ -2,6 +2,17 @@
 
 Versions a project pins by tag. Every change that a project will see goes under Unreleased: a stricter gate, or an optional config key whose absence keeps the old behavior, is a minor version; a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
 
+## Unreleased
+
+Fixes from the audit of 3.0.0. No project migrates.
+
+- `merged.sh` tags a merge with the version its changelog names first only when its first parent's names another, so only the merge that brings the version in releases it. A fix merged after a release and recorded first was tagged with the release's version. A heading such as `## 2.0.0-beta.1` names no version.
+- `publish.sh` updates a PR whose body GitHub's editor saved with `\r\n` line endings, keeping its sections and screenshots, where it refused it as missing every heading.
+- The title rule also refuses `perf:`, `build:`, `ci:`, `style:`, `revert:` and `tests:`, and a space before the colon.
+- `merged.sh` records a merge whose PR head holds the branch's commits as the same patches, as after GitHub's "Update with rebase", where it said they were in no PR.
+- The report's neutralizing leaves no `@claude` or `@codex` behind several `@`.
+- The size count, publish's Size, the pre-push hook and `mark-viewed.sh` read the size rules from the config the task started with, as every gate does, so a branch's own edit of them applies from its next task on. A checkout without a task reads its own.
+
 ## 3.0.0
 
 The final review's fixes: every gate holds on every path, an Apple project on Xcode's defaults builds and tests with no app's names, the agents' hook fails closed for any CLI, and dev-flow's own checkout runs the hooks and skills it ships. Defaults change, so a project on 2.2.0 migrates as below.

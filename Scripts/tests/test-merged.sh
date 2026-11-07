@@ -240,6 +240,12 @@ answer() {
     > "$TMP/fake/pr-$NUMBER.json"
 }
 
+# release <version>: the PR's commit that names the version first in its changelog, as a PR that releases does
+release() {
+  printf '# Changelog\n\n## %s\n\n- Released\n\n%s\n' "$1" "$(sed '1,2d' "$WT/CHANGELOG.md")" > "$WT/CHANGELOG.md"
+  git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Release $1"
+}
+
 # merge [squash] [head]: the PR merged on origin's main as GitHub merges it, with a merge commit or squashed, and gh
 # saying so. Its head is the branch's, or the one given, which GitHub keeps as refs/pull/<number>/head
 merge() {
@@ -595,7 +601,7 @@ rm -rf "$MAIN/.dev/config.json" "$MAIN/.dev/tasks"
 # tracks. Its main tracks another remote's here, which is behind, and the main checkout is behind origin's main
 mkdir -p "$MAIN/Sources/DevFlow"
 echo "// The tool" > "$MAIN/Sources/DevFlow/Tool.swift"
-printf '# Changelog\n\n## 1.6.0\n\n- Any developer\n' > "$MAIN/CHANGELOG.md"
+printf '# Changelog\n\n## 1.5.0\n\n- Before\n' > "$MAIN/CHANGELOG.md"
 git -C "$MAIN" add -A
 git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The framework"
 git -C "$MAIN" push --quiet origin main
@@ -606,6 +612,7 @@ git -C "$MAIN" fetch --quiet other
 git -C "$MAIN" branch --quiet --set-upstream-to=other/main main
 clean
 ready race-release race-splits-01-screen 160
+release 1.6.0
 merge
 git -C "$MAIN" checkout --quiet -B main HEAD~1
 git -C "$MAIN" branch --quiet --set-upstream-to=other/main main
@@ -624,7 +631,8 @@ merge
 git -C "$MAIN" checkout --quiet -b elsewhere
 output="$(merged)"
 status=$?
-expect "A merge that tags no version leaves its task line without a release" '[ "$status" -eq 0 ] && says "1.6.0 is tagged already" \
+expect "A merge that tags no version leaves its task line without a release" '[ "$status" -eq 0 ] \
+  && says "PR #161 releases nothing: its merge'"'"'s changelog names 1.6.0, as main'"'"'s did before it" \
   && grep -qxF -- "- [x] Feature: Splits export [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01 ✅ 2026-11-04" "$BACKLOG"'
 expect "A main checkout on another branch is warned of and left on it, with nothing pulled" \
   'says "The main checkout has elsewhere checked out, not main, so it wasn" \
@@ -664,11 +672,9 @@ expect "A main checkout that can't fast-forward is warned of and left as it was,
 git -C "$MAIN" checkout --quiet -B main origin/main
 
 # A tag the origin rejects stays here, with the merge recorded, and the next run pushes it rather than making it again
-printf '# Changelog\n\n## 1.7.0\n\n- A tag the origin rejects at first\n' > "$MAIN/CHANGELOG.md"
-git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -am "1.7.0"
-git -C "$MAIN" push --quiet origin main
 clean
 ready race-rejected race-splits-01-screen 163
+release 1.7.0
 merge
 printf '#!/bin/bash\nwhile read -r _ _ ref; do\n  case "$ref" in refs/tags/*) echo "tags are closed" >&2; exit 1 ;; esac\ndone\n' \
   > "$TMP/origin.git/hooks/pre-receive"
@@ -686,11 +692,9 @@ expect "The next run pushes the tag left here, and finishes" '[ "$status" -eq 0 
   && [ "$(git -C "$TMP/origin.git" rev-parse 1.7.0)" = "$MERGE" ] && says "as 1.7.0 and pushed it" && gone'
 
 # A tag here of another commit is refused, naming the one to delete, and the run after its deletion tags the merge
-printf '# Changelog\n\n## 1.8.0\n\n- A tag of another commit at first\n' > "$MAIN/CHANGELOG.md"
-git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -am "1.8.0"
-git -C "$MAIN" push --quiet origin main
 clean
 ready race-retagged race-splits-01-screen 164
+release 1.8.0
 merge
 git -C "$MAIN" tag 1.8.0 "$MERGE~1"
 output="$(merged)"
@@ -703,6 +707,52 @@ output="$(merged)"
 status=$?
 expect "The run after its deletion tags the merge" '[ "$status" -eq 0 ] \
   && [ "$(git -C "$TMP/origin.git" rev-parse 1.8.0)" = "$MERGE" ] && says "as 1.8.0 and pushed it" && gone'
+
+# Two PRs cut from one main, a release and a fix, merged in that order: the fix's merge, recorded first, names the
+# release's version as its first parent does, so it releases nothing, and the release's own record tags its merge
+clean
+ready race-ahead race-splits-01-screen 166
+release 1.9.0
+ahead="$WT"
+ready race-behind race-splits-02-export 167
+behind="$WT"
+WT="$ahead" SLUG=race-ahead NUMBER=166
+merge
+ahead_merge="$MERGE"
+WT="$behind" SLUG=race-behind NUMBER=167
+merge
+output="$(merged)"
+status=$?
+expect "The fix merged after a release, recorded first, releases nothing and leaves the version untagged" \
+  '[ "$status" -eq 0 ] && says "PR #167 releases nothing" && [ -z "$(git -C "$TMP/origin.git" tag -l 1.9.0)" ] \
+    && [ -z "$(git -C "$MAIN" tag -l 1.9.0)" ] && ! grep -F "[[race-splits-02-export" "$BACKLOG" | grep -q "released as" && gone'
+WT="$ahead" SLUG=race-ahead NUMBER=166 MERGE="$ahead_merge"
+output="$(merged)"
+status=$?
+expect "The release's own record then tags its merge, not the fix's" '[ "$status" -eq 0 ] \
+  && [ "$(git -C "$TMP/origin.git" rev-parse 1.9.0)" = "$ahead_merge" ] \
+  && grep -qF "released as 1.9.0 (tagged 2026-11-04 as \`${ahead_merge:0:7}\`, PR #166)" "$BACKLOG" && gone'
+
+# GitHub's "Update with rebase" replayed the PR's commits onto a newer main: its head holds the branch's commits as
+# copies of the same patches, so the merge is recorded
+clean
+ready race-rebased race-splits-01-screen 168
+echo "// Newer" > "$MAIN/Newer.swift"
+git -C "$MAIN" add Newer.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Newer main"
+git -C "$MAIN" push --quiet origin main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet --detach "$TMP/rebased" origin/main
+for commit in $(git -C "$WT" rev-list --reverse "$(git -C "$WT" merge-base HEAD origin/main~1)..HEAD"); do
+  git -C "$TMP/rebased" -c user.name=Test -c user.email=test@example.com cherry-pick --quiet "$commit" > /dev/null
+done
+rebased="$(git -C "$TMP/rebased" rev-parse HEAD)"
+git -C "$MAIN" worktree remove --force "$TMP/rebased"
+merge "" "$rebased"
+output="$(merged)"
+status=$?
+expect "A head GitHub rebased, with the branch's commits as the same patches, records the merge" \
+  '[ "$status" -eq 0 ] && ticked race-splits-01-screen && gone'
 
 echo
 if [ "$failures" -eq 0 ]; then
