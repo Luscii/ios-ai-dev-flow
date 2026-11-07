@@ -1,164 +1,481 @@
-<title>Development Flow</title>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How dev-flow Works</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
 <style>
-  /* Layout: a one-column explainer, with the pipeline as a horizontal rail that stacks on a phone, and the
-     stages as a list the rail points into. Three owner colors do the work: the session, the reviewer, the developer. */
+  /* Layout: a route guide. A ticket rides one line from S1 to S10, each stop a gate; the page reads top-down:
+     why, the line, a ride stop by stop with the checklist beside it, the detour a fix takes, the guards, what a
+     project brings, and the words. Three owner colors carry the meaning: the session, the reviewer, the developer. */
   :root {
-    --bg: #f7f8f6;
+    --bg: #f5f7f4;
     --surface: #ffffff;
-    --fg: #1d2420;
-    --muted: #5f6b64;
-    --line: #d9ded9;
-    --session: #1f7a6d;
-    --session-soft: #d8efe9;
-    --reviewer: #a85d14;
-    --reviewer-soft: #f6e4d0;
-    --developer: #5b4bb5;
-    --developer-soft: #e3dff6;
-    --step: #b4301f;
-    --step-soft: #f8dcd7;
-    --code-bg: #eef1ee;
-    --font-body: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
-    --font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    --ink: #17201b;
+    --muted: #57655d;
+    --line: #d5ddd6;
+    --track: #33403a;
+    --session: #1b7163;
+    --session-soft: #d9efe9;
+    --reviewer: #9e540c;
+    --reviewer-soft: #f6e5d2;
+    --developer: #5845ad;
+    --developer-soft: #e5e0f7;
+    --step: #b0301d;
+    --step-soft: #f8ddd8;
+    --allow: #1d6b3a;
+    --allow-soft: #dcefe2;
+    --code-bg: #ebefeb;
+    --term-bg: #18211c;
+    --term-fg: #dbe4de;
+    --term-dim: #8fa198;
+    --font-display: "IBM Plex Sans Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+    --font-body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+    --font-mono: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: #141816; --surface: #1c2220; --fg: #e8ece9; --muted: #9aa69f; --line: #2d3531;
-      --session: #5fc7b4; --session-soft: #173b35; --reviewer: #e9a05c; --reviewer-soft: #3f2a14;
-      --developer: #a899f0; --developer-soft: #2b2650; --step: #f08a7a; --step-soft: #4a221c; --code-bg: #0f1311;
+      --bg: #111613; --surface: #19201c; --ink: #e5ebe7; --muted: #9aa8a0; --line: #2b3530; --track: #a9b8b0;
+      --session: #5cc4b0; --session-soft: #163a33; --reviewer: #e9a35e; --reviewer-soft: #3d2913;
+      --developer: #a998f2; --developer-soft: #29244d; --step: #f2897a; --step-soft: #47211b;
+      --allow: #7fd39c; --allow-soft: #173723; --code-bg: #0d110f; --term-bg: #0b0f0d; --term-fg: #d6e0da; --term-dim: #7d8f86;
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
-    --bg: #141816; --surface: #1c2220; --fg: #e8ece9; --muted: #9aa69f; --line: #2d3531;
-    --session: #5fc7b4; --session-soft: #173b35; --reviewer: #e9a05c; --reviewer-soft: #3f2a14;
-    --developer: #a899f0; --developer-soft: #2b2650; --step: #f08a7a; --step-soft: #4a221c; --code-bg: #0f1311;
+    --bg: #111613; --surface: #19201c; --ink: #e5ebe7; --muted: #9aa8a0; --line: #2b3530; --track: #a9b8b0;
+    --session: #5cc4b0; --session-soft: #163a33; --reviewer: #e9a35e; --reviewer-soft: #3d2913;
+    --developer: #a998f2; --developer-soft: #29244d; --step: #f2897a; --step-soft: #47211b;
+    --allow: #7fd39c; --allow-soft: #173723; --code-bg: #0d110f; --term-bg: #0b0f0d; --term-fg: #d6e0da; --term-dim: #7d8f86;
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
   body {
-    background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 16px; line-height: 1.55;
-    padding-block: 32px 64px;
+    margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+    padding-block: 40px 72px;
     padding-left: max(16px, env(safe-area-inset-left, 0px));
     padding-right: max(16px, env(safe-area-inset-right, 0px));
   }
-  main { max-width: 1040px; margin: 0 auto; display: grid; gap: 48px; }
-  h1, h2, h3 { text-wrap: balance; line-height: 1.15; margin: 0; }
-  h1 { font-size: clamp(2rem, 4vw, 3rem); font-weight: 700; letter-spacing: -0.02em; }
-  h2 { font-size: 1.5rem; font-weight: 600; }
+  main { max-width: 1080px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 64px; }
+  h1, h2, h3 { margin: 0; text-wrap: balance; line-height: 1.12; }
+  h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(2.3rem, 5.4vw, 3.6rem); letter-spacing: -0.01em; }
+  h2 { font-family: var(--font-display); font-weight: 700; font-size: clamp(1.6rem, 3vw, 2.1rem); }
   h3 { font-size: 1.05rem; font-weight: 600; }
   p { margin: 0; max-width: 68ch; }
-  .lede { font-size: 1.15rem; color: var(--muted); max-width: 60ch; }
-  header { display: grid; gap: 12px; }
-  .eyebrow { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); font-weight: 600; }
-  code, pre { font-family: var(--font-mono); font-size: 0.86em; }
-  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
-  pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.5; margin: 0; }
-  pre code { background: none; padding: 0; }
-  section { display: grid; gap: 18px; }
+  a { color: var(--session); }
+  code, pre, kbd { font-family: var(--font-mono); font-size: 0.86em; }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { margin: 0; background: var(--code-bg); border-radius: 8px; padding: 14px 16px; overflow-x: auto; line-height: 1.55; }
+  pre code { background: none; padding: 0; overflow-wrap: normal; }
+  section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
+  .eyebrow { font-family: var(--font-mono); font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .lede { font-size: 1.18rem; color: var(--muted); max-width: 62ch; }
+  .intro { display: grid; gap: 10px; }
+  :focus-visible { outline: 2px solid var(--session); outline-offset: 2px; }
 
-  /* The legend */
-  .legend { display: flex; flex-wrap: wrap; gap: 10px 20px; font-size: 0.9rem; color: var(--muted); }
-  .legend span { display: inline-flex; align-items: center; gap: 7px; }
-  .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-  .dot.session { background: var(--session); } .dot.reviewer { background: var(--reviewer); } .dot.developer { background: var(--developer); }
-  .dot.step { background: var(--step); border-radius: 2px; }
+  /* Owners: one set of tokens, picked by class, so every chip, dot and stripe agrees */
+  .o-session { --o: var(--session); --o-soft: var(--session-soft); }
+  .o-reviewer { --o: var(--reviewer); --o-soft: var(--reviewer-soft); }
+  .o-developer { --o: var(--developer); --o-soft: var(--developer-soft); }
+  .o-both { --o: var(--track); --o-soft: var(--code-bg); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--o); background: var(--o-soft); border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+  .chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--o); }
 
-  /* The rail: the stages in order, each a node, with the project's step hanging under the stage that calls it */
-  .rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
-  .node { display: grid; gap: 6px; text-decoration: none; color: inherit; border: 1px solid var(--line); border-top: 4px solid var(--owner); border-radius: 8px; padding: 10px 12px; background: var(--surface); min-width: 0; }
-  .node:hover, .node:focus-visible { outline: 2px solid var(--owner); outline-offset: 2px; }
-  .node .id { font-family: var(--font-mono); font-weight: 500; font-size: 0.85rem; color: var(--owner); }
-  .node .name { font-size: 0.92rem; font-weight: 600; line-height: 1.25; }
-  .node .who { font-size: 0.78rem; color: var(--muted); }
-  .node .hook { font-family: var(--font-mono); font-size: 0.75rem; color: var(--step); background: var(--step-soft); border-radius: 4px; padding: 2px 6px; justify-self: start; margin-top: 2px; }
-  .node.session { --owner: var(--session); } .node.reviewer { --owner: var(--reviewer); } .node.developer { --owner: var(--developer); }
-  .node.release { border-style: dashed; }
+  /* The header */
+  header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 8px; }
+  .role { display: grid; gap: 4px; border-left: 4px solid var(--o); padding: 4px 0 4px 14px; min-width: 0; }
+  .role strong { font-family: var(--font-display); font-size: 1.15rem; color: var(--o); }
+  .role span { color: var(--muted); font-size: 0.95rem; }
 
-  /* The stages in full */
-  .stages { display: grid; gap: 14px; }
-  .stage { display: grid; grid-template-columns: 64px 1fr; gap: 0 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 16px 18px; scroll-margin-top: 16px; }
-  .stage:target { outline: 2px solid var(--owner); }
-  .stage .id { font-family: var(--font-mono); font-weight: 500; color: var(--owner); font-size: 1.05rem; }
-  .stage .body { display: grid; gap: 8px; min-width: 0; }
-  .stage .title { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; }
-  .pill { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--owner-soft); color: var(--owner); }
-  .stage.session { --owner: var(--session); --owner-soft: var(--session-soft); }
-  .stage.reviewer { --owner: var(--reviewer); --owner-soft: var(--reviewer-soft); }
-  .stage.developer { --owner: var(--developer); --owner-soft: var(--developer-soft); }
-  .stage dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 0.95rem; }
-  .stage dt { color: var(--muted); font-weight: 500; }
-  .stage dd { margin: 0; min-width: 0; }
-  .stage dd.plug { color: var(--step); }
-  .stage dd.plug code { background: var(--step-soft); color: var(--step); }
+  /* The line: every stop, colored by who works it, on one track; the release's two stops on a dashed spur */
+  .line-wrap { overflow-x: auto; padding-bottom: 6px; }
+  .line { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(13, minmax(72px, 1fr)); min-width: 936px; position: relative; }
+  .line::before { content: ""; position: absolute; left: 3.85%; right: 11.54%; top: 17px; height: 4px; background: var(--track); border-radius: 2px; }
+  .line::after { content: ""; position: absolute; left: 88.46%; right: 3.85%; top: 18px; height: 0; border-top: 3px dashed var(--track); opacity: 0.55; }
+  .line li { position: relative; display: flex; justify-content: center; }
+  .stop { appearance: none; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; display: grid; justify-items: center; gap: 6px; padding: 4px 2px 6px; border-radius: 8px; width: 100%; }
+  .stop .dot { width: 30px; height: 30px; border-radius: 50%; background: var(--surface); border: 4px solid var(--o); display: grid; place-items: center; position: relative; z-index: 1; transition: transform 160ms ease; }
+  .stop .id { font-family: var(--font-mono); font-size: 0.78rem; font-weight: 500; color: var(--o); }
+  .stop .nm { font-size: 0.8rem; line-height: 1.25; text-align: center; color: var(--muted); max-width: 11ch; }
+  .stop:hover .dot { transform: scale(1.12); }
+  .stop[aria-current="step"] .dot { background: var(--o); box-shadow: 0 0 0 5px var(--o-soft); }
+  .stop[aria-current="step"] .nm { color: var(--ink); font-weight: 600; }
+  .stop.is-skipped .dot { border-style: dashed; opacity: 0.55; }
+  .stop.is-skipped .nm { text-decoration: line-through; text-decoration-color: var(--muted); }
+  .stop.release .dot { border-style: dotted; }
+  .line-note { font-size: 0.88rem; color: var(--muted); }
 
-  /* Two columns of plain cards where the content is a pair */
-  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
-  .card { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; background: var(--surface); min-width: 0; }
-  .card ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
-  table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
-  .table-wrap { overflow-x: auto; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
-  td code { white-space: nowrap; }
-  footer { color: var(--muted); font-size: 0.9rem; }
-  @media (max-width: 520px) {
-    .stage { grid-template-columns: 1fr; gap: 6px; }
-    .stage dl { grid-template-columns: 1fr; gap: 2px; }
-    .stage dt { margin-top: 6px; }
+  /* Why */
+  .whys { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .why { display: grid; gap: 8px; align-content: start; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; min-width: 0; }
+  .why h3 { font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; }
+  .why p { color: var(--muted); font-size: 0.96rem; }
+  .why .eg { font-size: 0.9rem; color: var(--ink); border-top: 1px dashed var(--line); padding-top: 8px; }
+
+  /* The ride: one stop at a time with the checklist beside it; without script every stop shows in order */
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+  .kind { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); }
+  .kind button { appearance: none; border: 0; background: none; font: inherit; font-size: 0.9rem; color: var(--muted); padding: 5px 14px; border-radius: 999px; cursor: pointer; }
+  .kind button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .controls .hint { font-size: 0.88rem; color: var(--muted); }
+  .ride { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 20px; align-items: start; }
+  .no-js .ride { grid-template-columns: minmax(0, 1fr); }
+  .no-js .skipnote { display: none; }
+  .stops { display: grid; gap: 14px; min-width: 0; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-top: 5px solid var(--o); border-radius: 10px; padding: 20px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; scroll-margin-top: 16px; }
+  .card .top { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .card .num { font-family: var(--font-mono); font-weight: 500; color: var(--o); }
+  .card h3 { font-family: var(--font-display); font-size: 1.45rem; font-weight: 700; flex-basis: 100%; }
+  .card p { font-size: 0.98rem; }
+  .card .gate { border-left: 3px solid var(--step); background: var(--step-soft); border-radius: 0 8px 8px 0; padding: 10px 14px; display: grid; gap: 4px; }
+  .card .gate b { font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--step); }
+  .card .run b { display: block; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  .card .skipnote { font-size: 0.92rem; color: var(--muted); font-style: italic; }
+  .nav { display: flex; justify-content: space-between; gap: 10px; }
+  .nav button { appearance: none; font: inherit; font-size: 0.95rem; font-weight: 600; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px; cursor: pointer; }
+  .nav button:disabled { opacity: 0.4; cursor: default; }
+  .nav button:not(:disabled):hover { border-color: var(--ink); }
+  .js .card { display: none; }
+  .js .card.is-current { display: grid; }
+  .stops, .term, .why, .setup > div { grid-template-columns: minmax(0, 1fr); }
+
+  .term { background: var(--term-bg); color: var(--term-fg); border-radius: 10px; overflow: hidden; min-width: 0; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 16px); }
+  .term .bar { display: flex; gap: 6px; align-items: center; padding: 10px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); font-family: var(--font-mono); font-size: 0.75rem; color: var(--term-dim); }
+  .term .bar i { width: 10px; height: 10px; border-radius: 50%; background: rgba(255, 255, 255, 0.16); }
+  .term .bar span { margin-left: 8px; }
+  .term pre { background: none; color: inherit; border-radius: 0; font-size: 0.78rem; padding: 14px 16px 18px; white-space: pre; }
+  .term .cmd { color: var(--term-fg); }
+  .term .dim { color: var(--term-dim); }
+  .term .m-x { color: #7fd39c; } .term .m-a { color: #ffd479; font-weight: 500; } .term .m-s { color: var(--term-dim); }
+  .term .row-a { background: rgba(255, 212, 121, 0.1); }
+  .term .caption { font-family: var(--font-body); font-size: 0.85rem; color: var(--term-dim); padding: 0 16px 14px; margin: 0; max-width: none; }
+
+
+  /* The detour */
+  .figure { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow-x: auto; }
+  .figure svg { display: block; min-width: 680px; width: 100%; height: auto; }
+  .figure .box { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+  .figure .box.s { stroke: var(--session); stroke-width: 2.5; }
+  .figure .box.r { stroke: var(--reviewer); stroke-width: 2.5; }
+  .figure .box.d { stroke: var(--developer); stroke-width: 2.5; fill: var(--developer-soft); }
+  .figure .lbl { fill: var(--ink); font-family: var(--font-display); font-weight: 700; font-size: 17px; }
+  .figure .sub { fill: var(--muted); font-family: var(--font-body); font-size: 12.5px; }
+  .figure .note { fill: var(--muted); font-family: var(--font-body); font-size: 13px; }
+  .figure .flow { stroke: var(--track); stroke-width: 2; fill: none; }
+  .figure .back { stroke: var(--reviewer); stroke-width: 2.5; fill: none; }
+  .figure .up { stroke: var(--developer); stroke-width: 2; fill: none; stroke-dasharray: 5 4; }
+  .figure .head-flow { fill: var(--track); } .figure .head-back { fill: var(--reviewer); } .figure .head-up { fill: var(--developer); }
+  .sev { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .sev div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 4px; align-content: start; min-width: 0; }
+  .sev b { font-family: var(--font-display); font-size: 1.1rem; }
+  .sev span { color: var(--muted); font-size: 0.94rem; }
+  .points { margin: 0; padding-left: 20px; display: grid; gap: 8px; max-width: 72ch; }
+
+  /* The guards: real commands, and what the hooks answered */
+  .verdicts { display: grid; gap: 10px; }
+  .verdict { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 4px 14px; align-items: start; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+  .verdict .v { font-size: 0.76rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; border-radius: 999px; padding: 3px 0; text-align: center; grid-row: span 2; align-self: start; }
+  .verdict .v.no { color: var(--step); background: var(--step-soft); }
+  .verdict .v.ok { color: var(--allow); background: var(--allow-soft); }
+  .verdict code { background: none; padding: 0; font-size: 0.88rem; font-weight: 500; }
+  .verdict p { font-size: 0.92rem; color: var(--muted); max-width: none; }
+  .verdict .src { font-family: var(--font-mono); font-size: 0.74rem; color: var(--muted); }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.95rem; min-width: 620px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  th { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 600; }
+  td code { white-space: nowrap; overflow-wrap: normal; }
+  td.step code { color: var(--step); background: var(--step-soft); }
+
+  /* The words */
+  .words { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 28px; margin: 0; }
+  .words div { border-top: 1px solid var(--line); padding: 12px 0; display: grid; gap: 2px; min-width: 0; }
+  .words dt { font-family: var(--font-display); font-weight: 700; font-size: 1.08rem; }
+  .words dd { margin: 0; color: var(--muted); font-size: 0.95rem; }
+
+  .setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .setup > div { display: grid; gap: 10px; align-content: start; min-width: 0; }
+  .setup ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+  footer { color: var(--muted); font-size: 0.92rem; border-top: 1px solid var(--line); padding-top: 18px; display: grid; gap: 6px; }
+
+  @media (max-width: 860px) {
+    .ride { grid-template-columns: minmax(0, 1fr); }
+    .term { position: static; }
   }
+  @media (max-width: 520px) {
+    .card { padding: 16px; }
+    .verdict { grid-template-columns: minmax(0, 1fr); }
+    .verdict .v { grid-row: auto; justify-self: start; padding: 3px 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .stop .dot { transition: none; } }
   @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 </style>
 
-<main>
+<main id="page" class="no-js">
   <header>
-    <div class="eyebrow">dev-flow</div>
-    <h1>Development Flow</h1>
-    <p class="lede">One flow for every project: a ticket passes the same stages, gates and reviews everywhere. What differs from project to project, how it builds, tests, verifies its screens, cleans up and ships, the project supplies as its own scripts, and the flow calls them at the stage each belongs to.</p>
-    <div class="legend">
-      <span><i class="dot session"></i> the session, the agent working the ticket</span>
-      <span><i class="dot reviewer"></i> the reviewer, a model of another family unless the config says why the session's own</span>
-      <span><i class="dot developer"></i> the developer</span>
-      <span><i class="dot step"></i> a step the project supplies</span>
+    <div class="intro">
+      <div class="eyebrow">dev-flow · a field guide</div>
+      <h1>How a change gets to <code style="font-size:0.9em">main</code></h1>
+      <p class="lede">dev-flow is a development process for AI coding agents, written as code. An agent such as Claude Code or Codex works each change as a ticket on its own branch, runs the project's checks, gets a second opinion from a different AI model, and opens a pull request. Only the developer merges it. Scripts enforce every step, so none of it rests on the agent remembering the rules.</p>
+    </div>
+    <div class="roles" aria-label="The three roles">
+      <div class="role o-session"><strong>The session</strong><span>The agent working the ticket, on the model and effort the developer picked. It does the design, the code, the tests and the fixes.</span></div>
+      <div class="role o-reviewer"><strong>The reviewer</strong><span>A second model, from another family by default, that reviews the design and the finished work. It reads; it never edits.</span></div>
+      <div class="role o-developer"><strong>The developer</strong><span>You. You approve the plan, answer what only you can decide, review the pull request, and merge.</span></div>
     </div>
   </header>
 
-  <section>
-    <h2>The stages</h2>
-    <p>Every stage has an owner and a gate <code>flow.sh</code> enforces. The flow runs what needs no one, stops at the session's turn or the developer's, and says what's next. Select a stage to read it in full.</p>
-    <div class="rail" aria-label="The stages in order">
-      <a class="node session" href="#s1"><span class="id">S1</span><span class="name">Requirements and risk</span><span class="who">session</span></a>
-      <a class="node session" href="#s2"><span class="id">S2</span><span class="name">Technical design</span><span class="who">session, when risky</span></a>
-      <a class="node reviewer" href="#s3"><span class="id">S3</span><span class="name">Architecture review</span><span class="who">reviewer, when risky</span></a>
-      <a class="node session" href="#s4"><span class="id">S4</span><span class="name">Implementation and tests</span><span class="who">session</span></a>
-      <a class="node session" href="#s5"><span class="id">S5</span><span class="name">Local checks</span><span class="who">session</span><span class="hook">check</span></a>
-      <a class="node session" href="#s6"><span class="id">S6</span><span class="name">Review candidate</span><span class="who">session</span><span class="hook">verify-ui</span></a>
-      <a class="node reviewer" href="#s7"><span class="id">S7</span><span class="name">Local review</span><span class="who">reviewer</span></a>
-      <a class="node session" href="#s8"><span class="id">S8</span><span class="name">Final gate</span><span class="who">session</span><span class="hook">check</span></a>
-      <a class="node session" href="#pr"><span class="id">PR</span><span class="name">Open or update the PR</span><span class="who">session</span></a>
-      <a class="node developer" href="#s9"><span class="id">S9</span><span class="name">The developer's review</span><span class="who">developer</span></a>
-      <a class="node developer" href="#s10"><span class="id">S10</span><span class="name">Merge</span><span class="who">developer</span><span class="hook">after-merge</span></a>
-      <a class="node session release" href="#s11"><span class="id">S11</span><span class="name">Release validation</span><span class="who">session, per release</span><span class="hook">validate-release</span></a>
-      <a class="node developer release" href="#s12"><span class="id">S12</span><span class="name">Deploy and monitor</span><span class="who">developer, per release</span><span class="hook">deploy</span></a>
+  <section aria-labelledby="line-h">
+    <h2 id="line-h">The line every ticket rides</h2>
+    <p>A ticket stops at every station in order. Each station has an owner and a gate: a check that refuses what breaks a rule and says how to fix it. Select a station to read about it below.</p>
+    <div class="line-wrap">
+      <ol class="line" id="line" aria-label="The stages in order">
+        <li><button class="stop o-both" data-go="start"><span class="dot"></span><span class="id">start</span><span class="nm">An idea becomes a ticket</span></button></li>
+        <li><button class="stop o-session" data-go="s1"><span class="dot"></span><span class="id">S1</span><span class="nm">Classify the ticket</span></button></li>
+        <li><button class="stop o-session" data-go="s2"><span class="dot"></span><span class="id">S2</span><span class="nm">Technical design</span></button></li>
+        <li><button class="stop o-reviewer" data-go="s3"><span class="dot"></span><span class="id">S3</span><span class="nm">Design review</span></button></li>
+        <li><button class="stop o-session" data-go="s4"><span class="dot"></span><span class="id">S4</span><span class="nm">Build and test</span></button></li>
+        <li><button class="stop o-session" data-go="s5"><span class="dot"></span><span class="id">S5</span><span class="nm">Local checks</span></button></li>
+        <li><button class="stop o-session" data-go="s6"><span class="dot"></span><span class="id">S6</span><span class="nm">Review candidate</span></button></li>
+        <li><button class="stop o-reviewer" data-go="s7"><span class="dot"></span><span class="id">S7</span><span class="nm">Local review</span></button></li>
+        <li><button class="stop o-session" data-go="s8"><span class="dot"></span><span class="id">S8</span><span class="nm">Final gate</span></button></li>
+        <li><button class="stop o-session" data-go="pr"><span class="dot"></span><span class="id">PR</span><span class="nm">Open the PR</span></button></li>
+        <li><button class="stop o-developer" data-go="s9"><span class="dot"></span><span class="id">S9</span><span class="nm">Your review</span></button></li>
+        <li><button class="stop o-developer" data-go="s10"><span class="dot"></span><span class="id">S10</span><span class="nm">Merge</span></button></li>
+        <li><button class="stop o-both release" data-go="release"><span class="dot"></span><span class="id">S11–12</span><span class="nm">Release, on its own checklist</span></button></li>
+      </ol>
+    </div>
+    <p class="line-note">S2 and S3 run only for a risky ticket. A release has its own checklist, S11 and S12, apart from any ticket's.</p>
+  </section>
+
+  <section aria-labelledby="why-h">
+    <h2 id="why-h">Why a flow at all</h2>
+    <p>Agents are fast, but they forget instructions, skip steps once a conversation gets long, and can't see their own blind spots. Each part of the flow answers one of those.</p>
+    <div class="whys">
+      <div class="why"><h3>Scripts, not memory</h3><p>A rule a script can check is checked by a script, which refuses what breaks it. Where a real exception exists, the refusal has an escape that takes a written reason, and the reviewer sees it.</p><p class="eg">A Swift change with no test? Implementation can't complete unless the session writes down why it needs none.</p></div>
+      <div class="why"><h3>A second pair of eyes</h3><p>A model shares its own blind spots, so another family reviews its work: by default a GPT model reviews a Claude session, and a Claude model reviews a Codex session.</p><p class="eg">A same-family reviewer is allowed only when the config says why, and the PR shows that reason.</p></div>
+      <div class="why"><h3>You decide what's yours</h3><p>Agents open pull requests and fix what reviews find. Merging, rejecting a finding, accepting a risk and approving an oversized PR stay with the developer, and each decision is recorded.</p><p class="eg">An agent that runs <code>gh pr merge</code> is stopped before the command runs.</p></div>
+      <div class="why"><h3>Small, readable PRs</h3><p>One ticket is one PR. Its size counts only added lines of logic and infrastructure, so tests, docs and deletions are free. The target is 300 lines and the hard limit 500, unless the project's config says otherwise.</p><p class="eg">Past the limit, the agent proposes a split. Only the developer can approve the size.</p></div>
     </div>
   </section>
 
-  <section>
-    <h2>What the project supplies</h2>
-    <p>The flow owns a closed list of five steps, so it knows when to call each and what its result means. A project maps each to a script under <code>steps</code> in <code>.dev/config.json</code>, or keeps the script at <code>Scripts/&lt;step&gt;.sh</code>, which the flow finds by convention. A step a project doesn't need is skipped with a reason, which the reviewer sees. A stage that needs a step the project neither supplies nor skips refuses and names the fix.</p>
+  <section aria-labelledby="ride-h">
+    <h2 id="ride-h">Ride along with one ticket</h2>
+    <p>Follow a bug fix, <code>fix/keep-event-names</code>, from start to merge. The checklist shows what <code>./Scripts/task.sh status</code> prints at each stop. The agent mostly runs one command, <code>./Scripts/flow.sh</code>: it does every step that needs no one, then stops and names whose turn it is.</p>
+    <div class="controls" id="controls" hidden>
+      <div class="kind" role="group" aria-label="Kind of ticket">
+        <button type="button" id="kind-routine" aria-pressed="true">Routine ticket</button>
+        <button type="button" id="kind-risky" aria-pressed="false">Risky ticket</button>
+      </div>
+      <span class="hint">A risky ticket adds a design and its review. Use <kbd>←</kbd> <kbd>→</kbd> to move between stops.</span>
+    </div>
+    <div class="ride">
+      <div class="stops" id="stops">
+        <article class="card o-both" id="start" data-stage="start">
+          <div class="top"><span class="num">Before S1</span><span class="chip o-developer">developer</span><span class="chip o-session">session</span><h3>An idea becomes a ticket</h3></div>
+          <p>A new feature doesn't start with code. The agent interviews the developer about the idea, one question at a time (the <code>grilling</code> skill), presents a plan in the chat, and once the developer approves it, writes it up as a spec and proposes tickets small enough for one PR each. Bug fixes and chores skip this and go straight to one ticket, or to a short note for a trivial chore.</p>
+          <p>The ticket then gets a worktree: a separate folder of the repository on a new branch cut from the latest <code>origin/main</code>, so tickets worked in parallel never touch each other's files. Starting the task saves its settings for good: the session's model and effort, the reviewer's, and the project's config as committed.</p>
+          <div class="gate"><b>The start refuses</b><span>A branch not named <code>&lt;type&gt;/&lt;kebab-slug&gt;</code>, a starting point other than <code>origin/main</code>, an uncommitted edit to <code>.dev/config.json</code>, a ticket not marked <code>status: ready-for-agent</code>, a model of another family than the shell's, and a start the agents' hook didn't see.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/wt.sh new fix/keep-event-names
+./Scripts/flow.sh start --model claude-opus-5-5 --ticket &lt;ticket note&gt;</code></pre></div>
+        </article>
+
+        <article class="card o-session" id="s1" data-stage="S1">
+          <div class="top"><span class="num">S1</span><span class="chip o-session">session</span><h3>Requirements and risk assessment</h3></div>
+          <p>The session reads the ticket and sorts it into one of two kinds. <strong>Routine</strong>: a UI change, or a fix that follows a pattern the code already has. <strong>Design</strong>: a change that carries one of the risks the project's config lists, such as a database schema change or a change to a public API. Line count never decides.</p>
+          <p>A routine ticket skips S2 and S3, and the checklist says why.</p>
+          <div class="gate"><b>The gate refuses</b><span>Calling a ticket routine when its changes show a risk the config can detect. S4 also refuses to complete if a detectable risk was left out.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/task.sh classify routine --reason "A fix on the form's existing validation"</code></pre></div>
+        </article>
+
+        <article class="card o-session" id="s2" data-stage="S2">
+          <div class="top"><span class="num">S2</span><span class="chip o-session">session</span><h3>Technical design</h3></div>
+          <p class="skipnote" data-skipnote>A routine ticket skips this stop. Switch to a risky ticket to ride through it.</p>
+          <p>The session writes down how it will build the change before building it, and records the design. The record is a copy and a hash, so the version the reviewer reads is the version that gets built.</p>
+          <p>The design answers a fixed checklist, the questions reviews kept asking: what each concurrent type hides from its callers, who owns each piece of state and how long it lives, and whether a failure the design simulates matches the real one.</p>
+          <div class="gate"><b>The gate refuses</b><span>A design edited after it was recorded. S3 and S4 accept it only once it's recorded again.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/task.sh design design.md</code></pre></div>
+        </article>
+
+        <article class="card o-reviewer" id="s3" data-stage="S3">
+          <div class="top"><span class="num">S3</span><span class="chip o-reviewer">reviewer</span><h3>Independent architecture review</h3></div>
+          <p class="skipnote" data-skipnote>A routine ticket skips this stop. Switch to a risky ticket to ride through it.</p>
+          <p><code>flow.sh</code> hands the design to the reviewer, which runs on this computer with read-only access. It answers with findings, each with a severity, and with questions only the developer can answer.</p>
+          <p>A question stops the stage until the developer answers it. A Critical or High finding sends the task back to S2, so S4 always builds a design that passed its review. A Medium finding is the developer's call.</p>
+          <div class="gate"><b>The gate refuses</b><span>Moving on with an open question, or with a Critical or High finding the design hasn't fixed.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # runs review.sh architecture for you</code></pre></div>
+        </article>
+
+        <article class="card o-session" id="s4" data-stage="S4">
+          <div class="top"><span class="num">S4</span><span class="chip o-session">session</span><h3>Implementation and tests</h3></div>
+          <p>The session builds the change on its own model and effort, writes its tests, and commits. Tests never count toward the PR's size, so there's no reason to skimp on them.</p>
+          <p>Completing S4 records the exact files it saw. If anything else is committed later, S5 and S6 send the task back through S4 on their own, so the rules always see what will be reviewed.</p>
+          <div class="gate"><b>The gate refuses</b><span>Swift changed outside the tests with no test added or changed, unless the session records why none is needed (<code>--no-tests --reason</code>, say for deleted dead code). A change outside the paths a risk must land alone with, such as a schema change's own PR, unless recorded with <code>--shared-pr</code>.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/task.sh stage S4 completed</code></pre></div>
+        </article>
+
+        <article class="card o-session" id="s5" data-stage="S5">
+          <div class="top"><span class="num">S5</span><span class="chip o-session">session</span><h3>Local automated checks</h3></div>
+          <p>The project's own checks run on the exact commit. In an app those are typically <code>check.sh</code>, <code>build.sh</code> and <code>test.sh</code>; in dev-flow itself, format, lint, build, the Swift tests and the bash suites. Each result is saved with its commit and its log, and a check that already passed on that commit doesn't run again.</p>
+          <div class="gate"><b>The gate refuses</b><span>Uncommitted changes. A check that changes files, such as the formatter, doesn't pass: commit what it changed, and the new commit gets checked.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # runs task.sh check for you</code></pre></div>
+        </article>
+
+        <article class="card o-session" id="s6" data-stage="S6">
+          <div class="top"><span class="num">S6</span><span class="chip o-session">session</span><h3>Review candidate snapshot</h3></div>
+          <p>The session freezes what the reviewer will see: the commit, its diff, its check results and, for a change anything on screen shows, its screenshots. Nothing can change what's under review without recording a new candidate.</p>
+          <p>A visual change is checked in its SwiftUI previews first, then in the simulator for what previews can't show. A change no screen shows says so, with a reason.</p>
+          <div class="gate"><b>The gate refuses</b><span>A branch that conflicts with <code>origin/main</code> (found by merging in memory, which changes nothing). A visual change with no screenshot. A changed file with a <code>#Preview</code> and no preview capture of it. A change the config's <code>ui.detect</code> flags as visual, recorded as not visual without saying what keeps every screen the same.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/task.sh candidate --no-ui --reason "Validation logic only"</code></pre></div>
+        </article>
+
+        <article class="card o-reviewer" id="s7" data-stage="S7">
+          <div class="top"><span class="num">S7</span><span class="chip o-reviewer">reviewer</span><h3>Independent local review</h3></div>
+          <p>The reviewer reads the candidate's diff, its checks, its screenshots and the ticket's acceptance criteria, and judges the code against the project's vision. It runs on this computer, in a clean environment, with read-only access. A reviewer that changes the worktree fails the review.</p>
+          <p>It answers with findings, F1, F2 and so on, each with a severity. They keep their ids across rechecks, so nothing gets lost between rounds. <a href="#detour-h">What happens next</a> depends on what it found.</p>
+          <div class="gate"><b>The gate refuses</b><span>A review of a worktree with uncommitted changes, or of a commit other than the candidate.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # runs review.sh code for you</code></pre></div>
+        </article>
+
+        <article class="card o-session" id="s8" data-stage="S8">
+          <div class="top"><span class="num">S8</span><span class="chip o-session">session</span><h3>Final local gate</h3></div>
+          <p>A last check that nothing slipped in after the review: the review covered the latest candidate, the worktree still holds exactly that commit, every check passed on it, the diff and screenshots are unchanged, and no finding still needs action.</p>
+          <p>The reviewer finishing is never enough. What passes the gate is every finding having been dealt with.</p>
+          <div class="gate"><b>The gate refuses</b><span>Any of those conditions not holding.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # completes S8 when its gate passes</code></pre></div>
+        </article>
+
+        <article class="card o-session" id="pr" data-stage="PR">
+          <div class="top"><span class="num">PR</span><span class="chip o-session">session</span><h3>Open or update the pull request</h3></div>
+          <p><code>publish.sh</code> runs the final gate again, pushes the branch and opens the PR with a "Local review" report: the commit, its checks, where the time went, the review's outcomes and what became of each finding. It ticks the files that don't count toward the size as viewed on GitHub, so you read only what counts. Then the session stops and tells you the PR is ready.</p>
+          <div class="gate"><b>The gate refuses</b><span>A branch that conflicts with <code>origin/main</code>. A size past the limit you haven't approved. A title such as <code>feat: Add sorting.</code>, with a type prefix or a trailing period. A body missing a section of the PR template, or giving a Size that isn't the real count, or mentioning an agent.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/publish.sh --title "Keep event names as typed" --body body.md</code></pre></div>
+        </article>
+
+        <article class="card o-developer" id="s9" data-stage="S9">
+          <div class="top"><span class="num">S9</span><span class="chip o-developer">developer</span><h3>The developer's review</h3></div>
+          <p>You read the PR: the code, the report and, for a visual change, its screenshots. Nothing merges without you.</p>
+          <p>A change you ask for, done exactly as asked, goes back to S4 and skips the reviewer, since you'll look at it again on the same PR. A fix that goes further than you asked gets a recheck from the reviewer. Every later push goes through <code>publish.sh</code> again.</p>
+          <div class="gate"><b>The guard refuses</b><span>An agent approving or merging the PR: the agents' hook denies both before the command runs.</span></div>
+          <div class="run"><b>Run, for a change you asked for</b><pre><code>./Scripts/task.sh back S4 --by developer --reason "Rename the button as asked"</code></pre></div>
+        </article>
+
+        <article class="card o-developer" id="s10" data-stage="S10">
+          <div class="top"><span class="num">S10</span><span class="chip o-developer">developer</span><h3>Merge</h3></div>
+          <p>Only you merge, with a squash merge. When you say it merged, the agent runs <code>merged.sh</code> in the ticket's worktree. It checks GitHub and <code>origin/main</code> first and changes nothing until all is in order. Then it records the merge, tags the version (in dev-flow itself), marks the ticket done in your notes with its real size against its estimate, runs the project's cleanup, and removes the worktree and its branch.</p>
+          <div class="gate"><b>The gate refuses</b><span>A merge recorded any other way: <code>task.sh</code> won't complete S9 or S10 by hand.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/merged.sh</code></pre></div>
+        </article>
+
+        <article class="card o-both" id="release" data-stage="release">
+          <div class="top"><span class="num">S11–S12</span><span class="chip o-session">session</span><span class="chip o-developer">developer</span><h3>A release, on its own checklist</h3></div>
+          <p>Releases come from <code>main</code>: a clean commit tagged with its version. A release gets a checklist apart from any ticket's. In <strong>S11</strong>, release validation, the session validates everything the release ships, on the build that's archived, and the project's <code>validate-release</code> step has to pass. <strong>S12</strong>, deploy and monitor, is yours: the project's <code>deploy</code> step runs only when you ask, and you watch the release once it's out.</p>
+          <p>A hotfix is an ordinary PR to <code>main</code> followed by a patch release. Unfinished work already hides behind development flags, so there are no release branches.</p>
+          <div class="run"><b>Run</b><pre><code>./Scripts/task.sh start --release 2.4.0 --model claude-opus-5-5
+./Scripts/task.sh stage S11 completed --release 2.4.0
+./Scripts/dev deploy        # only on your word</code></pre></div>
+        </article>
+      </div>
+
+      <aside class="term" id="term" hidden aria-live="polite" aria-label="The task's checklist at this stop">
+        <div class="bar"><i></i><i></i><i></i><span>.worktrees/keep-event-names</span></div>
+        <pre id="term-out"></pre>
+        <p class="caption" id="term-caption"></p>
+      </aside>
+    </div>
+    <div class="nav" id="nav" hidden>
+      <button type="button" id="prev">← Previous stop</button>
+      <button type="button" id="next">Next stop →</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="detour-h">
+    <h2 id="detour-h">When the review finds something</h2>
+    <p>Most tickets take a detour or two between S4 and S7. A finding to fix sends the task back to S4, and the fix comes back through the checks and a new candidate, which the reviewer rechecks in the same review session.</p>
+    <div class="figure">
+      <svg viewBox="0 0 760 250" role="img" aria-labelledby="loop-t loop-d">
+        <title id="loop-t">The fix loop</title>
+        <desc id="loop-d">S4, S5, S6, S7 and S8 in a row. From S7, a finding to fix returns to S4, at most twice without the developer. A third round, a rejected finding or an accepted risk goes to the developer.</desc>
+        <defs>
+          <marker id="h-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-flow" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="h-back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-back" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="h-up" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-up" d="M0 0 L10 5 L0 10 z"/></marker>
+        </defs>
+        <path class="back" d="M522 100 C 522 28, 72 28, 72 96" marker-end="url(#h-back)"/>
+        <text class="note" x="297" y="20" text-anchor="middle">A finding to fix: back to S4, then a new candidate and a recheck</text>
+        <text class="note" x="297" y="37" text-anchor="middle">(rounds 1 and 2 run on their own)</text>
+        <rect class="box s" x="20" y="100" width="104" height="56" rx="8"/>
+        <text class="lbl" x="72" y="126" text-anchor="middle">S4</text><text class="sub" x="72" y="144" text-anchor="middle">fix and test</text>
+        <rect class="box s" x="170" y="100" width="104" height="56" rx="8"/>
+        <text class="lbl" x="222" y="126" text-anchor="middle">S5</text><text class="sub" x="222" y="144" text-anchor="middle">checks again</text>
+        <rect class="box s" x="320" y="100" width="104" height="56" rx="8"/>
+        <text class="lbl" x="372" y="126" text-anchor="middle">S6</text><text class="sub" x="372" y="144" text-anchor="middle">new candidate</text>
+        <rect class="box r" x="470" y="100" width="104" height="56" rx="8"/>
+        <text class="lbl" x="522" y="126" text-anchor="middle">S7</text><text class="sub" x="522" y="144" text-anchor="middle">recheck</text>
+        <rect class="box s" x="620" y="100" width="120" height="56" rx="8"/>
+        <text class="lbl" x="680" y="126" text-anchor="middle">S8</text><text class="sub" x="680" y="144" text-anchor="middle">nothing left</text>
+        <path class="flow" d="M124 128 L166 128" marker-end="url(#h-flow)"/>
+        <path class="flow" d="M274 128 L316 128" marker-end="url(#h-flow)"/>
+        <path class="flow" d="M424 128 L466 128" marker-end="url(#h-flow)"/>
+        <path class="flow" d="M574 128 L616 128" marker-end="url(#h-flow)"/>
+        <path class="up" d="M522 156 L522 192" marker-end="url(#h-up)"/>
+        <rect class="box d" x="404" y="196" width="236" height="40" rx="20"/>
+        <text class="sub" x="522" y="221" text-anchor="middle" style="fill: var(--developer); font-weight: 600">the developer decides</text>
+        <text class="note" x="390" y="212" text-anchor="end">A third round, a finding to reject,</text>
+        <text class="note" x="390" y="229" text-anchor="end">a risk to accept, a fix beyond the ticket</text>
+      </svg>
+    </div>
+    <div class="sev" aria-label="What each severity needs">
+      <div><b style="color: var(--step)">Critical, High</b><span>Always fixed before the PR. At S3, the design goes back to S2.</span></div>
+      <div><b style="color: var(--reviewer)">Medium</b><span>Fixed, unless the developer accepts its risk.</span></div>
+      <div><b style="color: var(--muted)">Low</b><span>Can wait. The PR's report lists it.</span></div>
+    </div>
+    <ul class="points">
+      <li><strong>Two rounds on their own.</strong> If the third review still finds something to fix, the flow stops and shows the developer what's left, so two agents never argue in circles while you're away. A finding that survived two fixes gets its root cause investigated and recorded before a third attempt.</li>
+      <li><strong>A fix that changes the design</strong> goes back to S2, so its architecture review comes before it's built.</li>
+      <li><strong>Only the developer</strong> rejects a finding as wrong, accepts a risk, or lets a fix go beyond the ticket. The agent asks, then records the answer with <code>task.sh decide</code>.</li>
+      <li><strong>Waiting on you counts as waiting.</strong> <code>flow.sh</code> records each wait for your answer, so <code>task.sh timings</code> shows where a ticket's time really went.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="guard-h">
+    <h2 id="guard-h">The guards on the track</h2>
+    <p>Two kinds of hooks refuse the moves that would damage <code>main</code> or skip the flow. The git hooks run in every terminal. The agents' hook runs inside Claude Code and Codex before each shell command and file edit, reading the command the way the shell would without running it. These are real commands and what the hooks answered.</p>
+    <div class="verdicts">
+      <div class="verdict"><span class="v no">Refused</span><code>git commit -m "wip"</code> <span class="src">pre-commit hook, on main</span><p>"A commit on 'main' is blocked by the pre-commit hook: main changes only through a merged PR."</p></div>
+      <div class="verdict"><span class="v no">Denied</span><code>gh pr merge 42 --squash</code><p>"Only the developer merges a PR. Stop at S9 and tell them it's ready for their review."</p></div>
+      <div class="verdict"><span class="v no">Denied</span><code>gh pr create --title x --body y</code><p>"A PR opens through ./Scripts/publish.sh once the final local gate (S8) passes: it pushes the candidate and opens the PR with its report."</p></div>
+      <div class="verdict"><span class="v no">Denied</span><code>git commit --no-verify -m "wip"</code><p>"--no-verify is the developer's way around the git hooks, not an agent's: fix what the hook refused, or ask the developer."</p></div>
+      <div class="verdict"><span class="v no">Denied</span><code>echo "{}" &gt; .dev/tasks/fix-x.json</code><p>"A task's records in .dev/tasks/ change only through ./Scripts/task.sh and the flow's other scripts, which check each move against its gate."</p></div>
+      <div class="verdict"><span class="v no">Denied</span><code>eval "gh pr merge 42"</code><p>"The hook doesn't read eval, and this command names gh, so it can't tell whether the command makes a move only the developer or publish.sh makes." When in doubt, it fails closed.</p></div>
+      <div class="verdict"><span class="v ok">Allowed</span><code>git commit -m "Say gh pr merge is the developer's"</code><p>A message that only names a move is just text.</p></div>
+      <div class="verdict"><span class="v ok">Allowed</span><code>./Scripts/publish.sh --title "Keep event names as typed" --body body.md</code><p>The one way a PR opens, once the final gate passes.</p></div>
+    </div>
+    <p>The hooks catch an agent's mistake, not an agent set on getting around them: they don't read a program hidden in a variable or a file, or what a script runs inside it. And your own commands in your own terminal never go through the agents' hook. <code>--no-verify</code> remains your way around the git hooks.</p>
+  </section>
+
+  <section aria-labelledby="project-h">
+    <h2 id="project-h">What each project brings</h2>
+    <p>The flow is the same in every project. What differs (how a project builds, tests, checks its screens, cleans up and ships) the project supplies as its own scripts, which the flow calls at the stage each belongs to. The list is closed, so the flow always knows what a result means.</p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Step</th><th>Called at</th><th>What the flow does with it</th></tr></thead>
         <tbody>
-          <tr><td><code>check</code></td><td>S5 and S8</td><td>A list of named commands, run on the exact commit. The first failure stops the stage. Build, tests, formatting, lint and any other pass/fail check go here. Always a list, never skipped.</td></tr>
-          <tr><td><code>verify-ui</code></td><td>S6, for a visual candidate</td><td>Run with the commit and a folder for its captures. The images it leaves there, each captioned in <code>captions.json</code>, become the candidate's captures, once the worktree still holds exactly the commit. A step that fails, moves HEAD or changes the worktree refuses the candidate, and so does an image <code>captions.json</code> doesn't caption, or one a browser doesn't show (any but PNG, JPEG, GIF or WebP).</td></tr>
-          <tr><td><code>after-merge</code></td><td>S10, once the merge is recorded</td><td>Cleanup. An app deletes the worktree's build products and simulators. A failure is reported; the merge stays recorded.</td></tr>
-          <tr><td><code>validate-release</code></td><td>S11</td><td>Run before S11 completes, like a check.</td></tr>
-          <tr><td><code>deploy</code></td><td>S12, only when the developer asks</td><td>Run by <code>dev deploy</code>. Neither <code>flow.sh</code> nor <code>task.sh</code> ever runs it.</td></tr>
+          <tr><td class="step"><code>check</code></td><td>S5, and S8 reads its results</td><td>A list of named commands, run on the exact commit; the first failure stops the stage, and S8 passes only when every one passed on that commit. Build, tests, formatting, lint and any other pass/fail check go here. Always a list, never skipped.</td></tr>
+          <tr><td class="step"><code>verify-ui</code></td><td>S6, for a visual candidate</td><td>Runs with the commit and a folder for its captures. The images it leaves there, each captioned in <code>captions.json</code>, become the candidate's captures once the worktree still holds exactly the commit. A step that fails, moves HEAD, changes the worktree, or leaves an image without a caption or in a format a browser doesn't show (only PNG, JPEG, GIF and WebP pass) refuses the candidate.</td></tr>
+          <tr><td class="step"><code>after-merge</code></td><td>S10, once the merge is recorded</td><td>Cleanup. An app deletes the worktree's build products and simulators. A failure is reported; the merge stays recorded.</td></tr>
+          <tr><td class="step"><code>validate-release</code></td><td>S11</td><td>Runs before S11 completes, like a check.</td></tr>
+          <tr><td class="step"><code>deploy</code></td><td>S12, only when the developer asks</td><td>Run by <code>dev deploy</code>. Neither <code>flow.sh</code> nor <code>task.sh</code> ever runs it.</td></tr>
         </tbody>
       </table>
     </div>
+    <p>Each step goes under <code>steps</code> in the project's <code>.dev/config.json</code>, or lives at <code>Scripts/&lt;step&gt;.sh</code>, where the flow finds it by convention. A step the project doesn't need is skipped with a reason the reviewer sees. A stage that needs a step the project neither supplies nor skips refuses, and names the fix.</p>
     <pre><code>"steps": {
   "check": [
     {"name": "check", "command": "./Scripts/check.sh"},
@@ -169,167 +486,202 @@
   "after-merge":      "./Scripts/clean-derived.sh",
   "validate-release": {"skip": "A version is its tag, made on the merge"}
 }</code></pre>
-    <p>Beside the steps, the config carries what else is the project's: its reviewer per model family, the risks that make a task need a design (each with a pattern or a detector that finds it in the changes: lines across several Kits, a change inside a public protocol), the size rules, the files its worktrees need, and the skill sets it installs. The rest is the flow's.</p>
+    <p>Beside the steps, the config holds the rest of what's the project's own: the reviewer for each model family, the risks that make a ticket need a design (each with a pattern or a detector that finds it in the changes), the size rules, the files a new worktree needs copied in, and the skill sets it installs. Everything else belongs to the flow, and a project gets each new version of it by bumping one pinned tag.</p>
   </section>
 
-  <section>
-    <h2>Each stage in full</h2>
-    <div class="stages">
-      <article class="stage session" id="s1">
-        <div class="id">S1</div>
-        <div class="body">
-          <div class="title"><h3>Requirements and risk assessment</h3><span class="pill">session</span></div>
-          <p>The session reads the ticket and classifies the task: routine, or a design task with the risks it carries. A risk the config can detect in the changes can't be left out, and S4 refuses to complete with one the classification missed.</p>
-          <dl><dt>Command</dt><dd><code>task.sh classify &lt;routine|design&gt; [--risk &lt;kind&gt;]... --reason &lt;why&gt;</code></dd></dl>
-        </div>
-      </article>
-      <article class="stage session" id="s2">
-        <div class="id">S2</div>
-        <div class="body">
-          <div class="title"><h3>Technical design</h3><span class="pill">session</span></div>
-          <p>Only for a design task; a routine task skips S2 and S3, and the checklist says why. The design answers the checklist: isolation contracts, the lifetime of every piece of state, and whether each failure it injects matches the real one. It's recorded as a copy and a hash, so the reviewed version can't change under the review.</p>
-          <dl><dt>Command</dt><dd><code>task.sh design &lt;file&gt;</code></dd></dl>
-        </div>
-      </article>
-      <article class="stage reviewer" id="s3">
-        <div class="id">S3</div>
-        <div class="body">
-          <div class="title"><h3>Independent architecture review</h3><span class="pill">reviewer</span></div>
-          <p>The reviewer reviews the design: findings with a severity, and questions only the developer can answer, which block the stage until answered. A Critical or High finding sends the task back to S2, so S4 always follows a review of the design it implements.</p>
-          <dl><dt>Runs</dt><dd><code>flow.sh</code> hands the design over through <code>review.sh architecture</code></dd></dl>
-        </div>
-      </article>
-      <article class="stage session" id="s4">
-        <div class="id">S4</div>
-        <div class="body">
-          <div class="title"><h3>Implementation and tests</h3><span class="pill">session</span></div>
-          <p>The ticket is implemented with its tests and committed, on the session's own model. A change to Swift outside tests with no test added or changed is refused, unless the session says why it needs none, and so is a change outside the paths a risk lands with in its own PR, such as a schema change's, unless the session says why it shares the PR. A commit that lands after the checks passed returns the task here by itself, so the checks run on what will be reviewed.</p>
-          <dl><dt>Command</dt><dd><code>task.sh stage S4 completed</code>, with <code>--no-tests --reason &lt;why&gt;</code> or <code>--shared-pr &lt;why&gt;</code> where a gate needs one</dd></dl>
-        </div>
-      </article>
-      <article class="stage session" id="s5">
-        <div class="id">S5</div>
-        <div class="body">
-          <div class="title"><h3>Local automated checks</h3><span class="pill">session</span></div>
-          <p>The project's checks run on the exact commit, each recorded with its log. A check that changes the sources doesn't pass: its changes are committed if they're right, and the new commit is checked.</p>
-          <dl><dt>Project step</dt><dd class="plug"><code>check</code>, the list</dd><dt>Runs</dt><dd><code>flow.sh</code>, through <code>task.sh check</code></dd></dl>
-        </div>
-      </article>
-      <article class="stage session" id="s6">
-        <div class="id">S6</div>
-        <div class="body">
-          <div class="title"><h3>Review candidate snapshot</h3><span class="pill">session</span></div>
-          <p>The session decides whether the change is visual. On a visual candidate the project's <code>verify-ui</code> runs and its captures are taken in, with any the session kept itself and didn't drop with <code>evidence.sh drop</code>, which the reviewer is told of; a candidate with no capture is refused, and so is one whose changed files with previews no preview capture names, unless the session says why. A change the config's <code>ui.detect</code> matches goes without UI only with what keeps every screen the same. The branch has to merge cleanly into <code>origin/main</code>, fetched. The commit, its diff, its checks and its captures are copied for the reviewer, so nothing after can change what's reviewed.</p>
-          <dl><dt>Project step</dt><dd class="plug"><code>verify-ui</code></dd><dt>Command</dt><dd><code>task.sh candidate</code>, or <code>task.sh candidate --no-ui --reason &lt;why&gt;</code>, with <code>--no-ui-reason</code> or <code>--no-preview</code> where a gate needs one</dd></dl>
-        </div>
-      </article>
-      <article class="stage reviewer" id="s7">
-        <div class="id">S7</div>
-        <div class="body">
-          <div class="title"><h3>Independent local review</h3><span class="pill">reviewer</span></div>
-          <p>The reviewer reviews the candidate's code and, when it applies, its captures. Findings keep their ids across rechecks. Critical and High are fixed; Medium unless the developer accepts the risk; Low waits. A fix goes back to S4 as a new candidate the reviewer rechecks. Two rounds run without the developer; a third needs their say.</p>
-          <dl><dt>Runs</dt><dd><code>flow.sh</code>, through <code>review.sh code</code> and <code>review.sh resume</code></dd></dl>
-        </div>
-      </article>
-      <article class="stage session" id="s8">
-        <div class="id">S8</div>
-        <div class="body">
-          <div class="title"><h3>Final local gate</h3><span class="pill">session</span></div>
-          <p>Passes only when the review covered the last candidate, the worktree still holds exactly that commit, every check's last run on it passed, its diff and captures are what S6 recorded, and no finding needs action.</p>
-          <dl><dt>Project step</dt><dd class="plug"><code>check</code>, run again on the commit</dd></dl>
-        </div>
-      </article>
-      <article class="stage session" id="pr">
-        <div class="id">PR</div>
-        <div class="body">
-          <div class="title"><h3>Open or update the PR</h3><span class="pill">session</span></div>
-          <p>The gate runs once more, a branch that conflicts with <code>origin/main</code> is refused, and so are a title and body that break the PR's rules: a type prefix, a missing section or a comment left in, a Size, Ticket, Schema change or Flags the candidate contradicts, and an Artifact link or an agent's mention. Then the branch is pushed and the PR opened with a report: the candidate, its checks, where the time went, the review's outcomes and each finding's fate. A visual candidate's captures get a page of their own for the developer, an Artifact or a page opened locally, never on the PR. Every later push goes through it too. Then the session stops.</p>
-          <dl><dt>Command</dt><dd><code>publish.sh --title &lt;title&gt; --body &lt;file&gt; [--screenshot &lt;capture&gt;]...</code></dd></dl>
-        </div>
-      </article>
-      <article class="stage developer" id="s9">
-        <div class="id">S9</div>
-        <div class="body">
-          <div class="title"><h3>The developer's review</h3><span class="pill">developer</span></div>
-          <p>The developer reviews the PR. A change they ask for, exactly as asked, goes back to S4 and passes S7 without a review, since they review it again on the same PR. One that goes further takes a targeted recheck.</p>
-          <dl><dt>Command</dt><dd><code>task.sh back S4 --by developer --reason &lt;what they asked&gt;</code></dd></dl>
-        </div>
-      </article>
-      <article class="stage developer" id="s10">
-        <div class="id">S10</div>
-        <div class="body">
-          <div class="title"><h3>Merge</h3><span class="pill">developer</span></div>
-          <p>Only the developer merges. <code>merged.sh</code> first checks the merge on GitHub and <code>origin/main</code>, the branch, and that Xcode doesn't have the worktree's workspace open. Then it records the merge, which completes their review, tags the framework's own merge with the version its changelog names, and runs the project's cleanup. It marks the ticket done with its counted size against its estimate, and removes the worktree and its branch.</p>
-          <dl><dt>Project step</dt><dd class="plug"><code>after-merge</code></dd><dt>Command</dt><dd><code>merged.sh</code></dd></dl>
-        </div>
-      </article>
-      <article class="stage session" id="s11">
-        <div class="id">S11</div>
-        <div class="body">
-          <div class="title"><h3>Release validation</h3><span class="pill">session</span></div>
-          <p>A release has its own checklist, apart from any ticket's. S11 completes only after the project's release validation passes, or is skipped with a reason.</p>
-          <dl><dt>Project step</dt><dd class="plug"><code>validate-release</code></dd><dt>Command</dt><dd><code>task.sh stage S11 completed --release &lt;version&gt;</code></dd></dl>
-        </div>
-      </article>
-      <article class="stage developer" id="s12">
-        <div class="id">S12</div>
-        <div class="body">
-          <div class="title"><h3>Deploy and monitor</h3><span class="pill">developer</span></div>
-          <p>The developer decides when it ships. The deploy step runs only on their word.</p>
-          <dl><dt>Project step</dt><dd class="plug"><code>deploy</code></dd><dt>Command</dt><dd><code>dev deploy</code></dd></dl>
-        </div>
-      </article>
-    </div>
+  <section aria-labelledby="words-h">
+    <h2 id="words-h">Words you'll see</h2>
+    <dl class="words">
+      <div><dt>Ticket</dt><dd>A note in the project's notes folder (its vault) describing one change, with acceptance criteria and an estimate. One ticket is one PR.</dd></div>
+      <div><dt>Worktree</dt><dd>A separate folder of the same git repository, on its own branch, under <code>.worktrees/</code>. Every ticket gets one; the main checkout stays on <code>main</code>.</dd></div>
+      <div><dt>Task</dt><dd>The flow's record of one ticket's progress, in <code>.dev/tasks/</code> under its branch's name: <code>fix-keep-event-names.json</code> for <code>fix/keep-event-names</code>. Only the flow's scripts write it.</dd></div>
+      <div><dt>Stage</dt><dd>One stop on the checklist, S1 to S10 for a ticket and S11 to S12 for a release, each with an owner.</dd></div>
+      <div><dt>Gate</dt><dd>The check a stage runs before it completes. It refuses what breaks a rule and names the fix.</dd></div>
+      <div><dt>Escape</dt><dd>A flag that passes a gate with a written reason, such as <code>--no-tests --reason</code>. The reviewer and the PR's report show it.</dd></div>
+      <div><dt>Session</dt><dd>The agent working the ticket, on the model and effort the developer chose. It keeps them for every stage it owns.</dd></div>
+      <div><dt>Reviewer</dt><dd>The model that reviews designs and candidates, named per family in the config. It runs locally, with read-only access.</dd></div>
+      <div><dt>Family</dt><dd>The models of one maker, which share blind spots: the config knows them by their prefix, such as <code>claude-</code> or <code>gpt-</code>.</dd></div>
+      <div><dt>Candidate</dt><dd>The frozen snapshot S6 records for review: the commit, its diff, its checks and its captures.</dd></div>
+      <div><dt>Capture</dt><dd>A screenshot of a SwiftUI preview or the simulator, kept with the source files it shows, so a fix to another screen doesn't make it stale.</dd></div>
+      <div><dt>Finding</dt><dd>One problem the reviewer reports, with an id (F1, F2…) and a severity: Critical, High, Medium or Low.</dd></div>
+      <div><dt>Round</dt><dd>One fix and its recheck. Two run without the developer; a third needs them.</dd></div>
+      <div><dt>Size</dt><dd>The PR's added lines of logic and infrastructure. Tests, docs, generated files and deleted lines don't count.</dd></div>
+      <div><dt>Step</dt><dd>A script the project supplies that the flow calls at a fixed stage: <code>check</code>, <code>verify-ui</code>, <code>after-merge</code>, <code>validate-release</code> or <code>deploy</code>.</dd></div>
+      <div><dt>Vault</dt><dd>The folder of the project's notes: tickets, specs and the backlog. Each computer sets it in the main checkout's <code>.dev/.env</code>.</dd></div>
+    </dl>
   </section>
 
-  <section>
-    <h2>The rules that hold it together</h2>
-    <div class="pair">
-      <div class="card">
-        <h3>The session and its reviewer</h3>
-        <ul>
-          <li>The session works every stage it owns on its own model and effort, saved when the task starts. A task keeps the settings it started with.</li>
-          <li>Only reviews run on the reviewer the config names for the session's family, of another family unless the config says why the session's own.</li>
-          <li>The session and the reviewer share no memory, even when they're one model: the reviewer gets a handoff with everything it needs, the project's steps and skips included.</li>
-        </ul>
+  <section aria-labelledby="setup-h">
+    <h2 id="setup-h">Getting started</h2>
+    <div class="setup">
+      <div>
+        <h3>On a new computer</h3>
+        <ol>
+          <li>Install <code>mise</code> and <code>gh</code>, and sign in: <code>gh auth login</code>.</li>
+          <li>Install and sign in to the reviewers' CLIs, <code>codex</code> and <code>claude</code>, since each family reviews the other's work.</li>
+          <li>Set the vault for each project, in its main checkout's <code>.dev/.env</code>: <code>DEV_FLOW_VAULT=~/Notes/&lt;project&gt;</code>.</li>
+          <li>For an Apple app, let Xcode's MCP server serve the main checkout once: <code>sudo xcrun mcp-server allow-folder &lt;main checkout&gt; --always</code>.</li>
+        </ol>
       </div>
-      <div class="card">
-        <h3>What a gate refuses</h3>
-        <ul>
-          <li>A candidate whose checks didn't pass on its exact commit, or that has no capture when the change is visual.</li>
-          <li>A branch that conflicts with <code>origin/main</code>, at the candidate and at the PR.</li>
-          <li>A change to Swift with no test, a change <code>ui.detect</code> matches without its captures, a changed file with previews and no preview capture of it, or a schema change's PR touching other paths, unless the session's reason is recorded for the reviewer.</li>
-          <li>A review of a worktree with changes, or of another commit than the candidate's.</li>
-          <li>A PR while a finding needs action, or a third round of fixes without the developer.</li>
-          <li>A stage that needs a step the project neither supplies nor skips.</li>
-          <li>A stage out of order, or a skip other than a routine task's S2–S3 and the developer's S7.</li>
-          <li>A commit S4's rules didn't see, which S5 and S6 send back through S4.</li>
-          <li>A task's start on a worktree <code>wt.sh new</code> wouldn't make (another branch name, a base behind or ahead of <code>origin/main</code>, a synced file missing, a main checkout Xcode doesn't permit), on a config that isn't the one HEAD commits or that the gates can't read, from a session whose agents' hook didn't see it, without <code>--no-hook --reason</code>, or with a model of another family than the shell's, and for a ticket, with a reviewer this computer has no command for or can't run.</li>
-          <li>A merge recorded other than by <code>merged.sh</code>.</li>
-          <li>A move only the developer or <code>publish.sh</code> makes. The git hooks refuse a commit on <code>main</code>, any push to it, and a branch push publish didn't make; before each shell command, Monitor command, file tool call and Codex patch, the agents' hook denies merging or approving a PR, opening or editing one outside publish, the size override, skipping or moving the git hooks, <code>sqlite3</code> on a simulator's store, writing a task's records by hand, and a command it can't read.</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>Going back</h3>
-        <ul>
-          <li>A fix returns to S4 and comes back through S5 and S6 as a new candidate the reviewer rechecks.</li>
-          <li>A fix that changes the design returns to S2, so its review comes before it's built.</li>
-          <li>A fix beyond the ticket waits for the developer, and so does rejecting a finding or accepting a risk. <code>flow.sh</code> records each wait on the developer, and the command that records their answer ends it.</li>
-          <li>A task two days old without a PR is warned of on every run.</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>One tool, every project</h3>
-        <ul>
-          <li>A project pins the framework by exact version tag through a thin package, and runs <code>dev install</code> to get the scripts, hooks, skills and docs.</li>
-          <li><code>dev doctor</code> names what's missing or behind: a shim, a hook, a dangling link, a config key, a step that can't run.</li>
-          <li>A rule or gate added to the framework reaches each project on its next version bump.</li>
-        </ul>
+      <div>
+        <h3>In a project</h3>
+        <ol>
+          <li>Copy <code>Scripts/dev</code> and <code>Templates/Tool/</code> (as <code>Scripts/Tool/</code>) from dev-flow, and <code>Templates/config.json</code> to <code>.dev/config.json</code>, then fill in the project's name, platforms and checks.</li>
+          <li>Run <code>./Scripts/dev install</code>: it writes the scripts, git hooks, agents' hooks, skills and process doc.</li>
+          <li>Run <code>./Scripts/dev doctor</code> to check the setup, and commit what install wrote.</li>
+        </ol>
       </div>
     </div>
+    <p>The README has the full lists, and <code>Docs/development-process.md</code> has every rule with the reason behind it.</p>
   </section>
 
   <footer>
-    <p>This page is <code>Docs/development-flow.html</code> in the dev-flow repository. The rules in full, with the dated decisions behind them, are in <code>Docs/development-process.md</code>.</p>
+    <p>This page is <code>Docs/development-flow.html</code> in the dev-flow repository. Open it in any browser.</p>
+    <p>The rules in full, with the dated decisions behind them, are in <code>Docs/development-process.md</code>; the hard rules agents follow are in <code>AGENTS.md</code>.</p>
   </footer>
 </main>
+
+<script>
+  (function () {
+    // The ride: one stop at a time, the checklist beside it, and the line above marking where the ticket is.
+    // Without this script every stop shows in order and the checklist stays hidden.
+    var page = document.getElementById("page");
+    page.classList.remove("no-js");
+    page.classList.add("js");
+
+    var order = ["start", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "pr", "s9", "s10", "release"];
+    var stages = [
+      ["S1", "Requirements and risk assessment", "session"],
+      ["S2", "Technical design", "session"],
+      ["S3", "Independent architecture review", "reviewer"],
+      ["S4", "Implementation and tests", "session"],
+      ["S5", "Local automated checks", "session"],
+      ["S6", "Review candidate snapshot", "session"],
+      ["S7", "Independent local review", "reviewer"],
+      ["S8", "Final local gate", "session"],
+      ["PR", "Open or update the PR", "session"],
+      ["S9", "The developer's review", "developer"],
+      ["S10", "Merge", "developer"]
+    ];
+    var who = { session: "session: claude-opus-5-5 at high", reviewer: "reviewer: gpt-6.1-sol at high", developer: "developer" };
+    var captions = {
+      start: "Just started: the task saved its settings, and S1 is the session's.",
+      s1: "The session classifies the ticket.",
+      s2: "A risky ticket: the session records its design.",
+      s3: "flow.sh hands the design to the reviewer and waits for its answer.",
+      s4: "The session implements, tests and commits.",
+      s5: "flow.sh runs the project's checks on the commit.",
+      s6: "The session records the review candidate.",
+      s7: "flow.sh hands the candidate to the reviewer.",
+      s8: "flow.sh checks that nothing changed since the review.",
+      pr: "The session opens the PR with publish.sh, then stops.",
+      s9: "Your turn: the PR waits for your review.",
+      s10: "Merged: merged.sh records it, closes the ticket and cleans up.",
+      release: "A release keeps a checklist of its own, S11 and S12, apart from this ticket's."
+    };
+
+    var cards = {};
+    order.forEach(function (id) { cards[id] = document.getElementById(id); });
+    var stops = Array.prototype.slice.call(document.querySelectorAll(".stop"));
+    var out = document.getElementById("term-out");
+    var caption = document.getElementById("term-caption");
+    var prev = document.getElementById("prev");
+    var next = document.getElementById("next");
+    var routineBtn = document.getElementById("kind-routine");
+    var riskyBtn = document.getElementById("kind-risky");
+    var risky = false;
+    var current = "start";
+    ["controls", "term", "nav"].forEach(function (id) { document.getElementById(id).hidden = false; });
+
+    function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+    function pad(id) { return id + "    ".slice(0, Math.max(4 - id.length, 0)); }
+    function visible() { return order.filter(function (id) { return risky || (id !== "s2" && id !== "s3"); }); }
+
+    function checklist(id) {
+      var lines = ['<span class="cmd">$ ./Scripts/task.sh status</span>'];
+      if (id === "release") {
+        lines.push("2.4.0 (release, started 2026-11-21T10:02:11Z)");
+        lines.push('<span class="dim">Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high.</span>');
+        lines.push('<span class="row-a">  <span class="m-a">[&gt;]</span> S11 Release validation · ' + who.session + "</span>");
+        lines.push("  <span>[ ]</span> S12 Deploy and monitor · developer");
+        return lines.join("\n");
+      }
+      lines.push("fix-keep-event-names (ticket, started 2026-11-07T09:12:04Z)");
+      lines.push('<span class="dim">Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high.</span>');
+      var at = id === "start" ? 0 : id === "s10" ? stages.length : stages.findIndex(function (s) { return s[0].toLowerCase() === id; });
+      if (at > 0) lines.push('<span class="dim">Classification: ' + (risky ? "design, for schema: The typed name becomes a stored field" : "routine: A fix on the form's existing validation") + "</span>");
+      stages.forEach(function (s, i) {
+        var mark, tail, row = "";
+        var skipped = !risky && (s[0] === "S2" || s[0] === "S3") && at > 0;
+        if (skipped) { mark = '<span class="m-s">[-]</span>'; tail = "skipped: Routine: A fix on the form's existing validation"; }
+        else if (i < at) { mark = '<span class="m-x">[x]</span>'; tail = who[s[2]]; }
+        else if (i === at) { mark = '<span class="m-a">[&gt;]</span>'; tail = who[s[2]]; row = "row-a"; }
+        else { mark = "<span>[ ]</span>"; tail = s[2]; }
+        var text = "  " + mark + " " + pad(s[0]) + esc(s[1]) + " · " + esc(tail);
+        lines.push(row ? '<span class="' + row + '">' + text + "</span>" : text);
+      });
+      return lines.join("\n");
+    }
+
+    function show(id, moved) {
+      if (!risky && (id === "s2" || id === "s3")) setRisky(true, false);
+      current = id;
+      order.forEach(function (k) { cards[k].classList.toggle("is-current", k === id); });
+      stops.forEach(function (b) {
+        var k = b.getAttribute("data-go");
+        if (k === id) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+        b.classList.toggle("is-skipped", !risky && (k === "s2" || k === "s3"));
+      });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-skipnote]"), function (n) { n.hidden = risky; });
+      out.innerHTML = checklist(id);
+      caption.textContent = captions[id];
+      var list = visible(), i = list.indexOf(id);
+      prev.disabled = i <= 0;
+      next.disabled = i >= list.length - 1;
+      if (moved) {
+        try { history.replaceState(null, "", "#" + id); } catch (e) {}
+        cards[id].scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    function setRisky(on, redraw) {
+      risky = on;
+      routineBtn.setAttribute("aria-pressed", String(!on));
+      riskyBtn.setAttribute("aria-pressed", String(on));
+      if (redraw === false) return;
+      if (!on && (current === "s2" || current === "s3")) current = "s4";
+      show(current, false);
+    }
+
+    function step(by) {
+      var list = visible(), i = list.indexOf(current) + by;
+      if (i >= 0 && i < list.length) show(list[i], true);
+    }
+
+    stops.forEach(function (b) {
+      b.addEventListener("click", function () {
+        show(b.getAttribute("data-go"), false);
+        try { history.replaceState(null, "", "#" + current); } catch (e) {}
+        document.getElementById("ride-h").scrollIntoView({ block: "start" });
+      });
+    });
+    prev.addEventListener("click", function () { step(-1); });
+    next.addEventListener("click", function () { step(1); });
+    routineBtn.addEventListener("click", function () { setRisky(false); });
+    riskyBtn.addEventListener("click", function () { setRisky(true); });
+    document.addEventListener("keydown", function (e) {
+      var t = e.target && e.target.tagName;
+      if (t === "INPUT" || t === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "ArrowRight") { step(1); }
+      if (e.key === "ArrowLeft") { step(-1); }
+    });
+    // A stop's id in the address opens that stop; any other anchor, such as a section's, is left alone
+    function fromHash() {
+      var id = (location.hash || "").slice(1);
+      if (order.indexOf(id) >= 0) { show(id, false); return true; }
+      return false;
+    }
+    window.addEventListener("hashchange", fromHash);
+    if (!fromHash()) show("start", false);
+  })();
+</script>
