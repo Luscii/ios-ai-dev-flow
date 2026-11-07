@@ -1,22 +1,12 @@
 import Foundation
 
-// MARK: - ReviewAnswer
-
-/// A finding's answer from a code review, as review.sh records it through `reviewed`
-public struct ReviewAnswer {
-  // MARK: Lifecycle
-
-  public init(json: JSON) {
-    self.json = json
-  }
-
-  // MARK: Public
-
-  public let json: JSON
-}
-
 extension TaskState {
   // MARK: start
+
+  /// The stages the gates name, for each kind of task, in the order they run
+  public static let stageIDs = [
+    "ticket": ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "PR", "S9", "S10"], "release": ["S11", "S12"],
+  ]
 
   /// A new task: the session's settings, the reviewer's, the configuration as it is, and the checklist
   public static func start(
@@ -29,15 +19,45 @@ extension TaskState {
     }
 
     if checklist.elements.contains(where: {
-      ["session", "reviewer", "developer"].contains(role($0["owner"].string) ?? "") == false
+      ["session", "reviewer", "developer"].contains($0["owner"].string ?? "") == false
     }) {
       throw TaskError("Every stage in .dev/config.json is owned by the session, the reviewer, or the developer")
+    }
+    // The gates read the checks, each step's entry, and the stages by the ids they name, from the config the task
+    // keeps: one they can't read refuses the start, rather than the stage that reads it later
+    _ = try Steps.checks(config)
+    for name in Steps.names where name != "check" {
+      if case .malformed(let what) = Steps.entry(name, in: config) {
+        throw TaskError("steps.\(name) in .dev/config.json is \(what). Give its command, or {\"skip\": \"<why>\"}")
+      }
+    }
+    let ids = checklist.elements.map { $0["id"].string ?? "" }
+    if let expected = stageIDs[kind], ids != expected {
+      throw TaskError(
+        "checklists.\(kind) in .dev/config.json has the stages \(ids.joined(separator: ", ")), and the gates work \(expected.joined(separator: ", ")), in that order"
+      )
     }
     // A pattern that doesn't compile would never match, and the candidate's UI gate would never refuse
     let detect = config["ui"]["detect"]
     if detect != .null, detect.string.flatMap({ try? NSRegularExpression(pattern: $0) }) == nil {
       throw TaskError(
         "ui.detect in .dev/config.json isn't a pattern the gate can match: \(detect.string ?? "not a string")"
+      )
+    }
+    // Nor would a size pattern, which would leave out of the count, or count, none of the files it names
+    for key in ["tests", "counted", "snapshots"] {
+      let pattern = config["size"][key]
+      if pattern != .null, pattern.string.flatMap({ try? NSRegularExpression(pattern: $0) }) == nil {
+        throw TaskError(
+          "size.\(key) in .dev/config.json isn't a pattern the size count can match: \(pattern.string ?? "not a string")"
+        )
+      }
+    }
+    // Nor would publish's Flags rule, with a flags that lacks its enum or the call a gate reads one with
+    let flags = config["flags"]
+    if flags != .null, ["type", "gate"].contains(where: { flags[$0].string?.isEmpty != false }) {
+      throw TaskError(
+        "flags in .dev/config.json names both the enum that declares the development flags and the call a gate reads one with: {\"type\": <enum>, \"gate\": <call>}"
       )
     }
     // So would a risk's detect, which would let a task skip the design its risk needs. An ownPR that isn't a list
@@ -59,8 +79,11 @@ extension TaskState {
                 (value.int ?? 0) >= 1 && detectors["lines"] != nil
               case "lines":
                 (value.int ?? -1) >= 0 && detectors["kits"] != nil
-              case "publicProtocols":
+              case "publicAPI",
+                "publicProtocols":
                 value.bool == true
+              case "pattern":
+                value.string.flatMap { try? NSRegularExpression(pattern: $0) } != nil
               default:
                 false
               }
@@ -71,7 +94,7 @@ extension TaskState {
         }
       if readable == false {
         throw TaskError(
-          "risks.\(risk).detect in .dev/config.json is neither a pattern nor detectors the flow knows: {\"kits\": <count>, \"lines\": <count>}, {\"publicProtocols\": true}"
+          "risks.\(risk).detect in .dev/config.json is neither a pattern nor detectors the flow knows: {\"kits\": <count>, \"lines\": <count>}, {\"publicProtocols\": true}, {\"publicAPI\": true}, and a \"pattern\" beside them"
         )
       }
       if settings["ownPR"] != .null, settings["ownPR"].array?.allSatisfy({ $0.string != nil }) != true {
@@ -80,7 +103,7 @@ extension TaskState {
     }
     var stages = checklist.elements.map { stage -> JSON in
       var stage = stage
-      stage.merge(["owner": .string(role(stage["owner"].string) ?? ""), "status": "pending", "history": []])
+      stage.merge(["status": "pending", "history": []])
       return stage
     }
     var state = TaskState(
@@ -102,9 +125,10 @@ extension TaskState {
   /// tests that changed with no test (`untested`), and the session's reason for no test (`noTests`), recorded on S4,
   /// and the paths changed (`changed`), with the session's reason for those a risk's own PR may not touch
   /// (`sharedPR`). A blocked stage set active, or S3 completed with the developer's decision, ends the wait on them.
+  /// S4's completion records the worktree's tree (`tree`), which S5's completion and the candidate compare with theirs.
   public mutating func setStage(
-    _ id: String, _ status: String, reason: String, candidate: String, designSha: String, detected: [String],
-    head: String, material: [String], untested: [String] = [], noTests: String = "", changed: [String] = [],
+    _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
+    material: [String], tree: String = "", untested: [String] = [], noTests: String = "", changed: [String] = [],
     sharedPR: String = "",
   ) throws {
     let stamp = JSON.string(now)
@@ -119,7 +143,7 @@ extension TaskState {
     }
     try gate(
       id, status, reason: reason, designSha: designSha, detected: detected, head: head, material: material,
-      untested: untested, noTests: noTests, changed: changed, sharedPR: sharedPR,
+      tree: tree, untested: untested, noTests: noTests, changed: changed, sharedPR: sharedPR,
     )
     let shared =
       id == "S4" && status == "completed" ? strays(detected: detected, changed: changed) : (risks: [], paths: [])
@@ -134,8 +158,9 @@ extension TaskState {
     let last = lastCandidate
     update(stage: i) { stage in
       stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
-      if candidate.isEmpty == false {
-        stage["candidate"] = .string(candidate)
+      // The tree S4's rules read, which S5 and the candidate hold every later commit to
+      if id == "S4", status == "completed" {
+        stage["tree"] = .string(tree)
       }
       if id == "S4", status == "completed", untested.isEmpty == false {
         stage["tests"] = ["none": .string(noTests), "sources": .array(untested.map { .string($0) })]
@@ -327,6 +352,16 @@ extension TaskState {
     answered()
   }
 
+  /// Records the developer's approval of a size past the limit, from a size check they ran: their reason, the count
+  /// and the limit, and the commit counted with its base. The task's later size checks pass up to that count
+  public mutating func approveSize(reason: String, count: Int, limit: Int, commit: String, base: String) {
+    json["sizeApprovals"].append([
+      "reason": .string(reason), "count": .int(count), "limit": .int(limit), "commit": .string(commit),
+      "base": .string(base), "at": .string(now),
+    ])
+    record(event: ["event": "size", "count": .int(count), "reason": .string(reason)])
+  }
+
   // MARK: back
 
   /// Returns to an earlier stage, invalidating the later results
@@ -402,17 +437,19 @@ extension TaskState {
   /// Completes S6: records this commit as the review candidate, with its diff, its checks, and the captures. A
   /// candidate without UI whose changes ui.detect matched (`detected`) needs what keeps the screen the same
   /// (`override`); a visual one, a preview capture naming each changed file with previews (`previewed`) as its
-  /// source, or why none can (`noPreview`)
+  /// source, or why none can (`noPreview`), and it keeps the captures of its source the session dropped
+  /// (`dropped`), for the reviewer
   public mutating func recordCandidate(
     id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
     reason: String, step: JSON = .null, detected: [String] = [], override: String = "", previewed: [String] = [],
-    noPreview: String = "",
+    noPreview: String = "", dropped: [JSON] = [],
   ) throws {
     let stamp = JSON.string(now)
     guard isTicket, stageStatus("S6") == "active" else {
       throw TaskError("A candidate is recorded while S6 is active")
     }
 
+    try seenByS4(tree: tree, commit: commit)
     let missing = try unchecked(commit)
     if missing.isEmpty == false {
       throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(commit.prefix(7)). Run: check")
@@ -449,6 +486,9 @@ extension TaskState {
         "files": .array(previewed.map { .string($0) }), "uncovered": .array(uncovered.map { .string($0) }),
         "reason": uncovered.isEmpty ? .null : .string(noPreview),
       ]
+    }
+    if noUI == false, dropped.isEmpty == false {
+      ui["dropped"] = .array(dropped)
     }
     json["candidates"].append([
       "id": .int(id), "commit": .string(commit), "base": .string(base), "tree": .string(tree), "diff": .string(diff),
@@ -487,6 +527,17 @@ extension TaskState {
   public mutating func reviewed(reviewID: Int, run: Int, answer: JSON) throws {
     let stamp = JSON.string(now)
     let candidate = lastCandidate
+    // An answer is review.sh's own run of this code review, still running, on the last candidate: no other is
+    // recorded
+    let current = review(reviewID)["runs"].elements.last ?? .null
+    guard self.review(reviewID)["type"] == "code", current["run"].int == run, current["status"] == "running",
+      current["candidate"] == candidate["commit"]
+    else {
+      throw TaskError(
+        "Review \(reviewID) run \(run) isn't the code review review.sh is running on candidate \(candidate["id"].int ?? 0), so no answer of it is recorded"
+      )
+    }
+
     let open = openFindings
     let count = json["findings"].elements.count
     let fixing = json["fixing"].elements.compactMap(\.string)
@@ -583,15 +634,9 @@ extension TaskState {
     let reviewedIDs = Set(json["reviewed"].elements.compactMap(\.int) + [candidateID.int ?? 0]).sorted()
     json["reviewed"] = .array(reviewedIDs.map { .int($0) })
     json["fixing"] = []
-    let coverage =
-      json["reviews"]
-      .elements
-      .first { $0["id"].int == reviewID }?["runs"]
-      .elements
-      .first { $0["run"].int == run }?["coverage"] ?? .null
     var review: JSON = [
       "id": .int(reviewID), "run": .int(run), "candidate": candidateID, "commit": candidate["commit"],
-      "coverage": coverage, "questions": .int(answer["questions"].elements.count),
+      "coverage": current["coverage"], "questions": .int(answer["questions"].elements.count),
     ]
     for part in ["code", "ui"] {
       let findings = answer[part]["findings"].elements
@@ -615,6 +660,7 @@ extension TaskState {
       let reason =
         "Review \(reviewID) still finds \(Self.ids(needsAction)) to act on after \(rounds) rounds of fixes, the most without the developer"
       update(stage: s7) { $0.merge(["status": "blocked", "at": stamp, "reason": .string(reason)]) }
+      record(event: ["event": "stage", "stage": "S7", "status": "blocked", "reason": .string(reason)])
     }
     record(event: [
       "event": "reviewed", "review": .int(reviewID), "run": .int(run), "candidate": candidateID,

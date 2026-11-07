@@ -38,8 +38,7 @@ public struct Task {
 
   /// The ticket of the worktree's branch, or the release given
   public static func current(release: String? = nil, _ ctx: Context) throws -> Task {
-    let configPath =
-      ctx.environment["DEV_FLOW_CONFIG"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(ctx.root)/\(Project.configFile)"
+    let configPath = "\(ctx.root)/\(Project.configFile)"
     if let release, release.isEmpty == false {
       guard release.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else {
         throw Failure("Give the release as a version, like 1.23.0")
@@ -63,7 +62,12 @@ public struct Task {
     }
 
     do {
-      return try TaskState(json: JSON.read(file: URL(fileURLWithPath: statePath)), now: Shell.now())
+      var state = try TaskState(json: JSON.read(file: URL(fileURLWithPath: statePath)), now: Shell.now())
+      // The stages' titles are display text, which a started task shows from the config as it is now
+      if let current = try? loadConfig() {
+        state.retitle(from: current["checklists"][state.kind])
+      }
+      return state
     } catch {
       throw Failure("The saved task \(statePath) can't be read: \(error)")
     }
@@ -101,6 +105,16 @@ public struct Task {
     return ctx.headCommit ?? "dirty"
   }
 
+  /// The tree of the worktree as it is: HEAD's when it has no changes, and with them, the one a commit of them all,
+  /// untracked files included, would have
+  public func currentTree() throws -> String {
+    guard let tree = ctx.isDirty ? ctx.snapshotTree() : ctx.git(["rev-parse", "HEAD^{tree}"]) else {
+      throw Failure("The worktree's tree can't be read, so what S4's rules saw can't be recorded: see git status")
+    }
+
+    return tree
+  }
+
   /// The content hash of the file the last design was recorded from, or "missing"
   public func designSha(_ state: TaskState) -> String {
     guard let file = state.design["file"].string, let sha = Shell.sha256(of: file) else {
@@ -110,23 +124,30 @@ public struct Task {
     return sha
   }
 
-  /// The risks of the task's configuration that its changes since origin/main show. A risk's pattern reads the
-  /// paths changed, and the lines changed in Swift sources outside tests. Its detectors read the counted lines in
-  /// each Kit's Sources/, and whether a hunk falls inside a public protocol there.
+  /// The risks of the task's configuration that its changes since origin/main show, by any of a risk's detectors.
+  /// A risk's pattern, its detect or a "pattern" beside its detectors, reads the paths changed, and the lines changed
+  /// in Swift sources outside tests. Its detectors read the counted lines in each package's Sources/, whether a hunk
+  /// falls inside a public protocol there, and whether one changes a public declaration as the base has it.
   public func detectedRisks(_ state: TaskState) throws -> [String] {
     let changes = try changes()
     return try state.config["risks"].fields.keys.sorted().filter { risk in
       let detect = state.config["risks"][risk]["detect"]
-      if let pattern = detect.string {
-        let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
-        return regex?.firstMatch(in: changes, range: NSRange(changes.startIndex..., in: changes)) != nil
-      }
-      if let kits = detect["kits"].int, let lines = detect["lines"].int,
-        try kitLines().values.count(where: { $0 > lines }) >= kits
+      if let pattern = detect.string ?? detect["pattern"].string,
+        let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]),
+        regex.firstMatch(in: changes, range: NSRange(changes.startIndex..., in: changes)) != nil
       {
         return true
       }
-      return detect["publicProtocols"].bool == true && ChangedFiles(ctx)?.touchesPublicProtocol() == true
+      if let kits = detect["kits"].int, let lines = detect["lines"].int,
+        try kitLines(state).values.count(where: { $0 > lines }) >= kits
+      {
+        return true
+      }
+      let changed = ChangedFiles(ctx)
+      let project = Project(json: state.config)
+      return detect["publicProtocols"].bool == true
+        && changed?.touchesPublic(project: project, ChangedFiles.protocolChange) == true
+        || detect["publicAPI"].bool == true && changed?.touchesPublic(project: project, ChangedFiles.apiChange) == true
     }
   }
 
@@ -153,7 +174,8 @@ public struct Task {
 
   /// The Swift files outside tests that the changes since origin/main touch, deletions included, when no test was
   /// added or changed with them, untracked files included: none once a test was. A deleted test covers nothing.
-  public func untestedSources() throws -> [String] {
+  /// Tests are what the task's saved config takes for them, so a branch's own edit of size.tests can't loosen S4.
+  public func untestedSources(_ state: TaskState) throws -> [String] {
     guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
       throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
     }
@@ -164,10 +186,12 @@ public struct Task {
       (path: statuses[$0 + 1], deleted: statuses[$0] == "D")
     }
     changed += ctx.paths(["ls-files", "-z", "-o", "--exclude-standard"]).map { (path: $0, deleted: false) }
-    if changed.contains(where: { $0.deleted == false && CountedFiles.isTest($0.path) }) {
+    let project = Project(json: state.config)
+    if changed.contains(where: { $0.deleted == false && CountedFiles.isTest($0.path, project: project) }) {
       return []
     }
-    return changed.filter { $0.path.hasSuffix(".swift") && CountedFiles.isTest($0.path) == false }.map(\.path)
+    return changed.filter { $0.path.hasSuffix(".swift") && CountedFiles.isTest($0.path, project: project) == false }
+      .map(\.path)
   }
 
   /// The hashes of the last candidate's diff and captures as they are now, for S8 to compare with S6's
@@ -182,8 +206,13 @@ public struct Task {
   }
 
   /// Saves a new task: the session's settings, the reviewer's with the command this computer reviews as its family
-  /// with, the configuration as it is, and the checklist
-  public func start(model: String, effort: String) throws -> TaskState {
+  /// with, the configuration as it is, and the checklist. Its call, as the start got it, is the one the agents' hook
+  /// stamped in this session, or `noHook` says why no hook saw it
+  public func start(model: String, effort: String, call: [String], noHook: String) throws -> TaskState {
+    let hooked = HookStamp.take(call, ctx: ctx)
+    if hooked, noHook.isEmpty == false {
+      throw Failure("The agents' hook saw this start, so it starts without --no-hook: leave it out")
+    }
     if exists {
       let created = (try? JSON.read(file: URL(fileURLWithPath: statePath)))?["created"].string ?? ""
       throw Failure("\(name) already started on \(created), and keeps its saved settings. See: task.sh status")
@@ -195,7 +224,14 @@ public struct Task {
     }
     // The session and the worktree are as a task needs them, every problem at once, before anything is saved
     let config = try loadConfig()
-    let gates = StartGates.problems(model: model, branch: branch, config: config, ctx: ctx)
+    var gates = StartGates.problems(model: model, branch: branch, config: config, ctx: ctx)
+    // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
+    if hooked == false, noHook.isEmpty {
+      gates.problems.append(
+        "No agents' hook saw this call of the start in this session, so nothing shows this session's CLI runs the guardrails (dev pre-tool-use) before its commands. If it does, run the start again by its script's path, with its options as plain words. Otherwise ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or a start they run themselves, starts with --no-hook --reason <what the developer said>"
+      )
+      gates.developer = true
+    }
     if gates.problems.isEmpty == false {
       throw Failure(
         "Nothing was started:\n" + gates.problems.lazy.map { "- \($0)" }.joined(separator: "\n"),
@@ -206,6 +242,9 @@ public struct Task {
       task: name, kind: kind, branch: branch, model: model, effort: effort, config: config, now: Shell.now(),
     )
     state.json["reviewCommand"] = reviewCommand(state)
+    if noHook.isEmpty == false {
+      state.json["hook"] = ["none": .string(noHook)]
+    }
     try save(state)
     return state
   }
@@ -214,23 +253,23 @@ public struct Task {
   /// completion records the risks detected in the worktree, and the Swift changed with no test, which needs the
   /// session's reason (`noTests`), and reads the paths changed, of which those a risk's own PR may not touch need
   /// the session's reason too (`sharedPR`); S8's completion and PR's activation the candidate's diff and captures
-  /// as they are now, which the gate compares with what S6 recorded.
+  /// as they are now, which the gate compares with what S6 recorded. S4's and S5's completion read the worktree's
+  /// tree, which S4 records and S5 compares with it.
   public func stage(
-    _ id: String, _ status: String, reason: String = "", candidate: String = "", noTests: String = "",
-    sharedPR: String = "",
+    _ id: String, _ status: String, reason: String = "", noTests: String = "", sharedPR: String = "",
   ) throws {
     try update { state in
       let completesS4 = state.isTicket && id == "S4" && status == "completed"
       let detected = completesS4 ? try detectedRisks(state) : []
-      let untested = completesS4 ? try untestedSources() : []
+      let untested = completesS4 ? try untestedSources(state) : []
       let changed = completesS4 ? ChangedFiles(ctx)?.changedPaths() ?? [] : []
+      let tree = state.isTicket && status == "completed" && (id == "S4" || id == "S5") ? try currentTree() : ""
       let hashes =
         state.isTicket && ((id == "S8" && status == "completed") || (id == "PR" && status == "active"))
         ? material(state) : []
       try state.setStage(
-        id, status, reason: reason, candidate: candidate, designSha: designSha(state), detected: detected,
-        head: headCommit(), material: hashes, untested: untested, noTests: noTests, changed: changed,
-        sharedPR: sharedPR,
+        id, status, reason: reason, designSha: designSha(state), detected: detected, head: headCommit(),
+        material: hashes, tree: tree, untested: untested, noTests: noTests, changed: changed, sharedPR: sharedPR,
       )
     }
   }
@@ -276,7 +315,8 @@ public struct Task {
       } else {
         (result, why) = ("passed", nil)
       }
-      state = TaskState(json: state.json, now: Shell.now())
+      // As the check left it: a size check the developer's PR_SIZE_OVERRIDE reaches records their approval there
+      state = try load()
       state.recordCheck(
         name: name, command: runCommand, commit: commit, status: result, reason: why, log: log, started: started,
       )
@@ -327,7 +367,7 @@ public struct Task {
 
     case .malformed,
       .missing:
-      throw Failure(Steps.fix(name, resolution))
+      throw Failure(Steps.fix(name, resolution, saved: true))
     }
   }
 
@@ -338,12 +378,12 @@ public struct Task {
     Agents.review(of: state.json["reviewer"]["family"].string ?? "", ctx: ctx).map { .string($0) } ?? .null
   }
 
-  /// The counted lines the changes add to each Kit's Sources/, uncommitted and untracked ones included, as
-  /// pr-size.sh counts the worktree
-  func kitLines() throws -> [String: Int] {
+  /// The counted lines the changes add to each package's Sources/, uncommitted and untracked ones included, as
+  /// pr-size.sh counts the worktree, by the task's saved config, which a branch's own edit doesn't change
+  func kitLines(_ state: TaskState) throws -> [String: Int] {
     var lines: [String: Int] = [:]
-    for file in try PRSizeCommand.counted(ctx, commit: "") {
-      if let kit = ChangedFiles.kit(of: file.path) {
+    for file in try PRSizeCommand.counted(ctx, commit: "", project: Project(json: state.config)) {
+      if let kit = ChangedFiles.package(of: file.path, ctx) {
         lines[kit, default: 0] += file.added
       }
     }
@@ -352,9 +392,9 @@ public struct Task {
 
   /// What follows the merge once S10 records it. The framework's merge is a version a project pins: tagged before
   /// the cleanup, which a tag that fails stops. Then the project's after-merge step.
-  func afterMerge() throws {
+  func afterMerge(merge: String) throws {
     if ctx.isFramework {
-      try Framework.tagMerge(self, ctx)
+      try Framework.tagMerge(self, merge: merge, ctx)
     }
     try step("after-merge", at: "S10")
   }
@@ -418,13 +458,13 @@ public enum TaskCommand {
     var model = ""
     var effort = ""
     var reason = ""
-    var candidateOption = ""
     var by = ""
     var noUIReason = ""
     var sharedPR = ""
     var noUI = false
     var noPreview = false
     var noTests = false
+    var noHook = false
     var amend = false
     var summary = false
     var positional: [String] = []
@@ -434,7 +474,6 @@ public enum TaskCommand {
     while let argument = rest.popFirst() {
       switch argument {
       case "--by",
-        "--candidate",
         "--effort",
         "--fix",
         "--logic-unchanged",
@@ -457,8 +496,6 @@ public enum TaskCommand {
           effort = value
         case "--reason":
           reason = value
-        case "--candidate":
-          candidateOption = value
         case "--risk":
           risks.append(value)
         case "--logic-unchanged":
@@ -482,6 +519,9 @@ public enum TaskCommand {
       case "--no-tests":
         noTests = true
 
+      case "--no-hook":
+        noHook = true
+
       case "--amend":
         amend = true
 
@@ -496,11 +536,16 @@ public enum TaskCommand {
       }
     }
 
+    if noHook, command != "start" || reason.isEmpty {
+      throw Failure(
+        "--no-hook starts a task, saying why no agents' hook sees the start: start --no-hook --reason <why>"
+      )
+    }
     let task = try Task.current(release: release, ctx)
 
     switch command {
     case "start":
-      try task.show(task.start(model: model, effort: effort))
+      try task.show(task.start(model: model, effort: effort, call: ["task"] + arguments, noHook: noHook ? reason : ""))
 
     case "status":
       try task.show(task.load())
@@ -512,6 +557,12 @@ public enum TaskCommand {
 
       let id = positional[0]
       let status = positional[1]
+      // The merge, which completes S9 and S10, is recorded only by merged.sh, once it checks GitHub and origin/main
+      if id == "S10" || (id == "S9" && status == "completed") {
+        throw Failure(
+          "The developer's merge completes S9 and S10, which only merged.sh records, once it checks the merge on GitHub and origin/main: ./Scripts/merged.sh"
+        )
+      }
       if ["skipped", "blocked"].contains(status), reason.isEmpty {
         throw Failure("Say why \(id) is \(status): --reason <why>")
       }
@@ -525,17 +576,11 @@ public enum TaskCommand {
           "--shared-pr completes S4, saying why a risk's own PR shares other paths: stage S4 completed --shared-pr <why>"
         )
       }
-      // A release is validated before S11 completes; a merge is cleaned up after S10 is recorded, never
-      // un-recorded by a cleanup that fails
+      // A release is validated before S11 completes
       if id == "S11", status == "completed" {
         try task.step("validate-release", at: "S11")
       }
-      try task.stage(
-        id, status, reason: reason, candidate: candidateOption, noTests: noTests ? reason : "", sharedPR: sharedPR,
-      )
-      if id == "S10", status == "completed" {
-        try task.afterMerge()
-      }
+      try task.stage(id, status, reason: reason, noTests: noTests ? reason : "", sharedPR: sharedPR)
       try task.show(task.load())
 
     case "classify" where amend:
@@ -604,7 +649,6 @@ public enum TaskCommand {
         throw Failure("Give the stage and why: back <id> --reason <why>")
       }
 
-      let by = TaskState.role(by) ?? ""
       if by.isEmpty == false, by != "developer" || fixes.isEmpty == false {
         throw Failure(
           "Only the developer directs a change, and it fixes no finding, since the reviewer rechecks a fix: back <id> --by developer --reason <what the developer asked>"
@@ -652,23 +696,25 @@ public enum TaskCommand {
         step = try verifyUI(commit: commit, tree: tree, task: task, state: &state, ctx: ctx)
       }
       // Only captures of this commit's source count, from evidence.sh: of exactly its tree, or of an earlier
-      // one whose changes since touch none of the sources they name. Exploratory ones stay behind.
+      // one whose changes since touch none of the sources they name. Exploratory ones stay behind, and so do the
+      // ones the session dropped, which the candidate records for the reviewer.
       var captures: [JSON] = []
+      var dropped: [JSON] = []
       if noUI == false, let manifest = try? JSON.read(file: URL(fileURLWithPath: "\(evidenceDir)/evidence.json")) {
-        captures = manifest.elements.filter { EvidenceCommand.shows($0, tree: tree, ctx: ctx) }
+        let shown = manifest.elements.filter { EvidenceCommand.shows($0, tree: tree, ctx: ctx) }
+        captures = shown.filter { $0["dropped"] == .null }
+        dropped = shown.filter { $0["dropped"] != .null }
       }
-      // One kept before every capture needed a caption and a format a browser shows stays behind, said, since the
-      // captures' page couldn't show it, and refusing it would leave the task no way on: nothing removes a capture
-      captures = captures.filter { capture in
-        let file = capture["file"].string ?? ""
-        if EvidenceCommand.unshown([file]).isEmpty == false {
-          Log.warning("\(file) stays behind, since a browser doesn't show it: keep it again as PNG, JPEG, GIF or WebP")
-        } else if (capture["caption"].string ?? "").isEmpty {
-          Log.warning("\(file) stays behind, since it has no caption: keep it again with --caption <what it shows>")
-        } else {
-          return true
-        }
-        return false
+      // One an earlier version kept without a caption, or in a format a browser doesn't show, which the captures'
+      // page couldn't show, refuses the candidate until the session keeps it again or drops it
+      let unshowable = captures.filter {
+        EvidenceCommand.unshown([$0["file"].string ?? ""]).isEmpty == false || ($0["caption"].string ?? "").isEmpty
+      }
+      if unshowable.isEmpty == false {
+        let named = unshowable.lazy.map { "\($0["id"].int ?? 0) (\($0["file"].string ?? ""))" }.joined(separator: ", ")
+        throw Failure(
+          "The captures' page can't show capture \(named) of this commit, which an earlier version kept without a caption or in a format a browser doesn't show. Keep it again if the candidate needs it, as PNG, JPEG, GIF or WebP with --caption <what it shows>, then drop it: evidence.sh drop <id>... --reason <why>"
+        )
       }
       if noUI == false, captures.isEmpty {
         throw Failure(
@@ -690,43 +736,19 @@ public enum TaskCommand {
         capture.merge(["copy": .string(copy), "sha": .string(Shell.sha256(of: copy) ?? "missing")])
         return capture
       }
-      // Each Swift file changed since the base, still there, whose previews could show the change
+      // Each Swift file changed since the base, still there, whose previews could show the change: one with a line
+      // that starts with #Preview, since a mention in a string or a comment declares none
       let previewed = ctx.paths(["diff", "--name-only", "-z", "--diff-filter=d", base, commit, "--", "*.swift"])
-        .filter { (try? String(contentsOfFile: "\(ctx.root)/\($0)", encoding: .utf8))?.contains("#Preview") == true }
+        .filter {
+          (try? String(contentsOfFile: "\(ctx.root)/\($0)", encoding: .utf8))?
+            .contains(/^[ \t]*#Preview\b/.anchorsMatchLineEndings()) == true
+        }
       try state.recordCandidate(
         id: id, commit: commit, base: base, tree: tree, diff: "\(dir)/changes.diff", diffSha: diffSha, captures: copied,
         noUI: noUI, reason: reason.isEmpty ? noUIReason : reason, step: step,
         detected: noUI ? task.detectedUI(state) : [], override: noUIReason, previewed: noUI ? [] : previewed,
-        noPreview: noPreview ? reason : "",
+        noPreview: noPreview ? reason : "", dropped: dropped,
       )
-      try task.save(state)
-      task.show(state)
-
-    case "reviewed":
-      // Internal, for the review command
-      var state = try task.load()
-      guard positional.count >= 3, let reviewID = Int(positional[0]), let run = Int(positional[1]),
-        FileManager.default.fileExists(atPath: positional[2])
-      else {
-        throw Failure("Give the review, its run, and its answer: reviewed <review id> <run> <file>")
-      }
-
-      let answer = try JSON.read(file: URL(fileURLWithPath: positional[2]))
-      try state.reviewed(reviewID: reviewID, run: run, answer: answer)
-      try task.save(state)
-      task.show(state)
-
-    case "published":
-      // Internal, for the publish command
-      var state = try task.load()
-      let completeness = positional.count > 2 ? positional[2] : "complete"
-      guard positional.count >= 2, let number = Int(positional[0]), positional[1].isEmpty == false,
-        ["complete", "partial"].contains(completeness)
-      else {
-        throw Failure("Give the PR, its URL, and whether it's complete: published <number> <url> [complete|partial]")
-      }
-
-      try state.published(number: number, url: positional[1], complete: completeness == "complete")
       try task.save(state)
       task.show(state)
 
@@ -805,8 +827,11 @@ public enum TaskCommand {
     Usage: task.sh <command> [--release <version>] [options]
 
     Commands:
-      start --model <id> [--effort <level>]    Save the session's settings, the reviewer's, and the checklist.
-                                               The effort is left out when the session has no way to read it
+      start --model <id> [--effort <level>] [--no-hook --reason <why>]
+                                               Save the session's settings, the reviewer's, and the checklist.
+                                               The effort is left out when the session has no way to read it. The
+                                               agents' hook stamps the start it sees, with its session; --no-hook
+                                               says why none did, for a CLI without hooks or the developer's start
       status                                   Show the checklist
       classify <routine|design> [--risk <kind>]... [--logic-unchanged <kind>]... --reason <why>
                                                Complete S1: a design task goes through S2–S3, a routine one skips them.
@@ -818,8 +843,10 @@ public enum TaskCommand {
       design <file>                            Record the next version of the design, while S2 is active
       approve <risk> --reason <what the developer approved, and where>
                                                Record the developer's approval of the current design, as its risk needs
-      stage <id> <active|completed|skipped|blocked> [--reason <why>] [--candidate <commit>]
-                                               Set a stage's status; skipped and blocked need a reason.
+      stage <id> <active|completed|skipped|blocked> [--reason <why>]
+                                               Set a stage's status, in order; skipped and blocked need a reason.
+                                               Only S7 is skipped, by the developer's decision, and only merged.sh
+                                               records S9's completion and S10.
                                                S4 completes with a test for a change to Swift outside tests,
                                                or with --no-tests --reason <why the change needs none>, and
                                                with changes only on the paths a risk the changes show may
@@ -837,7 +864,8 @@ public enum TaskCommand {
                                                merges cleanly into origin/main, fetched. --no-ui-reason says what
                                                keeps every screen the same when the changes match ui.detect. A
                                                visual candidate has a preview capture naming each changed Swift
-                                               file with #Preview as a source, or --no-preview says why it can't
+                                               file with a line starting with #Preview as a source, or --no-preview
+                                               says why it can't
       decide <id> <accept|reject|extend> --reason <what the developer decided>
                                                Record the developer's decision on a finding: accept a Medium one's risk,
                                                reject it as wrong, or extend the ticket to fix it. Only they decide.
@@ -922,7 +950,7 @@ public enum TaskCommand {
 
     case .malformed,
       .missing:
-      throw Failure(Steps.fix("verify-ui", resolution))
+      throw Failure(Steps.fix("verify-ui", resolution, saved: true))
     }
   }
 
@@ -947,8 +975,10 @@ extension Task {
         .split(separator: "\n")
         .map(String.init)
     }
+    let head = headCommit()
     return try state.next(
-      designSha: designSha(state), head: headCommit(), coverageGiven: coverageGiven, changed: changed,
+      designSha: designSha(state), head: head, tree: head == "dirty" ? "" : currentTree(), coverageGiven: coverageGiven,
+      changed: changed,
     )
   }
 }

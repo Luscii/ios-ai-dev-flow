@@ -1,6 +1,125 @@
 # Changelog
 
-Versions a project pins by tag. A stricter gate, or an optional config key whose absence keeps the old behavior, is a minor bump; a change a project must migrate (a renamed, removed or required config key, the `.dev/` layout, or a removed skill) a major one, with a `dev migrate` step. A migration that must run on the version before, such as copying a removed skill while its link still resolves, is written out in its version's entry instead, as commands to run before the bump.
+Versions a project pins by tag. Every change that a project will see goes under Unreleased: a stricter gate, or an optional config key whose absence keeps the old behavior, is a minor version; a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
+
+## 3.0.0
+
+The final review's fixes: every gate holds on every path, an Apple project on Xcode's defaults builds and tests with no app's names, the agents' hook fails closed for any CLI, and dev-flow's own checkout runs the hooks and skills it ships. Defaults change, so a project on 2.2.0 migrates as below.
+
+### The engine's gates
+
+- Removed: `task.sh reviewed` and `task.sh published`. A code review's answer is recorded only by `review.sh`'s own run, which the engine checks is running on the last candidate. A PR is recorded only by `publish.sh`.
+- A ticket's stages go in order. Only S2–S3, by a routine classification, and S7, by the developer's decision, are skipped.
+- S4 records the tree it completed on. S5's completion and the candidate refuse another, and `flow.sh` takes such a commit back through S4 by itself, at S5 as at S6. A task started on 2.2.0 that's past S4 goes back through S4 once at S5 or S6. A return to S4 within a fix already routed, as the flow's own after a late commit, isn't routed again.
+- `task.sh stage` refuses S9's completion and S10: `merged.sh` records the merge.
+- The start refuses a `.dev/config.json` that differs from the one HEAD commits, when HEAD commits one, and one the gates can't read: `steps.check`, each step's entry, and the checklist's ids and their order. `DEV_FLOW_CONFIG` is gone.
+- A started task's missing step names the convention script, since an edit to `.dev/config.json` doesn't reach the config it keeps.
+- The stages' titles follow the current config.
+- `#Preview` is read at a line's start, so a mention in a string or a comment declares no preview.
+- Every review gets the task's saved context, the ticket included, however it's run.
+- A capped review's block of S7 is a stage event, so the timings count it as waiting on the developer.
+- A first publish that stopped before the PR opened leaves "Open the PR" as the next step, not an update of PR #0.
+- TaskEngine's API loses `ReviewAnswer`, `JSON.orNull`, `JSON.double` and `JSON.of`. `setStage` loses `candidate:` and gains `tree:`. `next` gains `tree:`. `task stage --candidate` is gone.
+
+### The size and the developer's approval
+
+- An approved oversize PR is recorded once. The developer runs `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh` in the worktree. Any size check their variable reaches records on the task, as `sizeApprovals`, the reason, the count, the limit, and the commit it counted with its base. Every later size check of the task passes up to that count: an app's `check.sh`, `publish.sh` and the `pre-push` hook. A count past it needs their approval again. The checklist, the reviewer's handoff and the PR's Local review section show it. `publish.sh` checks the size before it changes anything. A check that records an approval under `task.sh check` or `flow.sh` keeps it. The agents' hook still denies the variable in an agent's command, and its denial names the command. No project migrates. A task started on 2.2.0 has no approval until the developer's next run.
+- The size rules carry no app's layout. `size.tests`, `size.counted` and `size.snapshots` are patterns over the changed paths: the tests and their helpers, what counts whatever its kind, and the frozen snapshots left out. `TestSupportKit/` is no longer a test folder, and `.txt` files under `Sources/` no longer count, unless the config says so. `size.frozenSnapshots` is read no more.
+  - Its migration is below: `snapshots` in place of `frozenSnapshots`, and `tests` and `counted` where the project relied on 2.2.0's rules.
+  - `task.sh start` refuses a size pattern that doesn't compile.
+  - The gates read them from the config the task started with: S4's test rule, and the detectors of a substantial change across Kits and of a shared service contract, so a branch's own edit of its size rules can't loosen its S4. The size count, mark-viewed and publish's Size read the checkout's config, as before.
+- The AGENTS.md block takes the size target and limit from the config, and the process doc and the PR template name the keys in place of 300 and 500. The PR template gives no app's ticket, commands or checks. Install rewrites the block and the template (the migration below).
+- The git hooks' refusals say `--no-verify` is the developer's, for a commit or push of their own, and that an agent stops and tells them.
+- `publish.sh` pushes with `--force-if-includes`, which needs git 2.30, so a commit the developer added on GitHub isn't overwritten after an ordinary fetch. A refused push says what to do.
+- A body that `publish.sh` refuses changes nothing in the task.
+- A mark-viewed failure inside `publish.sh` leaves the PR published and the review material written, and names `./Scripts/mark-viewed.sh <PR>` to run once GitHub shows the push.
+- `merged.sh` records a merge whose PR head holds every commit of the branch, as when the developer added commits on GitHub. It fetches `pull/<n>/head` to compare them. The framework's tag and its task line's release read the version from the merge commit's `CHANGELOG.md`, not the worktree's.
+
+### Apple projects
+
+- The Apple commands build any Xcode project. Their build names come from `.dev/config.json`'s `project`, with Xcode's defaults: `scheme` (the app's name), `configuration` (`Debug`), `testScheme` (that scheme) and `devBundleID` (`bundleID`). `build`, `test`, `run` and `analyze` use them in place of the `<name> Dev` scheme, `Dev-Debug`, `AllTests` and `<bundleID>.dev`.
+- They build the workspace, `<name>.xcworkspace`, or the Xcode project, `<name>.xcodeproj`, when there's no workspace, and `run` and `clean-derived` find that one's DerivedData. A checkout with neither is refused, naming both, where it was told to run `generate.sh`.
+- `test` no longer passes `-testLanguage en -testRegion NL`. The test scheme's or test plan's language and region apply, as they do in Xcode, so a project whose tests need them sets them there.
+- A Mac-only app, whose platforms list `macos` and not `ios`, builds, tests, runs and analyzes on the Mac unless it's given a device or a simulator. `analyze.sh` now takes `--mac` and `--device`, which it used to parse and ignore.
+- `test.sh --kit` without a Tuist `Project.swift` is refused, saying that `--kit` reads its `allTestTargets`.
+- `config.sh scheme`, `configuration`, `testScheme` and `devBundleID` print the names the commands use. `validate-ui`, `deploy-device` and `run-tests` read them there, and name `<name>.xcodeproj` beside the workspace.
+- `bump-version` and `release-notes` find the `MARKETING_VERSION` build setting wherever the project sets it.
+- `project.packageAtRoot`, and `Project`'s `hasWatch` and `hasMac`, which nothing read, are gone. DevFlowApple's API loses `Xcode.configuration`, for `ctx.project.configuration`, and `Xcode.checkWorkspace` and `requireWorkspace`, for `Xcode.requireContainer`. `Simulators.Target.parse` takes the context last.
+- `check` passes a project that lacks what an Apple app on the old defaults has: it skips the Kit dependency check with no `*Kit/Package.swift` and no rules file, and refuses Kits without their rules, naming the file and `kitDependencies`. Its failure names no project's skill.
+- `lint`, `format` and `analyze` pass a config only when the checkout has it, since SwiftLint and SwiftFormat refuse a `--config` naming no file. Without `.swiftlint.yml`, SwiftLint's defaults lint the files `format.sh` formats, since its own walk takes in hidden folders and `Generated/`; `.swiftlint-tests.yml` adds a pass only when it's there; and `analyze`, whose analyzer rules `.swiftlint.yml` turns on, is skipped.
+- `check` fails when SwiftGen or Sourcery fails, where it warned and went on. `swiftgen` runs for each `swiftgen.yml` at the root or in a top-level folder, where it read only `LocalizationKit/swiftgen.yml`. A change to a root `.sourcery.yml` runs Sourcery for the root package in check's incremental pass.
+- `clean` deletes the workspace and the Xcode project only with Tuist's `Project.swift` at the root, and only what git doesn't track, so a project's own Xcode project, a pinned `Package.resolved` and a package's committed schemes stay. It no longer runs `tuist clean`, which clears the caches every checkout shares: the developer runs it. `local-pipeline` runs `generate --auto`, which skips without a `Project.swift`. `format` formats a `Project.swift` or `Tuist.swift` outside a Tuist app, where it left out every file of those names.
+- `clean`, `clean-packages`, `format` and `local-pipeline` stay in their checkout. `clean` deletes this checkout's DerivedData, found as `clean-derived` finds it, where it deleted every checkout's, and no walk enters a hidden folder, so a main checkout's runs leave its worktrees in `.worktrees/` alone. `local-pipeline` no longer quits Xcode: close the checkout's workspace first (`XcodeCloseWorkspace`).
+- `flags` in `.dev/config.json`, `{"type": <enum>, "gate": <call>}`, names the development flags. Publish's Flags rule reads the enum's cases and the gate's calls from the task's saved config, and `run.sh --flag` finds the enum's cases in any Swift file git lists outside tests. Without `flags`, publish has no Flags rule and `--flag` refuses. `task.sh start` refuses a `flags` without both. `DEVELOPMENT_FLAG_SOURCE` is gone.
+- The detectors of a substantial change across several Kits and of a shared service contract read every package: the folder with a `Package.swift` whose `Sources/` holds the path, the root's included, in the checkout or at the base, so a package the branch deletes whole is still one. An app target's `Sources/`, with no manifest, is in none.
+- The template config carries no app's paths: its `schema` and `sync` risks detect SwiftData's and CloudKit's API, its `ui.detect` takes UIKit's and AppKit's views too, and it names the convention's `flags`.
+- DevFlow's `PublishLint` and its `flagCases(in:type:)` are public. DevFlowApple's `LaunchOptions.flagNames(_:)` replaces `source` and `flagNames(in:_:)`, and `FormatCommand.isFormatted` takes the context.
+
+### The agents' hook
+
+- The agents' hook fails closed. Its shell reader reads words, quotes, substitutions, redirections and heredocs whose delimiter is a plain or quoted word, and no longer tables each tool's options, so an option's value that spells an option counts as it, as in `git commit -m --no-verify`. A call naming `gh`, `git`, `sqlite3`, `PR_SIZE_OVERRIDE` or `DEV_FLOW_PUBLISH` beside grammar it doesn't read is denied, its reason naming the grammar and the fix: a `case` statement, ANSI-C quotes, a heredoc whose delimiter has quotes or escapes inside it or never comes, `eval`, a shell's `-c` or stdin, and `env -S`. A name spelled in escapes, as `$'\x67h'`, is no longer decoded.
+- It denies `gh pr edit` with a title or body, which change through `publish.sh --title <title> --body <file>`; a `gh api` call naming a merge or an approval; and `core.hooksPath` set for a git command, with `-c` or `--config-env`, or by `git config`. Reading the setting passes.
+- A Monitor command reaches the hook as its own call under a matcher that names Monitor, and the hook reads its command. A WebSocket watch, which runs no shell, passes.
+- A task's records are guarded: the hook denies Claude Code's Write, Edit, MultiEdit and NotebookEdit under a worktree's `.dev/tasks/`, a Codex `apply_patch` that adds, updates, deletes or moves a file there, and a shell's redirect, `tee`, `cp` or `mv` into it, pointing at `task.sh`. A patch it can't read is denied. Install's Claude Code matcher becomes `Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit`, and 2.2.0's entry under `Bash` gives way to it, so the hook runs once a call; doctor names settings without it. Codex's becomes `^(Bash|apply_patch)$`, which Codex asks once per project to trust.
+- The start refuses, with exit 2, a call no agents' hook stamped: the hook stamps each start it lets through in the worktree the start's script is in, `.dev/tasks/hook-stamp.json`, and the start takes the stamp. `flow.sh start` and `task.sh start` take `--no-hook --reason <why>` for a CLI without hooks or a start the developer runs, which the task records as `hook.none` and the checklist, the reviewer's handoff and the PR's report show. A start the hook saw refuses `--no-hook`.
+- The stamp carries the session whose hook wrote it, the input's `session_id`, and the start matches it with its own, from the variable its CLI sets: Claude Code's `CLAUDE_CODE_SESSION_ID`, and Codex's `CODEX_SESSION_ID`, its root session's in every thread. So a stamp that a hooked command left without running the start passes no other session's start.
+- `Task.start(model:effort:)` is `start(model:effort:call:noHook:)`, with the start's own call and `--no-hook`'s reason.
+
+### The session and the reviewer
+
+- `dev install` merges the flow's entries into the agents' configs among the project's own, where it wrote both files whole: Xcode's MCP server into `.mcp.json`'s servers, and a dev-flow block into `.codex/config.toml`, between `# <!-- dev-flow <version> -->` and `# <!-- /dev-flow -->`, after the project's own keys, with the guardrails' hook and, for the Apple set, Xcode's tables. Install and doctor refuse a `.mcp.json` whose servers aren't a JSON object, and a `.codex/config.toml` with the flow's entries outside its block, as 2.2.0 wrote the file, before anything is written. `Templates/mcp.json` is `Templates/mcp-apple.json`, and Xcode's tables move from `codex-config.toml` to `codex-apple.toml`.
+- Xcode's MCP server, and the AGENTS.md block's Apple rules, go to a project whose `project.skills` lists `apple`, where they went to every project. So a project without it is no longer asked for Xcode's permission at its start or by doctor, and `flow.sh start` warns of Xcode's bridge, the agents' configs and gh's `--attach` only where the project's agents use Xcode's MCP server.
+- The Apple rules carry the Apple set's own: Apple's Human Interface Guidelines and the patterns of Apple's apps, a choice that differs from Apple's, and a release's App Store steps. The process doc's Vision and design and its release steps name no app's vision or store: the project's vision is its AGENTS.md's Vision, or `Docs/vision.md` when it has one.
+- The reviewer's prompts follow the project: the vision in `Docs/vision.md` when it has one, and its AGENTS.md's Vision otherwise; a visual candidate's captures against the HIG and the `ux-design` skill's audit checklist where that skill is installed, and against the design guidelines AGENTS.md names otherwise; and a design's module boundaries, data and storage, where they named Kits and sync.
+- `DEV_FLOW_REVIEWER_ENV`, in the main checkout's `.dev/.env`, names the variables a reviewer gets beyond the clean environment's `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`, by spaces or commas, such as a proxy's or `CODEX_HOME`, with their values in the session's shell. Without it every reviewer gets the seven, as before. `dev doctor` checks `codex`'s and `claude`'s sign-in in that environment, where a review runs them, and names the key.
+- `DEV_FLOW_SESSION=<command>`, in the main checkout's `.dev/.env`, is the CLI `wt.sh`'s picker starts a session in, run with `bash -c` in the worktree, with the session's name in `DEV_FLOW_SESSION_NAME`. Without it the picker starts Claude Code, `claude --name <name>`, as before.
+- `flow.sh start` reads the effort the built-in CLI that runs its shell gives, as `Agents.builtIn` names it: Claude Code's `CLAUDE_EFFORT`, while `CLAUDECODE` is set and this computer names no other variable for the claude family. Before, any shell that set `CLAUDECODE` was read.
+- `evidence.sh drop <id>... --reason <why>` leaves captures out of every candidate recorded from then on, keeping each one's entry, image and caption with why: `list` shows it dropped, with its reason, a candidate records the dropped captures of its source as `ui.dropped`, and the reviewer's handoff names each, with its image and why. `task.sh candidate` refuses a capture of the commit's source that an earlier version kept without a caption or in a format a browser doesn't show, naming each and `evidence.sh drop`, where it left them behind.
+- A review's copy of a context file starts with a hash of the file's path, so two files of one name keep a copy each.
+- `Templates/architecture-review.schema.json` and `code-review.schema.json`, which nothing read, are gone: `review.sh` writes the schemas `ReviewSchemas.swift` holds.
+
+### dev-flow's own checkout and the docs
+
+- `dev install` and `dev doctor` work in dev-flow's own checkout. It gets the shims, the `process` skills linked from its own `Skills/process/`, and the agents' hooks, which run the main checkout's tool, built from `main`, so a ticket's edits to the guard never guard its own session. Its doc, bootstrap, git hooks, templates and hand-written AGENTS.md stay as they are. Before, install wrote a project's items there and stopped at the doc.
+- A project's own file where one of the framework's links goes stops install before anything is written, naming each such file. Before, install stopped partway, at the first.
+- A risk's detectors take `{"publicAPI": true}`, for a change to a public declaration's signature in a package's `Sources/` as the base has it, a public extension's members and a public enum's cases included, an attribute inserted that attaches to one, or a case declaration inserted into an existing public enum, at its own depth. A new declaration doesn't show it. A `"pattern"` beside the detectors is a pattern as a `detect` is, and `task.sh start` refuses one that doesn't compile. dev-flow's own `contracts` risk detects with both, and `modules` with any change across the engine and the Apple layer.
+- Checks and steps run under `caffeinate -i` when the Mac has it, so it doesn't sleep through them.
+- A config without `sync` syncs nothing, where it synced `.env.dev`, `.env.prod`, `.netrc` and `.claude/settings.local.json`. The template's list is empty.
+- The developer's role by its value before 1.6.0 no longer reads as `developer`, in a config, a saved task or a `--by`, and doctor no longer names it.
+- `Shell.capture` and `Context.capture` lose `input:`, which nothing passed.
+- The thin package's template pins the version it ships with, `3.0.0`, and `test-install.sh` checks each release's.
+- The flow page lists the hooks, part 1's gates and the start's reviewer check, and says a reviewer may be of the session's own family and that `verify-ui` captions its images.
+- The process doc names no CLI's tool as the only way to ask the developer, nor a model to switch to. The AGENTS.md block links a project's own skill for both agents, and says S5 runs the checks on the candidate's commit. The versioning rule names no `dev migrate`, which no command provides, and counts a changed default, a step's contract and the engine's public API among what a project migrates.
+
+### Migration from 2.2.0
+
+Before the bump, on 2.2.0:
+
+- Run `./Scripts/dev doctor`, and rename to `developer` in `.dev/config.json` each stage it warns is owned by the developer's role before 1.6.0. Finish, on 2.2.0, any task started before 1.6.0 and never saved since. 3.0.0 no longer reads that value, and its doctor no longer names it.
+
+The bump, in one commit. Its own task started on 2.2.0 and keeps its saved config, so none of 3.0.0's new start checks apply to it, and its S5 builds and tests with the commit's own config:
+
+- Pin `exact: "3.0.0"` in `Scripts/Tool/Package.swift`.
+- Before any script runs on 3.0.0, move the thin package's own commands off the API 3.0.0 removes or changes, since `Scripts/dev` builds `Scripts/Tool` before it runs any command, install's included: `ReviewAnswer`, `JSON.orNull`, `JSON.double`, `JSON.of`, `setStage(candidate:)` and `next` without `tree:`; `CountedFiles.isTest(_:)`, now `isTest(_:project:)`, `Task.untestedSources()`, now `untestedSources(_:)` with the task's state, and `Project.frozenSnapshots`, which gives way to `tests`, `counted` and `snapshots`; `Xcode.requireContainer` for `requireWorkspace` and `checkWorkspace`, `ctx.project.configuration` for `Xcode.configuration`, and `Simulators.Target.parse(…, ctx)`; `FormatCommand.isFormatted(_:_:)`, with the context, and `LaunchOptions.flagNames(_:)`, for `source` and `flagNames(in:_:)`; `Task.start(model:effort:)`, now `start(model:effort:call:noHook:)` with the start's own call and `--no-hook`'s reason; `Shell.capture` and `Context.capture` without `input:`.
+- Before `./Scripts/dev install`, delete `.codex/config.toml`, which 2.2.0 wrote whole (`git rm .codex/config.toml`): install refuses it otherwise, naming the fix, since its tables would be defined twice. A project that kept its own settings there removes only the flow's tables and hook.
+- Run `./Scripts/dev install`, the first script on 3.0.0, and commit what it writes: the AGENTS.md block, with the size target and limit from the config, the Apple rules only when `project.skills` lists `apple`, and the commands table's new summaries; the PR template; `.codex/config.toml`'s dev-flow block, for which Codex may ask to trust the hook again (`/hooks`); the `xcode` server merged into `.mcp.json`, for the Apple set; and the guard's Claude Code entry under `Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit`, in place of 2.2.0's `Bash` one. A project without `apple` removes the `xcode` server earlier versions wrote to `.mcp.json`.
+- In the commit that bumps the pin, since S5's build and test read the commit's config, write into `.dev/config.json` the defaults the project relied on:
+  - Its build names, under `project`, when it's on the old defaults: `"scheme": "<name> Dev"`, `"configuration": "Dev-Debug"`, `"testScheme": "AllTests"` and `"devBundleID": "<bundleID>.dev"`. The app the Apple layer came from writes these four, with its own name and bundle id. A project on Xcode's defaults writes none.
+  - Its size rules: `"snapshots": "^<folder>/(.*/)?(?!Schema_)[A-Za-z]+_[0-9]+_[0-9]+_[0-9]+\\.swift$"` in place of `"frozenSnapshots": "<folder>/"`, which keeps 2.2.0's count; `"tests": "^TestSupportKit/"` for a project with that folder; and `"counted": "/Sources/.*\\.txt$"` for one whose `.txt` files under `Sources/` are logic.
+  - Its development flags: `"flags": {"type": "DevelopmentFlag", "gate": "isEnabled("}` for a project that has them, which publish's Flags rule and `run.sh --flag` read.
+  - Nothing for its test locale: the test scheme's or test plan's language and region apply. The app the layer came from already sets them on its test scheme.
+  - Its sync list, when its config has no `sync` and relied on the four files the default synced: `"sync": [".env.dev", ".env.prod", ".netrc", ".claude/settings.local.json"]`, or those of them it has.
+  - `packageAtRoot` may go.
+- Fix what 3.0.0's start refuses: checklists whose ids aren't the engine's, in its order, a step that's neither a command nor a skip with its reason, a size pattern that doesn't compile, and a `flags` without its type and its gate.
+- Move a project's own scripts and docs off what 3.0.0 removes from the command line: `task.sh reviewed`, `published`, `stage S9 completed`, `stage S10` and `stage --candidate`, to `review.sh`, `publish.sh` and `merged.sh`, and the variables `DEV_FLOW_CONFIG` and `DEVELOPMENT_FLAG_SOURCE`.
+- A project without `.swiftlint.yml` or `.swiftformat`, whose check failed on 2.2.0, runs `./Scripts/format.sh` once and commits what it changes, or adds the files. A project whose SwiftGen or Sourcery fails fixes it: `check` now fails on it.
+After the bump merges:
+
+- Pull `main` in the main checkout before the next start: a session that runs from it runs its agents' hook, and only a 3.0.0 hook stamps a start, with its session's id. In Codex, trust the changed hook once per project (`/hooks`), since install changed its entry, its block and its matcher, `^(Bash|apply_patch)$`: until it's trusted Codex runs no hook, so each start is refused with exit 2, unless it takes `--no-hook --reason <what the developer said>`.
+- Close the checkout's workspace in Xcode before `./Scripts/local-pipeline.sh`, which no longer quits Xcode.
+- A task started on 2.2.0 and still open goes on. Its next S5 or S6 goes back through S4 once, which records the tree. It publishes without the Flags rule, since its saved config has no `flags`, and it has no size approval until the developer's next run. A visual candidate with captures an earlier version kept without a caption, or in a format a browser doesn't show, drops them with `evidence.sh drop <id>... --reason <why>`.
+
+The app the Apple layer came from writes, in the bump's `.dev/config.json`, its four build names, with its own name and bundle id; `snapshots` for its frozen-snapshot folder, `tests` for its test-helper package and `counted` for its prompts; and its `flags`. Nothing for its sync list, since its config lists its own, and nothing for its test locale, which its test scheme sets.
 
 ## 2.2.0
 
@@ -10,7 +129,7 @@ The captures' page for any agent: the flow writes the page of a visual change's 
 - `--artifact` is gone, with the check that the agent's page showed every image in its folder: no agent writes the page.
 - Every capture has a caption, its label on the page, and is a PNG, JPEG, GIF or WebP, which every browser shows: `evidence.sh add` refuses one without `--caption`, or a HEIC or TIFF, and `task.sh candidate` refuses a candidate whose `verify-ui` step leaves an image that `captions.json` doesn't caption, or one in another format, taking none of its captures in. A capture an earlier version kept without either stays behind when a candidate is recorded, named with how to keep it again.
 - The `opening-pr` and `validate-ui` skills, the process doc and the AGENTS.md block say what the developer gets: the page as an Artifact when the agent has an Artifact tool, as Claude does, and otherwise opened locally, with its path. It never goes on the PR.
-- No project migrates: no config key, `.dev/` layout or skill changes. An agent that still passes `--artifact` gets `Unknown option: --artifact`, and the skills that come with this version no longer give it.
+- A project migrates only its `verify-ui` step, which none has yet: it writes `captions.json` beside its images, `{"<file>": "<caption>"}`, or `task.sh candidate` refuses them. No config key, `.dev/` layout or skill changes. An agent that still passes `--artifact` gets `Unknown option: --artifact`, and the skills that come with this version no longer give it.
 
 ## 2.1.0
 
@@ -48,9 +167,12 @@ Skills any project can use: the skills that assume one app's architecture leave 
     adding-view dependency-injection localization package-folder-structure swiftdata-models; do
     [ -L ".agents/skills/$skill" ] || continue
     rm ".agents/skills/$skill" && cp -R .dev/framework/Skills/*/"$skill" ".agents/skills/$skill"
+    chmod -R u+w ".agents/skills/$skill"
     ln -sfn "../../.agents/skills/$skill" ".claude/skills/$skill"
   done
   ```
+
+  The `chmod` makes the copies the project's to edit, since SwiftPM's checkout is read-only. The copies are of the version the project pins. A project pinned before 1.6.0, whose skills say the user where 1.6.0 and later say the developer, copies 1.9.0's instead: `git clone --quiet --depth 1 --branch 1.9.0 https://github.com/javierjosefernandes/dev-flow.git "$TMPDIR/dev-flow-1.9.0"` first, then the loop with `"$TMPDIR/dev-flow-1.9.0/Skills"/*/"$skill"` in place of `.dev/framework/Skills/*/"$skill"`.
 
   Then bump the pin and run `./Scripts/dev install`. It leaves the copies alone, moves the links of `run-tests`, `ux-design` and `validate-ui` into the `apple` set, and removes the links of any skill the sets no longer hold. The copies still read the project's `.dev/skills/<skill>.md` notes, which can also be folded into them. A project that lists only `process` adds `apple` to `project.skills` to keep `run-tests`, `ux-design` and `validate-ui`. There's no `dev migrate` step, since the copies come from the version before, which the bump replaces. A project that uses none of the ten needs nothing more than the install.
 
@@ -104,7 +226,7 @@ The vault in a file each clone keeps, which git ignores, in place of 1.6.0's she
 A flow any developer runs on any computer: no person's or project's name, the vault each computer sets, what a new computer needs, and the rules an agent's memory held, in the repository. Nothing migrates.
 
 - The developer, in place of one person's name, in every message of the engine and the commands, the reviewer's prompts and handoff, the PR report, the process doc, the AGENTS.md block, the skills, the PR template, the flow page and this changelog. "The user" became the developer where it means the person the agents work for.
-- The stages' owner and the actor `flow.sh` stops on are `developer`, and `task back --by developer` records a change the developer asked for. A config, a saved task or a `--by` that still says `javier` reads as `developer`, and `dev doctor` warns of a config's stage still owned by it.
+- The stages' owner and the actor `flow.sh` stops on are `developer`, and `task back --by developer` records a change the developer asked for. A config, a saved task or a `--by` that still says the person's name reads as `developer` (until 3.0.0), and `dev doctor` warns of a config's stage still owned by it.
 - `project.vault` names the project's folder under `DEV_FLOW_VAULT`, the folder each computer keeps its projects' notes under, exported in `~/.zshenv`. A path from `/` or `~/` still reads whole. `config vault` and `merged` read it so, and refuse a folder under the variable while it isn't set. `dev doctor` warns of an unset variable, of a vault folder that doesn't exist on this computer, and of a whole path.
 - `dev doctor` warns of what this computer lacks for the flow that it can check: `mise`, and `gh`, `codex` and `claude` signed in, and Xcode's permission for the main checkout when the project's agents use its MCP server. The README lists what a new computer needs.
 - `flow.sh start` reads Claude Code's `CLAUDE_EFFORT` when `--effort` isn't given.

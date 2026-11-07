@@ -30,7 +30,9 @@ The hard rules:
   its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given,
   Codex reads both from its config, and neither comes from a settings file. With no way to read the effort, start without it
   and pass `--effort` to a later run once you know it. A chore with no ticket passes
-  `--no-ticket` and a short note of its why and what done looks like as `--context`. Show the developer the checklist
+  `--no-ticket` and a short note of its why and what done looks like as `--context`. A start
+  no agents' hook saw is refused with exit 2: ask the developer, and pass `--no-hook
+  --reason <what they said>` only on their word. Show the developer the checklist
   it prints at the start and whenever a stage changes, and run `flow.sh` again once
   the step it stopped at is done. A resumed session runs `flow.sh` in the worktree
   and goes on from its checklist.
@@ -39,6 +41,8 @@ The hard rules:
   own, since the dialog may hide the chat.
 - Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a
   call that changes files: a shell's directory may not carry over to the next call.
+- A task's records in `.dev/tasks/` change only through `task.sh` and the flow's
+  scripts: never write them by hand, which the agents' hook denies.
 - A review ticket changes no code and runs without `flow.sh`: it works in a
   detached worktree at `origin/main`, records its findings in the ticket's
   Comments, and proposes fix tickets for the developer's approval.
@@ -51,18 +55,20 @@ The hard rules:
 - A PR's size counts only added lines of logic and infrastructure: hand-written
   Swift, scripts, build and tool config, and the development process. Tests, demo
   fixtures, generated files, localizations, other docs, assets, and deleted lines
-  don't count. One ticket is one PR, estimated at 150–300 counted lines, combining
+  don't count. One ticket is one PR, estimated at 150–{{target}} counted lines, combining
   work in the same area rather than leaving small tickets small. A PR can land up
-  to 500, the hard limit. Over 300 before any code, or heading past 500, stop and
-  propose a split. Don't squeeze code to fit a number. Only the developer sets
-  `PR_SIZE_OVERRIDE`, by running the push themselves: the agents' hook denies it
-  in a command.
+  to {{limit}}, the hard limit. Over {{target}} before any code, or heading past {{limit}}, stop and
+  propose a split. Don't squeeze code to fit a number. Past the limit, only the
+  developer approves the size: they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh`
+  themselves, which the task records, and its checks and pushes pass up to that
+  count. The agents' hook denies the variable in a command.
 - The generic skills and `Docs/development-process.md` are dev-flow's, linked by
   `dev install` through `.dev/framework`: never edit them here, since a change to
   one is a dev-flow PR. This project's own specifics for a skill go in
   `.dev/skills/<skill>.md`, which the skill reads with itself, and those several
   skills share in `.dev/datasets.md` and `.dev/platforms.md`. A skill only this
-  project has stays a folder of its own in `.agents/skills`.
+  project has stays a folder of its own in `.agents/skills`, with a link to it in
+  `.claude/skills` (`../../.agents/skills/<skill>`), so both agents read it.
 {{apple}}
 - Before the PR, the reviewer reviews the work locally: `flow.sh` hands a risky
   task's design to it at S3, and the committed candidate, with its checks and
@@ -72,8 +78,8 @@ The hard rules:
   developer reviews the PR (S9), and only the developer merges.
 - When you're asked to review a PR, work in the PR's own worktree, read its
   `.dev/review/<PR number>/` first, check the diff against the project's vision and
-  a visual change against the Human Interface Guidelines, change nothing, push
-  nothing, and post your findings as comments on the PR.
+  a visual change against its design guidelines, change nothing, push nothing, and
+  post your findings as comments on the PR.
 - Fix the local review's findings without waiting to be asked: Critical and High
   always, Medium unless the developer accepts its risk. Low ones wait, listed in the
   report. Ask the developer before rejecting a finding, accepting a risk, or a fix
@@ -114,8 +120,8 @@ checkout's setup against the framework version it pins.
 ```
 
 - Prefix any script with `DEBUG=1` for verbose output.
-- Before pushing, run the checks `.dev/config.json` names, which the candidate's
-  gate (S5) runs on the commit: {{checks}}.
+- The checks `.dev/config.json` names are the candidate's gate (S5), which `flow.sh`
+  runs on its commit: {{checks}}. `./Scripts/task.sh check <name>` runs one again.
 - The flow is the same in every project; this project's own scripts are its steps
   under `steps` in `.dev/config.json`, or `Scripts/<step>.sh` by convention: `check`
   (S5, S8), `verify-ui` (S6, run by `task.sh candidate` for a visual candidate, with

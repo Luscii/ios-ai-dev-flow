@@ -172,6 +172,30 @@ expect "In the framework's own repository it installs nothing, and generates" te
 expect "A config that syncs nothing says so, and lists no files" test -n "$(grep -F "Nothing to sync" <<< "$output")" \
   -a -z "$(grep -F "Tool.swift" <<< "$output")"
 
+# A picked worktree's session starts in it: Claude Code, named, unless the main checkout's .dev/.env names this
+# computer's CLI in DEV_FLOW_SESSION, which gets the name in DEV_FLOW_SESSION_NAME. The fakes log their folder, the
+# name they got and their arguments
+mkdir -p "$TMP/bin"
+for cli in claude other-cli; do
+  cat > "$TMP/bin/$cli" <<EOF
+#!/bin/bash
+{ echo "$cli in \$(pwd -P), DEV_FLOW_SESSION_NAME=\${DEV_FLOW_SESSION_NAME:-unset}"; printf '%s\n' "\$@"; } > "$TMP/session.log"
+EOF
+  chmod +x "$TMP/bin/$cli"
+done
+output="$(export PATH="$TMP/bin:$PATH"; printf '1\n\n' | wt)"
+status=$?
+expect "A picked worktree starts Claude Code in it, named after the worktree unless given a name" test "$status" -eq 0 \
+  -a "$(head -1 "$TMP/session.log" | cut -d, -f1)" = "claude in $MAIN/.worktrees/race-form" \
+  -a "$(tail -n +2 "$TMP/session.log")" = "$(printf -- '--name\nrace-form')"
+echo "DEV_FLOW_SESSION='other-cli --title \"\$DEV_FLOW_SESSION_NAME\"'" > "$MAIN/.dev/.env"
+output="$(export PATH="$TMP/bin:$PATH"; printf '2\nRace pace\n' | wt)"
+status=$?
+expect "DEV_FLOW_SESSION starts this computer's CLI there instead, with the name in DEV_FLOW_SESSION_NAME" test "$status" -eq 0 \
+  -a "$(head -1 "$TMP/session.log")" = "other-cli in $MAIN/.worktrees/race-pace, DEV_FLOW_SESSION_NAME=Race pace" \
+  -a "$(tail -n +2 "$TMP/session.log")" = "$(printf -- '--title\nRace pace')"
+rm "$MAIN/.dev/.env"
+
 echo ""
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed"

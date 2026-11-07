@@ -23,7 +23,7 @@ Both scripts auto-detect the connected device. If auto-detection fails or multip
 ./Scripts/run.sh --device <udid>
 ```
 
-- Configuration is `Dev-Debug`, bundle id `<bundleID>.dev`, scheme `<name> Dev`, with `<name>` and `<bundleID>` from `./Scripts/config.sh name` and `bundleID`.
+- The scheme, configuration and bundle id are the ones `./Scripts/config.sh scheme`, `configuration` and `devBundleID` print, as `build.sh` and `run.sh` use them.
 - `run.sh --device` looks for the app in DerivedData's `iphoneos` build products — always build with `--device` first; a simulator build won't be found.
 - `DEBUG=1` prefix for verbose output.
 

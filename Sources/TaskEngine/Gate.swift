@@ -9,22 +9,32 @@ extension TaskState {
   /// completes by recording the candidate, and S7 by a review of that candidate with nothing blocking, or
   /// the change the developer asked for. S8, the final gate, needs that review, checks, and material to still cover
   /// the worktree, and no finding to need action. The PR opens or updates only while S8 still passes, and
-  /// completes by publishing the candidate.
+  /// completes by publishing the candidate. S5 needs the tree S4 completed on (`tree`), as the candidate does. A
+  /// ticket's stages go in order: each takes a status once every stage before it is completed, or skipped as the
+  /// flow skips them, S2–S3 by a routine classification and S7 by the developer's decision, the only skip a stage
+  /// takes. S10's completion, the merge merged.sh checks, is exempt.
   public func gate(
     _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
-    material: [String], untested: [String] = [], noTests: String = "", changed: [String] = [], sharedPR: String = "",
+    material: [String], tree: String = "", untested: [String] = [], noTests: String = "", changed: [String] = [],
+    sharedPR: String = "",
   ) throws {
     guard isTicket else {
       return
     }
 
     switch (id, status) {
-    case ("S1", "completed"):
+    case ("S1", "completed"),
+      ("S1", "skipped"):
       throw TaskError("Complete S1 by classifying the task: classify <routine|design> --reason <why>")
 
     case ("S2", "skipped"),
       ("S3", "skipped"):
       throw TaskError("Only a routine classification skips \(id): back S1 --reason <why>, then classify routine")
+
+    case (_, "skipped") where id != "S7":
+      throw TaskError(
+        "\(id) isn't skipped: a ticket skips only S2 and S3, by a routine classification, and S7, by the developer's decision. Complete \(id) through its gate"
+      )
 
     case ("S2", "completed"):
       try currentDesign(sha: designSha)
@@ -106,6 +116,7 @@ extension TaskState {
       if head == "dirty" {
         throw TaskError("Commit the changes, then check that commit: check")
       }
+      try seenByS4(tree: tree, commit: head)
       let missing = try unchecked(head)
       if missing.isEmpty == false {
         throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(head.prefix(7)). Run: check")
@@ -166,7 +177,30 @@ extension TaskState {
       throw TaskError("Complete the PR stage by publishing the candidate: publish.sh")
 
     default:
+      break
+    }
+    // The merge is GitHub's fact, which merged.sh checks before it records S10, completing S9 itself
+    if id == "S10", status == "completed" {
       return
+    }
+    let open = try stages[..<position(id)].first {
+      $0["status"] != "completed" && ($0["status"] != "skipped" || $0["id"].isIn("S2", "S3", "S7") == false)
+    }
+    if let open, let earlier = open["id"].string {
+      throw TaskError(
+        "\(earlier) is \(open["status"].string ?? "pending"), before \(id): a ticket's stages go in order, so complete \(earlier) first"
+      )
+    }
+  }
+
+  /// S4's rules read the worktree's tree it completed on, so S5 and the candidate refuse another, which goes back
+  /// through them
+  func seenByS4(tree: String, commit: String) throws {
+    let s4 = try stage("S4")
+    if s4["status"] == "completed", s4["tree"].string != tree {
+      throw TaskError(
+        "S4 completed on another tree than \(commit.prefix(7))'s, so its rules haven't seen this commit. Complete S4 on it: back S4 --reason <why>, then stage S4 completed"
+      )
     }
   }
 

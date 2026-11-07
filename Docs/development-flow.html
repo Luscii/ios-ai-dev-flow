@@ -152,7 +152,7 @@
         <thead><tr><th>Step</th><th>Called at</th><th>What the flow does with it</th></tr></thead>
         <tbody>
           <tr><td><code>check</code></td><td>S5 and S8</td><td>A list of named commands, run on the exact commit. The first failure stops the stage. Build, tests, formatting, lint and any other pass/fail check go here. Always a list, never skipped.</td></tr>
-          <tr><td><code>verify-ui</code></td><td>S6, for a visual candidate</td><td>Run with the commit and a folder for its captures. The images it leaves there become the candidate's captures, once the worktree still holds exactly the commit. A step that fails, moves HEAD or changes the worktree refuses the candidate.</td></tr>
+          <tr><td><code>verify-ui</code></td><td>S6, for a visual candidate</td><td>Run with the commit and a folder for its captures. The images it leaves there, each captioned in <code>captions.json</code>, become the candidate's captures, once the worktree still holds exactly the commit. A step that fails, moves HEAD or changes the worktree refuses the candidate, and so does an image <code>captions.json</code> doesn't caption, or one a browser doesn't show (any but PNG, JPEG, GIF or WebP).</td></tr>
           <tr><td><code>after-merge</code></td><td>S10, once the merge is recorded</td><td>Cleanup. An app deletes the worktree's build products and simulators. A failure is reported; the merge stays recorded.</td></tr>
           <tr><td><code>validate-release</code></td><td>S11</td><td>Run before S11 completes, like a check.</td></tr>
           <tr><td><code>deploy</code></td><td>S12, only when the developer asks</td><td>Run by <code>dev deploy</code>. Neither <code>flow.sh</code> nor <code>task.sh</code> ever runs it.</td></tr>
@@ -219,7 +219,7 @@
         <div class="id">S6</div>
         <div class="body">
           <div class="title"><h3>Review candidate snapshot</h3><span class="pill">session</span></div>
-          <p>The session decides whether the change is visual. On a visual candidate the project's <code>verify-ui</code> runs and its captures are taken in, with any the session kept itself; a candidate with no capture is refused, and so is one whose changed files with previews no preview capture names, unless the session says why. A change the config's <code>ui.detect</code> matches goes without UI only with what keeps every screen the same. The branch has to merge cleanly into <code>origin/main</code>, fetched. The commit, its diff, its checks and its captures are copied for the reviewer, so nothing after can change what's reviewed.</p>
+          <p>The session decides whether the change is visual. On a visual candidate the project's <code>verify-ui</code> runs and its captures are taken in, with any the session kept itself and didn't drop with <code>evidence.sh drop</code>, which the reviewer is told of; a candidate with no capture is refused, and so is one whose changed files with previews no preview capture names, unless the session says why. A change the config's <code>ui.detect</code> matches goes without UI only with what keeps every screen the same. The branch has to merge cleanly into <code>origin/main</code>, fetched. The commit, its diff, its checks and its captures are copied for the reviewer, so nothing after can change what's reviewed.</p>
           <dl><dt>Project step</dt><dd class="plug"><code>verify-ui</code></dd><dt>Command</dt><dd><code>task.sh candidate</code>, or <code>task.sh candidate --no-ui --reason &lt;why&gt;</code>, with <code>--no-ui-reason</code> or <code>--no-preview</code> where a gate needs one</dd></dl>
         </div>
       </article>
@@ -286,11 +286,11 @@
     <h2>The rules that hold it together</h2>
     <div class="pair">
       <div class="card">
-        <h3>Two model families</h3>
+        <h3>The session and its reviewer</h3>
         <ul>
           <li>The session works every stage it owns on its own model and effort, saved when the task starts. A task keeps the settings it started with.</li>
-          <li>Only reviews run on the reviewer the config names for the session's family.</li>
-          <li>The two families share no memory: the reviewer gets a handoff with everything it needs, the project's steps and skips included.</li>
+          <li>Only reviews run on the reviewer the config names for the session's family, of another family unless the config says why the session's own.</li>
+          <li>The session and the reviewer share no memory, even when they're one model: the reviewer gets a handoff with everything it needs, the project's steps and skips included.</li>
         </ul>
       </div>
       <div class="card">
@@ -302,7 +302,11 @@
           <li>A review of a worktree with changes, or of another commit than the candidate's.</li>
           <li>A PR while a finding needs action, or a third round of fixes without the developer.</li>
           <li>A stage that needs a step the project neither supplies nor skips.</li>
-          <li>A task's start on a worktree <code>wt.sh new</code> wouldn't make (another branch name, a base behind or ahead of <code>origin/main</code>, a synced file missing, a main checkout Xcode doesn't permit), or with a model of another family than the shell's.</li>
+          <li>A stage out of order, or a skip other than a routine task's S2–S3 and the developer's S7.</li>
+          <li>A commit S4's rules didn't see, which S5 and S6 send back through S4.</li>
+          <li>A task's start on a worktree <code>wt.sh new</code> wouldn't make (another branch name, a base behind or ahead of <code>origin/main</code>, a synced file missing, a main checkout Xcode doesn't permit), on a config that isn't the one HEAD commits or that the gates can't read, from a session whose agents' hook didn't see it, without <code>--no-hook --reason</code>, or with a model of another family than the shell's, and for a ticket, with a reviewer this computer has no command for or can't run.</li>
+          <li>A merge recorded other than by <code>merged.sh</code>.</li>
+          <li>A move only the developer or <code>publish.sh</code> makes. The git hooks refuse a commit on <code>main</code>, any push to it, and a branch push publish didn't make; before each shell command, Monitor command, file tool call and Codex patch, the agents' hook denies merging or approving a PR, opening or editing one outside publish, the size override, skipping or moving the git hooks, <code>sqlite3</code> on a simulator's store, writing a task's records by hand, and a command it can't read.</li>
         </ul>
       </div>
       <div class="card">

@@ -12,20 +12,38 @@ TMP="$(cd "$TMP" && pwd -P)"
 failures=0
 # The tool the stand-ins' copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
-# Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell
-mkdir -p "$TMP/agents" && printf '#!/bin/bash\n' | tee "$TMP/agents/codex" > "$TMP/agents/claude"
+# Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell.
+# codex is the reviewer review.sh runs, answering as codex does: its thread on stdout, and $TMP/answer.json in its -o
+# file
+mkdir -p "$TMP/agents"
+cat > "$TMP/agents/codex" <<EOF
+#!/bin/bash
+if [[ " \$* " == *" mcp list "* ]]; then echo '[]'; exit 0; fi
+while [ "\$#" -gt 0 ]; do [ "\$1" = "-o" ] && answer_file="\$2"; shift; done
+echo '{"type":"thread.started","thread_id":"thread-7"}'
+cat "$TMP/answer.json" > "\$answer_file"
+EOF
+printf '#!/bin/bash\n' > "$TMP/agents/claude"
 chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
 export PATH="$TMP/agents:$PATH"
 unset CODEX_THREAD_ID
-# Every start runs as Claude Code runs a session of its model
+# Every start runs as Claude Code runs a session of its model, whose agents' hook saw the start (hook_sees) with the
+# session's id, never the one that runs this suite
 export CLAUDECODE=1
+unset CODEX_SESSION_ID
+export HOOK_SESSION=hook-session-1 CLAUDE_CODE_SESSION_ID=hook-session-1
 mkdir -p "$TMP/bin" "$TMP/fake" "$TMP/after"
 
 # Stand-ins on the PATH. gh answers pr view --json with $TMP/fake/pr-<number>.json, through its --jq filter when
-# given one, and without it fails as gh does for a PR it can't find. xcrun answers mcp-server status with $TMP/fake/status.json, and without it fails as xcrun
+# given one, and without it fails as gh does for a PR it can't find; publish's pr create with the URL in
+# $TMP/fake/created, and mark-viewed's api calls with no file to tick. xcrun answers mcp-server status with $TMP/fake/status.json, and without it fails as xcrun
 # does for a utility an older Xcode lacks.
 cat > "$TMP/bin/gh" <<STUB
 #!/bin/bash
+case "\$1 \$2" in
+  "pr create") cat "$TMP/fake/created"; exit 0 ;;
+  "api "*) exit 0 ;;
+esac
 if [ ! -e "$TMP/fake/pr-\$3.json" ]; then
   echo "GraphQL: Could not resolve to a PullRequest with the number of \$3. (repository.pullRequest)" >&2
   exit 1
@@ -59,7 +77,9 @@ export PATH="$TMP/bin:$PATH"
 MAIN="$TMP/summit-ios"
 git init --quiet -b main "$MAIN"
 mkdir -p "$MAIN/Scripts"
-cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/merged.sh" "$SCRIPTS/pr-size.sh" "$MAIN/Scripts/"
+cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/merged.sh" "$SCRIPTS/pr-size.sh" "$SCRIPTS/review.sh" \
+  "$SCRIPTS/publish.sh" "$MAIN/Scripts/"
+mkdir -p "$MAIN/.github" && cp "$SCRIPTS/../Templates/pull_request_template.md" "$MAIN/.github/"
 printf '.dev/\n.mcp.json\n' > "$MAIN/.gitignore"
 git -C "$MAIN" add -A
 git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Summit"
@@ -72,6 +92,8 @@ jq --arg after "$TMP/after-merge" '.sync = []
   "$SCRIPTS/tests/config.json" > "$TMP/config.json"
 echo '{"summary": "The candidate", "code": {"summary": "The code", "findings": []},
   "ui": {"summary": "The UI", "findings": []}, "earlier": [], "questions": []}' > "$TMP/answer.json"
+# The reviewers' context for a chore, which has no ticket
+printf '# Splits\n\nA chore with no ticket.\n' > "$TMP/chore.md"
 
 pass() {
   echo "ok:   $1"
@@ -131,19 +153,34 @@ clean() {
   vault
 }
 
-# t <args...>: the worktree's task.sh, which a case's setup needs to pass
-t() {
-  (cd "$WT" && ./Scripts/task.sh "$@" > "$TMP/setup.out" 2>&1) || {
-    echo "Setup failed: task.sh $*"
+# run <script> <args...>: one of the worktree's scripts, which a case's setup needs to pass
+run() {
+  (cd "$WT" && "./Scripts/$1" "${@:2}" > "$TMP/setup.out" 2>&1) || {
+    echo "Setup failed: $*"
     cat "$TMP/setup.out"
     exit 1
   }
 }
 
+# hook_sees <folder> <word>...: the agents' hook as Claude Code runs it before a command run from that folder, with
+# the suite's session, HOOK_SESSION, which stamps a start's own call in its worktree for the start to find
+hook_sees() {
+  python3 -I -c 'import json, os, shlex, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "session_id": os.environ["HOOK_SESSION"], "cwd": sys.argv[1], "tool_input": {"command": shlex.join(sys.argv[2:])}}))' \
+    "$@" | "$DEV_FLOW_TOOL" pre-tool-use
+}
+
+# t <args...>: the worktree's task.sh, a start after the agents' hook saw it
+t() {
+  [ "$1" != "start" ] || hook_sees "$WT" ./Scripts/task.sh "$@"
+  run task.sh "$@"
+}
+
 # ready <slug> [note] [number]: a ticket's worktree on feat/<slug>, fresh from origin/main as wt new makes it, its
 # task started on the note ("" for none) and taken to the developer's review: a counted change and its test, files of their
-# own in each case so a slug used again still changes something, the checks, the candidate, the review, the final
-# gate, and PR <number> published. SIZE is pr-size's count of its head.
+# own in each case so a slug used again still changes something, the checks, the candidate, review.sh's review, the
+# final gate, and PR <number> opened by publish.sh. CONFIG_FILE is the config it starts with, and SIZE is pr-size's
+# count of its head.
 CHANGES=0
 ready() {
   SLUG="$1"
@@ -152,9 +189,10 @@ ready() {
   git -C "$MAIN" fetch --quiet origin main
   git -C "$MAIN" worktree add --quiet -b "feat/$1" "$WT" origin/main
   mkdir -p "$WT/.dev" "$WT/Summit" "$WT/SummitTests"
-  cp "$TMP/config.json" "$WT/.dev/config.json"
+  cp "${CONFIG_FILE:-$TMP/config.json}" "$WT/.dev/config.json"
   t start --model claude-opus-5-5 --effort high
-  local note="${2-race-splits-01-screen}"
+  local note="${2-race-splits-01-screen}" context="$TMP/chore.md" ticket="None" size
+  [ -z "$note" ] || { context="$TMP/vault/summit/issues/$note.md" && ticket="[[$note]]"; }
   jq --arg note "${note:+$TMP/vault/summit/issues/$note.md}" '.ticket = $note' "$(state_file)" > "$TMP/state.json"
   mv "$TMP/state.json" "$(state_file)"
   t classify routine --reason "Splits on an established screen"
@@ -171,14 +209,19 @@ ready() {
   t stage S6 active
   t candidate --no-ui --reason "Only the model changed"
   t stage S7 active
-  t reviewed 1 1 "$TMP/answer.json"
+  run review.sh code --context "$context"
   t stage S7 completed
   t stage S8 active
   t stage S8 completed
-  t stage PR active
-  t published "$NUMBER" "https://github.com/summit/summit-ios/pull/$NUMBER"
+  size="$(cd "$WT" && ./Scripts/pr-size.sh 2>&1 | grep -oE '[0-9]+ / [0-9]+' | head -n 1)"
+  printf '## Ticket\n\n%s\n\n## Why\n\nThe splits\n\n## What changed\n\nThe splits.\n\n## Flags\n\nNone\n\n## Schema change\n\nNo\n\n## Size\n\n%s added lines of logic and infrastructure\n\n## How to verify\n\nThe suites.\n' \
+    "$ticket" "$size" > "$TMP/body.md"
+  # The PR GitHub opens, open at the branch's head, which mark-viewed waits for
+  answer OPEN "" "$(git -C "$WT" rev-parse HEAD)"
+  echo "https://github.com/summit/summit-ios/pull/$NUMBER" > "$TMP/fake/created"
+  run publish.sh --title "Race splits" --body "$TMP/body.md"
   t stage S9 active
-  SIZE="$(cd "$WT" && ./Scripts/pr-size.sh 2>&1 | grep -o 'PR size: [0-9]*' | grep -o '[0-9]*$')"
+  SIZE="${size%% *}"
 }
 
 state_file() {
@@ -197,18 +240,20 @@ answer() {
     > "$TMP/fake/pr-$NUMBER.json"
 }
 
-# merge [squash]: the PR merged on origin's main as GitHub merges it, with a merge commit or squashed, and gh saying so
+# merge [squash] [head]: the PR merged on origin's main as GitHub merges it, with a merge commit or squashed, and gh
+# saying so. Its head is the branch's, or the one given, which GitHub keeps as refs/pull/<number>/head
 merge() {
   local head
-  head="$(git -C "$WT" rev-parse HEAD)"
+  head="${2:-$(git -C "$WT" rev-parse HEAD)}"
+  git -C "$MAIN" push --quiet origin "+$head:refs/pull/$NUMBER/head"
   git -C "$MAIN" fetch --quiet origin main
   git -C "$MAIN" merge --quiet --ff-only origin/main
   if [ "${1:-}" = squash ]; then
-    git -C "$MAIN" merge --quiet --squash "feat/$SLUG" > /dev/null
+    git -C "$MAIN" merge --quiet --squash "$head" > /dev/null
     git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Splits of $SLUG (#$NUMBER)"
   else
     git -C "$MAIN" -c user.name=Test -c user.email=test@example.com merge --quiet --no-ff \
-      -m "Merge pull request #$NUMBER from summit/feat/$SLUG" "feat/$SLUG"
+      -m "Merge pull request #$NUMBER from summit/feat/$SLUG" "$head"
   fi
   git -C "$MAIN" push --quiet origin main
   MERGE="$(git -C "$MAIN" rev-parse HEAD)"
@@ -305,8 +350,14 @@ git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -am
 output="$(merged)"
 status=$?
 expect "A commit after the PR's head is in no PR, so the branch is kept" \
-  '[ "$status" -eq 1 ] && says "but PR #151 merged" && says "Ask the developer what becomes of them" && unchanged'
+  '[ "$status" -eq 1 ] && says "doesn'"'"'t hold: they'"'"'re in no PR" && says "Ask the developer what becomes of them" && unchanged'
+git -C "$TMP/origin.git" update-ref -d refs/pull/151/head
+output="$(merged)"
+status=$?
+expect "A head that can't be fetched to compare is refused" \
+  '[ "$status" -eq 1 ] && says "couldn'"'"'t be fetched to compare them (pull/151/head)" && unchanged'
 git -C "$WT" checkout --quiet -B feat/race-splits HEAD~1
+git -C "$MAIN" push --quiet origin "$(git -C "$WT" rev-parse HEAD):refs/pull/151/head"
 
 echo "// A draft" > "$WT/Summit/Draft.swift"
 output="$(merged)"
@@ -397,6 +448,17 @@ expect "A squash merge counts the size pr-size gave at the PR's head, and its br
 expect "The vault is found as the config's whole path without the file, as configs named it before 1.6.0" \
   'ticked race-splits-01-screen'
 
+# A PR whose head the developer moved past the branch on GitHub holds every commit of the branch, which merged fetches
+# to compare: the merge is recorded
+clean
+ready race-ahead race-splits-01-screen 156
+D="$(git -C "$WT" -c user.name=Test -c user.email=test@example.com commit-tree -p HEAD -m "On GitHub" "HEAD^{tree}")"
+merge "" "$D"
+output="$(merged)"
+status=$?
+expect "A PR whose head the developer moved past the branch on GitHub is recorded" \
+  '[ "$status" -eq 0 ] && ticked race-splits-01-screen && gone'
+
 # A note without an estimate, and an Xcode status that can't be read
 clean
 ticket race-splits-02-export
@@ -436,6 +498,17 @@ rm "$TMP/fake/fail-after-merge"
 output="$(merged)"
 status=$?
 expect "The run after it finishes" '[ "$status" -eq 0 ] && ticked race-splits-01-screen && gone'
+
+# A merge with no after-merge step is recorded, and stops there, before the vault, naming the convention script
+clean
+jq 'del(.steps["after-merge"])' "$TMP/config.json" > "$TMP/no-after-merge.json"
+CONFIG_FILE="$TMP/no-after-merge.json" ready race-splits
+merge
+snapshot
+output="$(merged)"
+status=$?
+expect "A merge with no after-merge step is refused the step, and still recorded" '[ "$status" -eq 1 ] \
+  && says "This task'"'"'s config has no after-merge step" && [ "$(stage S10)" = "completed" ] && untouched && [ -d "$WT" ]'
 
 clean
 ready race-splits
@@ -538,8 +611,9 @@ git -C "$MAIN" checkout --quiet -B main HEAD~1
 git -C "$MAIN" branch --quiet --set-upstream-to=other/main main
 output="$(merged)"
 status=$?
-expect "The framework's merge that tags its version puts the release on the ticket's task line" '[ "$status" -eq 0 ] \
-  && says "as 1.6.0 and pushed it" && grep -qxF -- "- [x] Feature: Race splits, released as 1.6.0 (tagged 2026-11-04 as \`${MERGE:0:7}\`, PR #160) [[race-splits-01-screen]] ⏫ 🆔 rs-01 ⛔ rl-01 ✅ 2026-11-04" "$BACKLOG"'
+order="$(grep -o -F -e "Tagged PR" -e "after-merge passed" <<< "$output" | tr '\n' ' ')"
+expect "The framework's merge that tags its version, before the after-merge step, puts the release on the ticket's task line" '[ "$status" -eq 0 ] \
+  && says "as 1.6.0 and pushed it" && [ "$order" = "Tagged PR after-merge passed " ] && grep -qxF -- "- [x] Feature: Race splits, released as 1.6.0 (tagged 2026-11-04 as \`${MERGE:0:7}\`, PR #160) [[race-splits-01-screen]] ⏫ 🆔 rs-01 ⛔ rl-01 ✅ 2026-11-04" "$BACKLOG"'
 expect "and pulls the main checkout's main from origin/main, not the upstream it tracks" \
   '[ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && gone'
 
@@ -558,6 +632,23 @@ expect "A main checkout on another branch is warned of and left on it, with noth
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D elsewhere
 
+# The developer renames the version on GitHub, in a commit on the PR's head the branch doesn't have: the merge
+# releases the version its merge commit's changelog names, while the worktree's still names 1.6.0, tagged already
+clean
+ready race-version race-splits-01-screen 165
+GIT_INDEX_FILE="$TMP/index" git -C "$WT" read-tree HEAD
+blob="$(sed 's/^## 1\.6\.0$/## 1.6.1/' "$WT/CHANGELOG.md" | git -C "$WT" hash-object -w --stdin)"
+GIT_INDEX_FILE="$TMP/index" git -C "$WT" update-index --cacheinfo "100644,$blob,CHANGELOG.md"
+D="$(git -C "$WT" -c user.name=Test -c user.email=test@example.com commit-tree -p HEAD -m "1.6.1" \
+  "$(GIT_INDEX_FILE="$TMP/index" git -C "$WT" write-tree)")"
+rm "$TMP/index"
+merge "" "$D"
+output="$(merged)"
+status=$?
+expect "A merge whose PR head changed the changelog's version on GitHub releases that version" '[ "$status" -eq 0 ] \
+  && says "as 1.6.1 and pushed it" && [ "$(git -C "$TMP/origin.git" rev-parse 1.6.1)" = "$MERGE" ] \
+  && grep -qF "released as 1.6.1 (tagged 2026-11-04 as \`${MERGE:0:7}\`, PR #165)" "$BACKLOG" && gone'
+
 # A main with a commit of its own can't fast-forward: the pull warns, and the merge is recorded all the same
 clean
 ready race-diverged race-splits-01-screen 162
@@ -571,6 +662,47 @@ expect "A main checkout that can't fast-forward is warned of and left as it was,
   '[ "$status" -eq 0 ] && says "The main checkout" && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main" \
     && [ "$(git -C "$MAIN" rev-parse main)" = "$local_main" ] && ticked race-splits-01-screen && gone'
 git -C "$MAIN" checkout --quiet -B main origin/main
+
+# A tag the origin rejects stays here, with the merge recorded, and the next run pushes it rather than making it again
+printf '# Changelog\n\n## 1.7.0\n\n- A tag the origin rejects at first\n' > "$MAIN/CHANGELOG.md"
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -am "1.7.0"
+git -C "$MAIN" push --quiet origin main
+clean
+ready race-rejected race-splits-01-screen 163
+merge
+printf '#!/bin/bash\nwhile read -r _ _ ref; do\n  case "$ref" in refs/tags/*) echo "tags are closed" >&2; exit 1 ;; esac\ndone\n' \
+  > "$TMP/origin.git/hooks/pre-receive"
+chmod +x "$TMP/origin.git/hooks/pre-receive"
+output="$(merged)"
+status=$?
+expect "A tag the origin rejects is left here, with the merge recorded, saying the next run pushes it" '[ "$status" -eq 1 ] \
+  && [ "$(git -C "$MAIN" rev-parse 1.7.0)" = "$MERGE" ] && [ -z "$(git -C "$TMP/origin.git" tag -l 1.7.0)" ] \
+  && says "1.7.0 is tagged here but not pushed: record the merge again, which pushes it" \
+  && [ "$(stage S10)" = "completed" ] && [ -d "$WT" ]'
+rm "$TMP/origin.git/hooks/pre-receive"
+output="$(merged)"
+status=$?
+expect "The next run pushes the tag left here, and finishes" '[ "$status" -eq 0 ] \
+  && [ "$(git -C "$TMP/origin.git" rev-parse 1.7.0)" = "$MERGE" ] && says "as 1.7.0 and pushed it" && gone'
+
+# A tag here of another commit is refused, naming the one to delete, and the run after its deletion tags the merge
+printf '# Changelog\n\n## 1.8.0\n\n- A tag of another commit at first\n' > "$MAIN/CHANGELOG.md"
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -am "1.8.0"
+git -C "$MAIN" push --quiet origin main
+clean
+ready race-retagged race-splits-01-screen 164
+merge
+git -C "$MAIN" tag 1.8.0 "$MERGE~1"
+output="$(merged)"
+status=$?
+expect "A tag here of another commit is refused, naming the one to delete" '[ "$status" -eq 1 ] \
+  && [ -z "$(git -C "$TMP/origin.git" tag -l 1.8.0)" ] && says "1.8.0 is tagged here on" \
+  && says "delete that tag (git tag -d 1.8.0), then record the merge again" && [ -d "$WT" ]'
+git -C "$MAIN" tag -d 1.8.0 > /dev/null
+output="$(merged)"
+status=$?
+expect "The run after its deletion tags the merge" '[ "$status" -eq 0 ] \
+  && [ "$(git -C "$TMP/origin.git" rev-parse 1.8.0)" = "$MERGE" ] && says "as 1.8.0 and pushed it" && gone'
 
 echo
 if [ "$failures" -eq 0 ]; then

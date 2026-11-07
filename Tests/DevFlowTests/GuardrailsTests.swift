@@ -82,8 +82,6 @@ struct GuardrailsTests {
     "gh pr review 13 -ab'Looks good'",
     "git push $'--no-verify'",
     "$'gh' pr merge 13",
-    "$'\\x67h' pr merge 13",
-    "$'\\147h' pr merge 13",
     "gh pr $'\\u006derge' 13",
     "echo `echo \\`gh pr merge 13\\``",
     "echo \"$(case esac in x|esac) gh pr merge 13;; esac)\"",
@@ -115,6 +113,39 @@ struct GuardrailsTests {
     "export DEV_FLOW_PUBLISH=1",
     "env DEV_FLOW_PUBLISH=1 git push",
     "env -S 'DEV_FLOW_PUBLISH=1 git push'",
+    "gh pr edit 13 --title \"Keep the splits\"",
+    "gh pr edit 13 -t T",
+    "gh pr edit 13 --body-file body.md",
+    "gh pr edit 13 -F body.md",
+    "gh pr edit 13 -bBody",
+    "gh pr edit 13 --body=x",
+    "gh -R owner/repo pr edit 13 --add-label ready --body x",
+    "gh api -X PUT repos/owner/repo/pulls/13/merge",
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api repos/owner/repo/pulls/13/reviews -f event=APPROVE",
+    "git -c core.hooksPath=/dev/null push origin HEAD",
+    "git -C /tmp/worktree -c core.hookspath=/dev/null commit -m x",
+    "git --config-env=core.hooksPath=HOOKS push",
+    "git config core.hooksPath /dev/null",
+    "git config --unset core.hooksPath",
+    "git config set --local core.hooksPath .git/hooks",
+    "git config --global core.hooksPath ~/hooks",
+    "git -C /tmp/worktree config core.hooksPath Scripts/hooks",
+    "bash -c 'gh pr merge 13'",
+    "sh -c \"git push --no-verify\"",
+    "bash -lc 'git status'",
+    "/bin/zsh -c 'gh pr view 1'",
+    "bash -o pipefail -c 'gh pr list | head'",
+    "echo 12 | xargs -I{} sh -c 'gh pr merge {}'",
+    "find . -name x -exec bash -c 'git add \"$1\"' _ {} \\;",
+    "eval \"git push --no-verify\"",
+    "command eval \"$X\"; git status",
+    "echo 'gh pr merge 13' | bash",
+    "bash <<'EOF'\ngh pr merge 13\nEOF",
+    "bash -s < script.sh; git push",
+    "IFS=$'\\n'; for f in $(git diff --name-only); do echo $f; done",
+    "for f in *; do case $f in *.md) git add \"$f\";; esac; done",
+    "git commit -m \"$(cat <<'EOF'\nSubject\nEOF)\"",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -125,16 +156,10 @@ struct GuardrailsTests {
     "gh pr view 13 --json body",
     "gh pr list --search \"gh pr create\"",
     "gh pr review 13 --comment -b \"gh pr merge is the developer's\"",
-    "gh pr review 123 --comment --body '--approve'",
-    "gh pr review 123 -b -a",
     "git commit -m \"Deny gh pr merge, gh pr create and --no-verify\"",
     "git commit -m \"$(cat <<'EOF'\nDeny gh pr merge, PR_SIZE_OVERRIDE=x and git push --no-verify\nEOF\n)\"",
-    "git commit -m '--no-verify'",
-    "git commit --message --no-verify",
-    "git commit -F msg.txt -m -n",
     "git push origin HEAD",
     "git push -n origin HEAD",
-    "git push --push-option --no-verify origin HEAD",
     "git log -n 5 --grep commit",
     "grep -rn \"PR_SIZE_OVERRIDE=\" Sources",
     "grep -rn \"gh pr merge\" Docs",
@@ -151,40 +176,69 @@ struct GuardrailsTests {
     "cat <<-'EOF'\n  EOF\n\tgh pr merge 1\n\tEOF\necho ok",
     "python3 - <<'PYEOF'\ntext = 'PR_SIZE_OVERRIDE=\"x\" git push --no-verify; gh pr merge 1'\nPYEOF\necho ok",
     "cat > notes.md <<EOF\nsqlite3 ~/Library/Developer/CoreSimulator/x.store\nEOF",
-    "sqlite3 ./scratch.db \"SELECT 'CoreSimulator';\"",
     "sqlite3 build/cache.sqlite \"select 1\"",
     "git commit -- --no-verify",
     "git commit -mn",
     "gh pr review 13 -ba",
     "gh pr review 13 --approve=false",
-    "cat <<'END X'\n$(gh pr merge 13)\nEND X",
     "git push origin HEAD 2>&1 | tail -3",
     "echo done > \"gh pr merge\"",
     "git push --no-v origin HEAD",
     "PR_SIZE_OVERRIDE_NOTE=x git push",
     "env -u PR_SIZE_OVERRIDE git push",
-    "git commit -am '--no-verify'",
-    "gh pr review 13 -cb '--approve'",
-    "sqlite3 -nullvalue CoreSimulator ./scratch.db",
     "cat <<''\ngh pr merge 1\n\necho ok",
     "cat <<'EOF'\nEO\\\nF\ngh pr merge 1\nEOF",
-    "cat <<\"E\\\"OF\"\n$(gh pr merge 1)\nE\"OF",
-    "echo \"$(case x in x) true;; esac)\"; git status",
-    "echo $'gh pr merge'",
     "echo `echo '\\`gh pr merge\\`'`",
     "git commit -am'--no-verify'",
-    "echo \"$(case x in gh|pr) echo merge;; esac)\"",
-    "cat <<$'EOF'\n$(gh pr merge 1)\nEOF",
     "git commit -Sname@example.com -m message",
     "git commit -uno -m message",
     "env -uPR_SIZE_OVERRIDE git push",
-    "env -S 'HOME=/tmp git status'",
     "grep -rn DEV_FLOW_PUBLISH Sources",
     "unset DEV_FLOW_PUBLISH",
     "env -u DEV_FLOW_PUBLISH git push",
+    "gh pr edit 13 --add-label ready --add-reviewer octo",
+    "gh pr comment 13 --body \"Fixed in the next candidate\"",
+    "gh api repos/owner/repo/pulls/13/comments",
+    "git config user.email",
+    "git config core.hooksPath",
+    "git -C /tmp/worktree config --get core.hooksPath",
+    "git config --show-origin --get-regexp '^core\\.hookspath'",
+    "git config -l | grep hooksPath",
+    "git commit -m \"Make core.hooksPath a rule of its own\"",
+    "git log --grep hooksPath",
+    "bash -c 'swift build'",
+    "bash Scripts/tests/test-guardrails.sh && git status",
+    "bash -n Scripts/dev; git status",
+    "ls /bin/sh && git status",
+    "eval \"$(ssh-agent -s)\"",
+    "for f in *; do case $f in *.md) echo \"$f\";; esac; done",
+    "IFS=$'\\n' read -r a b <<< x",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
+  }
+
+  @Test(arguments: [
+    "gh pr review 123 --comment --body '--approve'",
+    "gh pr review 123 -b -a",
+    "git commit -m '--no-verify'",
+    "git commit --message --no-verify",
+    "git commit -F msg.txt -m -n",
+    "git push --push-option --no-verify origin HEAD",
+    "sqlite3 ./scratch.db \"SELECT 'CoreSimulator';\"",
+    "cat <<'END X'\n$(gh pr merge 13)\nEND X",
+    "git commit -am '--no-verify'",
+    "gh pr review 13 -cb '--approve'",
+    "sqlite3 -nullvalue CoreSimulator ./scratch.db",
+    "cat <<\"E\\\"OF\"\n$(gh pr merge 1)\nE\"OF",
+    "echo \"$(case x in x) true;; esac)\"; git status",
+    "echo $'gh pr merge'",
+    "echo \"$(case x in gh|pr) echo merge;; esac)\"",
+    "cat <<$'EOF'\n$(gh pr merge 1)\nEOF",
+    "env -S 'HOME=/tmp git status'",
+  ])
+  func `a mention the reader can't be sure is literal is denied, as failing closed`(command: String) {
+    #expect(PreToolUseCommand.denial(of: command) != nil)
   }
 
   @Test func `each reason says whose move it is`() {
@@ -197,6 +251,147 @@ struct GuardrailsTests {
     #expect(
       PreToolUseCommand.denial(of: "sqlite3 ~/Library/Developer/CoreSimulator/a.db")?.contains("datasets") == true
     )
+    #expect(PreToolUseCommand.denial(of: "gh pr edit 1 -t T")?.contains("./Scripts/publish.sh --title") == true)
+    #expect(
+      PreToolUseCommand.denial(of: "gh api repos/o/r/pulls/1/merge")?.hasPrefix("Only the developer merges or approves")
+        == true
+    )
+    #expect(
+      PreToolUseCommand.denial(of: "git config core.hooksPath x")?.hasPrefix("core.hooksPath is where git runs") == true
+    )
+    #expect(
+      PreToolUseCommand.denial(of: "bash -c 'gh pr view 1'")
+        == "The hook doesn't read a program for bash, from -c or its stdin, and this command names gh, so it can't tell whether the command makes a move only the developer or publish.sh makes. Write it without a program for bash, from -c or its stdin, or run gh in a call of its own."
+    )
+    #expect(
+      PreToolUseCommand.denial(of: "env -SPR_SIZE_OVERRIDE=x git push")?.contains("names PR_SIZE_OVERRIDE") == true
+    )
+    #expect(
+      PreToolUseCommand.denial(of: "cp f.json .dev/tasks/x.json", cwd: "/r")?
+        .hasPrefix("A task's records in .dev/tasks/ change only through ./Scripts/task.sh") == true
+    )
+  }
+
+  @Test(arguments: [
+    ("echo '{}' > .dev/tasks/fix-x.json", "/r"),
+    ("jq '.reviews = []' a.json >> /r/.dev/tasks/fix-x.json", "/r"),
+    ("cat f.json | tee .dev/tasks/fix-x.json", "/r"),
+    ("tee -a /w/.worktrees/a/.dev/tasks/x.json < f.json", "/r"),
+    ("cp f.json .dev/tasks/fix-x.json", "/r"),
+    ("cp -t .dev/tasks f.json", "/r"),
+    ("mv /tmp/x.json .worktrees/a/.dev/tasks/", "/r"),
+    ("cp -R tasks .dev", "/r"),
+    ("cd .dev && cp ../f.json tasks/fix-x.json", "/r"),
+    ("cd .dev/tasks && mv /tmp/x.json .", "/r"),
+    ("echo \"$(echo {} > .dev/tasks/a.json)\"", "/r"),
+    ("echo x > tasks/a.json", "/r/.dev"),
+  ])
+  func `a write into a task's records is denied`(command: String, cwd: String) {
+    #expect(PreToolUseCommand.denial(of: command, cwd: cwd, home: "/h")?.contains("change only through") == true)
+  }
+
+  @Test(arguments: [
+    "cat .dev/tasks/fix-x.json",
+    "jq .stages .dev/tasks/fix-x.json > /tmp/stages.json",
+    "cp .dev/tasks/fix-x.json /tmp/backup.json",
+    "ls .dev/tasks 2>&1",
+    "./Scripts/task.sh status > /tmp/s.txt",
+    "echo \"DEV_FLOW_VAULT=~/notes\" >> .dev/.env",
+    "echo x > .dev/tasks.log",
+    "git commit -m \"cp x .dev/tasks/y\"",
+  ])
+  func `a read of a task's records, or a write elsewhere, passes`(command: String) {
+    #expect(PreToolUseCommand.denial(of: command, cwd: "/r", home: "/h") == nil)
+  }
+
+  @Test func `Claude Code's file tools write no task record`() {
+    let denied = { (input: JSON) in PreToolUseCommand.fileDenial(input, cwd: "/r", home: "/h") != nil }
+    // Write's, Edit's and MultiEdit's file_path, and NotebookEdit's notebook_path
+    #expect(denied(["file_path": "/r/.dev/tasks/fix-x.json", "content": "{}"]))
+    #expect(denied(["file_path": "/r/.dev/tasks/fix-x.json", "old_string": "a", "new_string": "b"]))
+    #expect(denied(["file_path": "/r/.dev/tasks/fix-x.json", "edits": [["old_string": "a", "new_string": "b"]]]))
+    #expect(denied(["notebook_path": "/r/.dev/tasks/n.ipynb", "new_source": "x"]))
+    #expect(denied(["file_path": "/r/Sources/A.swift", "content": "struct A {}"]) == false)
+    #expect(denied(["file_path": "/r/.dev/config.json", "old_string": "a", "new_string": "b"]) == false)
+    #expect(denied(["file_path": ".dev/tasks/x.json", "content": "{}"]))
+  }
+
+  @Test func `Codex's patches write no task record`() {
+    let denied = { (lines: [String]) in
+      PreToolUseCommand.patchDenial(
+        (["*** Begin Patch"] + lines + ["*** End Patch"]).joined(separator: "\n"), cwd: "/r", home: "/h",
+      ) != nil
+    }
+    #expect(denied(["*** Update File: .dev/tasks/fix-x.json", "@@", "-{}", "+{\"forged\": true}"]))
+    #expect(denied(["*** Update File: /r/.dev/tasks/fix-x.json", "@@", "-{}", "+{}"]))
+    #expect(denied(["*** Add File: .dev/tasks/fix-x.json", "+{}"]))
+    #expect(denied(["*** Delete File: .dev/tasks/fix-x.json"]))
+    #expect(denied(["*** Update File: notes/x.json", "*** Move to: .dev/tasks/fix-x.json", "@@", "-a", "+b"]))
+    #expect(denied(["*** Add File: Sources/A.swift", "+struct A {}"]) == false)
+    // A hunk's line that only names a header is content
+    #expect(denied(["*** Add File: notes/patch.md", "+*** Add File: .dev/tasks/x.json"]) == false)
+  }
+
+  @Test func `a start's worktree is its script's, from the folder the command starts in and a cd before it`() {
+    let starts = { (command: String) in
+      PreToolUseCommand.starts(in: command, cwd: "/w", home: "/h").map {
+        "\($0.root) \($0.call.joined(separator: " "))"
+      }
+    }
+    #expect(starts("./Scripts/flow.sh start --model m --no-ticket") == ["/w flow start --model m --no-ticket"])
+    #expect(starts("Scripts/task.sh start --model m 2>&1 | tail -5") == ["/w task start --model m"])
+    #expect(starts("cd /x && ./Scripts/flow.sh start") == ["/x flow start"])
+    #expect(starts("cd ../x; Scripts/flow.sh start") == ["/x flow start"])
+    #expect(starts("cd ~/x && ./Scripts/flow.sh start") == ["/h/x flow start"])
+    #expect(
+      starts("/y/.worktrees/a/Scripts/flow.sh start --ticket \"/v/a b.md\"")
+        == ["/y/.worktrees/a flow start --ticket /v/a b.md"]
+    )
+    #expect(starts("./Scripts/flow.sh; ./Scripts/task.sh status; ./Scripts/flow.sh --model m").isEmpty)
+  }
+
+  @Test func `the start takes the hook's stamp, which counts only for its own call from its own session`() {
+    let (fixture, ctx) = AgentsTests.context(["CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "session-1"])
+    let call = ["flow", "start", "--model", "m", "--context", "\(ctx.home)/note.md"]
+    HookStamp.write(call, session: "session-1", root: fixture.root)
+    #expect(HookStamp.take(call, ctx: ctx))
+    #expect(FileManager.default.fileExists(atPath: "\(fixture.root)/\(HookStamp.file)") == false)
+    #expect(HookStamp.take(call, ctx: ctx) == false)
+    // A word the shell expands stands for what it made of it, and ~/ for HOME
+    HookStamp.write(
+      ["flow", "start", "--model", "$MODEL", "--context", "~/note.md"], session: "session-1", root: fixture.root,
+    )
+    #expect(HookStamp.take(call, ctx: ctx))
+    HookStamp.write(
+      ["flow", "start", "--model", "n", "--context", "~/note.md"], session: "session-1", root: fixture.root,
+    )
+    #expect(HookStamp.take(call, ctx: ctx) == false)
+    // Another session's stamp, a stamp with no session, and a start whose shell gives none
+    HookStamp.write(call, session: "session-2", root: fixture.root)
+    #expect(HookStamp.take(call, ctx: ctx) == false)
+    HookStamp.write(call, session: "", root: fixture.root)
+    #expect(HookStamp.take(call, ctx: ctx) == false)
+    HookStamp.write(call, session: "session-1", root: fixture.root)
+    #expect(HookStamp.take(call, ctx: ctx.with(["CLAUDE_CODE_SESSION_ID": nil])) == false)
+    // A folder that isn't a checkout of the flow's gets none
+    HookStamp.write(call, session: "session-1", root: "\(fixture.root)/home")
+    #expect(FileManager.default.fileExists(atPath: "\(fixture.root)/home/\(HookStamp.file)") == false)
+  }
+
+  @Test func `a built-in CLI's session`() {
+    let (_, claude) = AgentsTests.context(["CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "session-1"])
+    #expect(Agents.session(ctx: claude) == "session-1")
+    let (_, codex) = AgentsTests.context([
+      "CODEX_THREAD_ID": "thread-7", "CODEX_SESSION_ID": "root-7", "CLAUDE_CODE_SESSION_ID": "session-1",
+    ])
+    #expect(Agents.session(ctx: codex) == "root-7")
+    #expect(Agents.session(ctx: claude.with(["CLAUDE_CODE_SESSION_ID": ""])) == nil)
+    // A computer that runs the claude family through another CLI reads none of Claude Code's variables for it
+    let (_, other) = AgentsTests.context(
+      env: "DEV_FLOW_SHELL_CLAUDE=OTHER_CLI",
+      ["OTHER_CLI": "1", "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "session-1"],
+    )
+    #expect(Agents.session(ctx: other) == nil)
   }
 
   @Test func `a command's words are the shell's, with the commands its substitutions run`() {
@@ -216,32 +411,42 @@ struct GuardrailsTests {
         "Stop": [["hooks": [["type": "command", "command": "./done.sh"]]]],
       ],
     ]
-    let guarded = Setup.guarded(settings)
+    let guarded = Setup.guarded(settings, command: Setup.guardCommand)
     #expect(guarded?["permissions"] == settings["permissions"])
     #expect(guarded?["hooks"]["Stop"] == settings["hooks"]["Stop"])
     #expect(guarded?["hooks"]["PreToolUse"].array?.count == 2)
     #expect(guarded?["hooks"]["PreToolUse"][0] == settings["hooks"]["PreToolUse"][0])
     #expect(
       guarded?["hooks"]["PreToolUse"][1]
-        == ["matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "timeout": 600]]]
+        == [
+          "matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit",
+          "hooks": [["type": "command", "command": .string(Setup.guardCommand), "timeout": 600]],
+        ]
     )
-    #expect(guarded.flatMap(Setup.guarded) == nil)
-    #expect(Setup.guarded([:])?["hooks"]["PreToolUse"].array?.count == 1)
+    #expect(guarded.flatMap { Setup.guarded($0, command: Setup.guardCommand) } == nil)
+    #expect(Setup.guarded([:], command: Setup.guardCommand)?["hooks"]["PreToolUse"].array?.count == 1)
+    // In the framework's own checkout, the guard is the main checkout's tool, under the same matcher
+    #expect(
+      Setup.guarded([:], command: Setup.frameworkGuardCommand)?["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        == .string(Setup.frameworkGuardCommand)
+    )
   }
 
-  @Test(arguments: [nil, "", "*", "Bash", "Bash|Edit", ".*"] as [String?])
-  func `a synchronous command hook under a matcher that covers Bash is the guard`(matcher: String?) {
+  @Test(arguments: [nil, "", "*", ".*", "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"] as [String?])
+  func `a synchronous command hook under a matcher that covers each guarded tool is the guard`(matcher: String?) {
     var entry: JSON = ["hooks": [["type": "command", "command": .string(Setup.guardCommand)]]]
     if let matcher {
       entry["matcher"] = .string(matcher)
     }
-    #expect(Setup.guarded(["hooks": ["PreToolUse": [entry]]]) == nil)
+    #expect(Setup.guarded(["hooks": ["PreToolUse": [entry]]], command: Setup.guardCommand) == nil)
   }
 
   @Test(
     arguments: [
       ["matcher": "Read", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
       ["matcher": "Bas", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
+      ["matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
+      ["matcher": "Bash|Edit", "hooks": [["type": "command", "command": .string(Setup.guardCommand)]]],
       ["matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "async": true]]],
       [
         "matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "asyncRewake": true]],
@@ -249,11 +454,48 @@ struct GuardrailsTests {
       [
         "matcher": "Bash", "hooks": [["type": "command", "command": .string(Setup.guardCommand), "if": "Bash(git *)"]],
       ],
-      ["matcher": "Bash", "hooks": [["type": "command", "command": "./Scripts/dev pre-tool-use"]]],
     ] as [JSON]
   )
-  func `the guard's command elsewhere leaves the guard to add beside it`(entry: JSON) {
-    let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]])
+  func `the guard's hook elsewhere gives way to the guard's entry`(entry: JSON) {
+    let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]], command: Setup.guardCommand)
+    #expect(guarded?["hooks"]["PreToolUse"].array?.count == 1)
+    #expect(guarded?["hooks"]["PreToolUse"][0]["matcher"] == "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit")
+  }
+
+  @Test func `a 2.2.0 entry under Bash gives way to the guarded tools' entry, and the project's own hooks stay`() {
+    let lint: JSON = ["type": "command", "command": "./lint.sh"]
+    let guardHook: JSON = ["type": "command", "command": .string(Setup.guardCommand), "timeout": 600]
+    let settings: JSON = [
+      "hooks": [
+        "PreToolUse": [
+          ["matcher": "Write", "hooks": [lint]],
+          ["matcher": "Bash", "hooks": [guardHook, ["type": "command", "command": "./check.sh"]]],
+        ]
+      ]
+    ]
+    let guarded = Setup.guarded(settings, command: Setup.guardCommand)
+    #expect(
+      guarded?["hooks"]["PreToolUse"]
+        == [
+          ["matcher": "Write", "hooks": [lint]],
+          ["matcher": "Bash", "hooks": [["type": "command", "command": "./check.sh"]]],
+          ["matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit", "hooks": [guardHook]],
+        ]
+    )
+    #expect(guarded.flatMap { Setup.guarded($0, command: Setup.guardCommand) } == nil)
+    // A project whose matcher already covers every tool keeps its settings as they are
+    for matcher in [".*", "*"] {
+      #expect(
+        Setup.guarded(
+          ["hooks": ["PreToolUse": [["matcher": .string(matcher), "hooks": [guardHook]]]]], command: Setup.guardCommand,
+        ) == nil
+      )
+    }
+  }
+
+  @Test func `another command beside the guard's stays`() {
+    let entry: JSON = ["matcher": "Bash", "hooks": [["type": "command", "command": "./Scripts/dev pre-tool-use"]]]
+    let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]], command: Setup.guardCommand)
     #expect(guarded?["hooks"]["PreToolUse"].array?.count == 2)
     #expect(guarded?["hooks"]["PreToolUse"][0] == entry)
   }

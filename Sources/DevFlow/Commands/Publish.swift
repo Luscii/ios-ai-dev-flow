@@ -94,6 +94,10 @@ public enum PublishCommand {
     try refuse(problems)
     // A branch that doesn't merge cleanly into origin/main is neither pushed nor published
     try ctx.requireMergeable()
+    // Nor is a size past the limit the developer hasn't approved. Their own run with PR_SIZE_OVERRIDE records the
+    // approval on the task, so the state is read again, for the report to show it
+    let size = try PRSizeCommand.check(ctx, commit: commit)
+    state = try task.load()
 
     // The screenshots: captures of this candidate only, each with alt text. An update of a PR that already shows
     // this candidate's screenshots keeps them unless new ones are named, rather than asking for them again
@@ -149,18 +153,19 @@ public enum PublishCommand {
     }
 
     // An update once the developer's review started returns the task to the PR stage itself, as task.sh back PR would
-    if state.stageStatus("S9") != "pending", state.stageStatus("S10") == "pending" {
-      try task.back(to: "PR", reason: "publish.sh updates PR #\(pr) with candidate \(candidateID)")
-    }
-    // The PR stage starts only while S8 still passes the candidate the worktree holds
-    try task.update { state in
-      try state.setStage(
-        "PR", "active", reason: "", candidate: "", designSha: task.designSha(state), detected: [],
-        head: task.headCommit(),
-        material: task.material(state),
+    var started = state
+    if started.stageStatus("S9") != "pending", started.stageStatus("S10") == "pending" {
+      try started.back(
+        to: "PR", reason: "publish.sh updates PR #\(pr) with candidate \(candidateID)", fixes: [], by: "",
       )
     }
-    state = try task.load()
+    // The PR stage starts only while S8 still passes the candidate the worktree holds
+    try started.setStage(
+      "PR", "active", reason: "", designSha: task.designSha(state), detected: [], head: task.headCommit(),
+      material: task.material(state),
+    )
+    // Both on a copy of the state, saved once every refusal below has passed, so a refused publish changes nothing
+    state = started
 
     // The body: the template's sections, from --body or the PR, and the report of the candidate. A body gh
     // can't read stops the update here, before the push, rather than replace the PR's with the report alone.
@@ -213,7 +218,7 @@ public enum PublishCommand {
       }
     }
     // The report quotes the review's words, which mustn't break the body's rules either
-    let report = try report(state, images: images).map(PublishLint.neutralize)
+    let report = try report(state, images: images, size: size).map(PublishLint.neutralize)
     // The body's closing attribution stays its last line, after the report
     var sections = trim(kept)
     var attribution: [String] = []
@@ -224,26 +229,31 @@ public enum PublishCommand {
     let text =
       (sections + [""] + [reportStart] + trim(report) + [reportEnd] + attribution).joined(separator: "\n") + "\n"
     // The body as GitHub will get it: its sections against the template and the candidate, and all of it against
-    // what never goes on a PR
-    let flags = try flagChanges(ctx)
-    let facts = try PublishLint.Facts(
-      size: PRSizeCommand.count(ctx, commit: commit), ticket: state.ticket.map { $0.isEmpty ? "" : noteName($0) },
-      schema: state.classifiedRisks.contains("schema"), flagCases: flags.cases, gating: flags.gating,
+    // what never goes on a PR. The Flags rule reads the flags the task's config names, as the gates read theirs
+    let flags = try flagChanges(ctx, config: state.config, commit: commit)
+    let facts = PublishLint.Facts(
+      size: size, ticket: state.ticket.map { $0.isEmpty ? "" : noteName($0) },
+      schema: state.classifiedRisks.contains("schema"), flags: flags,
     )
     try refuse(
       PublishLint.body(sections.joined(separator: "\n"), template: template(ctx), facts: facts)
         + PublishLint.forbidden(text)
     )
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
+    // The PR stage's start, saved right before the push, the first thing that changes
+    try task.save(state)
 
     Log.step("Pushing candidate \(candidateID) (\(commit.prefix(7)))")
     // With a lease: a candidate rebased on main replaces the PR's branch, as long as the branch is where this
-    // worktree last saw it. The marker tells the pre-push hook the push is publish's
+    // worktree last saw it, with no commit this worktree never took in, as one the developer added on GitHub and a
+    // fetch brought here. The marker tells the pre-push hook the push is publish's
     let pushed = ctx.with([PrePushCommand.marker: "1"]).run([
-      "git", "push", "-u", "--force-with-lease", "origin", "HEAD",
+      "git", "push", "-u", "--force-with-lease", "--force-if-includes", "origin", "HEAD",
     ])
     if pushed != 0 {
-      throw Exit(pushed)
+      throw Failure(
+        "git push exited with \(pushed), so nothing was published. A push refused as stale, or as updated since, means origin's \(branch) has commits this worktree doesn't, such as one the developer added on GitHub: ask the developer, then take them in (git pull --rebase origin \(branch)) and go through the flow again."
+      )
     }
 
     // gh reads the body's image references relative to its folder, so it runs from there with the same names
@@ -270,7 +280,14 @@ public enum PublishCommand {
     // another, and gets the same housekeeping, since the candidate is pushed either way
     try task.update { try $0.published(number: Int(pr) ?? 0, url: url, complete: published.succeeded) }
 
-    try MarkViewedCommand.run([pr], ctx: ctx)
+    // GitHub can be slow to show the push, which mark-viewed waits for: its failure is reported once the review
+    // material is written, since the PR is published either way
+    var unviewed: Error?
+    do {
+      try MarkViewedCommand.run([pr], ctx: ctx)
+    } catch {
+      unviewed = error
+    }
     // The captures' page is the candidate's: an earlier candidate's goes, and only one that changes a screen gets
     // its own, for the developer and the PR's reviewer
     let review = "\(ctx.root)/\(Project.folder)/review/\(pr)"
@@ -295,6 +312,12 @@ public enum PublishCommand {
     }
     if published.succeeded == false {
       throw Failure("PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it.")
+    }
+    if let unviewed {
+      FlowCommand.report(unviewed)
+      throw Failure(
+        "PR #\(pr) is published\(page.isEmpty ? "" : ", with its captures' page at \(page)"), but its uncounted files aren't ticked as viewed. Once GitHub shows the push, tick them: ./Scripts/mark-viewed.sh \(pr)"
+      )
     }
     Log.success(
       "Candidate \(candidateID) is PR #\(pr): \(url). The developer reviews it next (S9), and only the developer merges."
@@ -328,13 +351,14 @@ public enum PublishCommand {
     candidate writes there the captures' page, every capture with its caption, and prints its path. The page
     never goes on the PR.
 
-    It refuses, before anything is pushed: a title with a type prefix (feat:) or a trailing period, the given
+    It refuses, before anything is pushed, changing nothing in the task: a size past the limit the developer
+    hasn't approved, in a pr-size.sh run of theirs; a title with a type prefix (feat:) or a trailing period, the given
     one or the PR's own; a body missing a heading of the PR template, keeping an HTML comment, linking an
     Artifact, or mentioning @claude or @codex; a Size other than pr-size's count; a Ticket that doesn't name
     the note the task started with, or isn't None for --no-ticket; a Schema change that isn't No or Yes as
-    the classification's schema risk says; a Flags that says None while the diff adds or removes a
-    DevelopmentFlag case, or names one while it neither does nor changes a line calling isEnabled(. --ticket
-    defaults to the task's ticket.
+    the classification's schema risk says; and, when the task's config names its development flags, a Flags
+    that says None while the diff adds or removes a case of flags.type, or names one while it neither does nor
+    changes a line calling flags.gate. --ticket defaults to the task's ticket.
 
     Options:
       -h, --help    Show this help message
@@ -342,7 +366,7 @@ public enum PublishCommand {
 
   /// The report of the candidate: its commit, its checks, where the time went, the review's outcomes, and
   /// each finding fixed, decided by the developer, or deferred
-  static func report(_ state: TaskState, images: String) throws -> [String] {
+  static func report(_ state: TaskState, images: String, size: Int) throws -> [String] {
     let candidate = state.lastCandidate
     let s7 = try state.stage("S7")
     // The review the report describes: the candidate's, or for a change the developer asked for, the last one before it
@@ -393,12 +417,22 @@ public enum PublishCommand {
       "",
       "**Local checks**, run on `\(short(candidate["commit"]))` on the developer's computer, not GitHub CI: \(checks.joined(separator: ", ")).",
       "",
-      "**Timings**: \(timings).",
-      "",
     ]
+    let approval = state.sizeApproval
+    if let limit = approval["limit"].int, size > limit {
+      lines += [
+        "**Size**: \(size) counted lines, past the \(limit)-line limit, which the developer approved up to \(approval["count"].int ?? 0) lines on \((approval["at"].string ?? "").prefix(10)): \(sentence(approval["reason"].string ?? ""))",
+        "",
+      ]
+    }
+    lines += ["**Timings**: \(timings).", ""]
     let reviewer = "\(who["model"].string ?? "") at \(who["effort"].string ?? "")"
     if let reason = who["reason"].string {
       lines.append("**Same-family reviewer**, as the config allows: \(sentence(reason))")
+      lines.append("")
+    }
+    if let none = state.json["hook"]["none"].string {
+      lines.append("**Started without the agents' hook**, which saw no start of the task: \(sentence(none))")
       lines.append("")
     }
     if directed != .null {

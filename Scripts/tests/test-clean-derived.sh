@@ -25,6 +25,8 @@ git -C "$MAIN" add -A
 git -C "$MAIN" -c user.name=test -c user.email=test@example.com commit -q -m "base"
 git -C "$MAIN" worktree add --quiet -b feat/merged "$MAIN/.worktrees/merged"
 git -C "$MAIN" worktree add --quiet -b feat/other "$MAIN/.worktrees/other"
+# The workspace each checkout generates under Tuist, which names its DerivedData folder
+mkdir "$MAIN/Summit.xcworkspace" "$MAIN/.worktrees/merged/Summit.xcworkspace" "$MAIN/.worktrees/other/Summit.xcworkspace"
 
 DERIVED_DATA="$TMP/home/Library/Developer/Xcode/DerivedData"
 

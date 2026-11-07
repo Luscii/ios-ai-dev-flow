@@ -1,6 +1,6 @@
 ## Ticket
 
-<!-- Obsidian ticket note name, e.g. hyrox-03-race-form. "None" for an unticketed chore. -->
+<!-- The ticket note's name, without .md. "None" for an unticketed chore. -->
 
 ## Why
 
@@ -12,7 +12,7 @@
 
 ## Flags
 
-<!-- Development flags added, gated, or deleted, and how to turn them on: developer tools or `./Scripts/run.sh --flag <name>`. "None" if no flag is involved. -->
+<!-- Development flags added, gated, or deleted, and how to turn them on. "None" if no flag is involved. -->
 
 ## Schema change
 
@@ -20,8 +20,8 @@
 
 ## Size
 
-<!-- From ./Scripts/pr-size.sh: "<N> / 300 added lines of logic and infrastructure". Up to 500 is fine; above that, the reason the developer approved. -->
+<!-- ./Scripts/pr-size.sh's line: "<N> / <target> added lines of logic and infrastructure". Past the size limit, the report below shows the developer's approval. -->
 
 ## How to verify
 
-<!-- Steps to see the change working, and what check.sh, build.sh, test.sh, and validate-ui covered. -->
+<!-- Steps to see the change working, and what the project's checks and any UI validation covered. -->

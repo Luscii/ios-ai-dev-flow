@@ -102,6 +102,28 @@ lines 11 > Skills/process/new-skill/SKILL.md
 lines 900 > Docs/CloudKitSync.md
 check "scripts, build and tool config, prompts, and the development process, the framework's skills included, count" 0 69 ./Scripts/pr-size.sh
 
+# A config without the size patterns: no app's layout is a rule, and 2.2.0's frozenSnapshots is read no more
+new_repo
+jq '.size = {target: 300, limit: 500, frozenSnapshots: "ModelKit/"}' .dev/config.json > .dev/next.json \
+  && mv .dev/next.json .dev/config.json
+commit_all "The size rules 2.2.0 read" && git update-ref refs/remotes/origin/main HEAD
+mkdir -p TestSupportKit/Sources/TestSupportKit Kit/Sources/Kit/Resources
+lines 10 > TestSupportKit/Sources/TestSupportKit/Helper.swift
+lines 5 > Kit/Sources/Kit/Resources/prompt.txt
+lines 20 > ModelKit/Sources/ModelKit/Models/Schema/Workout_1_2_0.swift
+check "A config without the size patterns counts a test-helper package and a frozen snapshot, and no text file under Sources/, with 2.2.0's frozenSnapshots read no more" \
+  0 30 ./Scripts/pr-size.sh
+
+# What size.counted names counts whatever its kind, as dev-flow's config counts its templates, and a test there
+# still doesn't
+new_repo
+jq '.size.counted = "^Templates/"' .dev/config.json > .dev/next.json && mv .dev/next.json .dev/config.json
+commit_all "Count the templates" && git update-ref refs/remotes/origin/main HEAD
+mkdir -p Templates/Tool/Tests/ToolTests
+lines 12 > Templates/AGENTS.md
+lines 40 > Templates/Tool/Tests/ToolTests/ToolTests.swift
+check "A template size.counted names counts whatever its kind, and a test under it doesn't" 0 12 ./Scripts/pr-size.sh
+
 new_repo
 git rm -q Kit/Sources/Kit/Big.swift
 check "deletions are free" 0 0 ./Scripts/pr-size.sh

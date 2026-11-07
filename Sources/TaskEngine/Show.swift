@@ -10,6 +10,9 @@ extension TaskState {
     lines.append("\(json["task"].string ?? "") (\(kind), started \(json["created"].string ?? ""))")
     let reason = json["reviewer"]["reason"].string.map { ", of the session's own family: \($0)" } ?? ""
     lines.append("Session: \(session). Reviewer: \(reviewer)\(reason).")
+    if let none = json["hook"]["none"].string {
+      lines.append("Started without the agents' hook seeing it: \(none)")
+    }
     let classification = json["classification"]
     if classification != .null {
       var line = "Classification: \(classification["design"].bool == true ? "design" : "routine")"
@@ -34,6 +37,11 @@ extension TaskState {
     }
     if json["pr"] != .null {
       lines.append("PR: #\(json["pr"]["number"].int ?? 0), \(json["pr"]["url"].string ?? "")")
+    }
+    if sizeApproval != .null {
+      lines.append(
+        "Size: past the \(sizeApproval["limit"].int ?? 0)-line limit, approved by the developer up to \(sizeApproval["count"].int ?? 0) counted lines: \(sizeApproval["reason"].string ?? "")"
+      )
     }
     if json["directed"] != .null {
       lines.append(

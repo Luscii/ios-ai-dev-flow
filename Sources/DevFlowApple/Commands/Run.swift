@@ -10,28 +10,34 @@ public struct LaunchOptions {
   /// Every other argument, for the target options
   public var rest: [String] = []
 
-  /// The DevelopmentFlag source, or the one DEVELOPMENT_FLAG_SOURCE names
-  public static func source(_ ctx: Context) -> String {
-    ctx.environment["DEVELOPMENT_FLAG_SOURCE"].flatMap { $0.isEmpty ? nil : $0 }
-      ?? "\(ctx.root)/FeatureFlagKit/Sources/FeatureFlagKit/DevelopmentFlag.swift"
-  }
-
-  /// The DevelopmentFlag case names
-  public static func flagNames(in source: String, _ ctx: Context) -> [String] {
-    let pattern = #"^\s*case\s+([A-Za-z_][A-Za-z0-9_]*)"#
-    guard let regex = try? NSRegularExpression(pattern: pattern) else {
-      return []
+  /// The development flags, sorted: the cases of the enum the config's flags.type names, wherever this checkout's
+  /// Swift sources outside tests declare it, as publish's Flags rule reads them. git lists the sources, so no other
+  /// worktree's are read
+  public static func flagNames(_ ctx: Context) throws -> [String] {
+    let project = ctx.project
+    guard let type = project.flagType else {
+      throw Failure(
+        "--flag needs the project's development flags: name their enum and the call a gate reads one with in .dev/config.json, as \"flags\": {\"type\": <enum>, \"gate\": <call>}"
+      )
     }
 
-    return (ctx.lines(of: source) ?? []).compactMap { line in
-      guard let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-        let range = Range(match.range(at: 1), in: line)
-      else {
-        return nil
+    let declaration = #"\benum\s+"# + NSRegularExpression.escapedPattern(for: type) + #"\b"#
+    var names = Set<String>()
+    for path in ctx.paths(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.swift"])
+    where CountedFiles.isTest(path, project: project) == false {
+      if let source = try? String(contentsOfFile: "\(ctx.root)/\(path)", encoding: .utf8),
+        source.range(of: declaration, options: .regularExpression) != nil
+      {
+        names.formUnion(PublishLint.flagCases(in: source, type: type))
       }
-
-      return String(line[range])
     }
+    guard names.isEmpty == false else {
+      throw Failure(
+        "No case of \(type), the enum flags.type names in .dev/config.json, in this checkout's Swift sources outside tests"
+      )
+    }
+
+    return names.sorted()
   }
 
   /// Exits on an unknown development flag
@@ -44,9 +50,7 @@ public struct LaunchOptions {
         options.noICloud = true
 
       case "--flag":
-        let source = source(ctx)
-        try ctx.requireFile(source)
-        let names = flagNames(in: source, ctx)
+        let names = try flagNames(ctx)
         // Compare the whole name literally, never as a pattern
         let flag = rest.popFirst() ?? ""
         guard flag.isEmpty == false, names.contains(flag) else {
@@ -76,8 +80,9 @@ public enum RunCommand {
     let launch = try LaunchOptions.parse(arguments, ctx)
     let appName = ctx.project.name
     let bundleID = ctx.project.devBundleID
+    let configuration = ctx.project.configuration
     let prefix = ctx.project.environmentPrefix
-    let target = try Simulators.Target.parse(launch.rest, script: "run.sh", usage: usage)
+    let target = try Simulators.Target.parse(launch.rest, script: "run.sh", usage: usage, ctx)
     let flags = launch.flags.joined(separator: ",")
     let start = Date()
 
@@ -88,7 +93,7 @@ public enum RunCommand {
 
       try ctx.requireXcodeTool("devicectl")
       Log.step("Looking for \(appName).app in DerivedData (iphoneos)...")
-      guard let appPath = Xcode.app(named: appName, configuration: Xcode.configuration, sdk: "iphoneos", ctx) else {
+      guard let appPath = Xcode.app(named: appName, configuration: configuration, sdk: "iphoneos", ctx) else {
         throw Exit(1)
       }
 
@@ -132,7 +137,7 @@ public enum RunCommand {
 
     if target.useMac {
       Log.step("Looking for \(appName).app in DerivedData (macOS)...")
-      guard let appPath = Xcode.app(named: appName, configuration: Xcode.configuration, sdk: "macosx", ctx) else {
+      guard let appPath = Xcode.app(named: appName, configuration: configuration, sdk: "macosx", ctx) else {
         throw Exit(1)
       }
 
@@ -169,7 +174,7 @@ public enum RunCommand {
     try ctx.requireXcodeTool("simctl")
     try Simulators.require(simulator, ctx)
     Log.step("Looking for \(appName).app in DerivedData...")
-    guard let appPath = Xcode.app(named: appName, configuration: Xcode.configuration, ctx) else {
+    guard let appPath = Xcode.app(named: appName, configuration: configuration, ctx) else {
       throw Exit(1)
     }
 
@@ -240,10 +245,10 @@ public enum RunCommand {
       -h, --help               Show this help message
       -d, --device [UUID]      Run on a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Run on a specific simulator
-      -m, --mac                Run the Mac build (build.sh --mac first)
+      -m, --mac                Run the Mac build (build.sh --mac first), the default for a Mac-only app
           --no-icloud          DEBUG: launch with CloudKit sync disabled (local-only)
-          --flag <name>        Turn on a development flag (repeatable). It stays on across
-                               relaunches until switched off in developer tools.
+          --flag <name>        Turn on a development flag, a case of the config's flags.type (repeatable).
+                               It stays on across relaunches until switched off in developer tools.
 
     Environment:
       DEBUG=1                  Enable verbose output

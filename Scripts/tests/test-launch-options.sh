@@ -1,6 +1,6 @@
 #!/bin/bash
-# Regression tests for run.sh's launch options: an unknown development flag is refused before any simulator
-# step. What the options parse to is the tool's LaunchOptions, with its own Swift tests.
+# Regression tests for run.sh's launch options, in a stand-in checkout: an unknown development flag is refused before
+# any simulator step. What the options parse to is the tool's LaunchOptions, with its own Swift tests.
 #
 # Usage: ./Scripts/tests/test-launch-options.sh
 
@@ -13,9 +13,16 @@ failures=0
 # The tool the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 
-# A DevelopmentFlag source with two flags, independent of the real enum's cases
-FIXTURE="$TMP/DevelopmentFlag.swift"
-cat > "$FIXTURE" <<'EOF'
+# The stand-in, with its own copy of the scripts and the suites' config, whose flags.type is DevelopmentFlag: its
+# sources declare the enum with two flags, outside any Kit, and its tests declare one of their own, independent of
+# the real enum's cases. git lists its sources
+REPO="$TMP/repo"
+mkdir -p "$REPO/Scripts" "$REPO/.dev" "$REPO/App/Sources/Flags" "$REPO/App/Tests"
+cp "$SCRIPTS/dev" "$SCRIPTS/run.sh" "$REPO/Scripts/"
+cat "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
+echo 'enum DevelopmentFlag { case testOnly }' > "$REPO/App/Tests/DevelopmentFlag.swift"
+git init --quiet "$REPO"
+cat > "$REPO/App/Sources/Flags/DevelopmentFlag.swift" <<'EOF'
 /// Local flags. A comment mentioning case notAFlag must not count.
 public enum DevelopmentFlag: String, CaseIterable, Sendable {
   /// Hyrox race logging.
@@ -37,7 +44,7 @@ done
 
 run_sh() {
   rm -f "$TMP/calls.log"
-  PATH="$TMP/bin:$PATH" DEVELOPMENT_FLAG_SOURCE="$FIXTURE" "$SCRIPTS/run.sh" "$@" 2>&1
+  PATH="$TMP/bin:$PATH" PROJECT_ROOT="" "$REPO/Scripts/run.sh" "$@" 2>&1
 }
 
 pass() {
@@ -73,13 +80,25 @@ expect_rejected "a name only mentioned in a comment is rejected" --flag notAFlag
 expect_rejected "an unknown flag is rejected" --flag unknown
 expect_rejected "a missing flag name is rejected" --flag
 expect_rejected "another option in place of the name is rejected" --flag --no-icloud
+expect_rejected "a test's enum is no flag" --flag testOnly
 
 # A valid flag gets past option parsing and on to the simulator steps
 output="$(run_sh --flag hyrox --simulator Fake)"
 if ! grep -q "Unknown development flag" <<< "$output" && [ -s "$TMP/calls.log" ]; then
-  pass "run.sh accepts a known flag and moves on to the simulator"
+  pass "a flag declared outside any Kit is found, and run.sh moves on to the simulator"
 else
-  fail "run.sh accepts a known flag and moves on to the simulator" "$output"
+  fail "a flag declared outside any Kit is found, and run.sh moves on to the simulator" "$output"
+fi
+
+# A config that names no development flags has none to turn on
+jq 'del(.flags)' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
+output="$(run_sh --flag hyrox)"
+status=$?
+if [ "$status" -eq 1 ] && grep -qF 'as "flags": {"type": <enum>, "gate": <call>}' <<< "$output" && [ ! -s "$TMP/calls.log" ]; then
+  pass "a config without flags refuses --flag, naming flags.type"
+else
+  fail "a config without flags refuses --flag, naming flags.type" "exit $status, calls: $(cat "$TMP/calls.log" 2>/dev/null)
+$output"
 fi
 
 echo ""

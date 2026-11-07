@@ -58,7 +58,7 @@ The links name the hub note and the roadmap note without their `.md`. The roadma
   - the development flag and the entry points it gates
   - interfaces
   - trade-offs, and rejected alternatives with the reason each was rejected
-  - every choice that differs from Apple's (a custom control, a third-party library, a pattern no Apple app uses), with the reason it outweighs the long-term cost (`Docs/vision.md`, when the project has one)
+  - every choice that departs from the project's vision (its AGENTS.md's Vision, or `Docs/vision.md` when it has one), such as, in an Apple app, one that differs from Apple's (a custom control, a third-party library, a pattern no Apple app uses), with the reason it outweighs the long-term cost
 
   This section is where decisions are recorded; there are no separate ADRs. Name modules and types, not file paths or line numbers.
 - **Testing Decisions**: which behaviors get tested and at what level, including the flag's gate tests.

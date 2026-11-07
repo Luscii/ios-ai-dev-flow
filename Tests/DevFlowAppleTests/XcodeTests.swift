@@ -94,7 +94,8 @@ struct SimulatorCheckTests {
 
 // MARK: - DerivedDataTests
 
-/// run must launch the app built by this checkout, not one from another worktree's DerivedData folder
+/// run must launch the app built by this checkout, not one from another worktree's DerivedData folder. The
+/// checkout's folder is its workspace's, or its Xcode project's when it has no workspace
 struct DerivedDataTests {
   static func derivedDataFolder(_ fixture: Fixture, _ name: String, workspace: String) {
     let folder = "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/\(name)"
@@ -112,6 +113,9 @@ struct DerivedDataTests {
 
   @Test func `another worktree's build is never used, nor one for another configuration`() {
     let fixture = Fixture()
+    try? FileManager.default.createDirectory(
+      atPath: "\(fixture.root)/Summit.xcworkspace", withIntermediateDirectories: true,
+    )
     let other = "\(fixture.root)/other-worktree"
     Self.derivedDataFolder(fixture, "Summit-other", workspace: "\(other)/Summit.xcworkspace")
     Self.builtApp(fixture, "Summit-other", "Dev-Debug-iphonesimulator")
@@ -138,6 +142,20 @@ struct DerivedDataTests {
     #expect(
       Xcode.app(named: "Summit", configuration: "Dev-Debug", sdk: "iphonesimulator", ctx)
         == "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/Summit-mine/Build/Products/Dev-Debug-iphonesimulator/Summit.app"
+    )
+  }
+
+  @Test func `a checkout with no workspace runs the app its Xcode project built`() {
+    let fixture = Fixture()
+    try? FileManager.default.createDirectory(
+      atPath: "\(fixture.root)/Summit.xcodeproj", withIntermediateDirectories: true,
+    )
+    // Xcode keys a project's build by the project's path, as it keys a workspace's by the workspace's
+    Self.derivedDataFolder(fixture, "Summit-project", workspace: "\(fixture.root)/Summit.xcodeproj")
+    Self.builtApp(fixture, "Summit-project", "Debug-iphonesimulator")
+    #expect(
+      Xcode.app(named: "Summit", configuration: "Debug", sdk: "iphonesimulator", fixture.context)
+        == "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/Summit-project/Build/Products/Debug-iphonesimulator/Summit.app"
     )
   }
 }
@@ -173,6 +191,14 @@ struct PRSizeTests {
   ])
   func `s, demo fixtures, generated files, snapshots, localizations, docs, and assets don't count`(path: String) {
     #expect(CountedFiles.isCounted(path, project: summit) == false)
+  }
+
+  @Test func `a project with no size keys counts a test helpers' package, and no text file under Sources`() {
+    let plain = Project(json: .null)
+    let helper = "TestSupportKit/Sources/TestSupportKit/TestModelContainer.swift"
+    #expect(CountedFiles.isCounted(helper, project: plain))
+    #expect(CountedFiles.isTest(helper, project: plain) == false)
+    #expect(CountedFiles.isCounted("Kit/Sources/Kit/Resources/prompt-v1.txt", project: plain) == false)
   }
 
   @Test func `a rename counts only its changed lines, and a binary file none`() {

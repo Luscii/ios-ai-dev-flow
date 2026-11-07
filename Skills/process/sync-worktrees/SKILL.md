@@ -54,8 +54,7 @@ Maintained as an explicit allowlist, the project's `sync` list in
 `.dev/config.json`, paths relative to the main checkout with globs allowed, so
 the behavior is predictable and never sweeps in junk.
 `./Scripts/config.sh sync` prints it. A project whose config leaves the list
-out syncs `.env.dev`, `.env.prod`, `.netrc` and `.claude/settings.local.json`;
-an empty list syncs nothing.
+out, or gives it empty, syncs nothing.
 
 Sources missing from main are reported and skipped, not treated as errors.
 
@@ -64,7 +63,7 @@ Sources missing from main are reported and skipped, not treated as errors.
 Build/generated output — each worktree creates its own:
 
 - `**/.build/`, `**/.swiftpm/`, `Derived/`, `DerivedData/`
-- `*.xcodeproj`, `*.xcworkspace` (run `./Scripts/generate.sh` in the worktree)
+- `*.xcodeproj`, `*.xcworkspace` that Tuist generates (run `./Scripts/generate.sh` in the worktree)
 - `.DS_Store`, lock files, scratch dirs
 
 ## Maintaining the allowlist

@@ -3,11 +3,11 @@ import Foundation
 
 // MARK: - KitDependencies
 
-/// Every Kit dependency against the layer rules in Scripts/kit-dependencies.txt: dependencies point down a
-/// layer, feature Kits never depend on each other, no package cycles, test-only Kits only in test targets,
-/// third-party packages only in their wrapper Kit, and each target declares exactly the Kits it imports. The
-/// facts come from every *Kit/Package.swift (library and test targets) and the Kit test targets in
-/// Project.swift. The rules and their reasons are in .agents/skills/package-folder-structure/SKILL.md.
+/// Every Kit dependency against the layer rules in the rules file the config's kitDependencies names
+/// (.dev/kit-dependencies.txt by default): dependencies point down a layer, feature Kits never depend on each other,
+/// no package cycles, test-only Kits only in test targets, third-party packages only in their wrapper Kit, and each
+/// target declares exactly the Kits it imports. The facts come from every *Kit/Package.swift (library and test
+/// targets) and the Kit test targets in Project.swift.
 public struct KitDependencies {
   // MARK: Lifecycle
 
@@ -21,10 +21,7 @@ public struct KitDependencies {
   /// The errors, sorted, or none when every dependency follows the rules
   public mutating func check() -> [String] {
     readRules()
-    let manifests = ((try? FileManager.default.contentsOfDirectory(atPath: ctx.root)) ?? [])
-      .filter { $0.hasSuffix("Kit") && ctx.fileExists("\(ctx.root)/\($0)/Package.swift") }
-      .sorted()
-      .map { "\($0)/Package.swift" }
+    let manifests = Self.kits(ctx).map { "\($0)/Package.swift" }
     for manifest in manifests {
       readPackage(manifest)
     }
@@ -76,6 +73,13 @@ public struct KitDependencies {
   var declared: Set<Edge> = []
   var products: Set<Edge> = []
   var imported: Set<Edge> = []
+
+  /// The Kits: the top-level folders named like a Kit that have a Package.swift, sorted
+  static func kits(_ ctx: Context) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: ctx.root)) ?? [])
+      .filter { $0.hasSuffix("Kit") && ctx.fileExists("\(ctx.root)/\($0)/Package.swift") }
+      .sorted()
+  }
 
   mutating func fail(_ message: String) {
     errors.append("error: \(message)")
@@ -352,7 +356,18 @@ public enum KitDepsCommand {
       throw Usage.show(usage)
     }
     let rules = ctx.project.kitRules
-    try ctx.requireFile("\(ctx.root)/\(rules)", message: "Kit dependency rules")
+    // Kits are a convention a project may not follow: without them and their rules there's nothing to check
+    if ctx.fileExists("\(ctx.root)/\(rules)") == false {
+      let kits = KitDependencies.kits(ctx)
+      guard let first = kits.first else {
+        Log.info("No *Kit/Package.swift and no \(rules), so the Kit dependency check is skipped")
+        return
+      }
+
+      throw Failure(
+        "\(rules) is missing, so \(kits.count) Kit(s) have no layer rules, \(first) among them. Write it with a layer line for each Kit, or point kitDependencies in .dev/config.json at the file that has them"
+      )
+    }
     Log.step("Checking Kit dependencies...")
     var dependencies = KitDependencies(ctx: ctx, rules: rules)
     let errors = dependencies.check()
@@ -360,7 +375,7 @@ public enum KitDepsCommand {
       for error in errors {
         Log.write(error)
       }
-      Log.error("Kit dependencies break the rules in \(rules) (see .agents/skills/package-folder-structure/SKILL.md)")
+      Log.error("Kit dependencies break the rules in \(rules)")
       throw Exit(1)
     }
     Log.success("Kit dependencies follow the layer rules")

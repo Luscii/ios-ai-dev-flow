@@ -33,17 +33,6 @@ public enum JSON: Equatable, Sendable {
     }
   }
 
-  public var double: Double? {
-    switch self {
-    case .int(let value):
-      Double(value)
-    case .double(let value):
-      value
-    default:
-      nil
-    }
-  }
-
   public var bool: Bool? {
     if case .bool(let value) = self {
       return value
@@ -235,10 +224,5 @@ extension JSON {
       }
     }
     return out + "\""
-  }
-
-  /// Encodes a value into JSON, through its Codable conformance
-  public static func of(_ value: some Encodable) throws -> JSON {
-    try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(value))
   }
 }

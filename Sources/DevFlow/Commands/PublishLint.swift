@@ -1,10 +1,69 @@
 import Foundation
+import TaskEngine
 
 // MARK: - PublishLint
 
 /// The rules a PR's title and body follow, which publish refuses a publication for breaking: each a function over
 /// text, and publish gathers what they read. Tests: PublishLintTests, Scripts/tests/test-publish.sh
-enum PublishLint {
+public enum PublishLint {
+  // MARK: Public
+
+  /// The names of the cases the declaration of the enum named type has in the source, none when it doesn't declare
+  /// it: the case declarations directly in the enum's body, with comments and string literals read as no code
+  public static func flagCases(in source: String, type: String) -> Set<String> {
+    let code = code(source)
+    let pattern = #"\benum\s+"# + NSRegularExpression.escapedPattern(for: type) + #"\b"#
+    guard let declaration = code.range(of: pattern, options: .regularExpression),
+      let open = code[declaration.upperBound...].firstIndex(of: "{")
+    else {
+      return []
+    }
+
+    // The body's own lines, without what nested braces hold, such as a computed property's switch
+    var body = ""
+    var depth = 0
+    for character in code[code.index(after: open)...] {
+      if character == "{" {
+        depth += 1
+      } else if character == "}" {
+        if depth == 0 {
+          break
+        }
+        depth -= 1
+      } else if depth == 0 || character == "\n" {
+        body.append(character)
+      }
+    }
+    var cases = Set<String>()
+    // A declaration over several lines, as `case` alone on its line or a list broken after its commas, on one
+    let declarations = body.replacingOccurrences(of: #"\bcase\s*\n\s*"#, with: "case ", options: .regularExpression)
+      .replacingOccurrences(of: #",\s*\n"#, with: ", ", options: .regularExpression)
+    for line in declarations.split(separator: "\n") {
+      guard let range = line.range(of: #"^\s*(indirect\s+)?case\s+"#, options: .regularExpression) else {
+        continue
+      }
+
+      // Each element of `case a, b(Int, String) = 1`, split where no parenthesis is open
+      var parentheses = 0
+      var element = ""
+      for character in line[range.upperBound...] + "," {
+        if character == "(" {
+          parentheses += 1
+        } else if character == ")" {
+          parentheses -= 1
+        } else if character == ",", parentheses == 0 {
+          if let name = element.range(of: #"^\s*[A-Za-z_][A-Za-z0-9_]*"#, options: .regularExpression) {
+            cases.insert(element[name].trimmingCharacters(in: .whitespaces))
+          }
+          element = ""
+          continue
+        }
+        element.append(character)
+      }
+    }
+    return cases
+  }
+
   // MARK: Internal
 
   /// What the body's sections are checked against
@@ -15,9 +74,18 @@ enum PublishLint {
     var ticket: String?
     /// Whether the task is classified with the schema risk
     var schema: Bool
-    /// Whether the diff adds or removes a DevelopmentFlag case
-    var flagCases: Bool
-    /// Whether the diff changes a line that reads a flag
+    /// What the diff does to the development flags the task's config names, or nil when it names none
+    var flags: Flags?
+  }
+
+  /// The development flags' enum and the call a gate reads one with, as the config names them, and the diff's
+  /// changes to them
+  struct Flags {
+    var type: String
+    var gate: String
+    /// Whether the enum's cases differ between the base and the commit
+    var cases: Bool
+    /// Whether a changed line calls the gate
     var gating: Bool
   }
 
@@ -76,15 +144,15 @@ enum PublishLint {
         problems.append("Schema change starts with No or Yes")
       }
     }
-    if let text = section("Flags") {
+    if let flags = facts.flags, let text = section("Flags") {
       let none = firstWord(text) == "None"
-      if none, facts.flagCases {
+      if none, flags.cases {
         problems.append(
-          "Flags says None, but the diff adds or removes a DevelopmentFlag case: name it, and how to turn it on"
+          "Flags says None, but the diff adds or removes a \(flags.type) case: name it, and how to turn it on"
         )
-      } else if none == false, facts.flagCases == false, facts.gating == false {
+      } else if none == false, flags.cases == false, flags.gating == false {
         problems.append(
-          "Flags names a flag, but the diff neither adds or removes a DevelopmentFlag case nor changes a line calling isEnabled(: write None"
+          "Flags names a flag, but the diff neither adds or removes a \(flags.type) case nor changes a line calling \(flags.gate): write None"
         )
       }
     }
@@ -125,61 +193,6 @@ enum PublishLint {
     return text.replacingOccurrences(
       of: "@(claude|codex)", with: "$1", options: [.regularExpression, .caseInsensitive],
     )
-  }
-
-  /// The names of the cases DevelopmentFlag's declaration has in the source, none when it doesn't declare it:
-  /// the case declarations directly in the enum's body, with comments and string literals read as no code
-  static func flagCases(in source: String) -> Set<String> {
-    let code = code(source)
-    guard let declaration = code.range(of: #"\benum\s+DevelopmentFlag\b"#, options: .regularExpression),
-      let open = code[declaration.upperBound...].firstIndex(of: "{")
-    else {
-      return []
-    }
-
-    // The body's own lines, without what nested braces hold, such as a computed property's switch
-    var body = ""
-    var depth = 0
-    for character in code[code.index(after: open)...] {
-      if character == "{" {
-        depth += 1
-      } else if character == "}" {
-        if depth == 0 {
-          break
-        }
-        depth -= 1
-      } else if depth == 0 || character == "\n" {
-        body.append(character)
-      }
-    }
-    var cases = Set<String>()
-    // A declaration over several lines, as `case` alone on its line or a list broken after its commas, on one
-    let declarations = body.replacingOccurrences(of: #"\bcase\s*\n\s*"#, with: "case ", options: .regularExpression)
-      .replacingOccurrences(of: #",\s*\n"#, with: ", ", options: .regularExpression)
-    for line in declarations.split(separator: "\n") {
-      guard let range = line.range(of: #"^\s*(indirect\s+)?case\s+"#, options: .regularExpression) else {
-        continue
-      }
-
-      // Each element of `case a, b(Int, String) = 1`, split where no parenthesis is open
-      var parentheses = 0
-      var element = ""
-      for character in line[range.upperBound...] + "," {
-        if character == "(" {
-          parentheses += 1
-        } else if character == ")" {
-          parentheses -= 1
-        } else if character == ",", parentheses == 0 {
-          if let name = element.range(of: #"^\s*[A-Za-z_][A-Za-z0-9_]*"#, options: .regularExpression) {
-            cases.insert(element[name].trimmingCharacters(in: .whitespaces))
-          }
-          element = ""
-          continue
-        }
-        element.append(character)
-      }
-    }
-    return cases
   }
 
   // MARK: Private
@@ -335,29 +348,33 @@ extension PublishCommand {
     )
   }
 
-  /// What the commit does to DevelopmentFlag since origin/main, in Swift outside tests as the size counts them:
-  /// whether its cases differ
-  /// between the base and the commit, over the files that changed, and whether a changed line calls isEnabled(
-  static func flagChanges(_ ctx: Context, commit: String = "HEAD") throws -> (cases: Bool, gating: Bool) {
+  /// What the commit does since origin/main to the development flags the config names, in Swift outside tests as
+  /// its size counts them: whether their enum's cases differ between the base and the commit, over the files that
+  /// changed, and whether a changed line calls their gate. Nil when the config names none
+  static func flagChanges(_ ctx: Context, config: JSON, commit: String = "HEAD") throws -> PublishLint.Flags? {
+    let project = Project(json: config)
+    guard let type = project.flagType, let gate = project.flagGate else {
+      return nil
+    }
     guard let base = ctx.git(["merge-base", "origin/main", commit]) else {
       throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
     }
 
     // A move as the path it left and the one it took, so an enum that only moved keeps its cases
     let paths = ctx.paths(["diff", "--name-only", "--no-renames", "-z", base, commit, "--", "*.swift"]).filter {
-      CountedFiles.isTest($0) == false
+      CountedFiles.isTest($0, project: project) == false
     }
     var before = Set<String>()
     var after = Set<String>()
     for path in paths {
-      before.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(base):\(path)"]) ?? ""))
-      after.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(commit):\(path)"]) ?? ""))
+      before.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(base):\(path)"]) ?? "", type: type))
+      after.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(commit):\(path)"]) ?? "", type: type))
     }
     let diff = paths.isEmpty ? "" : ctx.git(["diff", "--no-renames", base, commit, "--"] + paths) ?? ""
     let gating = diff.split(separator: "\n").contains {
-      ($0.hasPrefix("+") || $0.hasPrefix("-")) && $0.contains("isEnabled(")
+      ($0.hasPrefix("+") || $0.hasPrefix("-")) && $0.contains(gate)
     }
-    return (before != after, gating)
+    return PublishLint.Flags(type: type, gate: gate, cases: before != after, gating: gating)
   }
 
   /// A note's name, as a PR's Ticket gives it: its file name without .md

@@ -14,8 +14,9 @@ public enum Simulators {
     /// The Mac itself, for the app's macOS destination
     public var useMac = false
 
-    /// parse_target_args: -h shows the usage, and an unknown option fails
-    public static func parse(_ arguments: [String], script: String, usage: String) throws -> Target {
+    /// parse_target_args: -h shows the usage, and an unknown option fails. A Mac-only app targets the Mac unless
+    /// given a device or a simulator
+    public static func parse(_ arguments: [String], script: String, usage: String, _ ctx: Context) throws -> Target {
       var target = Target()
       var rest = arguments[...]
       while let argument = rest.popFirst() {
@@ -56,6 +57,9 @@ public enum Simulators {
       }
       if target.useMac, target.useDevice || target.simulator != nil {
         throw Failure("--mac takes no device or simulator")
+      }
+      if ctx.project.isMacOnly, target.useDevice == false, target.simulator == nil {
+        target.useMac = true
       }
       return target
     }

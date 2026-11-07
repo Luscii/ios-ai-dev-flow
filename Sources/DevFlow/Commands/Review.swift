@@ -76,8 +76,8 @@ public enum ReviewCommand {
 
     Starts the reviewer that this worktree's task saved, through the review command it saved for its
     family, in this worktree, and waits for its answer. The reviewer reads a handoff with the task, its
-    checklist, and copies of each --context file: the spec, the ticket, decisions, earlier findings. It
-    changes nothing.
+    checklist, and copies of the context the task saved, its ticket included, and of each --context file:
+    the spec, decisions, earlier findings. It changes nothing.
     A code review covers the candidate that task.sh candidate recorded, while S7 is active, and the
     worktree has to hold exactly that commit.
     resume continues an interrupted review in the reviewer's own session, or rechecks it after fixes.
@@ -191,8 +191,18 @@ struct Review {
     }
     self.coverage = coverage
     self.why = why
-    self.context = context
-    if given == nil, context.isEmpty {
+    // Every review gets the task's saved context, the ticket included, and any file given now, however it's run
+    let savedContext =
+      state.json["context"].elements.compactMap(\.string)
+      + [state.ticket ?? ""].filter { $0.isEmpty == false }
+    let named = context.map { $0.hasPrefix("/") ? $0 : "\(ctx.root)/\($0)" }
+    var seen = Set<String>()
+    let all = (savedContext + named).filter { seen.insert($0).inserted }
+    if let gone = all.first(where: { ctx.fileExists($0) == false }) {
+      throw Failure("The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it")
+    }
+    self.context = all
+    if given == nil, all.isEmpty {
       throw Failure(
         "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: --context <file>"
       )
@@ -274,16 +284,23 @@ struct Review {
   let dirty: Bool
   var designCopy = ""
 
-  /// A fresh environment, as in a new terminal, so the reviewer never inherits the owning session's. The
-  /// listing of Codex's MCP servers runs in it too, so it sees the configuration the reviewer will
-  var launchEnvironment: [String: String] {
+  /// A fresh environment, as in a new terminal, so the reviewer never inherits the owning session's: HOME, PATH,
+  /// USER, LOGNAME, SHELL, TMPDIR and LANG, and each variable DEV_FLOW_REVIEWER_ENV in the main checkout's .dev/.env
+  /// names, by spaces or commas, with its value in this shell. The listing of Codex's MCP servers and doctor's
+  /// sign-in checks run in it too, so they see the configuration the reviewer will
+  static func environment(_ ctx: Context) -> [String: String] {
     let user = ctx.environment["USER"] ?? ctx.capture(["id", "-un"]).text
-    return [
+    var environment = [
       "HOME": ctx.home, "PATH": ctx.environment["PATH"] ?? "", "USER": user,
       "LOGNAME": ctx.environment["LOGNAME"] ?? user,
       "SHELL": ctx.environment["SHELL"] ?? "/bin/zsh", "TMPDIR": ctx.environment["TMPDIR"] ?? "/tmp",
       "LANG": ctx.environment["LANG"] ?? "en_US.UTF-8",
     ]
+    // A name this shell doesn't set adds nothing, and keeps a default
+    for name in (ctx.setting("DEV_FLOW_REVIEWER_ENV") ?? "").split(whereSeparator: { $0 == " " || $0 == "," }) {
+      environment[String(name)] = ctx.environment[String(name)] ?? environment[String(name)]
+    }
+    return environment
   }
 
   /// The review, from the handoff to the reviewer's answer and what it decides; returns the exit code
@@ -299,10 +316,12 @@ struct Review {
         )
       }
     }
-    // A newer copy of a file replaces the one an earlier run read
+    // A newer copy of a file replaces the one an earlier run read. Each copy's name starts with a hash of the file's
+    // path, so two files of one name keep a copy each
     for file in context {
       let source = file.hasPrefix("/") ? file : "\(ctx.root)/\(file)"
-      let copy = "\(directory)/context/\((file as NSString).lastPathComponent)"
+      let copy =
+        "\(directory)/context/\(Shell.sha256(of: Data(source.utf8)).prefix(8))-\((file as NSString).lastPathComponent)"
       try? FileManager.default.removeItem(atPath: copy)
       try FileManager.default.copyItem(atPath: source, toPath: copy)
     }
@@ -326,7 +345,7 @@ struct Review {
     // The answer's shape, written beside the handoff for the reviewer's tool to read
     let schema = "\(directory)/\(type)-review.schema.json"
     try ReviewSchemas.text(for: type).write(toFile: schema, atomically: true, encoding: .utf8)
-    let cleanEnvironment = launchEnvironment
+    let cleanEnvironment = Review.environment(ctx)
     let arguments = try reviewerArguments(handoff: handoff, schema: schema, environment: cleanEnvironment)
 
     // A code review starts only from exactly the candidate: its commit, its tree, and the material S6 wrote,
@@ -543,6 +562,11 @@ struct Review {
     if let reason = reviewer["reason"].string {
       lines.append("- You're of the session's own family, which the config allows since: \(reason)")
     }
+    if let none = state.json["hook"]["none"].string {
+      lines.append(
+        "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: \(none). Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes."
+      )
+    }
     lines.append("")
     lines.append("## Checklist")
     lines.append("")
@@ -614,6 +638,18 @@ struct Review {
           }
           lines.append(line)
         }
+        // The captures of this source the session dropped, by the image kept in the evidence, each with why
+        let dropped = candidateRecord["ui"]["dropped"].elements.map { capture in
+          let caption = (capture["caption"].string ?? "").isEmpty ? "" : ", \(capture["caption"].string ?? "")"
+          let image = ctx.relative("\(task.directory)/evidence/\(capture["file"].string ?? "")")
+          return
+            "capture \(capture["id"].int ?? 0) (\(image)\(caption)), since \(capture["dropped"]["reason"].string ?? "")"
+        }
+        if dropped.isEmpty == false {
+          lines.append(
+            "- Captures of this source the session dropped from the candidate's: \(dropped.joined(separator: "; ")). Check that the captures above show what they did, and report a finding for one the review needs."
+          )
+        }
         let previews = candidateRecord["ui"]["previews"]
         let uncovered = previews["uncovered"].elements.compactMap(\.string)
         let covered = previews["files"].elements.compactMap(\.string).filter { uncovered.contains($0) == false }
@@ -678,6 +714,14 @@ struct Review {
   /// no config file defines, so its plugins are switched off and each server its config files still list is
   /// disabled by name, as its listing shows them.
   func reviewerArguments(handoff: String, schema: String, environment: [String: String]) throws -> [String] {
+    // The project's vision, and what a visual change is judged by: Apple's guidelines where the ux-design skill is
+    let vision =
+      ctx.fileExists("\(ctx.root)/Docs/vision.md")
+      ? "the project's vision in Docs/vision.md" : "the project's vision in the Vision section of AGENTS.md"
+    let guidelines =
+      ctx.fileExists("\(ctx.root)/.agents/skills/ux-design/SKILL.md")
+      ? "Apple's Human Interface Guidelines and the audit checklist in .agents/skills/ux-design/SKILL.md"
+      : "the design guidelines AGENTS.md names, and \(vision)"
     var prompt =
       if run == 1 {
         "You're the independent \(type) reviewer of a task in this project, running locally in its git worktree: \(ctx.root). Stay in it. Read \(ctx.relative(handoff)) first: the task, its checklist, and the context you're given. Follow AGENTS.md and Docs/development-process.md."
@@ -689,17 +733,17 @@ struct Review {
     if type == "architecture" {
       prompt += """
 
-        Examine the technical design the handoff names before it's implemented: the approach, Kit boundaries, data and sync behavior, shared contracts, and risks, against the ticket's acceptance criteria, the code it touches, and Docs/vision.md.
+        Examine the technical design the handoff names before it's implemented: the approach, module boundaries, data and its storage, shared contracts, and risks, against the ticket's acceptance criteria, the code it touches, and \(vision).
         Answer only with the JSON your output schema asks for. Give each finding a severity (Critical and High send the design back, Medium needs the developer's decision), its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
         Put in questions what only the developer can decide: a product ambiguity, a scope decision, or an approval such as a schema's model design. Your review doesn't replace those approvals.
         """
     } else {
       prompt += """
 
-        Review the candidate the handoff names: its changes are in its diff, and the worktree holds its commit. Read the files they touch for context, and check them against the ticket's acceptance criteria in the context and Docs/vision.md.
-        Answer only with the JSON your output schema asks for, with the code and the UI/UX reported separately. When UI/UX applies, judge the candidate's captures the handoff lists against Apple's Human Interface Guidelines and the audit checklist in .agents/skills/ux-design/SKILL.md. When it doesn't, leave its findings empty, and report as a code finding anything showing that a screen did change.
+        Review the candidate the handoff names: its changes are in its diff, and the worktree holds its commit. Read the files they touch for context, and check them against the ticket's acceptance criteria in the context and \(vision).
+        Answer only with the JSON your output schema asks for, with the code and the UI/UX reported separately. When UI/UX applies, judge the candidate's captures the handoff lists against \(guidelines). When it doesn't, leave its findings empty, and report as a code finding anything showing that a screen did change.
         Give each finding a severity (Critical and High block the candidate, Medium needs a fix or the developer's decision, Low can wait), its location, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
-        Give each finding its id: the earlier finding's, as the handoff lists it, when that one remains, and empty when it's new. Its route is design when the fix changes the technical design (Kit boundaries, data, sync, or a shared contract), and implementation otherwise. inScope is false when the fix goes beyond the ticket's acceptance criteria.
+        Give each finding its id: the earlier finding's, as the handoff lists it, when that one remains, and empty when it's new. Its route is design when the fix changes the technical design (a module boundary, stored data, or a shared contract), and implementation otherwise. inScope is false when the fix goes beyond the ticket's acceptance criteria.
         In earlier, say of each earlier finding the handoff lists whether it's fixed or remains, with what changed or why it remains. Leave it empty when the handoff lists none.
         Put in questions what only the developer can decide, such as a product ambiguity or a scope decision.
         """

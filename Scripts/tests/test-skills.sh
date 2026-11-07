@@ -54,20 +54,30 @@ for skill in "$REPO"/Skills/*/*/; do
 done
 expect "each skill is named after its folder and reads its notes" '[ -z "$output" ]'
 
+# The text every project gets: the skills, the process doc, and the AGENTS.md block's templates
+shared=("$REPO/Skills" "$REPO/Docs/development-process.md" "$REPO/Templates/AGENTS.md" "$REPO/Templates/AGENTS-apple.md")
+
 # No project's values: its bundle ids, its vault folder, its checkout, its simulators, its PRs. The doc's
 # History included, since its decisions are told without the project they were made in
-output="$(grep -rn -i -E 'hatilustudio|Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]' \
-  "$REPO/Skills" "$REPO/Docs/development-process.md")"
-expect "no skill, and nothing in the doc, names a project's values" '[ -z "$output" ]'
+output="$(grep -rn -i -E 'Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]' "${shared[@]}")"
+expect "no skill, nothing in the doc and nothing in the block names a project's values" '[ -z "$output" ]'
 
-# No app architecture's names, since each project keeps the skills of its own: the Kits, types and lint rules
-# of the one the skills came from. And no device's id, an iPhone's or a simulator's
+# No app architecture's names, since each project keeps the skills of its own: the Kits, their tests, the types
+# and lint rules of the one the skills came from. And no device's id, an iPhone's or a simulator's
 kits='(Analytics|Bootstrap|Config|Container|Design|ErrorTracker|FeatureFlag|Localization|Model|ModelPreview|TestSupport)Kit'
 types='AppInitializer|DataStoring|DesignAnimation|DevelopmentFlag|EmptyStateView|LocalDataStore|Registrable|ServiceContainer'
 rules='data_store_outside_services|explicit_kit_import_access|model_context_outside_data_store|service_container_in_tests|singleton_outside_container'
 ids='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
-output="$(grep -rn -E "\b($kits|$types)\b|$rules|$ids" "$REPO/Skills")"
-expect "no skill names one app architecture's Kits, types or lint rules, or a device's id" '[ -z "$output" ]'
+output="$(grep -rn -E "\b($kits)(Tests)?\b|\b($types)\b|$rules|$ids" "${shared[@]}")"
+expect "no skill, nothing in the doc and nothing in the block names one app architecture's Kits, types or lint rules, or a device's id" \
+  '[ -z "$output" ]'
+
+# No build names, which config.sh prints as the Apple commands use them: one app's scheme, configuration, test
+# scheme and Dev bundle id. And Project.swift only as Tuist's manifest, which a project without Tuist lacks
+output="$(grep -rn -E 'Dev-Debug|AllTests|<name> Dev|<bundleID>\.dev' "$REPO/Skills")"
+expect "no skill restates the build names config.sh prints" '[ -z "$output" ]'
+output="$(grep -rn 'Project\.swift' "$REPO/Skills" | grep -v Tuist)"
+expect "a skill names Project.swift only as Tuist's" '[ -z "$output" ]'
 
 # A skill names one of another set, or of none, such as a computer's own, only with what to do without it: a
 # line that names it says so. Each set installs without the others
@@ -87,6 +97,12 @@ for kind in sorted(os.listdir(root)):
 PY
 )"
 expect "a skill names one outside its set only with what to do without it" '[ -z "$output" ]'
+
+# The AGENTS.md block takes its size target and limit from the config, and the PR template names no app's commands
+# or checks
+output="$(grep -n -w -E '300|500' "$REPO/Templates/AGENTS.md" "$REPO/Templates/pull_request_template.md"
+  grep -n -E '\./Scripts/(run|check|build|test)\.sh|validate-ui' "$REPO/Templates/pull_request_template.md")"
+expect "The AGENTS.md block and the PR template give no size or app command of their own" '[ -z "$output" ]'
 
 # A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a
 # project with its own vision and AGENTS.md, set up on it by install

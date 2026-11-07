@@ -67,7 +67,8 @@ hard rules:
   session's exact model and, when you can read it, its effort. Claude Code gives
   its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given. A chore with no
   ticket passes `--no-ticket` and a short note of its why and what done looks like
-  as `--context` instead. Show
+  as `--context` instead. A start no agents' hook saw is refused with exit 2: ask
+  the developer, and pass `--no-hook --reason <what they said>` only on their word. Show
   the developer the checklist it prints at the start and whenever a stage changes, and
   run `flow.sh` again once the step it stopped at is done.
 - Ask the developer each decision that's theirs as a question with two to four
@@ -75,6 +76,8 @@ hard rules:
   own, since the dialog may hide the chat.
 - Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a
   call that changes files: a shell's directory may not carry over to the next call.
+- A task's records in `.dev/tasks/` change only through `task.sh` and the flow's
+  scripts: never write them by hand, which the agents' hook denies.
 - A review ticket changes no code and runs without `flow.sh`: it works in a
   detached worktree at `origin/main`, records its findings in the ticket's
   Comments, and proposes fix tickets for the developer's approval.
@@ -83,13 +86,19 @@ hard rules:
   another family unless its reason says why the session's own.
 - A PR's size counts only added lines of logic and infrastructure: Swift, scripts,
   tool config, and the development process: `AGENTS.md`, `Docs/development-process.md`
-  and the generic skills in `Skills/`. Tests, the templates, other docs, and
-  deleted lines don't count. One ticket is one PR, estimated at 150–300 counted
+  and the generic skills in `Skills/`. Tests, other docs, and deleted lines don't
+  count; the templates in `Templates/` do, as their copies do in a project. One
+  ticket is one PR, estimated at 150–300 counted
   lines, up to 500, the hard limit. Over 300 before any code, or heading past 500,
-  stop and propose a split. Only the developer sets `PR_SIZE_OVERRIDE`, by running
-  the push themselves: the agents' hook denies it in a command.
-- Nothing here is visual: a candidate is recorded with `task.sh candidate --no-ui
-  --reason <why>`, and the reviewer judges the code, the suites and the docs.
+  stop and propose a split. Past the limit, only the developer approves the size:
+  they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh` themselves, which the
+  task records, and its checks and pushes pass up to that count. The agents' hook
+  denies the variable in a command.
+- Nothing here is visual but the flow page, `Docs/development-flow.html`, and no
+  candidate takes captures: it's recorded with `task.sh candidate --no-ui --reason
+  <why>`, and the reviewer judges the code, the suites and the docs. A candidate
+  that changes the flow page also says why no capture is needed, `--no-ui-reason
+  <why>`, which `ui.detect` requires and the reviewer sees with the match.
 - Before the PR, the reviewer reviews the work locally: `flow.sh` hands a risky
   task's design to it at S3, and the committed candidate at S7. Ask the developer any
   open question first. When the final gate (S8) passes, open the PR without waiting
@@ -111,7 +120,7 @@ hard rules:
   notification to the developer's phone when waiting on them, if you have a push tool.
 - When the developer says a PR merged, run `./Scripts/merged.sh` in its worktree. It
   checks the merge on GitHub and `origin/main` first, then records S10, which tags
-  the merge commit with the version `CHANGELOG.md` names first and pushes the tag,
+  the merge commit with the version its `CHANGELOG.md` names first and pushes the tag,
   once per version: a PR that releases renames Unreleased to its version. Then it
   marks the ticket done in the vault, with its counted size against its estimate,
   and removes the worktree and local branch. Here, it also writes the release on the
@@ -129,10 +138,12 @@ hard rules:
 - Every change that a project will see goes in `CHANGELOG.md` under Unreleased: a
   stricter gate, or an optional config key whose absence keeps the old behavior, is
   a minor version; a change a project must migrate (a renamed, removed or required
-  config key, the `.dev/` layout, or a removed skill) a major one with a `dev migrate`
-  step. A migration that must run on the version before, such as copying a removed
-  skill while its link still resolves, is written out in the changelog instead, as
-  commands to run before the bump.
+  config key, a default a project may rely on, the `.dev/` layout, a step's
+  contract, the engine's public API, or a removed skill) a major one, whose entry
+  writes out the migration: the commands and config edits, with those that must run
+  on the version before, such as copying a removed skill while its link still
+  resolves, as commands to run before the bump. A release also pins its version in
+  `Templates/Tool/Package.swift`, which `test-install.sh` checks.
 
 ## Commands
 
@@ -144,7 +155,8 @@ Always use the scripts instead of ad hoc commands. Each runs one command of the
 swift build                  # Build the package; the S5 check
 swift test                   # Run the Swift suites; the S5 check
 ./Scripts/suites.sh          # Run the bash suites in Scripts/tests/ and the Swift suites; the S5 check
-./Scripts/format.sh          # SwiftFormat + Apple swift-format
+./Scripts/format.sh          # SwiftFormat + Apple swift-format; the S5 check, which fails when it changes a file
+./Scripts/lint.sh            # SwiftLint on .swiftlint.yml; the S5 check after format
 ./Scripts/pr-size.sh         # Added lines of logic and infrastructure vs the 300-line target (fails above 500)
 ./Scripts/flow.sh            # Advance this worktree's task through its stages, with its reviews
 ./Scripts/task.sh            # A task's checklist, checks, candidate, findings and decisions
@@ -154,17 +166,28 @@ swift test                   # Run the Swift suites; the S5 check
 ./Scripts/merged.sh          # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed
 ./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
 ./Scripts/setup-hooks.sh     # Install the git hooks (pre-commit: no commit on main; pre-push: main, publish's pushes, size limit)
-./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start Claude in it
+./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start a session in it
 ./Scripts/install.sh         # Set a project up on the framework: shims, hooks, skills, doc, templates, AGENTS.md
 ./Scripts/doctor.sh          # Check a project's setup against the framework version it runs on
 ./Scripts/config.sh          # Print a value of .dev/config.json: config <key>
 ```
 
 - Prefix any script with `DEBUG=1` for verbose output.
+- Here, `./Scripts/install.sh` writes what derives from this repository: the shims,
+  the `process` skills linked into `.agents/skills` and `.claude/skills` from
+  `Skills/process/`, and the agents' hooks, which run the main checkout's tool,
+  built from `main`, so a ticket's edits to the guard never guard its own session.
+  The bootstrap, the git hooks, the doc, the templates and this file are the sources
+  themselves. Run it after adding a command or a skill, and commit what it writes;
+  `./Scripts/doctor.sh` and `test-install.sh` check it.
 - The bash suites in `Scripts/tests/` are the acceptance tests: each runs a stand-in
   checkout with copies of the shims against the tool `Scripts/dev engine` builds,
   carrying a sample app's config (`Scripts/tests/config.json`), an iPhone app with a
-  Watch app and Kits, so every Apple command has something to run on. A new command
-  gets a suite, or cases in the one that covers its area.
-- Formatting: `./Scripts/format.sh` runs the pair over every Swift file. There is no
-  lint config yet.
+  Watch app and Kits, so every Apple command has something to run on.
+  `test-xcode-project.sh` runs them on a project as Xcode makes it instead, with no
+  Kits, workspace or lint config. A new command gets a suite, or cases in the one
+  that covers its area.
+- Formatting and lint: `./Scripts/format.sh` runs the pair over every Swift file,
+  the first S5 check: a run that changes a file fails, so commit what it changed.
+  `./Scripts/lint.sh` runs SwiftLint's default rules, less those `.swiftlint.yml`
+  turns off with why, the second.

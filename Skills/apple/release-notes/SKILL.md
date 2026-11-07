@@ -13,7 +13,7 @@ Notes live at `Docs/AppStore/ReleaseNotes/<version>/<locale>.txt` — one file p
 
 ## Process
 
-1. **Gather what shipped**: `git log --oneline <last-release-tag-or-version-commit>..HEAD`, plus the specs in the vault folder (`./Scripts/config.sh vault`) if a feature needs product framing. Confirm the version number against `MARKETING_VERSION` in `Project.swift`.
+1. **Gather what shipped**: `git log --oneline <last-release-tag-or-version-commit>..HEAD`, plus the specs in the vault folder (`./Scripts/config.sh vault`) if a feature needs product framing. Confirm the version number against the `MARKETING_VERSION` build setting, where the `bump-version` skill finds it.
 2. **Select**: 2–4 user-visible themes. Lead with the biggest feature. Internal refactors, sync plumbing, and tooling changes are invisible to users — fold them into "fixes and polish" or omit.
 3. **Write the English version first**, then translate.
 

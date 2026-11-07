@@ -25,7 +25,7 @@ commit_all() {
   git add -A && git -c user.name=test -c user.email=test@example.com commit -q -m "$1"
 }
 
-# A repo whose origin/main has ModelKit, which has Sourcery, and DesignKit, which doesn't, with a
+# A Tuist app's repo whose origin/main has ModelKit, which has Sourcery, and DesignKit, which doesn't, with a
 # feature branch checked out
 new_repo() {
   REPO="$(mktemp -d)"
@@ -44,6 +44,7 @@ new_repo() {
   echo "--indent 2" > .swiftformat
   echo "{}" > swift-format.json
   echo "# Summit" > README.md
+  echo 'let project = Project(name: "Summit")' > Project.swift
   commit_all "base"
   git update-ref refs/remotes/origin/main HEAD
   git checkout -q -b feat/test
@@ -99,6 +100,14 @@ else
   fail "sourcery.sh rejects a Kit without a Sourcery config" "exit $status, calls: $(cat "$TMP/calls.log")
 $output"
 fi
+
+# Without Tuist's Project.swift at the root, a file of that name is the project's own, formatted like any other
+new_repo
+git rm --quiet Project.swift
+mkdir -p App && echo "struct Project {}" > App/Project.swift
+expect_calls "format.sh formats a Project.swift without Tuist's at the root, and excludes no Tuist manifest" \
+  "mise exec -- swiftformat App/Project.swift --config .swiftformat --quiet --exclude **/SourceryTemplates/**,**/Generated/**,**/.build/**,**/cli-build/**,**/build/** (in ${REPO##*/}) xcrun swift-format format --in-place --configuration swift-format.json App/Project.swift" \
+  format.sh App/Project.swift
 
 echo ""
 if [ "$failures" -eq 0 ]; then

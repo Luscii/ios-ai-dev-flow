@@ -1,0 +1,20 @@
+# Xcode's MCP server renders SwiftUI previews. See "Previews first" in Docs/development-process.md.
+[mcp_servers.xcode]
+command = "xcrun"
+args = ["mcpbridge"]
+
+# What a preview check calls runs without asking; every other Xcode tool still asks
+[mcp_servers.xcode.tools.XcodeListWorkspaces]
+approval_mode = "approve"
+
+[mcp_servers.xcode.tools.XcodeOpenWorkspace]
+approval_mode = "approve"
+
+[mcp_servers.xcode.tools.XcodeSwitchScheme]
+approval_mode = "approve"
+
+[mcp_servers.xcode.tools.XcodeSwitchRunDestination]
+approval_mode = "approve"
+
+[mcp_servers.xcode.tools.RenderPreview]
+approval_mode = "approve"

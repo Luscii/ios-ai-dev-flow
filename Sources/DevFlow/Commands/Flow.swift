@@ -24,6 +24,7 @@ public enum FlowCommand {
     var context: [String] = []
     var ticket: String?
     var noTicket = false
+    var noHook = false
     while let argument = rest.popFirst() {
       switch argument {
       case "--help",
@@ -32,6 +33,9 @@ public enum FlowCommand {
 
       case "--no-ticket":
         noTicket = true
+
+      case "--no-hook":
+        noHook = true
 
       case "--context",
         "--coverage",
@@ -66,6 +70,9 @@ public enum FlowCommand {
       default:
         throw Failure("Unknown option: \(argument)")
       }
+    }
+    if noHook, starting == false || why.isEmpty {
+      throw Failure("--no-hook goes with flow.sh start, saying why no agents' hook sees it: --no-hook --reason <why>")
     }
     if coverage.isEmpty == false, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
       throw Failure("Say what the recheck covers, and why: --coverage <targeted|full> --reason <why>")
@@ -114,11 +121,11 @@ public enum FlowCommand {
           "Give the reviewers a chore's short note with its why and what done looks like: --context <file>"
         )
       }
-      // Claude Code gives its session's effort in CLAUDE_EFFORT, so a start without --effort needn't remember it
-      if effort.isEmpty, ctx.environment["CLAUDECODE"]?.isEmpty == false {
-        effort = ctx.environment["CLAUDE_EFFORT"] ?? ""
+      // The effort the session's CLI gives in its shell (Agents), so a start without --effort needn't remember it
+      if effort.isEmpty {
+        effort = Agents.effort(ctx: ctx) ?? ""
       }
-      _ = try task.start(model: model, effort: effort)
+      _ = try task.start(model: model, effort: effort, call: ["flow"] + arguments, noHook: noHook ? why : "")
       try task.update { state in
         state.recordTicket(ticket ?? "")
         if let ticket {
@@ -155,7 +162,6 @@ public enum FlowCommand {
       try task.update { $0.addContext(context) }
     }
     state = try task.load()
-    let contextFiles = state.json["context"].elements.compactMap(\.string)
     // A PR opens within two days of the branch, so a task past them without one says so on every run
     let age = Date().timeIntervalSince1970 - (Timings.seconds(state.json["created"].string ?? "") ?? .infinity)
     if state.json["pr"] == .null, age > 2 * 24 * 3600 {
@@ -164,9 +170,10 @@ public enum FlowCommand {
       )
     }
 
-    // What the stages need from this Mac, beyond the reviewer's command, which the start refused without. Previews
-    // or screenshots that can't be attached are reported, so the session says which check stood in.
-    if starting {
+    // What the stages need from this Mac, where the project's agents use Xcode's MCP server, beyond the reviewer's
+    // command, which the start refused without. Previews or screenshots that can't be attached are reported, so the
+    // session says which check stood in.
+    if starting, StartGates.usesXcode(ctx) {
       if ctx.capture(["xcrun", "--find", "mcpbridge"], errorOutput: .discard).succeeded == false {
         Log.warning(
           "Xcode has no MCP bridge (xcrun mcpbridge), so no preview renders. Say so, and which simulator check stands in."
@@ -265,7 +272,7 @@ public enum FlowCommand {
           let current = try task.load()
           let tests = try current.stage(stage)["tests"]
           let sources = tests["sources"].elements.compactMap(\.string)
-          let noTests = try Set(task.untestedSources()).isSubset(of: sources) ? tests["none"].string ?? "" : ""
+          let noTests = try Set(task.untestedSources(current)).isSubset(of: sources) ? tests["none"].string ?? "" : ""
           // And its reason for paths beside a risk's own PR, while those are all the paths outside it
           let shared = try current.stage(stage)["sharedPR"]
           let strays = try current.strays(
@@ -290,9 +297,6 @@ public enum FlowCommand {
           arguments = ["resume", String(resume)]
         } else {
           arguments = [type]
-        }
-        for file in contextFiles {
-          arguments += ["--context", file]
         }
         // The coverage given now, or the one an interrupted or failed run of this candidate's recheck saved
         let scope = coverage.isEmpty ? (next["coverage"]["scope"].string ?? "") : coverage
@@ -342,12 +346,14 @@ public enum FlowCommand {
 
   static let usage = """
     Usage: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket> [--context <file>]...
+                         [--no-hook --reason <why>]
            flow.sh [--model <id>] [--effort <level>] [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
     start saves the task with task.sh start, records its ticket, a note whose status is ready-for-agent, or
     --no-ticket for a chore with none, whose short note of its why and what done looks like is a --context,
     keeps the ticket and the --context files (the spec, decisions) for every review, and checks the tools the
-    stages need. Then, and on every later run, it takes each step
+    stages need. It needs the agents' hook of this session's CLI to have stamped its call, or --no-hook to say
+    why none did: a CLI without hooks, or the developer's own start. Then, and on every later run, it takes each step
     that needs no one: it activates the next stage, runs the checks that haven't passed on this commit,
     completes a stage whose gate passes, and has the reviewer review the design at S3 and the
     candidate at S7, or continues a review that was interrupted. It stops at the session's turn, such as

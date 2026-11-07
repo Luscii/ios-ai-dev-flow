@@ -1,12 +1,10 @@
 {
-  "about": "The dev-flow repository's own flow: who works each stage of a task, and who reviews. Every stage a session owns runs on the session's own model and effort, saved when task.sh starts the task. Only reviews run on the reviewer below, of another family unless its reason says why the session's own. A task with any of the risks below needs a design and its architecture review before it's implemented: detect is what the changes show it by. Checks are the project scripts S5 runs on the candidate's commit, from the worktree's root. A task keeps the settings it started with: an edit here applies to new tasks. See \"Task progress\" in Docs/development-process.md.",
+  "about": "The dev-flow repository's own flow: who works each stage of a task, and who reviews. Every stage a session owns runs on the session's own model and effort, saved when task.sh starts the task. Only reviews run on the reviewer below, of another family unless its reason says why the session's own. A task with any of the risks below needs a design and its architecture review before it's implemented: detect is what the changes show it by. Checks are the project scripts S5 runs on the candidate's commit, from the worktree's root. A task keeps the config HEAD commits when it starts: an edit here applies to the tasks started after it's committed, except the stages' titles, which every task shows from here. See \"Task progress\" in Docs/development-process.md.",
   "project": {
     "name": "dev-flow",
-    "bundleID": "com.hatilustudio.dev-flow",
     "platforms": [
       "macos"
     ],
-    "packageAtRoot": true,
     "environmentPrefix": "DEV_FLOW",
     "skills": [
       "process"
@@ -15,10 +13,9 @@
   "size": {
     "target": 300,
     "limit": 500,
-    "uncounted": [
-      "Templates/"
-    ],
-    "frozenSnapshots": null
+    "uncounted": [],
+    "counted": "^Templates/",
+    "snapshots": null
   },
   "sync": [],
   "kitDependencies": ".dev/kit-dependencies.txt",
@@ -55,6 +52,14 @@
   "steps": {
     "check": [
       {
+        "name": "format",
+        "command": "./Scripts/format.sh"
+      },
+      {
+        "name": "lint",
+        "command": "./Scripts/lint.sh"
+      },
+      {
         "name": "build",
         "command": "swift build"
       },
@@ -67,10 +72,13 @@
         "command": "./Scripts/suites.sh"
       }
     ],
-    "verify-ui": { "skip": "Nothing here is visual: a command-line tool" },
+    "verify-ui": { "skip": "No candidate takes captures: a command-line tool, whose flow page is reviewed as its HTML" },
     "after-merge": { "skip": "Nothing to clean: no DerivedData, no simulators" },
     "validate-release": { "skip": "A version is its tag, made on the merge" },
     "deploy": { "skip": "A version is its tag, made on the merge" }
+  },
+  "ui": {
+    "detect": "^Docs/development-flow\\.html$"
   },
   "risks": {
     "config": {
@@ -78,10 +86,15 @@
       "detect": "^Templates/config\\.json$|^Sources/DevFlow/Core/Project\\.swift$"
     },
     "contracts": {
-      "title": "a change to the engine's public API, which a project's thin package compiles against"
+      "title": "a change to the engine's public API, which a project's thin package compiles against",
+      "detect": {
+        "publicAPI": true,
+        "pattern": "^Package\\.swift$"
+      }
     },
     "modules": {
-      "title": "a substantial change across the engine and the Apple layer"
+      "title": "a change across the engine and the Apple layer",
+      "detect": "^Sources/DevFlowApple/[\\s\\S]*^Sources/(DevFlow|TaskEngine)/|^Sources/(DevFlow|TaskEngine)/[\\s\\S]*^Sources/DevFlowApple/"
     }
   },
   "checklists": {

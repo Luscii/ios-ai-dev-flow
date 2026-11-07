@@ -36,7 +36,7 @@ public enum MarkViewedCommand {
     }
     guard prHead == headSha else {
       throw Failure(
-        "PR #\(pr) is at \(prHead.prefix(7)), but this worktree is at \(headSha.prefix(7)). Push first, from the PR's worktree."
+        "PR #\(pr) is at \(prHead.prefix(7)), but this worktree is at \(headSha.prefix(7)), and GitHub didn't show the push while this waited. Run this again once it does; a commit that isn't pushed yet goes through ./Scripts/publish.sh first, from the PR's worktree."
       )
     }
 

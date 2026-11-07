@@ -8,12 +8,14 @@ public enum Apple {
     Tool.Command(name: "generate", summary: "Generate the Tuist Xcode workspace", run: GenerateCommand.run),
     Tool.Command(name: "build", summary: "Build the app", run: BuildCommand.run),
     Tool.Command(
-      name: "test", summary: "Run all tests (AllTests scheme) on the project's test simulator", run: TestCommand.run,
+      name: "test", summary: "Run all tests (the config's test scheme) on the project's test simulator",
+      run: TestCommand.run,
     ),
     Tool.Command(name: "run", summary: "Run the app on a simulator or device", run: RunCommand.run),
     Tool.Command(name: "sourcery", summary: "Regenerate Sourcery mocks", run: SourceryCommand.run),
     Tool.Command(
-      name: "swiftgen", summary: "Regenerate LocalizationKit's Strings enum with SwiftGen", run: SwiftGenCommand.run,
+      name: "swiftgen", summary: "Run SwiftGen for each swiftgen.yml, at the root or in a top-level folder",
+      run: SwiftGenCommand.run,
     ),
     Tool.Command(
       name: "check", summary: "Quality gate: SwiftGen, Sourcery, format, lint, Kit dependencies, script tests, PR size",

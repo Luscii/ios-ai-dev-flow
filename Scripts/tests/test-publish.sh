@@ -12,11 +12,24 @@ trap 'rm -rf "$TMP"' EXIT
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
-# Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell
-mkdir -p "$TMP/agents" && printf '#!/bin/bash\n' | tee "$TMP/agents/codex" > "$TMP/agents/claude"
+# Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell.
+# codex is the reviewer review.sh runs, answering as codex does: its thread on stdout, and $TMP/answer.json in its -o
+# file
+mkdir -p "$TMP/agents"
+cat > "$TMP/agents/codex" <<EOF
+#!/bin/bash
+if [[ " \$* " == *" mcp list "* ]]; then echo '[]'; exit 0; fi
+while [ "\$#" -gt 0 ]; do [ "\$1" = "-o" ] && answer_file="\$2"; shift; done
+echo '{"type":"thread.started","thread_id":"thread-7"}'
+cat "$TMP/answer.json" > "\$answer_file"
+EOF
+printf '#!/bin/bash\n' > "$TMP/agents/claude"
 chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
 export PATH="$TMP/agents:$PATH"
 unset CODEX_THREAD_ID
+# The session a start's agents' hook and its shell share (hook_sees), never the one that runs this suite
+unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
+export HOOK_SESSION=hook-session-1
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
 # the tool runs every script from the root of its own checkout, and a bare repository as its origin
@@ -29,7 +42,8 @@ git -C "$REPO" remote add origin "$TMP/origin.git"
 git -C "$REPO" push --quiet origin HEAD:main
 git -C "$REPO" fetch --quiet origin main
 mkdir -p "$REPO/Scripts"
-cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" "$REPO/Scripts/"
+cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" \
+  "$SCRIPTS/review.sh" "$REPO/Scripts/"
 printf '.dev/\nScripts/\n.github/\n' >> "$REPO/.git/info/exclude"
 # The git hooks, as install sets them, so publish's push goes through pre-push with its marker. The pushes to
 # main below stand in for a merge on GitHub, past the hooks
@@ -49,8 +63,8 @@ jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name
 # A fake gh, so nothing reaches GitHub. It records each call's arguments, and for a create or an edit, its
 # body and whether each attachment is there for it to upload. For the mark-viewed step it answers the PR's
 # head and an empty file list, recording the PR asked about in viewed.log. $TMP/fake holds its switches:
-# no-attach for a gh too old to attach images, attach-fails for an upload that fails, and open-pr, the number
-# of the branch's open PR, and title, the PR's title.
+# no-attach for a gh too old to attach images, attach-fails for an upload that fails, behind for a PR whose head
+# GitHub doesn't show the push in yet, and open-pr, the number of the branch's open PR, and title, the PR's title.
 cat > "$TMP/bin/gh" <<EOF
 #!/bin/bash
 case "\$*" in
@@ -60,7 +74,9 @@ case "\$*" in
     # As long as gh's own help, so a reader that stops at --attach leaves gh writing to a closed pipe
     for i in \$(seq 2000); do echo "      --option-\$i   Another option"; done
     ;;
-  "pr view"*headRefOid*) git -C "$REPO" rev-parse HEAD ;;
+  "pr view"*headRefOid*)
+    if [ -e "$TMP/fake/behind" ]; then echo 0000000000000000000000000000000000000000; else git -C "$REPO" rev-parse HEAD; fi
+    ;;
   "pr view"*title*) cat "$TMP/fake/title" 2> /dev/null || echo "Publish the review package" ;;
   "pr list"*) cat "$TMP/fake/open-pr" 2> /dev/null || echo null ;;
   "pr view"*) cat "$TMP/fake/body.md" ;;
@@ -85,9 +101,18 @@ EOF
 chmod +x "$TMP/bin/gh"
 
 printf 'not a screenshot\n' > "$TMP/after.png"
+printf '# Ticket\n\nThe race screen shows the splits.\n' > "$TMP/ticket.md"
 
 task() {
   "$REPO/Scripts/task.sh" "$@" 2>&1
+}
+
+# hook_sees <folder> <word>...: the agents' hook as Claude Code runs it before a command run from that folder, with
+# the suite's session, HOOK_SESSION, which stamps a start's own call in its worktree for the start to find
+hook_sees() {
+  python3 -I -c 'import json, os, shlex, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "session_id": os.environ["HOOK_SESSION"], "cwd": sys.argv[1], "tool_input": {"command": shlex.join(sys.argv[2:])}}))' \
+    "$@" | "$DEV_FLOW_TOOL" pre-tool-use
 }
 
 # size: pr-size's count of the worktree, as a body's Size gives it
@@ -133,14 +158,16 @@ finding() {
     route: "implementation", inScope: true}'
 }
 
-# review <code findings> [earlier]: a code review of the last candidate, as review.sh records it, with its answer
+# review <code findings> [earlier]: a code review of the last candidate through review.sh, whose stand-in reviewer
+# answers this: the task's first review, or a recheck that resumes it
 review() {
   echo "{\"summary\": \"The candidate\", \"code\": {\"summary\": \"The splits are sound.\", \"findings\": $1},
     \"ui\": {\"summary\": \"The race screen reads well.\", \"findings\": []}, \"earlier\": ${2:-[]}, \"questions\": []}" \
     > "$TMP/answer.json"
-  task reviewed 1 1 "$TMP/answer.json" > /dev/null
-  jq --arg result "$TMP/answer.json" '.reviews = [{id: 1, reviewer: {family: "gpt", model: "gpt-6.1-sol", effort: "high"}, runs: [{run: 1, result: $result}]}]' \
-    "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+  local review=(code)
+  [ "$(state '.reviews // [] | length')" = "0" ] || review=(resume 1)
+  (cd "$REPO" && env -u CODEX_THREAD_ID CLAUDECODE=1 ./Scripts/review.sh "${review[@]}" --context "$TMP/ticket.md" \
+    --coverage full --reason "The suite rechecks the whole candidate") > /dev/null 2>&1
 }
 
 # to_s7 [--no-ui]: the next change committed, checked, and recorded as a candidate, with S7 active. A UI
@@ -170,15 +197,17 @@ to_s8() {
   task stage S8 completed > /dev/null
 }
 
-# reset: a new routine task at S4, with no PR and nothing published, started from Claude Code on the branch as
-# wt new left it, at origin/main's head, with the branch's work back on it afterwards
+# reset: a new routine task at S4, with no PR and nothing published, started from Claude Code, after its agents'
+# hook saw the start, on the branch as wt new left it, at origin/main's head, with the branch's work back on it
+# afterwards
 reset() {
   local branch work
   rm -rf "$REPO/.dev/tasks" "$REPO/.dev/review" "$TMP/fake/"* "$TMP/calls.log" "$TMP/attached.log" "$TMP/viewed.log"
   branch="$(git -C "$REPO" branch --show-current)"
   work="$(git -C "$REPO" rev-parse HEAD)"
   git -C "$REPO" checkout --quiet -B "$branch" origin/main
-  CLAUDECODE=1 task start --model claude-opus-5-5 --effort high > /dev/null
+  hook_sees "$REPO" "$REPO/Scripts/task.sh" start --model claude-opus-5-5 --effort high
+  CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" task start --model claude-opus-5-5 --effort high > /dev/null
   git -C "$REPO" checkout --quiet -B "$branch" "$work"
   task classify routine --reason "A fix on an established pattern" > /dev/null
   task stage S4 active > /dev/null
@@ -259,7 +288,18 @@ jq '.reviews[0].reviewer.reason = "Only Claude is set up here"' "$REPO/.dev/task
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "The report names a reviewer of the session's own family, with the config's reason" test "$status" -eq 0 \
-  && has "**Same-family reviewer**, as the config allows: Only Claude is set up here." "$TMP/fake/body.md"
+  -a -n "$(grep -F "**Same-family reviewer**, as the config allows: Only Claude is set up here." "$TMP/fake/body.md")"
+
+# A task that started without the agents' hook says so in the report, with the session's reason
+reset
+to_s8 "[]" "[]" --no-ui
+jq '.hook = {none: "The developer started it from their terminal"}' "$REPO/.dev/tasks/chore-race-screen.json" \
+  > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "The report says the task started without the agents' hook, and why" test "$status" -eq 0 -a -n "$(grep -F \
+  "**Started without the agents' hook**, which saw no start of the task: The developer started it from their terminal." \
+  "$TMP/fake/body.md")"
 
 # A candidate whose review the developer skipped passes S8 and is published, with the report saying so
 reset
@@ -357,7 +397,7 @@ expect "The change the developer asked for updates the PR" test "$status" -eq 0 
 expect "The report says the candidate is the developer's change, not independently reviewed" \
   has "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: Rename the Splits section." "$TMP/fake/body.md"
 expect "The report names the last independent review and its candidate" \
-  has "**Last independent review**, of candidate 2 (\`${NEXT:0:7}\`) by gpt-6.1-sol at high, review 1 run 1:" "$TMP/fake/body.md"
+  has "**Last independent review**, of candidate 2 (\`${NEXT:0:7}\`) by gpt-6.1-sol at high, review 1 run 2:" "$TMP/fake/body.md"
 
 expect "Its outcomes are reported for that candidate" has "- Code: accepted. The splits are sound." "$TMP/fake/body.md"
 expect "No round of fixes is added" has "after 1 round of fixes" "$TMP/fake/body.md"
@@ -401,6 +441,29 @@ expect "A branch pushed to since this worktree saw it is refused, with nothing p
   -a -n "$(grep -F "stale info" <<< "$output")"
 # The branch where this worktree saw it, for what follows
 git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$REBASED"
+
+# A commit the developer added on GitHub, fetched here: the lease alone passes once a fetch moved origin's branch
+# here, but this worktree never took the commit in, so the push is refused, and nothing is published
+DEVELOPERS="$(git -C "$TMP/origin.git" -c user.name=Developer -c user.email=developer@example.com commit-tree \
+  -p "$REBASED" -m "The developer's" "$REBASED^{tree}")"
+git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$DEVELOPERS"
+git -C "$REPO" fetch --quiet origin
+EDITS="$(grep -c "^pr edit" "$TMP/calls.log")"
+task back S4 --by developer --reason "The developer: one more line" > /dev/null
+to_s7 --no-ui
+task stage S7 completed > /dev/null
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+sized
+output="$(publish)"
+status=$?
+expect "A commit the developer added on GitHub, fetched here, isn't overwritten" test "$status" -ne 0 \
+  -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$DEVELOPERS" \
+  -a "$(grep -c "^pr edit" "$TMP/calls.log")" = "$EDITS" \
+  -a -n "$(grep -F "nothing was published" <<< "$output")"
+# The branch, on origin and here, where this worktree last pushed it, for what follows
+git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$REBASED"
+git -C "$REPO" update-ref refs/remotes/origin/chore/race-screen "$REBASED"
 
 # A UI candidate needs its screenshots chosen from its own captures
 reset
@@ -494,6 +557,19 @@ expect "Running it again updates that PR" test "$status" -eq 0 \
   -a "$(tail -1 "$TMP/attached.log")" = "screenshot-$CAPTURE.png#The race screen" \
   -a "$(state '(.stages[] | select(.id == "PR")) | .status')" = "completed"
 
+# A mark-viewed that fails inside publish, as when GitHub is slow to show the push, leaves the PR published and the
+# review material written, and names the command to run once GitHub shows it
+reset
+to_s8 "[]" "[]" --no-ui
+touch "$TMP/fake/behind"
+output="$(DEV_FLOW_POLL_INTERVAL=0 publish --title "Publish the review package" --body "$TMP/template.md" \
+  --ticket "$TMP/ticket.md")"
+status=$?
+rm "$TMP/fake/behind"
+expect "A mark-viewed that fails leaves the PR published and the review material written, naming the command to run" \
+  test "$status" -eq 1 -a "$(state '.pr.number')" = "151" -a -f "$REPO/.dev/review/151/ticket.md" \
+  -a -n "$(grep -F "./Scripts/mark-viewed.sh 151" <<< "$output")" -a -z "$(grep -F "Push first" <<< "$output")"
+
 # The report credits the reviewer that ran the review, even after the developer switches the session's family
 reset
 to_s8 "[]" "[]" --no-ui
@@ -557,6 +633,15 @@ refused "A Size other than pr-size's count is refused, naming the count" "Size s
 # An update that keeps the PR's body after the count changed says the new Size
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 task stage S9 active > /dev/null
+# An update whose body is refused during the developer's review changes nothing in the task: their review stays
+# active, with no return to the PR stage
+body "$TMP/bad.md" "The developer reviews a finished candidate."
+printf '<!-- The problem or goal -->\n' >> "$TMP/bad.md"
+refused "An update whose body is refused during the developer's review is refused" "keeps an HTML comment" \
+  --body "$TMP/bad.md"
+expect "and changes nothing in the task" \
+  test "$(state '[.stages[] | select(.id == "PR" or .id == "S9") | .status] | join(" ")')" = "completed active" \
+  -a "$(state '.stages[] | select(.id == "S9") | .history | length')" = "0"
 task back S4 --by developer --reason "The developer: one more line" > /dev/null
 to_s7 --no-ui
 task stage S7 completed > /dev/null
@@ -579,7 +664,7 @@ task stage S8 completed > /dev/null
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "A report quoting a mention and a comment is published" test "$status" -eq 0 \
-  && has "Ask Claude, as &lt;!-- this --> says." "$TMP/fake/body.md"
+  -a -n "$(grep -F "Ask Claude, as &lt;!-- this --> says." "$TMP/fake/body.md")"
 expect "With neither left in the body" test -z "$(grep -iF "@claude" "$TMP/fake/body.md")" \
   -a "$(grep -c "<!--" "$TMP/fake/body.md")" = "2"
 
@@ -624,6 +709,56 @@ refused "Flags saying None while the diff adds a DevelopmentFlag case is refused
   --title "Publish the review package" --body "$TMP/template.md"
 output="$(FLAGS="Adds \`raceSplits\`, on in developer tools" publish --title "Publish the review package" --body "$TMP/template.md")"
 expect "Flags naming it is published" test $? -eq 0
+git -C "$REPO" reset --quiet --hard "$BEFORE"
+
+# A size past the limit passes only on the developer's approval, which a size check they run records once on the
+# task with its count: the agent's publish and its push's pre-push hook pass up to it, and a count past it doesn't
+reset
+BEFORE="$(git -C "$REPO" rev-parse HEAD)"
+for i in $(seq 1 600); do echo "let split$i = $i"; done > "$REPO/Splits.swift"
+to_s8 "[]" "[]" --no-ui
+refused "A candidate past the limit isn't published without the developer's approval" \
+  'PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh' --title "Publish the review package" --body "$TMP/template.md"
+expect "and nothing changes in the task" test "$(state '(.stages[] | select(.id == "PR")) | .status')" = "pending" \
+  -a "$(state '.sizeApprovals // [] | length')" = "0"
+output="$(cd "$REPO" && env PR_SIZE_OVERRIDE="One PR, by the developer's choice" ./Scripts/pr-size.sh 2>&1)"
+status=$?
+APPROVED="$(state '.sizeApprovals[-1].count')"
+expect "The developer's run with PR_SIZE_OVERRIDE records the approval" test "$status" -eq 0 \
+  -a "$APPROVED" = "$(size | cut -d' ' -f1)" -a "$APPROVED" -gt 500 \
+  -a "$(state '.sizeApprovals[-1] | "\(.limit) \(.reason) \(.commit)"')" = "500 One PR, by the developer's choice $(git -C "$REPO" rev-parse HEAD)"
+output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
+status=$?
+expect "Later size checks pass up to that count" test "$status" -eq 0 \
+  -a -n "$(grep -F "within the $APPROVED lines the developer approved: One PR, by the developer's choice" <<< "$output")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "The agent's publish passes the size and its push the pre-push hook, and the report and the checklist show the approval" \
+  test "$status" -eq 0 -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$(git -C "$REPO" rev-parse HEAD)" \
+  -a -n "$(grep -F "counted lines, past the 500-line limit, which the developer approved up to $APPROVED lines on" "$TMP/fake/body.md")" \
+  -a -n "$(task status | grep -F "Size: past the 500-line limit, approved by the developer up to $APPROVED counted lines")"
+task stage S9 active > /dev/null
+task back S4 --by developer --reason "The developer: one more line" > /dev/null
+to_s7 --no-ui
+task stage S7 completed > /dev/null
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+sized
+refused "A count past the approval needs the developer's approval again" "past the $APPROVED lines the developer approved"
+
+# An approval a check records, as an app's check.sh runs pr-size.sh under task.sh check or flow.sh, outlives the
+# check's own record
+reset
+echo "./Scripts/pr-size.sh" > "$TMP/checks/check"
+commit "// change $RANDOM"
+task stage S4 completed --no-tests --reason "A stand-in's change, with no behavior to test" > /dev/null
+task stage S5 active > /dev/null
+output="$(env PR_SIZE_OVERRIDE="One PR, by the developer's choice" "$REPO/Scripts/task.sh" check 2>&1)"
+status=$?
+echo "true" > "$TMP/checks/check"
+expect "An approval a check records under task.sh check survives the check's own record" test "$status" -eq 0 \
+  -a "$(state '.sizeApprovals // [] | length')" = "1" \
+  -a "$(state '[.checks[] | select(.name == "check") | .status] | last')" = "passed"
 git -C "$REPO" reset --quiet --hard "$BEFORE"
 
 # A branch that conflicts with origin/main, as publish fetches it, is neither pushed nor published

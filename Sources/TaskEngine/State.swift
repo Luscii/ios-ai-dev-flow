@@ -71,11 +71,6 @@ extension JSON {
     object ?? [:]
   }
 
-  /// The value, or null when it is missing, as jq's `.x // null`
-  public var orNull: JSON {
-    self
-  }
-
   /// Whether the value is one of these strings, as jq's `IN`
   public func isIn(_ values: String...) -> Bool {
     guard let string else {
@@ -145,10 +140,6 @@ public struct TaskState {
   public init(json: JSON, now: String) {
     self.json = json
     self.now = now
-    // A task saved before 1.6.0 names the developer's stages by the old value, which reads as theirs from here
-    for (index, stage) in stages.enumerated() where Self.role(stage["owner"].string) != stage["owner"].string {
-      self.json["stages"][index]["owner"] = .string(Self.role(stage["owner"].string) ?? "")
-    }
   }
 
   // MARK: Public
@@ -223,6 +214,12 @@ public struct TaskState {
     json["candidates"].elements.last ?? .null
   }
 
+  /// The developer's current approval of a size past the limit, the last one recorded, or null: a task saved before
+  /// 3.0.0 has none
+  public var sizeApproval: JSON {
+    json["sizeApprovals"].elements.last ?? .null
+  }
+
   // MARK: Settings
 
   /// The family a model belongs to, by its prefix
@@ -285,16 +282,6 @@ public struct TaskState {
     findings.compactMap { $0["id"].string }.joined(separator: ", ")
   }
 
-  /// A role as the flow reads it: "javier", the developer's before 1.6.0, is "developer", so a config, a saved task
-  /// or a --by that still says it reads the same, and no project migrates
-  public static func role(_ value: String?) -> String? {
-    if value == "javier" {
-      "developer"
-    } else {
-      value
-    }
-  }
-
   /// Who works a stage: the session or the reviewer, with the settings the task saved, or the developer
   public func by(stage: JSON) -> JSON {
     switch stage["owner"].string {
@@ -325,13 +312,23 @@ public struct TaskState {
     (try? stage(id))?["status"].string ?? ""
   }
 
+  /// The stages' titles as a checklist gives them, by id: display text, so a task started before a rename shows the
+  /// config's current names. Everything a gate, step or reviewer reads stays on the saved config.
+  public mutating func retitle(from checklist: JSON) {
+    for (index, stage) in stages.enumerated() {
+      if let title = checklist.elements.first(where: { $0["id"] == stage["id"] })?["title"].string {
+        json["stages"][index]["title"] = .string(title)
+      }
+    }
+  }
+
   /// Moves a stage's result into its history, marked invalidated, and leaves the stage pending
   public func invalidated(_ stage: JSON, why: String) -> JSON {
     if stage["status"].string == "pending" {
       return stage
     }
     var result: [String: JSON] = [:]
-    for key in ["status", "reason", "by", "candidate", "review", "directed", "tests", "sharedPR", "at"] {
+    for key in ["status", "reason", "by", "candidate", "review", "directed", "tests", "sharedPR", "tree", "at"] {
       result[key] = stage[key]
     }
     result["invalidated"] = .string(why)
@@ -426,6 +423,10 @@ public struct TaskState {
     let designStage = isDesignTask ? "S2" : "S1"
     let s6 = try position("S6")
     if todo.isEmpty || i > s6 {
+      return
+    }
+    // A return within a fix already routed, as the flow's own after a late commit, isn't routed again
+    if todo.allSatisfy({ json["fixing"].elements.contains($0["id"]) }) {
       return
     }
     if capped {

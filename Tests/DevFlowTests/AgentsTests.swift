@@ -12,13 +12,17 @@ struct AgentsTests {
     ]
   ]
 
-  /// A checkout outside any repository, whose .dev/.env is the file given, in a shell with no agent's variable
+  /// A checkout outside any repository, whose .dev/.env is the file given, in a shell with no agent's variable, its
+  /// session's id included, so no test reads the session that runs the tests
   static func context(env file: String? = nil, _ variables: [String: String?] = [:]) -> (Fixture, Context) {
     let fixture = Fixture()
     if let file {
       fixture.write(".dev/.env", file)
     }
-    let shell: [String: String?] = ["CLAUDECODE": nil, "CODEX_THREAD_ID": nil, "OTHER_CLI": nil]
+    let shell: [String: String?] = [
+      "CLAUDECODE": nil, "CODEX_THREAD_ID": nil, "OTHER_CLI": nil, "CLAUDE_CODE_SESSION_ID": nil,
+      "CODEX_SESSION_ID": nil,
+    ]
     return (fixture, fixture.context.with(shell.merging(variables) { $1 }))
   }
 
@@ -65,6 +69,18 @@ struct AgentsTests {
     )
     #expect(Agents.running(Self.families, ctx: ctx).map(\.family) == ["gpt", "other"])
     #expect(Agents.running(Self.families, ctx: ctx.with(["CODEX_THREAD_ID": "", "OTHER_CLI": nil])).isEmpty)
+  }
+
+  @Test func `the session's effort is the one its built-in CLI gives, while that CLI runs the shell`() {
+    let (_, claude) = Self.context(["CLAUDECODE": "1", "CLAUDE_EFFORT": "xhigh"])
+    #expect(Agents.effort(ctx: claude) == "xhigh")
+    let (_, codex) = Self.context(["CODEX_THREAD_ID": "thread-7", "CLAUDE_EFFORT": "xhigh"])
+    #expect(Agents.effort(ctx: codex) == nil)
+    // A computer that runs the claude family through another CLI reads none of Claude Code's variables for it
+    let (_, other) = Self.context(
+      env: "DEV_FLOW_SHELL_CLAUDE=OTHER_CLI", ["OTHER_CLI": "1", "CLAUDECODE": "1", "CLAUDE_EFFORT": "xhigh"],
+    )
+    #expect(Agents.effort(ctx: other) == nil)
   }
 
   @Test func `a command runs when its program does: an adapter on PATH, or a script from the worktree's root`() {
