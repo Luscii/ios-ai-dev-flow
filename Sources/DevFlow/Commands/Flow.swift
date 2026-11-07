@@ -125,13 +125,9 @@ public enum FlowCommand {
       if effort.isEmpty {
         effort = Agents.effort(ctx: ctx) ?? ""
       }
-      _ = try task.start(model: model, effort: effort, call: ["flow"] + arguments, noHook: noHook ? why : "")
-      try task.update { state in
-        state.recordTicket(ticket ?? "")
-        if let ticket {
-          state.addContext([ticket])
-        }
-      }
+      _ = try task.start(
+        model: model, effort: effort, call: ["flow"] + arguments, noHook: noHook ? why : "", ticket: ticket ?? "",
+      )
     } else if ticket != nil || noTicket {
       throw Failure("A task's ticket is the one it started with: --ticket and --no-ticket go with flow.sh start only")
     }

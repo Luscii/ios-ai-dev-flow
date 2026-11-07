@@ -563,6 +563,25 @@ status=$?
 expect "A review that ran on another model fails" test "$status" -eq 1 \
   -a "$(state '.reviews[0].runs[0].status')" = "failed" \
   -a "$(grep -c "didn't run on claude-opus-5-5: claude-sonnet-5-5" <<< "$output")" = "1"
+# A model whose id only starts with the reviewer's is another model, while the reviewer's id with a date suffix, as
+# earlier Claude models report one given without it, is the reviewer's
+reset claude-opus-5-5 high
+reviewed_as claude claude-opus-5 "Only Claude is set up here"
+at_s7
+fake served claude-opus-5-5
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A review that ran on a model whose id only starts with the reviewer's fails" test "$status" -eq 1 \
+  -a "$(state '.reviews[0].runs[0].status')" = "failed" \
+  -a "$(grep -c "didn't run on claude-opus-5: claude-opus-5-5" <<< "$output")" = "1"
+reset claude-opus-5-5 high
+reviewed_as claude claude-sonnet-4-5 "Only Claude is set up here"
+at_s7
+fake served claude-sonnet-4-5-20250929
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A review that ran on the reviewer's id with a date suffix is the reviewer's" test "$status" -eq 0 \
+  -a "$(state '.reviews[0].runs[0].status')" = "answered"
 
 # Claude reports an error, or was refused tools: both reach the session
 reset gpt-6.1-sol high
@@ -1119,6 +1138,15 @@ grep -qxF -- "- You're of the session's own family, which the config allows sinc
 handoff=$?
 expect "A same-family review runs, and its handoff gives the config's reason" test "$status" -eq 0 -a "$handoff" -eq 0 \
   -a "$(sed -n 1p "$TMP/calls.log" | cut -d' ' -f1)" = "claude" -a -n "$(grep -xF "claude-opus-5-5" "$TMP/calls.log")"
+# Each review's kind answers -h and --help with the usage, as every command does
+output="$(review_from other code -h)"
+status=$?
+expect "review.sh code -h shows the usage" test "$status" -eq 0 -a -n "$(grep -F "Usage: review.sh" <<< "$output")"
+output="$(review_from other architecture --help)"
+status=$?
+expect "review.sh architecture --help shows the usage" test "$status" -eq 0 \
+  -a -n "$(grep -F "Usage: review.sh" <<< "$output")"
+
 echo ""
 if [ "$failures" -eq 0 ]; then
   echo "All review tests passed"

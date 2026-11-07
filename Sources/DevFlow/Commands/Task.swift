@@ -213,44 +213,7 @@ public struct Task {
   /// with, the configuration as it is, and the checklist. Its call, as the start got it, is the one the agents' hook
   /// stamped in this session, or `noHook` says why no hook saw it
   public func start(model: String, effort: String, call: [String], noHook: String) throws -> TaskState {
-    let hooked = HookStamp.take(call, ctx: ctx)
-    if hooked, noHook.isEmpty == false {
-      throw Failure("The agents' hook saw this start, so it starts without --no-hook: leave it out")
-    }
-    if exists {
-      let created = (try? JSON.read(file: URL(fileURLWithPath: statePath)))?["created"].string ?? ""
-      throw Failure("\(name) already started on \(created), and keeps its saved settings. See: task.sh status")
-    }
-    if model.isEmpty {
-      throw Failure(
-        "Give the session's exact model: --model <id>, and its effort with --effort <level> when the session can read it. Claude in the desktop app reads both from get_session self, and Codex from its config. Never guess them from a settings file."
-      )
-    }
-    // The session and the worktree are as a task needs them, every problem at once, before anything is saved
-    let config = try loadConfig()
-    var gates = StartGates.problems(model: model, branch: branch, config: config, ctx: ctx)
-    // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
-    if hooked == false, noHook.isEmpty {
-      gates.problems.append(
-        "No agents' hook saw this call of the start in this session, so nothing shows this session's CLI runs the guardrails (dev pre-tool-use) before its commands. If it does, run the start again by its script's path, with its options as plain words. Otherwise ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or a start they run themselves, starts with --no-hook --reason <what the developer said>"
-      )
-      gates.developer = true
-    }
-    if gates.problems.isEmpty == false {
-      throw Failure(
-        "Nothing was started:\n" + gates.problems.lazy.map { "- \($0)" }.joined(separator: "\n"),
-        code: gates.developer ? 2 : 1,
-      )
-    }
-    var state = try TaskState.start(
-      task: name, kind: kind, branch: branch, model: model, effort: effort, config: config, now: Shell.now(),
-    )
-    state.json["reviewCommand"] = reviewCommand(state)
-    if noHook.isEmpty == false {
-      state.json["hook"] = ["none": .string(noHook)]
-    }
-    try save(state)
-    return state
+    try start(model: model, effort: effort, call: call, noHook: noHook, ticket: nil)
   }
 
   /// Sets a stage's status, as `task.sh stage <id> <status>` does, from the flow and a review too. S4's
@@ -376,6 +339,55 @@ public struct Task {
   }
 
   // MARK: Internal
+
+  /// Saves a new task as start(model:effort:call:noHook:) does, with its ticket, a note's path or "" for a chore
+  /// with none, which every review gets, in the same write, so an interrupt can't leave the task without it
+  func start(model: String, effort: String, call: [String], noHook: String, ticket: String?) throws -> TaskState {
+    let hooked = HookStamp.take(call, ctx: ctx)
+    if hooked, noHook.isEmpty == false {
+      throw Failure("The agents' hook saw this start, so it starts without --no-hook: leave it out")
+    }
+    if exists {
+      let created = (try? JSON.read(file: URL(fileURLWithPath: statePath)))?["created"].string ?? ""
+      throw Failure("\(name) already started on \(created), and keeps its saved settings. See: task.sh status")
+    }
+    if model.isEmpty {
+      throw Failure(
+        "Give the session's exact model: --model <id>, and its effort with --effort <level> when the session can read it. Claude in the desktop app reads both from get_session self, and Codex from its config. Never guess them from a settings file."
+      )
+    }
+    // The session and the worktree are as a task needs them, every problem at once, before anything is saved
+    let config = try loadConfig()
+    var gates = StartGates.problems(model: model, branch: branch, config: config, ctx: ctx)
+    // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
+    if hooked == false, noHook.isEmpty {
+      gates.problems.append(
+        "No agents' hook saw this call of the start in this session, so nothing shows this session's CLI runs the guardrails (dev pre-tool-use) before its commands. If it does, run the start again by its script's path, with its options as plain words. Otherwise ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or a start they run themselves, starts with --no-hook --reason <what the developer said>"
+      )
+      gates.developer = true
+    }
+    if gates.problems.isEmpty == false {
+      throw Failure(
+        "Nothing was started:\n" + gates.problems.lazy.map { "- \($0)" }.joined(separator: "\n"),
+        code: gates.developer ? 2 : 1,
+      )
+    }
+    var state = try TaskState.start(
+      task: name, kind: kind, branch: branch, model: model, effort: effort, config: config, now: Shell.now(),
+    )
+    state.json["reviewCommand"] = reviewCommand(state)
+    if noHook.isEmpty == false {
+      state.json["hook"] = ["none": .string(noHook)]
+    }
+    if let ticket {
+      state.recordTicket(ticket)
+      if ticket.isEmpty == false {
+        state.addContext([ticket])
+      }
+    }
+    try save(state)
+    return state
+  }
 
   /// The command this computer reviews as the task's reviewer with, which the task keeps (Agents), or null
   func reviewCommand(_ state: TaskState) -> JSON {
