@@ -75,7 +75,7 @@ public enum PreToolUseCommand {
     // The folders the command moves through: the one it starts in, then each one a cd or pushd moves to, past its
     // options and --, from the one before
     var folders = [cwd]
-    for words in shell.commands where ["cd", "pushd"].contains(words[0]) {
+    for words in shell.commands.map(movement) where ["cd", "pushd"].contains(words.first ?? "") {
       if let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false }) {
         folders.append(resolve(target, from: folders[folders.count - 1], home: home))
       }
@@ -119,7 +119,9 @@ public enum PreToolUseCommand {
     var folder = cwd
     var starts: [(root: String, call: [String])] = []
     for words in ShellCommands(command).commands {
-      if ["cd", "pushd"].contains(words[0]), let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false })
+      let moving = movement(words)
+      if ["cd", "pushd"].contains(moving.first ?? ""),
+        let target = moving.dropFirst().first(where: { $0.hasPrefix("-") == false })
       {
         folder = resolve(target, from: folder, home: home)
       }
@@ -193,7 +195,7 @@ public enum PreToolUseCommand {
           continue
         }
 
-        if words[pr] == "api", words[(pr + 1)...].contains(where: { $0.lowercased().contains(/merge|approve/) }) {
+        if words[pr] == "api", Self.mergesOrApproves(Array(words[(pr + 1)...])) {
           return
             "Only the developer merges or approves a PR, through gh api too: stop at S9 and tell them it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>."
         }
@@ -335,10 +337,22 @@ public enum PreToolUseCommand {
     }
 
     let arguments = start.dropFirst(before.count + 1)
-    switch command.split(separator: "/").last.map(String.init) ?? command {
-    case "env":
-      names += env(Array(arguments)).compactMap(name)
+    // env's and sudo's assignments wherever a wrapper puts them, as nohup env, exec env, xargs env or mise exec --
+    // env do, and sudo -E NAME=value
+    for (index, word) in start.enumerated() {
+      let rest = Array(start.dropFirst(index + 1))
+      switch word.split(separator: "/").last.map(String.init) ?? word {
+      case "env":
+        names += env(rest).compactMap(name)
 
+      case "sudo":
+        names += sudo(rest).compactMap(name)
+
+      default:
+        break
+      }
+    }
+    switch command.split(separator: "/").last.map(String.init) ?? command {
     case "declare",
       "export",
       "local",
@@ -350,6 +364,43 @@ public enum PreToolUseCommand {
       break
     }
     return names
+  }
+
+  /// sudo's own arguments, up to the command it runs: its options, with the values theirs take, and its assignments
+  private static func sudo(_ arguments: [String]) -> [String] {
+    var own: [String] = []
+    var rest = arguments[...]
+    while let argument = rest.first, argument.hasPrefix("-") || name(argument) != nil {
+      let valued = [
+        "-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-R", "-T", "--user", "--group", "--close-from", "--host",
+        "--prompt", "--role", "--type", "--other-user", "--chdir", "--chroot", "--command-timeout",
+      ].contains(argument)
+      own += rest.prefix(valued ? 2 : 1)
+      rest = rest.dropFirst(valued ? 2 : 1)
+    }
+    return own
+  }
+
+  /// A simple command past the reserved words that can lead it, where a cd or pushd starts
+  private static func movement(_ words: [String]) -> [String] {
+    Array(words.drop { leading.contains($0) })
+  }
+
+  /// Whether a gh api call naming a merge or an approval may make one: any but a plain read, which has no method,
+  /// field or input option in any spelling, separate, attached, after = or clustered, and isn't GraphQL, whose
+  /// reads and writes share one form. Failing closed this way reads none of gh's options or GraphQL, so no
+  /// spelling of a write gets past it, as the developer chose on 2026-11-07 ("Fail closed, simpler")
+  private static func mergesOrApproves(_ arguments: [String]) -> Bool {
+    let lowered = arguments.map { $0.lowercased() }
+    guard lowered.contains(where: { $0.contains(/merge|approve/) }) else {
+      return false
+    }
+
+    return lowered.contains { word in
+      word == "graphql" || word.hasSuffix("/graphql") || word.hasPrefix("--method") || word.hasPrefix("--field")
+        || word.hasPrefix("--raw-field") || word.hasPrefix("--input")
+        || word.hasPrefix("-") && word.hasPrefix("--") == false && word.dropFirst().contains { "xf".contains($0) }
+    }
   }
 
   /// env's own arguments, up to the command it runs: its options, with the values -u, -C and -P take, and its
@@ -376,9 +427,20 @@ public enum PreToolUseCommand {
     paths.contains { path in folders.contains { isRecord(resolve(path, from: $0, home: home)) } }
   }
 
-  /// Whether a resolved path is a task's record: under a worktree's .dev/tasks/, or that folder itself
+  /// Whether a resolved path is a task's record: under a checkout's .dev/tasks/, or that folder itself. A folder
+  /// that exists without a .dev/config.json, such as a fixture's, is no checkout. One that doesn't exist yet can't
+  /// be told apart, so it counts, as the hook fails closed
   private static func isRecord(_ path: String) -> Bool {
-    path.contains("/\(Task.folder)/") || path.hasSuffix("/\(Task.folder)")
+    guard
+      let range = path.range(of: "/\(Task.folder)/")
+        ?? (path.hasSuffix("/\(Task.folder)") ? path.range(of: "/\(Task.folder)", options: .backwards) : nil)
+    else {
+      return false
+    }
+
+    let checkout = String(path[..<range.lowerBound])
+    return FileManager.default.fileExists(atPath: "\(checkout)/\(Project.configFile)")
+      || FileManager.default.fileExists(atPath: checkout) == false
   }
 
   /// Whether a short option is among the words, alone or run together with others as getopt reads them: up to
@@ -567,6 +629,11 @@ struct ShellCommands {
         endWord()
         index += 1
 
+      case "(" where next == "(" && word == nil && arithmetic(at: index) != nil:
+        // Arithmetic, (( … )), where << shifts rather than opens a heredoc: read past it, as it holds no command
+        index = arithmetic(at: index) ?? index
+        endCommand()
+
       case ";",
         "(",
         ")",
@@ -690,6 +757,32 @@ struct ShellCommands {
     writes += substituted.writes
     unread += substituted.unread
     return String(text[start..<min(index, text.count)])
+  }
+
+  /// Where arithmetic, (( … )), that starts at the index ends, past its )), or nil when its text isn't plain
+  /// arithmetic: a ;, a newline, a quote or a substitution, or a parenthesis that closes before one opens, as nested
+  /// subshells' ((cmd); (cmd)) do, is read as any other command is
+  private func arithmetic(at start: Int) -> Int? {
+    var index = start + 2
+    var depth = 0
+    while index + 1 < text.count {
+      let character = text[index]
+      if depth == 0, character == ")", text[index + 1] == ")" {
+        return index + 2
+      }
+      if character == "(" {
+        depth += 1
+      } else if character == ")" {
+        depth -= 1
+        if depth < 0 {
+          return nil
+        }
+      } else if ";\n`'\"\\".contains(character) || character == "$" && text[index + 1] == "(" {
+        return nil
+      }
+      index += 1
+    }
+    return nil
   }
 
   /// A heredoc's operator and its delimiter, whose body starts on the next line. The delimiter is a word, plain,

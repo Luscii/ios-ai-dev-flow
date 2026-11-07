@@ -21,7 +21,7 @@ export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 FW="$TMP/dev-flow"
 mkdir -p "$FW/Skills/process/opening-pr" "$FW/Skills/apple/bump-version" "$FW/Docs" "$FW/Templates" "$FW/Scripts/hooks"
 cp "$SCRIPTS/dev" "$FW/Scripts/"
-cp "$SCRIPTS/hooks/pre-commit" "$SCRIPTS/hooks/pre-push" "$FW/Scripts/hooks/"
+cp "$SCRIPTS/hooks/pre-commit" "$SCRIPTS/hooks/pre-push" "$SCRIPTS/hooks/pre-merge-commit" "$FW/Scripts/hooks/"
 cp "$SCRIPTS/../Templates/AGENTS.md" "$SCRIPTS/../Templates/AGENTS-apple.md" "$SCRIPTS/../Templates/mcp-apple.json" \
   "$SCRIPTS/../Templates/codex-apple.toml" "$SCRIPTS/../Templates/codex-config.toml" \
   "$SCRIPTS/../Templates/pull_request_template.md" "$FW/Templates/"
@@ -146,7 +146,7 @@ expect "install sets an empty project up" '[ "$status" -eq 0 ] \
   && [ "$(readlink "$PROJECT/.dev/framework")" = "$FW" ] \
   && [ -x "$PROJECT/Scripts/task.sh" ] && [ -x "$PROJECT/Scripts/build.sh" ] && [ ! -e "$PROJECT/Scripts/pre-push.sh" ] \
   && [ ! -e "$PROJECT/Scripts/pre-tool-use.sh" ] && [ ! -e "$PROJECT/Scripts/pre-commit.sh" ] \
-  && [ -x "$PROJECT/Scripts/hooks/pre-commit" ] && [ -x "$PROJECT/Scripts/hooks/pre-push" ] \
+  && [ -x "$PROJECT/Scripts/hooks/pre-commit" ] && [ -x "$PROJECT/Scripts/hooks/pre-push" ] && [ -x "$PROJECT/Scripts/hooks/pre-merge-commit" ] \
   && [ "$(git -C "$PROJECT" config core.hooksPath)" = "Scripts/hooks" ]'
 expect "The shims run the bootstrap's command" \
   'grep -q '"'"'exec "$(dirname "$0")/dev" task "$@"'"'"' "$PROJECT/Scripts/task.sh"'
