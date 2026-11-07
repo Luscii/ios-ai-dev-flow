@@ -43,6 +43,8 @@ extension TaskState {
     var since: Double?
     var spent: [String: Double] = [:]
     var visits: [String: Int] = [:]
+    // The stage a block stopped, which returning to is no new visit
+    var blockedFrom: String?
     let events = json["events"].elements
     for event in events {
       guard let time = Timings.seconds(event["at"].string ?? "") else {
@@ -78,15 +80,21 @@ extension TaskState {
         case "back":
           event["stage"].string
 
-        case "candidate",
-          "published":
+        case "candidate":
           nil
+
+        // A publish that left the PR stage active keeps counting its time there
+        case "published":
+          event["complete"].bool == false ? "PR" : nil
 
         default:
           stage
         }
-      if let next, next != stage {
+      if let next, next != stage, stage != "blocked" || next != blockedFrom {
         visits[next, default: 0] += 1
+      }
+      if next == "blocked" {
+        blockedFrom = stage
       }
       stage = next
     }

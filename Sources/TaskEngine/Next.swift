@@ -205,7 +205,11 @@ extension TaskState {
       if head != "dirty", try unchecked(head).isEmpty == false {
         let checked = json["checks"].elements.last?["commit"].string ?? ""
         var result = step("S4", "back")
-        result["reason"] = .string("HEAD moved to \(head.prefix(7)) after the checks passed on \(checked.prefix(7))")
+        result["reason"] = .string(
+          checked == head
+            ? "A check didn't pass on \(head.prefix(7)) after S5 completed on it"
+            : "HEAD moved to \(head.prefix(7)) after the checks passed on \(checked.prefix(7))"
+        )
         return result
       }
       if head != "dirty", let back = try unseen() {

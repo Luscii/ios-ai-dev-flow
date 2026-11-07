@@ -2,6 +2,21 @@
 
 Versions a project pins by tag. Every change that a project will see goes under Unreleased: a stricter gate, or an optional config key whose absence keeps the old behavior, is a minor version; a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
 
+## Unreleased
+
+Fixes from the audit of 3.0.0. No project migrates.
+
+- A code review's answer is recorded only while S7 is active, and an architecture review's while S3 is, so a return to an earlier stage during the review no longer leaves the task stuck with a blocked S7 behind an active S4.
+- A reviewer's answer with a blank question is malformed. `[""]` read as no question while the engine counted one, so S7 was neither blocked nor completable, and `flow.sh` ran the review again and again.
+- A reviewer run, and Codex's MCP listing, that passes 30 minutes is stopped and recorded as failed, "timed out after 30 minutes", for the next `flow.sh` to retry. It used to hold the task's lock until interrupted.
+- The start and `doctor` refuse two checks with the same name, of which only the first ran while both passed, and a check with an empty command.
+- The start refuses a config without `risks`, with which no ticket could leave S1: `{}` names none.
+- A config number past `Int`'s range reads as no number, where it crashed the tool.
+- Completing S4 replaces an earlier completion's `--no-tests` and `--shared-pr` reasons. Recording a merge completes a blocked S9. A run's end is recorded on that run, not the review's last one.
+- The timings count the PR stage's time after a publish that left it active, and a return from a block to the same stage is no new visit.
+- The hint in a worktree without a task names `flow.sh start --ticket <note> | --no-ticket`, which records the ticket and checks it's ready, or `task.sh start --release` for a release. A design changed after its review names `task.sh back S2` first, and S6 says when a check failed on the same commit rather than that HEAD moved.
+- Shell gains `stream(…, timeout:)` and `capture(…, timeout:)`, and TaskEngine `finishRun(reviewID:run:…)`, beside the signatures they keep.
+
 ## 3.0.0
 
 The final review's fixes: every gate holds on every path, an Apple project on Xcode's defaults builds and tests with no app's names, the agents' hook fails closed for any CLI, and dev-flow's own checkout runs the hooks and skills it ships. Defaults change, so a project on 2.2.0 migrates as below.

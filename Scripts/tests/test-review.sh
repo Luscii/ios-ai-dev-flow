@@ -668,6 +668,27 @@ expect "A reviewer with questions stops with exit 2, and blocks S7" test "$statu
   -a "$(state '.stages[6] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should the splits show the station names?" \
   -a "$(grep -c "station names" <<< "$output")" = "2"
 
+# A blank question asks nothing: the answer is malformed, so S7 is neither blocked nor completed on it, and the
+# flow doesn't run the review again and again
+reset claude-opus-5-5 high
+at_s7
+code_result '[]' '[]' '[" "]'
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "An answer with a blank question is refused as malformed, and leaves S7 active" test "$status" -eq 1 \
+  -a "$(state '.reviews[0].runs[0].status')" = "failed" -a "$(state '.stages[6].status')" = "active"
+
+# A reviewer past the time limit is stopped, and its run fails as timed out, which the next run retries
+reset claude-opus-5-5 high
+at_s7
+fake wait 30
+output="$(DEV_FLOW_REVIEW_TIMEOUT=2 review_from claude code --context "$TMP/ticket.md")"
+status=$?
+: > "$TMP/fake/wait"
+expect "A reviewer past the time limit is stopped, and its run fails as timed out" test "$status" -eq 1 \
+  -a "$(state '.reviews[0].runs[0].status')" = "failed" \
+  -a -n "$(state '.reviews[0].runs[0].reason' | grep -F "It timed out after 2 seconds, and was stopped")"
+
 # Interrupted: the reviewer stops, the run is marked interrupted, and its session can still be resumed
 reset claude-opus-5-5 high
 at_s7
@@ -909,7 +930,8 @@ reset
 output="$(review_from claude code)"
 status=$?
 expect "No saved task: refused, instead of guessing the session" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
-  -a "$(grep -c "No task is saved for chore-race-screen" <<< "$output")" = "1"
+  -a "$(grep -c "No task is saved for chore-race-screen" <<< "$output")" = "1" \
+  -a -n "$(grep -F "Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket>" <<< "$output")"
 reset claude-opus-5-5 high
 jq '.reviewer = .session' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/state.json"
 mv "$TMP/state.json" "$REPO/.dev/tasks/chore-race-screen.json"

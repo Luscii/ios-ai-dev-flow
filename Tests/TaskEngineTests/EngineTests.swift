@@ -1060,3 +1060,117 @@ struct RoleTests {
     }
   }
 }
+
+// MARK: - AuditFixTests
+
+/// The engine's fixes from the audit of 3.0.0, each reproducing what it found
+struct AuditFixTests {
+  static func reviewing() throws -> TaskState {
+    var state = try GateTests.atS7()
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    for run in [1, 2] {
+      state.startRun(
+        reviewID: 1, run: run, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md",
+        result: "/tmp/run-\(run).md", log: "/tmp/run-\(run).log", coverage: ["scope": "full", "reason": "All of it"],
+      )
+    }
+    return state
+  }
+
+  @Test func `an answer that comes after the task left s 7 isn't recorded, and the task stays movable`() throws {
+    var state = try Self.reviewing()
+    try state.back(to: "S4", reason: "A fix while the review runs", fixes: [], by: "")
+    #expect(
+      throws: TaskError(
+        "S7 isn't active, so review 1 run 2's answer, which came after the task left S7, isn't recorded: the review runs again once S7 is active"
+      )
+    ) {
+      try state.reviewed(reviewID: 1, run: 2, answer: ReviewedTests.answer)
+    }
+    #expect(state.stageStatus("S7") == "pending")
+    #expect(state.stageStatus("S4") == "active")
+  }
+
+  @Test func `a run's end is recorded on that run, not on the review's last`() throws {
+    var state = try Self.reviewing()
+    state.finishRun(reviewID: 1, run: 1, status: "failed", reason: "It stopped", reached: false, session: "")
+    #expect(state.review(1)["runs"].elements.map(\.["status"]) == ["failed", "running"])
+  }
+
+  @Test func `two checks of one name, or one without its command, are refused`() {
+    #expect(
+      throws: TaskError(
+        "steps.check names build more than once in .dev/config.json: give each check a name of its own"
+      )
+    ) {
+      try Steps.checks([
+        "steps": ["check": [["name": "build", "command": "swift build"], ["name": "build", "command": "swift test"]]]
+      ])
+    }
+    #expect(throws: TaskError("steps.check's lint has no command in .dev/config.json: give it the command it runs")) {
+      try Steps.checks(["steps": ["check": [["name": "lint", "command": " "]]]])
+    }
+  }
+
+  @Test func `a number past Int's range, or with a fraction, reads as none`() {
+    #expect(JSON.double(1e19).int == nil)
+    #expect(JSON.double(2.5).int == nil)
+    #expect(JSON.double(3).int == 3)
+  }
+
+  @Test func `a config without risks refuses the start, since no ticket could leave s 1`() {
+    var bare = config
+    bare["risks"] = .null
+    #expect(
+      throws: TaskError(
+        ".dev/config.json needs risks, the risks a ticket is classified by, as an object: {} when the project has none"
+      )
+    ) {
+      try TaskState.start(
+        task: "chore-race-screen", kind: "ticket", branch: "chore/race-screen", model: "claude-opus-5-5",
+        effort: "high", config: bare, now: "2026-10-26T10:00:00Z",
+      )
+    }
+  }
+
+  @Test func `s 4's completion replaces an earlier completion's escapes`() throws {
+    var state = try started()
+    try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
+    try OrderTests.set(&state, "S4", "active")
+    try state.setStage(
+      "S4", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      tree: "tree", untested: ["Race.swift"], noTests: "Dead code removed",
+    )
+    #expect(try state.stage("S4")["tests"]["none"] == "Dead code removed")
+    try OrderTests.set(&state, "S4", "active")
+    try OrderTests.set(&state, "S4", "completed")
+    #expect(try state.stage("S4")["tests"] == .null)
+  }
+
+  @Test func `the merge completes a blocked s 9`() throws {
+    var state = try GateTests.atS7()
+    var stages = state.json["stages"].elements
+    let review = try #require(stages.firstIndex { $0["id"] == "S9" })
+    stages[review]["status"] = "blocked"
+    state.json["stages"] = .array(stages)
+    try OrderTests.set(&state, "S10", "completed")
+    #expect(state.stageStatus("S9") == "completed")
+  }
+
+  @Test func `a publish that left the pr stage active counts there, and a return from a block is no new visit`() throws
+  {
+    var state = try started()
+    state.json["events"] = [
+      ["at": "2026-10-26T10:00:00Z", "event": "start"],
+      ["at": "2026-10-26T10:01:00Z", "event": "stage", "stage": "S4", "status": "active"],
+      ["at": "2026-10-26T10:02:00Z", "event": "stage", "stage": "S4", "status": "blocked"],
+      ["at": "2026-10-26T10:03:00Z", "event": "stage", "stage": "S4", "status": "active"],
+      ["at": "2026-10-26T10:04:00Z", "event": "stage", "stage": "PR", "status": "active"],
+      ["at": "2026-10-26T10:05:00Z", "event": "published", "pr": 1, "candidate": 1, "complete": false],
+      ["at": "2026-10-26T10:07:00Z", "event": "published", "pr": 1, "candidate": 1, "complete": true],
+    ]
+    let timings = try state.timings(end: #require(Timings.seconds("2026-10-26T10:10:00Z")))
+    #expect(timings.visits["S4"] == 1)
+    #expect(timings.spent["PR"] == 180)
+  }
+}
