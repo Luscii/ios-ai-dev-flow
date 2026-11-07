@@ -58,7 +58,11 @@ public struct Task {
 
   public func load() throws -> TaskState {
     guard exists else {
-      throw Failure("No task is saved for \(name). Start it with: task.sh start --model <id> --effort <level>")
+      throw Failure(
+        kind == "release"
+          ? "No task is saved for \(name). Start it with: task.sh start --release <version> --model <id> [--effort <level>]"
+          : "No task is saved for \(name). Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket>"
+      )
     }
 
     do {

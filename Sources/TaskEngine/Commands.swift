@@ -60,6 +60,13 @@ extension TaskState {
         "flags in .dev/config.json names both the enum that declares the development flags and the call a gate reads one with: {\"type\": <enum>, \"gate\": <call>}"
       )
     }
+    // A ticket is classified by the risks, so without them none could leave S1
+    guard case .object = config["risks"] else {
+      throw TaskError(
+        ".dev/config.json needs risks, the risks a ticket is classified by, as an object: {} when the project has none"
+      )
+    }
+
     // So would a risk's detect, which would let a task skip the design its risk needs. An ownPR that isn't a list
     // of paths would refuse every change.
     for (risk, settings) in config["risks"].fields {
@@ -149,7 +156,9 @@ extension TaskState {
       id == "S4" && status == "completed" ? strays(detected: detected, changed: changed) : (risks: [], paths: [])
     // Only the developer merges, so the merge completes their review if nothing recorded it
     if id == "S10", status == "completed",
-      let review = stages.firstIndex(where: { $0["id"].string == "S9" && $0["status"].isIn("pending", "active") })
+      let review = stages.firstIndex(where: {
+        $0["id"].string == "S9" && $0["status"].isIn("pending", "active", "blocked")
+      })
     {
       let reviewer = by(stage: stages[review])
       update(stage: review) { $0.merge(["status": "completed", "reason": "Merged", "by": reviewer, "at": stamp]) }
@@ -161,6 +170,9 @@ extension TaskState {
       // The tree S4's rules read, which S5 and the candidate hold every later commit to
       if id == "S4", status == "completed" {
         stage["tree"] = .string(tree)
+        // Each completion decides its own escapes: an earlier one's reasons don't outlive it
+        stage["tests"] = .null
+        stage["sharedPR"] = .null
       }
       if id == "S4", status == "completed", untested.isEmpty == false {
         stage["tests"] = ["none": .string(noTests), "sources": .array(untested.map { .string($0) })]
@@ -535,6 +547,14 @@ extension TaskState {
     else {
       throw TaskError(
         "Review \(reviewID) run \(run) isn't the code review review.sh is running on candidate \(candidate["id"].int ?? 0), so no answer of it is recorded"
+      )
+    }
+
+    // Only while S7 is active: a return to an earlier stage during the review leaves it, and the answer would land
+    // on a stage no review is running for
+    guard try stages[position("S7")]["status"] == "active" else {
+      throw TaskError(
+        "S7 isn't active, so review \(reviewID) run \(run)'s answer, which came after the task left S7, isn't recorded: the review runs again once S7 is active"
       )
     }
 

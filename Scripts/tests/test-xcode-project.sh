@@ -89,7 +89,7 @@ case "\$1" in
     [ "\$2 \$3" = "list devices" ] || { echo "unexpected xcrun \$*" >&2; exit 1; }
     cat "$TMP/devices"
     ;;
-  xcresulttool) echo '{"warnings": []}' ;;
+  xcresulttool) cat "$TMP/warnings.json" 2> /dev/null || echo '{"warnings": []}' ;;
   swift-format)
     for file in "\$@"; do
       case "\$file" in *.swift) grep -qx '// formatted' "\$file" || echo '// formatted' >> "\$file" ;; esac
@@ -180,7 +180,34 @@ schemes Lantern
 run build.sh
 expect "build.sh builds the app's scheme in Debug from the Xcode project" '[ "$status" -eq 0 ] \
   && called "xcodebuild -project Lantern\.xcodeproj -list" \
-  && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=iOS Simulator,id=11111111-1111-4111-8111-111111111111 -resultBundlePath [^ ]+\.xcresult build"'
+  && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=iOS Simulator,id=11111111-1111-4111-8111-111111111111 -resultBundlePath [^ ]+\.xcresult -derivedDataPath [^ ]+/dev-flow-gate/Lantern-[0-9a-f]{12} COMPILER_INDEX_STORE_ENABLE=NO build"'
+# The zero-warnings gate builds into its own DerivedData, which it keeps only while its last build left no
+# warning, since an incremental build lists only the warnings of the files it recompiles
+GATE="$(ls -d "$TMP/home/Library/Developer/Xcode/DerivedData/dev-flow-gate/Lantern-"* 2> /dev/null | head -n 1)"
+# A tool that made no gate folder leaves the cases a path in the stand-in's folder, so none writes elsewhere
+GATE="${GATE:-$TMP/no-gate}"
+expect "build.sh builds into the gate's own DerivedData, and keeps it once its build is verified clean" \
+  '[ -n "$GATE" ] && [ -d "$GATE" ] && [ ! -e "$GATE/.dev-flow-gate-unverified" ]'
+echo '{"warnings": [{"message": "Variable was never used"}]}' > "$TMP/warnings.json"
+run build.sh
+rm "$TMP/warnings.json"
+expect "A gate build that warns fails, and deletes the gate's folder, so the next one starts clean" \
+  '[ "$status" -eq 1 ] && grep -qF "Variable was never used" "$TMP/output" && [ ! -e "$GATE" ]'
+mkdir -p "$GATE" && touch "$GATE/.dev-flow-gate-unverified" "$GATE/stale"
+run build.sh
+expect "A folder an unverified build left, interrupted, is deleted before the next gate build" '[ "$status" -eq 0 ] \
+  && grep -qF "wasn'"'"'t verified clean, so this one starts from scratch" "$TMP/output" && [ ! -e "$GATE/stale" ] \
+  && [ -d "$GATE" ] && [ ! -e "$GATE/.dev-flow-gate-unverified" ]'
+python3 -c 'import fcntl, sys, time; f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(2)' \
+  "$GATE.lock" "$TMP/held" &
+holder=$!
+while [ ! -e "$TMP/held" ]; do sleep 0.1; done
+run build.sh
+wait "$holder"
+rm "$TMP/held"
+expect "A gate build waits for another one in the same checkout" \
+  '[ "$status" -eq 0 ] && grep -qF "Waiting for this checkout" "$TMP/output"'
+
 run test.sh
 expect "test.sh runs the app's scheme in Debug on its test simulator, in the scheme's language and region" \
   '[ "$status" -eq 0 ] \
@@ -202,7 +229,7 @@ expect "analyze.sh --mac clean-builds the app for the Mac, with no simulator" '[
 configure ', "platforms": ["macos"]'
 run build.sh
 expect "build.sh builds a Mac-only app for the Mac, with no simulator" '[ "$status" -eq 0 ] \
-  && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=macOS -resultBundlePath [^ ]+\.xcresult build" \
+  && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=macOS -resultBundlePath [^ ]+\.xcresult -derivedDataPath [^ ]+/dev-flow-gate/Lantern-[0-9a-f]{12} COMPILER_INDEX_STORE_ENABLE=NO build" \
   && ! grep -q "^xcrun simctl" "$TMP/calls.log"'
 run test.sh
 expect "test.sh tests a Mac-only app on the Mac, with no simulator" '[ "$status" -eq 0 ] \
@@ -240,7 +267,7 @@ mkdir "$REPO/Lantern.xcworkspace"
 schemes "Lantern Dev" AllTests
 run build.sh
 expect "build.sh builds the workspace in the scheme and configuration the config sets" '[ "$status" -eq 0 ] \
-  && called "xcodebuild -workspace Lantern\.xcworkspace -scheme Lantern Dev -configuration Dev-Debug -destination platform=iOS Simulator,id=11111111-1111-4111-8111-111111111111 -resultBundlePath [^ ]+\.xcresult build"'
+  && called "xcodebuild -workspace Lantern\.xcworkspace -scheme Lantern Dev -configuration Dev-Debug -destination platform=iOS Simulator,id=11111111-1111-4111-8111-111111111111 -resultBundlePath [^ ]+\.xcresult -derivedDataPath [^ ]+/dev-flow-gate/Lantern-[0-9a-f]{12} COMPILER_INDEX_STORE_ENABLE=NO build"'
 run test.sh
 expect "test.sh runs the test scheme the config sets, in its configuration, with no language or region" \
   '[ "$status" -eq 0 ] \
@@ -281,6 +308,12 @@ echo "sources: [Lantern]" > "$REPO/.sourcery.yml"
 FAILING=sourcery run check.sh --all
 expect "a Sourcery that fails fails check" '[ "$status" -eq 1 ] && grep -qF "Failed to run Sourcery for ." "$TMP/output"'
 rm "$REPO/.sourcery.yml"
+mkdir -p "$REPO/VideoRoom"
+echo "sources: [Sources]" > "$REPO/VideoRoom/.sourcery.yml"
+run check.sh --all
+expect "check --all runs Sourcery for a top-level folder with a configuration, whatever its name" \
+  '[ "$status" -eq 0 ] && grep -E "sourcery" "$TMP/calls.log" | grep -q "VideoRoom"'
+rm -rf "$REPO/VideoRoom"
 git -C "$REPO" checkout --quiet -- .
 
 # clean, clean-packages, format and local-pipeline stay in their checkout: run in the main checkout, they leave a
@@ -335,6 +368,7 @@ git -C "$REPO" worktree remove --force "$OTHER"
 git -C "$REPO" branch --quiet -D feat/other
 git -C "$REPO" reset --quiet --hard HEAD~1
 rm -rf "$REPO/Vendor" "$REPO/Lantern.xcodeproj/project.xcworkspace" "$REPO/.worktrees" "$DERIVED"
+expect "clean.sh deletes the main checkout's build gate folder too" '[ -n "$GATE" ] && [ ! -e "$GATE" ]'
 
 echo ""
 if [ "$failures" -eq 0 ]; then
