@@ -193,7 +193,8 @@ check "pre-push lets a tag through" 0 - push origin v1
 for wrapped in "nohup env DEV_FLOW_PUBLISH=1 git push origin HEAD" "exec env DEV_FLOW_PUBLISH=1 git push origin HEAD" \
   "xargs env PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh" "mise exec -- env PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh" \
   "caffeinate -i env PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh" "sudo -E PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh" \
-  "sudo -u root PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh"; do
+  "sudo -u root PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh" "sudo --user root DEV_FLOW_PUBLISH=1 git push origin HEAD" \
+  "sudo --user root PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh"; do
   check "a guarded variable behind a wrapper is denied: $wrapped" 2 "Denied by the flow's guardrails" claude "$wrapped"
 done
 check "a cd after { is followed into the task's records" 2 "$records" claude '{ cd .dev/tasks; echo x > t.json; }'
@@ -205,14 +206,20 @@ check "a .dev/tasks with no config beside it is no task's, such as a fixture's" 
 check "arithmetic's << is a shift, not a heredoc" 0 - claude '(( n = 1 << 3 )); git status'
 check "arithmetic holding a substitution is read as any command" 2 "Only the developer merges a PR" \
   claude '(( $(gh pr merge 42) ))'
+check "nested subshells written ((…); (…)) aren't arithmetic, and are read as commands" 2 "Only the developer merges a PR" \
+  claude '((gh pr merge 1); (true))'
+check "nor is one that writes a task's records" 2 "$records" claude '((true); (echo x > .dev/tasks/t.json))'
 for read in "gh api repos/o/r/pulls/1 --jq .merged" "gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state == \"APPROVED\")'" \
-  "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 1) { mergeable } } }'"; do
+  "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 1) { mergeable } } }'" \
+  "gh api repos/o/r/pulls/1 --jq '{mergePullRequest: .merged}'"; do
   check "gh api reading a PR's merge or reviews passes: $read" 0 - claude "$read"
 done
 for write in "gh api -X PUT repos/o/r/pulls/1/merge" "gh api repos/o/r/pulls/1/merge -f merge_method=squash" \
   "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'" \
   "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'" \
-  "gh api repos/o/r/pulls/1/reviews -f event=APPROVE"; do
+  "gh api repos/o/r/pulls/1/reviews -f event=APPROVE" "gh api -XPUT repos/o/r/pulls/1/merge" \
+  "gh api --method=PUT repos/o/r/pulls/1/merge" "gh api repos/o/r/pulls/1/merge -fmerge_method=squash" \
+  "gh api repos/o/r/pulls/1/reviews -fevent=APPROVE" "gh api repos/o/r/pulls/1/reviews --field=event=APPROVE"; do
   check "gh api merging or approving is denied: $write" 2 "Only the developer merges or approves a PR" claude "$write"
 done
 

@@ -366,7 +366,10 @@ public enum PreToolUseCommand {
     var own: [String] = []
     var rest = arguments[...]
     while let argument = rest.first, argument.hasPrefix("-") || name(argument) != nil {
-      let valued = ["-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-R", "-T"].contains(argument)
+      let valued = [
+        "-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-R", "-T", "--user", "--group", "--close-from", "--host",
+        "--prompt", "--role", "--type", "--other-user", "--chdir", "--chroot", "--command-timeout",
+      ].contains(argument)
       own += rest.prefix(valued ? 2 : 1)
       rest = rest.dropFirst(valued ? 2 : 1)
     }
@@ -378,46 +381,59 @@ public enum PreToolUseCommand {
     Array(words.drop { leading.contains($0) })
   }
 
-  /// Whether gh api's arguments merge or approve a PR, rather than read its state: a PUT or POST to a pull's /merge,
-  /// GraphQL's mutations that merge, auto-merge or approve, and a review posted with event APPROVE. gh api reads
-  /// with GET unless it's given a method or a field
+  /// Whether gh api's arguments merge or approve a PR, rather than read its state: a PUT, POST or PATCH to a pull's
+  /// /merge, a review posted with event APPROVE, and a GraphQL query whose fields merge, auto-merge or approve. gh api
+  /// reads with GET unless it's given a method, a field or an input. Each option's value is read as gh reads it,
+  /// apart or attached, so a jq filter or a header never reads as the request
   private static func mergesOrApproves(_ arguments: [String]) -> Bool {
     let lowered = arguments.map { $0.lowercased() }
-    let method =
-      zip(lowered, lowered.dropFirst()).first { ["-x", "--method"].contains($0.0) }?.1
-      ?? lowered.first { $0.hasPrefix("--method=") }.map { String($0.dropFirst(9)) }
-    let fields =
-      lowered.contains { ["-f", "--field", "--raw-field", "--input"].contains($0) }
-      || lowered.contains { $0.hasPrefix("--field=") || $0.hasPrefix("--raw-field=") || $0.hasPrefix("--input=") }
-    let writes = method.map { ["put", "post", "patch"].contains($0) } ?? fields
-    // The endpoint: the first word that's neither an option nor the value one takes
-    let valued: Set = [
-      "-x", "--method", "-h", "--header", "-f", "--field", "--raw-field", "-q", "--jq", "-t", "--template", "--input",
-      "--hostname", "-p", "--preview", "--cache",
-    ]
+    let valued: Set = ["-h", "--header", "-q", "--jq", "-t", "--template", "--hostname", "-p", "--preview", "--cache"]
     var path = ""
-    var skip = false
-    for word in lowered {
-      if skip {
-        skip = false
-      } else if valued.contains(word) {
-        skip = true
-      } else if word.hasPrefix("-") == false {
-        path = word
-        break
+    var method: String?
+    var fields: [String] = []
+    var input = false
+    var index = 0
+    while index < lowered.count {
+      let word = lowered[index]
+      let next = index + 1 < lowered.count ? lowered[index + 1] : ""
+      if ["-x", "--method"].contains(word) {
+        method = next
+        index += 2
+      } else if ["-f", "--field", "--raw-field"].contains(word) {
+        fields.append(next)
+        index += 2
+      } else if word == "--input" || valued.contains(word) {
+        input = input || word == "--input"
+        index += 2
+      } else {
+        if word.hasPrefix("--method=") {
+          method = String(word.dropFirst("--method=".count))
+        } else if word.hasPrefix("-x") {
+          method = String(word.dropFirst(2))
+        } else if word.hasPrefix("--field=") || word.hasPrefix("--raw-field=") {
+          fields.append(String(word.drop { $0 != "=" }.dropFirst()))
+        } else if word.hasPrefix("-f"), word.hasPrefix("--") == false {
+          fields.append(String(word.dropFirst(2)))
+        } else if word.hasPrefix("--input=") {
+          input = true
+        } else if word.hasPrefix("-") == false, path.isEmpty {
+          path = word
+        }
+        index += 1
       }
     }
-    let text = lowered.joined(separator: " ")
-    if text.contains("mergepullrequest") || text.contains("enablepullrequestautomerge") {
-      return true
+    if path == "graphql" {
+      // A mutation in the query's fields; an input file it can't read fails closed
+      let query = fields.joined(separator: " ")
+      return input || query.contains("mergepullrequest") || query.contains("enablepullrequestautomerge")
+        || (query.contains("addpullrequestreview") || query.contains("submitpullrequestreview"))
+          && query.contains("approve")
     }
-    if text.contains("addpullrequestreview") || text.contains("submitpullrequestreview"), text.contains("approve") {
-      return true
-    }
+    let writes = method.map { ["put", "post", "patch"].contains($0) } ?? (fields.isEmpty == false || input)
     if writes, path.contains(/\/pulls\/[^\/]+\/merge$/) {
       return true
     }
-    return writes && path.contains(/\/pulls\/[^\/]+\/reviews/) && lowered.contains { $0.contains("approve") }
+    return writes && path.contains(/\/pulls\/[^\/]+\/reviews/) && (input || fields.contains { $0.contains("approve") })
   }
 
   /// env's own arguments, up to the command it runs: its options, with the values -u, -C and -P take, and its
@@ -776,16 +792,26 @@ struct ShellCommands {
     return String(text[start..<min(index, text.count)])
   }
 
-  /// Where arithmetic, (( … )), that starts at the index ends, past its )), or nil when it holds a substitution,
-  /// whose commands are read as any others are, or never closes
+  /// Where arithmetic, (( … )), that starts at the index ends, past its )), or nil when its text isn't plain
+  /// arithmetic: a ;, a newline, a quote or a substitution, or a parenthesis that closes before one opens, as nested
+  /// subshells' ((cmd); (cmd)) do, is read as any other command is
   private func arithmetic(at start: Int) -> Int? {
     var index = start + 2
+    var depth = 0
     while index + 1 < text.count {
-      if text[index] == "`" || text[index] == "$" && text[index + 1] == "(" {
-        return nil
-      }
-      if text[index] == ")", text[index + 1] == ")" {
+      let character = text[index]
+      if depth == 0, character == ")", text[index + 1] == ")" {
         return index + 2
+      }
+      if character == "(" {
+        depth += 1
+      } else if character == ")" {
+        depth -= 1
+        if depth < 0 {
+          return nil
+        }
+      } else if ";\n`'\"\\".contains(character) || character == "$" && text[index + 1] == "(" {
+        return nil
       }
       index += 1
     }
