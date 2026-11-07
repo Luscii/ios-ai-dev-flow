@@ -130,6 +130,12 @@ struct DetectorsTests {
       }
     }
 
+    public let legacy = 1 < 2
+
+    public enum Gear {
+      case low
+    }
+
     """
 
   /// A repository whose origin/main has a public protocol in ModelKit with its attribute on the line above, one
@@ -445,10 +451,10 @@ struct DetectorsTests {
     #expect(
       api.ranges == [
         4...4, 5...5, 15...19, 23...25, 32...32, 34...34, 36...38, 42...46, 50...53, 57...62, 67...67, 69...69,
-        70...70, 76...76, 77...77, 78...78,
+        70...70, 76...76, 77...77, 78...78, 91...91, 93...93, 94...94,
       ]
     )
-    #expect(api.enums == ["TaskCommand", "Steps.Resolution"])
+    #expect(api.enums == ["TaskCommand", "Steps.Resolution", "Gear"])
   }
 
   @Test func `an attribute attaches to the declaration below it, past comments and other attributes`() {
@@ -496,6 +502,13 @@ struct DetectorsTests {
     #expect(try changed("    case command(String, source: String)\n", ""))
   }
 
+  @Test func `a line that starts a declaration ends a signature its counts left open above it`() {
+    // An unspaced comparison's < counts as an angle, and the enum below still gets its signature and its case
+    let signatures = ChangedFiles.signatures(in: "public let tight = a<b\n\npublic enum Flag {\n  case on\n}\n")
+    #expect(signatures.ranges == [1...2, 3...3, 4...4])
+    #expect(signatures.enums == ["Flag"])
+  }
+
   @Test func `a change on a signature's continuation lines shows it, its return type's and its constraints'`() throws {
     let api = "Sources/Engine/API.swift"
     let changed = { (old: String, new: String) in
@@ -511,6 +524,8 @@ struct DetectorsTests {
     #expect(try changed("  > {\n", "  >? {\n"))
     #expect(try changed("    Sequence\n", "    Collection\n"))
     #expect(try changed("    Int\n", "    String\n"))
+    // A comparison in an initializer opens no angle, and leaves the public enum below it seen
+    #expect(try changed("  case low\n", "  case high\n"))
     // The body below the signature is the implementation's
     #expect(try changed("    items.first\n", "    items.last\n") == false)
     #expect(try changed("    fatalError()\n", "    fatalError(\"unused\")\n") == false)

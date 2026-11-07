@@ -210,6 +210,14 @@ public struct ChangedFiles {
       }
       let trimmed = code.trimmingCharacters(in: .whitespaces)
       let scope = scopes.last.flatMap { $0.depth == depth ? $0 : nil }
+      // A line that starts a declaration ends a signature still open above it, whatever its counts left open
+      if let signature = open, brackets <= 0, declaration(trimmed) != nil {
+        found.ranges.append((signature.start + 1)...index)
+        if let type = signature.type {
+          found.cases.append(((signature.start + 1)...index, type))
+        }
+        (open, attributes) = (nil, nil)
+      }
       if open == nil, attributes == nil {
         (brackets, angles) = (0, 0)
       }
@@ -271,10 +279,18 @@ public struct ChangedFiles {
       }
       let following = index + 1 < lines.count ? Self.code(lines[index + 1]).trimmingCharacters(in: .whitespaces) : ""
       let goesOn = ["{", "->", "throws", "rethrows", "async", "where"].contains { following.hasPrefix($0) }
-      // A signature's generic arguments across lines, its arrow's > aside, keep it open as its brackets do
+      // A signature's generic arguments across lines keep it open as its brackets do. A generic's < follows its
+      // name, where a comparison's has a space before it, as the formatter writes it, and the arrow's > is no angle
       if open != nil {
-        let marks = code.replacing("->", with: "")
-        angles += marks.count(where: { $0 == "<" }) - marks.count(where: { $0 == ">" })
+        var previous = Character(" ")
+        for mark in code.replacing("->", with: "") {
+          if mark == "<", previous.isLetter || previous.isNumber || previous == "_" {
+            angles += 1
+          } else if mark == ">", angles > 0 {
+            angles -= 1
+          }
+          previous = mark
+        }
       }
       // A line that leaves its return type, its constraints or its inheritance unfinished goes on below too
       let unfinished = code.trimmingCharacters(in: .whitespaces).contains(#/(->|,|:|&|==|\bwhere|\bsome|\bany)$/#)
