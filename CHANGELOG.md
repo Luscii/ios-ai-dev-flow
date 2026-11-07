@@ -2,7 +2,7 @@
 
 Versions a project pins by tag. Every change that a project will see goes under Unreleased: a stricter gate, or an optional config key whose absence keeps the old behavior, is a minor version; a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
 
-## Unreleased
+## 3.1.0
 
 Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the AGENTS.md block and writes the new git hook, and a project that copied the template config before keeps its own steps.
 
