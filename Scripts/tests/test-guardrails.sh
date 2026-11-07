@@ -132,7 +132,7 @@ check "leaves no stamp, nor does a folder with no .dev" 0 - find "$REPO/.dev" "$
 
 # The git hooks, installed in the stand-in as install sets them, with a bare repository as its origin
 mkdir -p "$REPO/Scripts/hooks"
-cp "$SCRIPTS/hooks/pre-commit" "$SCRIPTS/hooks/pre-push" "$REPO/Scripts/hooks/"
+cp "$SCRIPTS/hooks/pre-commit" "$SCRIPTS/hooks/pre-push" "$SCRIPTS/hooks/pre-merge-commit" "$REPO/Scripts/hooks/"
 printf 'Scripts/\n.dev/\n' >> "$REPO/.git/info/exclude"
 git -C "$REPO" config core.hooksPath Scripts/hooks
 git init --quiet --bare "$TMP/origin.git"
@@ -160,6 +160,12 @@ check "pre-commit refuses a commit on master" 1 "A commit on 'master' is blocked
 git -C "$REPO" branch --quiet -m master main
 git -C "$REPO" checkout --quiet -b feat/race-screen
 check "pre-commit allows a commit on a branch" 0 - commit
+git -C "$REPO" checkout --quiet main
+check "pre-merge-commit refuses a merge commit on main, for which git runs no pre-commit" 1 \
+  "A commit on 'main' is blocked by the pre-commit hook" \
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com merge --quiet --no-ff -m "Merge" feat/race-screen
+git -C "$REPO" merge --abort 2> /dev/null
+git -C "$REPO" checkout --quiet feat/race-screen
 git -C "$REPO" checkout --quiet --detach
 check "pre-commit allows a commit on a detached HEAD, as in a rebase" 0 - commit
 git -C "$REPO" checkout --quiet feat/race-screen
@@ -181,6 +187,34 @@ check "and passes publish's, after its size check" 0 "PR size: 0 / 300" publish 
 check "pre-push lets a branch's deletion through" 0 - push origin --delete feat/race-screen
 git -C "$REPO" tag v1
 check "pre-push lets a tag through" 0 - push origin v1
+
+# The audit of 3.0.0: a guarded variable behind any wrapper, a cd after a reserved word, a task folder only beside a
+# config, arithmetic's <<, and gh api's write forms only
+for wrapped in "nohup env DEV_FLOW_PUBLISH=1 git push origin HEAD" "exec env DEV_FLOW_PUBLISH=1 git push origin HEAD" \
+  "xargs env PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh" "mise exec -- env PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh" \
+  "caffeinate -i env PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh" "sudo -E PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh" \
+  "sudo -u root PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh"; do
+  check "a guarded variable behind a wrapper is denied: $wrapped" 2 "Denied by the flow's guardrails" claude "$wrapped"
+done
+check "a cd after { is followed into the task's records" 2 "$records" claude '{ cd .dev/tasks; echo x > t.json; }'
+check "a cd after if is followed too" 2 "$records" claude 'if cd .dev/tasks; then echo x > t.json; fi'
+check "a cd after do is followed too" 2 "$records" claude 'for t in 1; do cd .dev/tasks; cp /tmp/f.json x.json; done'
+mkdir -p "$TMP/fixture/.dev/tasks"
+check "a .dev/tasks with no config beside it is no task's, such as a fixture's" 0 - \
+  claude "echo '{}' > $TMP/fixture/.dev/tasks/state.json"
+check "arithmetic's << is a shift, not a heredoc" 0 - claude '(( n = 1 << 3 )); git status'
+check "arithmetic holding a substitution is read as any command" 2 "Only the developer merges a PR" \
+  claude '(( $(gh pr merge 42) ))'
+for read in "gh api repos/o/r/pulls/1 --jq .merged" "gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state == \"APPROVED\")'" \
+  "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 1) { mergeable } } }'"; do
+  check "gh api reading a PR's merge or reviews passes: $read" 0 - claude "$read"
+done
+for write in "gh api -X PUT repos/o/r/pulls/1/merge" "gh api repos/o/r/pulls/1/merge -f merge_method=squash" \
+  "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'" \
+  "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'" \
+  "gh api repos/o/r/pulls/1/reviews -f event=APPROVE"; do
+  check "gh api merging or approving is denied: $write" 2 "Only the developer merges or approves a PR" claude "$write"
+done
 
 echo ""
 if [ "$failures" -eq 0 ]; then

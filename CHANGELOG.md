@@ -2,6 +2,17 @@
 
 Versions a project pins by tag. Every change that a project will see goes under Unreleased: a stricter gate, or an optional config key whose absence keeps the old behavior, is a minor version; a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
 
+## Unreleased
+
+Fixes from the audit of 3.0.0. No project migrates: `dev install` writes the new git hook.
+
+- The agents' hook denies an assignment of `PR_SIZE_OVERRIDE` or `DEV_FLOW_PUBLISH` behind any wrapper, as `nohup env …`, `exec env …`, `xargs env …`, `mise exec -- env …` or `sudo -E NAME=…`, which it let through.
+- It follows a `cd` or `pushd` after `{`, `if`, `then`, `do`, `while`, `until` or `!` into a task's records, which it missed.
+- Only a `.dev/tasks/` beside a `.dev/config.json` holds a task's records, so a fixture's folder of that name elsewhere is written freely.
+- `(( … ))` is arithmetic, whose `<<` shifts, not a heredoc that swallowed the rest of the command, unless it holds a substitution, whose commands are read as any others.
+- `gh api` is denied only when it merges or approves: a PUT or POST to a pull's `/merge`, GraphQL's `mergePullRequest`, `enablePullRequestAutoMerge` or an approving review, and a review posted with `event=APPROVE`. A query that reads a PR's merge or review state passes, as the developer chose.
+- A `pre-merge-commit` hook refuses a merge commit on `main` or `master`, for which git runs no pre-commit. `dev install` and `./Scripts/setup-hooks.sh` install it.
+
 ## 3.0.0
 
 The final review's fixes: every gate holds on every path, an Apple project on Xcode's defaults builds and tests with no app's names, the agents' hook fails closed for any CLI, and dev-flow's own checkout runs the hooks and skills it ships. Defaults change, so a project on 2.2.0 migrates as below.
