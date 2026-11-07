@@ -224,6 +224,28 @@ status=$?
 expect "logs.sh --mac streams the Mac's log" test "$status" -eq 0 -a "$(calls spawn)" = "0" \
   -a -n "$(grep -F "log stream --predicate process == \"Summit\"" "$TMP/calls.log")"
 
+# Another project's worktree simulator, and one whose name only starts with this worktree's, listed after it, are
+# never taken for it: --udid prints its own, and delete deletes only it, or nothing when it doesn't exist
+RACE="5C3A1F0E-0000-4000-8000-0000000000AA"
+WILD="5C3A1F0E-0000-4000-8000-0000000000BB"
+ARCHIVE="5C3A1F0E-0000-4000-8000-0000000000CC"
+reset
+printf '%s\n' "Summit race|$RACE|$PHONE_TYPE|$IOS" "WildSummit race|$WILD|$PHONE_TYPE|$IOS" \
+  "Summit race (archive)|$ARCHIVE|$PHONE_TYPE|$IOS" >> "$TMP/devices"
+output="$(simulators "$WORKTREE" phone --udid)"
+status=$?
+expect "--udid prints the worktree's own simulator, not a longer name listed after it" test "$status" -eq 0 \
+  -a "$(tail -1 <<< "$output")" = "$RACE" -a "$(calls create)" = "0"
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+expect "delete deletes only the worktree's own simulator" test "$status" -eq 0 -a "$(calls delete)" = "1" \
+  -a "$(cut -d '|' -f 1 "$TMP/devices" | paste -sd ',' -)" = "Summit,WildSummit race,Summit race (archive)"
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+expect "Without its own simulator, delete deletes nothing, however alike the others' names are" test "$status" -eq 0 \
+  -a "$(calls delete)" = "1" -a -n "$(grep -F "no simulators to delete" <<< "$output")" \
+  -a "$(cut -d '|' -f 1 "$TMP/devices" | paste -sd ',' -)" = "Summit,WildSummit race,Summit race (archive)"
+
 echo ""
 if [ "$failures" -eq 0 ]; then
   echo "All simulators tests passed"
