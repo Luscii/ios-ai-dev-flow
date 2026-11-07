@@ -207,7 +207,13 @@ ready() {
   t check
   t stage S5 completed
   t stage S6 active
-  t candidate --no-ui --reason "Only the model changed"
+  # In the framework's own checkout, the candidate needs the branch's changelog entry, or why it needs none: the
+  # slugs used again here would find an earlier case's entry waiting under their name
+  if [ -e "$WT/Sources/DevFlow/Tool.swift" ]; then
+    t candidate --no-ui --reason "Only the model changed" --no-changelog-reason "The suite's stand-in change"
+  else
+    t candidate --no-ui --reason "Only the model changed"
+  fi
   t stage S7 active
   run review.sh code --context "$context"
   t stage S7 completed
