@@ -92,21 +92,26 @@ public enum RunCommand {
       }
 
       try ctx.requireXcodeTool("devicectl")
-      Log.step("Looking for \(appName).app in DerivedData (iphoneos)...")
-      guard let appPath = Xcode.app(named: appName, configuration: configuration, sdk: "iphoneos", ctx) else {
-        throw Exit(1)
-      }
+      // Under the build gate's lock, shared, until the device has its own copy, so no gate build changes it
+      let bundle = try Xcode.withGateLock(ctx, shared: true) {
+        Log.step("Looking for \(appName).app in DerivedData (iphoneos)...")
+        guard let appPath = Xcode.app(named: appName, configuration: configuration, sdk: "iphoneos", ctx) else {
+          throw Exit(1)
+        }
 
-      Log.info("App path: \(appPath)")
-      guard let bundle = Xcode.bundleIdentifier(of: appPath, expected: bundleID) else {
-        throw Exit(1)
-      }
+        Log.info("App path: \(appPath)")
+        guard let bundle = Xcode.bundleIdentifier(of: appPath, expected: bundleID) else {
+          throw Exit(1)
+        }
 
-      Log.step("Installing app on device...")
-      let install = ["xcrun", "devicectl", "device", "install", "app", "--device", udid, appPath]
-      guard ctx.run(install, errorOutput: FileHandle.standardOutput) == 0 else {
-        Log.error("Failed to install app on device")
-        throw Exit(1)
+        Log.step("Installing app on device...")
+        let install = ["xcrun", "devicectl", "device", "install", "app", "--device", udid, appPath]
+        guard ctx.run(install, errorOutput: FileHandle.standardOutput) == 0 else {
+          Log.error("Failed to install app on device")
+          throw Exit(1)
+        }
+
+        return bundle
       }
 
       Log.success("App installed on device")
@@ -136,9 +141,14 @@ public enum RunCommand {
     }
 
     if target.useMac {
-      Log.step("Looking for \(appName).app in DerivedData (macOS)...")
-      guard let appPath = Xcode.app(named: appName, configuration: configuration, sdk: "macosx", ctx) else {
-        throw Exit(1)
+      // The Mac runs a bundle in place, so a gate build's app is launched from a copy taken under its lock
+      let appPath = try Xcode.withGateLock(ctx, shared: true) {
+        Log.step("Looking for \(appName).app in DerivedData (macOS)...")
+        guard let found = Xcode.app(named: appName, configuration: configuration, sdk: "macosx", ctx) else {
+          throw Exit(1)
+        }
+
+        return try Xcode.launchCopy(of: found, ctx)
       }
 
       Log.info("App path: \(appPath)")
@@ -173,6 +183,44 @@ public enum RunCommand {
     }
     try ctx.requireXcodeTool("simctl")
     try Simulators.require(simulator, ctx)
+    // Under the build gate's lock, shared, until the simulator has its own copy, so no gate build changes it
+    let bundle = try Xcode.withGateLock(ctx, shared: true) {
+      try install(appName, configuration: configuration, bundleID: bundleID, on: simulator, ctx)
+    }
+    try launchOnSimulator(simulator, bundle: bundle, launch: launch, flags: flags, prefix: prefix, start: start, ctx)
+  }
+
+  // MARK: Internal
+
+  static let usage = """
+    Usage: run.sh [OPTIONS]
+
+    Run the app on the iOS Simulator, a real device, or the Mac
+
+    Options:
+      -h, --help               Show this help message
+      -d, --device [UUID]      Run on a real device (auto-detect or specify UUID)
+      -s, --simulator <name>   Run on a specific simulator
+      -m, --mac                Run the Mac build (build.sh --mac first), the default for a Mac-only app
+          --no-icloud          DEBUG: launch with CloudKit sync disabled (local-only)
+          --flag <name>        Turn on a development flag, a case of the config's flags.type (repeatable).
+                               It stays on across relaunches until switched off in developer tools.
+
+    Environment:
+      DEBUG=1                  Enable verbose output
+
+    Examples:
+      run.sh                              # auto-detect simulator
+      run.sh --device                     # auto-detect connected device
+      run.sh --device 00001234-ABCDEF     # specific device
+      run.sh --simulator "iPhone 16"      # specific simulator
+      run.sh --mac                        # the Mac build
+    """
+
+  /// Finds the app, boots the simulator, and installs the app there, giving its bundle identifier
+  static func install(
+    _ appName: String, configuration: String, bundleID: String, on simulator: String, _ ctx: Context,
+  ) throws -> String {
     Log.step("Looking for \(appName).app in DerivedData...")
     guard let appPath = Xcode.app(named: appName, configuration: configuration, ctx) else {
       throw Exit(1)
@@ -208,7 +256,14 @@ public enum RunCommand {
     }
 
     Log.success("App installed successfully")
+    return bundle
+  }
 
+  /// Launches the installed app on the simulator, with the run's variables
+  static func launchOnSimulator(
+    _ simulator: String, bundle: String, launch: LaunchOptions, flags: String, prefix: String, start: Date,
+    _ ctx: Context,
+  ) throws {
     // SIMCTL_CHILD_* variables are forwarded to the launched process
     Log.step("Launching app...")
     var variables: [String: String?] = [:]
@@ -233,31 +288,4 @@ public enum RunCommand {
     Log.write("")
     Log.info("Use './Scripts/logs.sh' to stream logs")
   }
-
-  // MARK: Internal
-
-  static let usage = """
-    Usage: run.sh [OPTIONS]
-
-    Run the app on the iOS Simulator, a real device, or the Mac
-
-    Options:
-      -h, --help               Show this help message
-      -d, --device [UUID]      Run on a real device (auto-detect or specify UUID)
-      -s, --simulator <name>   Run on a specific simulator
-      -m, --mac                Run the Mac build (build.sh --mac first), the default for a Mac-only app
-          --no-icloud          DEBUG: launch with CloudKit sync disabled (local-only)
-          --flag <name>        Turn on a development flag, a case of the config's flags.type (repeatable).
-                               It stays on across relaunches until switched off in developer tools.
-
-    Environment:
-      DEBUG=1                  Enable verbose output
-
-    Examples:
-      run.sh                              # auto-detect simulator
-      run.sh --device                     # auto-detect connected device
-      run.sh --device 00001234-ABCDEF     # specific device
-      run.sh --simulator "iPhone 16"      # specific simulator
-      run.sh --mac                        # the Mac build
-    """
 }

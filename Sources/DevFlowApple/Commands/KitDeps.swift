@@ -55,6 +55,16 @@ public struct KitDependencies {
     let to: String
   }
 
+  /// What `tuist dump project` gives of Project.swift's unit test targets
+  enum Dump {
+    /// Each one's name, the package products it depends on, and its sources' globs
+    case targets([(name: String, products: [String], sources: [String])])
+    /// Tuist ran and couldn't read the manifest, with why
+    case failed(String)
+    /// Tuist isn't installed, through mise or on the PATH
+    case unavailable
+  }
+
   static let ranks = ["foundation": 1, "shared": 2, "feature": 3, "composition": 4]
 
   let ctx: Context
@@ -79,6 +89,42 @@ public struct KitDependencies {
     ((try? FileManager.default.contentsOfDirectory(atPath: ctx.root)) ?? [])
       .filter { $0.hasSuffix("Kit") && ctx.fileExists("\(ctx.root)/\($0)/Package.swift") }
       .sorted()
+  }
+
+  /// Every `dependencies: [ … ]` list of the text, each to its own closing bracket, nested ones included
+  static func dependencyLists(in text: String) -> [Range<String.Index>] {
+    var lists: [Range<String.Index>] = []
+    var from = text.startIndex
+    while let label = text.range(of: "dependencies:", range: from..<text.endIndex) {
+      from = label.upperBound
+      if let list = bracketed(after: "dependencies:", in: String(text[label.lowerBound...])) {
+        let start = text[label.upperBound...].firstIndex(of: "[") ?? label.upperBound
+        lists.append(start..<text.index(start, offsetBy: list.count))
+      }
+    }
+    return lists
+  }
+
+  /// The bracketed list after a label, such as "dependencies:", read to its own closing bracket, nested ones included
+  static func bracketed(after label: String, in text: String) -> String? {
+    guard let labelRange = text.range(of: label),
+      let open = text[labelRange.upperBound...].firstIndex(where: { $0.isWhitespace == false }), text[open] == "["
+    else {
+      return nil
+    }
+
+    var depth = 0
+    for index in text[open...].indices {
+      if text[index] == "[" {
+        depth += 1
+      } else if text[index] == "]" {
+        depth -= 1
+        if depth == 0 {
+          return String(text[open...index])
+        }
+      }
+    }
+    return nil
   }
 
   mutating func fail(_ message: String) {
@@ -123,7 +169,12 @@ public struct KitDependencies {
     for match in matches(#"\.package\( *path: *"\.\./([A-Za-z0-9_]+)""#, in: text) {
       packageDependencies.insert(Pair(from: kit, to: match[1]))
     }
-    let starts = matches(#"\.(target|testTarget)\("#, in: text, ranges: true)
+    // A target's own declaration, not a .target(name:) among another's dependencies: one in no dependencies list,
+    // wherever the manifest declares it
+    let lists = Self.dependencyLists(in: text)
+    let starts = matches(#"\.(target|testTarget)\("#, in: text, ranges: true).filter { start in
+      lists.contains { $0.contains(start.range.lowerBound) } == false
+    }
     for (index, start) in starts.enumerated() {
       let kind = start.text.contains("testTarget") ? "test" : "lib"
       let end = index + 1 < starts.count ? starts[index + 1].range.lowerBound : text.endIndex
@@ -138,7 +189,7 @@ public struct KitDependencies {
       if kind == "lib" {
         moduleKit[name] = kit
       }
-      guard var dependencies = matches(#"dependencies: *\[[^\]]*\]"#, in: block).first?[0] else {
+      guard var dependencies = Self.bracketed(after: "dependencies:", in: block) else {
         continue
       }
 
@@ -156,35 +207,109 @@ public struct KitDependencies {
     }
   }
 
-  /// The target, dep and import facts of the Kit test targets in Project.swift, the ones AllTests runs
+  /// The target, dep and import facts of the Kit test targets in Project.swift, the ones AllTests runs: as Tuist
+  /// reads the manifest, with every name a helper builds resolved, or from its text without Tuist, where a test
+  /// target whose name isn't a literal fails the check, since its rules can't be checked
   mutating func readProject() {
+    switch dumpedTestTargets() {
+    case .targets(let targets):
+      for target in targets {
+        addTestTarget(target.name, products: target.products, sources: target.sources)
+      }
+      return
+
+    case .failed(let reason):
+      errors.append(
+        "Project.swift: tuist dump project couldn't read it, so its test targets can't be checked: \(reason)"
+      )
+      return
+
+    case .unavailable:
+      break
+    }
+    // Without Tuist only Project.swift's text is read, so a test target a helper declares can't be: that fails
+    let helpers = "\(ctx.root)/Tuist/ProjectDescriptionHelpers"
+    let declaring = (FileManager.default.enumerator(atPath: helpers)?.allObjects as? [String] ?? []).filter { file in
+      file.hasSuffix(".swift") && (ctx.lines(of: "\(helpers)/\(file)") ?? []).contains { $0.contains(".unitTests") }
+    }
+    for helper in declaring.sorted() {
+      errors.append(
+        "Tuist/ProjectDescriptionHelpers/\(helper) declares unit test targets, which only Tuist reads: install Tuist (mise install)"
+      )
+    }
     let text = ((try? String(contentsOfFile: "\(ctx.root)/Project.swift", encoding: .utf8)) ?? "")
       .replacing("\n", with: " ")
-    for block in text.components(separatedBy: ".target(").dropFirst().map({ ".target(" + $0 }) {
-      guard block.contains("product: .unitTests"),
-        let name = matches(#"^\.target\( *name: *"([A-Za-z0-9_]+)""#, in: block).first?[1]
-      else {
+    for block in text.components(separatedBy: ".target(").dropFirst().map({ ".target(" + $0 })
+    where block.contains("product: .unitTests") {
+      guard let name = matches(#"^\.target\( *name: *"([A-Za-z0-9_]+)""#, in: block).first?[1] else {
+        let expression = matches(#"^\.target\( *name: *([^,]+),"#, in: block).first?[1] ?? "an expression"
+        errors.append(
+          "Project.swift: a unit test target named by \(expression), which only Tuist reads: install Tuist (mise install), or name the target with a literal"
+        )
         continue
       }
 
-      let kitOwner = name.hasSuffix("Tests") ? String(name.dropLast(5)) : name
-      guard ctx.fileExists("\(ctx.root)/\(kitOwner)/Package.swift") else {
-        continue
-      }
-
-      let target = Target(manifest: "Project.swift", name: name)
-      kind[target] = "test"
-      owner[target] = kitOwner
-      for dependency in matches(#"\.package\( *product: *"([A-Za-z0-9_]+)""#, in: block) {
-        declared.insert(Edge(target: target, module: dependency[1]))
-      }
       let sources = matches(#"sources: *\[([^\]]*)\]"#, in: block).first?[1] ?? ""
-      let folders = matches(#""([^"]+)""#, in: sources).map { source -> String in
-        let path = source[1]
-        return path.hasSuffix("/**") ? String(path.dropLast(3)) : path
-      }
-      readImports(of: target, under: folders)
+      addTestTarget(
+        name, products: matches(#"\.package\( *product: *"([A-Za-z0-9_]+)""#, in: block).map { $0[1] },
+        sources: matches(#""([^"]+)""#, in: sources).map { $0[1] },
+      )
     }
+  }
+
+  /// One Kit test target of Project.swift's facts: the products it depends on, and the imports under its sources
+  mutating func addTestTarget(_ name: String, products: [String], sources: [String]) {
+    let kitOwner = name.hasSuffix("Tests") ? String(name.dropLast(5)) : name
+    guard ctx.fileExists("\(ctx.root)/\(kitOwner)/Package.swift") else {
+      return
+    }
+
+    let target = Target(manifest: "Project.swift", name: name)
+    kind[target] = "test"
+    owner[target] = kitOwner
+    for product in products {
+      declared.insert(Edge(target: target, module: product))
+    }
+    readImports(of: target, under: sources.map { $0.hasSuffix("/**") ? String($0.dropLast(3)) : $0 })
+  }
+
+  /// Project.swift's unit test targets as `tuist dump project` evaluates the manifest, every name a helper builds
+  /// resolved: through mise when it pins Tuist, or from the PATH
+  func dumpedTestTargets() -> Dump {
+    let command = ["tuist", "dump", "project"]
+    let viaMise = ctx.which("mise") != nil && ctx.capture(["mise", "which", "tuist"], in: ctx.root).succeeded
+    guard viaMise || ctx.which("tuist") != nil else {
+      return .unavailable
+    }
+
+    let dump = ctx.capture(viaMise ? ["mise", "exec", "--"] + command : command, in: ctx.root)
+    guard dump.succeeded,
+      let project = try? JSONSerialization.jsonObject(with: Data(dump.stdout.utf8)) as? [String: Any],
+      let targets = project["targets"] as? [[String: Any]]
+    else {
+      let reason = [dump.stderr, dump.stdout]
+        .lazy
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .first { $0.isEmpty == false }?
+        .split(separator: "\n")
+        .first
+        .map(String.init)
+      return .failed(reason ?? "it exited with \(dump.status) and printed nothing")
+    }
+
+    return .targets(
+      targets.filter { $0["product"] as? String == "unit_tests" }.compactMap { target in
+        guard let name = target["name"] as? String else {
+          return nil
+        }
+
+        let dependencies = target["dependencies"] as? [[String: Any]] ?? []
+        let products = dependencies.compactMap { ($0["package"] as? [String: Any])?["product"] as? String }
+        let globs = (target["sources"] as? [String: Any])?["globs"] as? [[String: Any]] ?? []
+        let sources = globs.compactMap { ($0["glob"] as? [String: Any])?["pathString"] as? String }
+        return (name, products, sources)
+      }
+    )
   }
 
   /// One import fact per module the Swift files under the folders import

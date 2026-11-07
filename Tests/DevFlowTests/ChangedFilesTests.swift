@@ -2,6 +2,8 @@
 import Foundation
 import Testing
 
+// MARK: - ChangedFilesTests
+
 /// check's incremental pass: what it formats and where it runs Sourcery, in throwaway repositories whose
 /// origin/main has ModelKit, which has Sourcery, and DesignKit, which doesn't
 struct ChangedFilesTests {
@@ -155,5 +157,52 @@ struct ChangedFilesTests {
     let fixture = Self.repository()
     fixture.git(["update-ref", "-d", "refs/remotes/origin/main"])
     #expect(ChangedFiles(fixture.context) == nil)
+  }
+}
+
+// MARK: - GitOutputTests
+
+/// The gates read git the same whatever the developer's git config says, and text the same whatever its line endings
+struct GitOutputTests {
+  @Test(arguments: ["color.ui", "color.diff"])
+  func `a diff keeps its shape under colors always and diff noprefix`(color: String) {
+    let fixture = ChangedFilesTests.repository()
+    fixture.git(["config", color, "always"])
+    fixture.git(["config", "diff.noprefix", "true"])
+    fixture.write("ModelKit/Sources/ModelKit/Plain.swift", "struct Plain { let a = 1 }\n")
+    let diff = fixture.context.gitOutput(["diff", "-U0", "origin/main"]).stdout
+
+    #expect(diff.contains("\u{1B}[") == false)
+    #expect(diff.contains("+++ b/ModelKit/Sources/ModelKit/Plain.swift"))
+    #expect(ChangedFiles.hunks(diff).count == 1)
+  }
+
+  @Test func `an untracked file makes the worktree dirty under status showUntrackedFiles no`() {
+    let fixture = ChangedFilesTests.repository()
+    fixture.git(["config", "status.showUntrackedFiles", "no"])
+    #expect(fixture.context.isDirty == false)
+    fixture.write("Notes.swift", "")
+    #expect(fixture.context.isDirty)
+  }
+
+  @Test func `a changed path git would quote is read as it is`() throws {
+    let fixture = ChangedFilesTests.repository()
+    fixture.write("ModelKit/Sources/ModelKit/Say \"hi\"\tthere.swift", "struct Hi {}\n")
+
+    #expect(
+      try ChangedFilesTests.changes(fixture).changedPaths().contains(
+        "ModelKit/Sources/ModelKit/Say \"hi\"\tthere.swift"
+      )
+    )
+  }
+
+  @Test func `every hunk of a diff with Windows line endings is read`() {
+    let diff = "diff --git a/A.swift b/A.swift\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n@@ -5 +5,2 @@\r\n-c\r\n+d\r\n+e\r\n"
+    #expect(ChangedFiles.hunks(diff).count == 2)
+  }
+
+  @Test func `a ticket note with Windows line endings reads its status`() {
+    let note = "---\r\ndate: 2026-11-07\r\nstatus: ready-for-agent\r\n---\r\n\r\n# A ticket\r\n"
+    #expect(FlowCommand.status(ofNote: note) == "ready-for-agent")
   }
 }

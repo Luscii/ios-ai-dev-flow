@@ -19,7 +19,8 @@ public enum MarkViewedCommand {
     // GitHub ticks a file as of the PR's head, and unticks it once a later head changes it, so wait until the
     // PR has this worktree's last commit: GitHub takes a few seconds to take in a push
     let headSha = ctx.headCommit ?? ""
-    let project = ctx.project
+    // The size's rules, so the files ticked are exactly the ones the size leaves out
+    let project = try PRSizeCommand.sizeProject(ctx)
     let interval = Double(ctx.environment["DEV_FLOW_POLL_INTERVAL"] ?? "") ?? 2
     var prHead = ""
     for _ in 1...15 {

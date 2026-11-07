@@ -92,7 +92,7 @@ public enum PublishLint {
   /// A title with a type prefix or a trailing period: it becomes the squash commit's subject
   static func title(_ title: String) -> [String] {
     var problems: [String] = []
-    let pattern = #"^\s*(feat|fix|chore|refactor|docs|test)(\([^)]*\))?!?:"#
+    let pattern = #"^\s*(feat|fix|chore|refactor|docs|tests?|perf|build|ci|style|revert)(\([^)]*\))?!?\s*:"#
     if title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil {
       problems.append("The title starts with a type prefix, such as feat:. Write a plain imperative sentence instead")
     }
@@ -191,7 +191,7 @@ public enum PublishLint {
       )
     }
     return text.replacingOccurrences(
-      of: "@(claude|codex)", with: "$1", options: [.regularExpression, .caseInsensitive],
+      of: "@+(claude|codex)", with: "$1", options: [.regularExpression, .caseInsensitive],
     )
   }
 
@@ -370,7 +370,8 @@ extension PublishCommand {
       before.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(base):\(path)"]) ?? "", type: type))
       after.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(commit):\(path)"]) ?? "", type: type))
     }
-    let diff = paths.isEmpty ? "" : ctx.git(["diff", "--no-renames", base, commit, "--"] + paths) ?? ""
+    let diff =
+      paths.isEmpty ? "" : ctx.git(["diff", "--no-ext-diff", "--no-renames", base, commit, "--"] + paths) ?? ""
     let gating = diff.split(separator: "\n").contains {
       ($0.hasPrefix("+") || $0.hasPrefix("-")) && $0.contains(gate)
     }

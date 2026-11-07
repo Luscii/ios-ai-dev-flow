@@ -364,7 +364,7 @@ public struct TaskState {
     }
     if design["sha"].string != sha {
       throw TaskError(
-        "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded, so no review covers it. Record it again from S2: design <file>"
+        "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded, so no review covers it. Record it again from S2: task.sh back S2 --reason <why>, then design <file>"
       )
     }
   }

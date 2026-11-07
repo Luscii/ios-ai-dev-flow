@@ -394,7 +394,8 @@ public enum FlowCommand {
 
   /// The status: of a note's frontmatter, the lines between a first `---` and the next, or nil without one
   static func status(ofNote text: String) -> String? {
-    let lines = text.components(separatedBy: "\n")
+    // A note saved with "\r\n" line endings reads as one saved with "\n"
+    let lines = text.replacing("\r\n", with: "\n").components(separatedBy: "\n")
     guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else {
       return nil
     }
