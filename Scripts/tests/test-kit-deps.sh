@@ -11,6 +11,14 @@ trees=()
 trap 'rm -rf "${trees[@]}"' EXIT
 # The tool the stand-in's copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# Stand-ins first on the PATH: mise runs what follows its --, and tuist prints the evaluated manifest TUIST_DUMP
+# names, or fails, as on a computer without Tuist
+BIN="$(mktemp -d)"
+trees+=("$BIN")
+printf '#!/bin/bash\n[ "$1" = exec ] && shift 2 && exec "$@"\nexit 1\n' > "$BIN/mise"
+printf '#!/bin/bash\n[ -n "${TUIST_DUMP:-}" ] && [ "$1 $2" = "dump project" ] && exec cat "$TUIST_DUMP"\nexit 1\n' > "$BIN/tuist"
+chmod +x "$BIN"/*
+export PATH="$BIN:$PATH"
 
 # make_kit <Kit> "<library deps>" "<test deps, or empty for no test target>" ["<third-party products>"]
 # Writes <Kit>/Package.swift and one source file per target that imports each declared Kit.
@@ -178,6 +186,34 @@ check "an exception lets its offender through" 0 "follow the layer rules"
 new_tree
 echo "exception AKit BKit some-ticket" >> .dev/kit-dependencies.txt
 check "an exception that is no longer needed fails" 1 "the exception for AKit -> BKit is no longer needed"
+
+# A test target a helper names, as "\(kit)Tests" in a loop: Tuist's evaluated manifest names it, and its rules are
+# checked; without Tuist, the check fails naming it, since its rules can't be checked
+new_tree
+cat > Project.swift << 'EOF'
+let kits = ["AKit"]
+let project = Project(targets: kits.map { kit in
+  .target(name: "\(kit)Tests", product: .unitTests, sources: ["\(kit)/Tests/\(kit)Tests/**"], dependencies: [])
+})
+EOF
+cat > "$BIN/dump.json" << 'EOF'
+{"targets": [{"name": "AKitTests", "product": "unit_tests",
+  "sources": {"globs": [{"glob": {"pathString": "AKit/Tests/AKitTests/**", "type": "relativeToManifest"}}]},
+  "dependencies": [{"package": {"product": "AKit", "type": {"runtime": {}}}},
+    {"package": {"product": "TestSupportKit", "type": {"runtime": {}}}},
+    {"package": {"product": "BKit", "type": {"runtime": {}}}}]}]}
+EOF
+echo "import BKit" >> AKit/Tests/AKitTests/AKitTests.swift
+TUIST_DUMP="$BIN/dump.json" check "a test target a helper names is read from Tuist's evaluated manifest, and checked" 1 \
+  "Project.swift: AKitTests depends on BKit: feature Kits never depend on each other"
+check "without Tuist, a test target whose name isn't a literal fails the check, named" 1 \
+  'Project.swift: a unit test target named by "\(kit)Tests", which only Tuist reads'
+
+# A dependency list read to its own closing bracket, past a condition's nested one, and a .target(name:) among
+# a target's dependencies is one of them, not the start of another target
+new_tree
+sed -i '' 's/^        "CoreKit",$/        .target(name: "CoreKit", condition: .when(platforms: [.iOS])),/' AKit/Package.swift
+check "a dependency list with nested brackets and a .target(name:) dependency is read whole" 0 "follow the layer rules"
 
 # Kits are a convention: a project with none and no rules has nothing to check, and Kits without their rules fail
 new_tree

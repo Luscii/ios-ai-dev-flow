@@ -231,8 +231,9 @@ public enum SourceryCommand {
       Log.step("Starting Sourcery for all packages...")
       Log.step("Discovering packages with Sourcery configuration...")
       let entries = ((try? FileManager.default.contentsOfDirectory(atPath: ".")) ?? []).sorted()
+      // Every top-level folder with a configuration, as the incremental pass finds them, not only the Kits
       for kit in entries
-      where kit.hasSuffix("Kit") && ctx.directoryExists(kit) && ctx.fileExists("\(kit)/.sourcery.yml") {
+      where kit.hasPrefix(".") == false && ctx.directoryExists(kit) && ctx.fileExists("\(kit)/.sourcery.yml") {
         packages.append(kit)
         Log.debug("Found Sourcery configuration in \(kit)")
       }
