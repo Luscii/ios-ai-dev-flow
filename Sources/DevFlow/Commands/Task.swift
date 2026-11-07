@@ -346,12 +346,14 @@ public struct Task {
     "\(directory)/run.jsonl"
   }
 
-  /// The run's log as it is now, an entry per line, passing over blank lines and any that doesn't read, as one a
-  /// write cut short leaves
+  /// The run's log as it is now, an entry per line, each read on its own, passing over blank lines and any that
+  /// doesn't read, as one a write cut short leaves, even in the middle of a character
   func runLog() -> RunLog {
-    let text = (try? String(contentsOfFile: runLogPath, encoding: .utf8)) ?? ""
+    let bytes = FileManager.default.contents(atPath: runLogPath) ?? Data()
     return RunLog(
-      entries: text.split(separator: "\n").compactMap { try? JSONDecoder().decode(JSON.self, from: Data($0.utf8)) }
+      entries: bytes.split(separator: UInt8(ascii: "\n")).compactMap {
+        try? JSONDecoder().decode(JSON.self, from: Data($0))
+      }
     )
   }
 

@@ -130,8 +130,8 @@ public enum PreToolUseCommand {
   }
 
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
-  /// commands runs in, from the one it starts in and each cd or pushd before it, each word with a / read from there,
-  /// and the files its redirections write
+  /// commands runs in, from the one it starts in and each cd or pushd before it, each word read from there as a path,
+  /// as git -C reads a folder's bare name, and the files its redirections write
   static func places(of command: String, cwd: String, home: String) -> [String] {
     let shell = ShellCommands(command)
     var folder = cwd
@@ -143,7 +143,7 @@ public enum PreToolUseCommand {
       {
         folder = resolve(target, from: folder, home: home)
       }
-      places += [folder] + words.filter { $0.contains("/") }.map { resolve($0, from: folder, home: home) }
+      places += [folder] + words.map { resolve($0, from: folder, home: home) }
     }
     return places
   }

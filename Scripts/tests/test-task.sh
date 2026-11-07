@@ -725,11 +725,13 @@ hook_sees "$REPO" git push --no-verify > /dev/null 2>&1
 from=$?
 hook_sees "$TMP" git -C "$REPO" commit --no-verify -m Splits > /dev/null 2>&1
 naming=$?
+hook_sees "$TMP" git -C worktree push --no-verify > /dev/null 2>&1
+bare=$?
 hook_sees "$TMP" git push --no-verify > /dev/null 2>&1
 elsewhere=$?
 expect "The hook's denials in the worktree are logged on its task, from it or naming it, and one elsewhere on none" \
-  test "$from $naming $elsewhere" = "2 2 2" \
-  -a "$(jq -sr '[.[] | select(.kind == "denial") | .command] | join("; ")' "$RUNLOG")" = "git push --no-verify; git -C $REPO commit --no-verify -m Splits" \
+  test "$from $naming $bare $elsewhere" = "2 2 2 2" \
+  -a "$(jq -sr '[.[] | select(.kind == "denial") | .command] | join("; ")' "$RUNLOG")" = "git push --no-verify; git -C $REPO commit --no-verify -m Splits; git -C worktree push --no-verify" \
   -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
 task classify routine --reason "A fix on an established pattern" > /dev/null
 task stage S4 active > /dev/null
@@ -744,7 +746,7 @@ output="$(task run-review)"
 status=$?
 lines="$(grep '^- ' <<< "$output")"
 expect "run-review lists the notes, the denials and a failed check, oldest first, with no review yet" \
-  test "$status" -eq 0 -a "$(wc -l <<< "$lines" | tr -d ' ')" = "4" \
+  test "$status" -eq 0 -a "$(wc -l <<< "$lines" | tr -d ' ')" = "5" \
   -a -n "$(head -n 1 <<< "$lines" | grep -F "Note at S1: The start refused the variable's path")" \
   -a -n "$(tail -n 1 <<< "$lines" | grep -F "Check test on $checked: failed. It exited with 1")" \
   -a -n "$(grep -F "The run's review: not reviewed" <<< "$output")" -a -n "$(grep -F "Record it once reviewed" <<< "$output")"
@@ -769,17 +771,23 @@ expect "Two outcomes at once: one is recorded, the other refused, and the log ho
   -a "$(jq -s '[.[] | select(.kind == "review")] | length' "$RUNLOG")" = "1" \
   -a -n "$(cat "$TMP/first.out" "$TMP/second.out" | grep -F "The run's review is recorded already")"
 
-# A log ending in a fragment, as a write cut short leaves, still reads what's appended after it
+# A log with fragments a write cut short leaves, one in the middle of a character, still reads every whole entry
+# around them, an earlier review among them
 reset
 task start --model claude-opus-5-5 --effort high > /dev/null
 mkdir -p "$REPO/.dev/tasks/chore-race-screen"
 printf '{"kind": "note", "text": "Cut sh' > "$RUNLOG"
 task note "After the fragment" > /dev/null
 task run-review --nothing-to-log --reason "the record after a fragment" > /dev/null
+printf '\n{"kind": "note", "text": "Cut at \xe2\x80' >> "$RUNLOG"
+task note "After the cut character" > /dev/null
 output="$(task run-review)"
-expect "A fragment at the log's end leaves the note and the outcome appended after it readable" \
+second="$(task run-review --nothing-to-log --reason "Again")"
+expect "Fragments in the log, one mid-character, leave the notes and the review around them readable" \
   test -n "$(grep -F "Note at S1: After the fragment" <<< "$output")" \
-  -a -n "$(grep -F "The run's review: nothing to log, having looked at the record after a fragment" <<< "$output")"
+  -a -n "$(grep -F "Note at S1: After the cut character" <<< "$output")" \
+  -a -n "$(grep -F "The run's review: nothing to log, having looked at the record after a fragment" <<< "$output")" \
+  -a -n "$(grep -F "The run's review is recorded already" <<< "$second")"
 
 # A release's S12, once completed, prints the run's record and outcome, which the release's own record keeps after it
 task start --release 1.27.0 --model claude-opus-5-5 --effort high > /dev/null
