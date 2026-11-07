@@ -178,6 +178,9 @@ struct Setup {
         .file("Scripts/dev", content: read("Scripts/dev"), executable: true),
         .file("Scripts/hooks/pre-commit", content: read("Scripts/hooks/pre-commit"), executable: true),
         .file("Scripts/hooks/pre-push", content: read("Scripts/hooks/pre-push"), executable: true),
+        .file(
+          "Scripts/hooks/pre-merge-commit", content: read("Scripts/hooks/pre-merge-commit"), executable: true,
+        ),
       ]
     for command in commands {
       let shim = """

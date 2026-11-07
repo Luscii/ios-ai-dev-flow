@@ -253,7 +253,9 @@ struct GuardrailsTests {
     )
     #expect(PreToolUseCommand.denial(of: "gh pr edit 1 -t T")?.contains("./Scripts/publish.sh --title") == true)
     #expect(
-      PreToolUseCommand.denial(of: "gh api repos/o/r/pulls/1/merge")?.hasPrefix("Only the developer merges or approves")
+      PreToolUseCommand.denial(of: "gh api -X PUT repos/o/r/pulls/1/merge")?.hasPrefix(
+        "Only the developer merges or approves"
+      )
         == true
     )
     #expect(

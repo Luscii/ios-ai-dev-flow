@@ -4,7 +4,7 @@ Versions a project pins by tag. Every change that a project will see goes under 
 
 ## Unreleased
 
-Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the AGENTS.md block, and a project that copied the template config before keeps its own steps.
+Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the AGENTS.md block and writes the new git hook, and a project that copied the template config before keeps its own steps.
 
 - `merged.sh` tags a merge with the version its changelog names first only when its first parent's names another, so only the merge that brings the version in releases it. A fix merged after a release and recorded first was tagged with the release's version. A heading such as `## 2.0.0-beta.1` names no version.
 - `publish.sh` updates a PR whose body GitHub's editor saved with `\r\n` line endings, keeping its sections and screenshots, where it refused it as missing every heading.
@@ -41,6 +41,12 @@ Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the A
 - `config.sh size.target`, `size.limit` and `sync` print the engine's defaults, 300, 500 and none, when the config leaves them out, where they exited 1 for the skills that call them.
 - Install refuses a file whose dev-flow markers don't pair, naming it and writing nothing. An opening marker without its closing one made it append a second block, which the next install swallowed the project's own text into.
 - `Templates/config.json` skips `validate-release` and `deploy`, with reasons that say to replace them, so a fresh project's first release completes S11.
+- The agents' hook denies an assignment of `PR_SIZE_OVERRIDE` or `DEV_FLOW_PUBLISH` behind any wrapper, as `nohup env …`, `exec env …`, `xargs env …`, `mise exec -- env …` or `sudo -E NAME=…`, which it let through.
+- It follows a `cd` or `pushd` after `{`, `if`, `then`, `do`, `while`, `until` or `!` into a task's records, which it missed.
+- A `.dev/tasks/` in a folder that exists without a `.dev/config.json`, such as a test fixture's, holds no task's records, so it's written freely. A folder that doesn't exist yet still counts, as the hook fails closed.
+- `(( … ))` is arithmetic, whose `<<` shifts, not a heredoc that swallowed the rest of the command, unless it holds a substitution, whose commands are read as any others.
+- A `gh api` call naming a merge or an approval passes when it's plainly a read: no method, field or input option in any spelling, and not GraphQL, whose reads and writes share one form. A REST read of a PR's merge or review state, such as `--jq .merged`, passes, as the developer chose. A GraphQL one is denied, and `gh pr view --json` reads the same.
+- A `pre-merge-commit` hook refuses a merge commit on `main` or `master`, for which git runs no pre-commit. `dev install` and `./Scripts/setup-hooks.sh` install it.
 
 ## 3.0.0
 
