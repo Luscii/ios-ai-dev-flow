@@ -38,8 +38,9 @@ private final class Buffer: @unchecked Sendable {
 // MARK: - Child
 
 /// A tool started with posix_spawn in this process's own group, as bash started its tools: it can read the
-/// terminal, and the terminal's Ctrl-C reaches it directly. It gets the three standard streams it's given and
-/// nothing else, with every signal back at its default.
+/// terminal, and the terminal's Ctrl-C reaches it directly. A tool with a time limit, or a check, whose streams
+/// aren't the terminal's, leads a group of its own instead, so the limit or an interruption stops whatever it
+/// started. It gets the three standard streams it's given and nothing else, with every signal back at its default.
 private struct Child {
   // MARK: Lifecycle
 
@@ -77,7 +78,8 @@ private struct Child {
     var none = sigset_t()
     sigemptyset(&none)
     posix_spawnattr_setsigmask(&attributes, &none)
-    // A tool with a time limit leads a group of its own, so the limit stops whatever it started too
+    // A tool with a time limit, or a check, leads a group of its own, so the limit or an interruption stops
+    // whatever it started too
     if group {
       posix_spawnattr_setpgroup(&attributes, 0)
     }
@@ -183,6 +185,8 @@ private final class Deadline: @unchecked Sendable {
 /// Runs the tools the commands drive. A command is found on the environment's PATH, as /usr/bin/env finds it,
 /// so a test suite's fake tool takes a real one's place.
 public enum Shell {
+  // MARK: Public
+
   public enum ErrorOutput {
     case capture
     case discard
@@ -269,22 +273,10 @@ public enum Shell {
     _ arguments: [String], in directory: String? = nil, environment: [String: String], output: FileHandle? = nil,
     errorOutput: FileHandle? = nil, input: FileHandle? = nil, timeout: TimeInterval?,
   ) -> (status: Int32, timedOut: Bool) {
-    guard
-      let child = try? Child(
-        arguments, in: directory, environment: environment, input: input ?? FileHandle.standardInput,
-        output: output ?? FileHandle.standardOutput, errorOutput: errorOutput ?? FileHandle.standardError,
-        group: timeout != nil,
-      )
-    else {
-      return (127, false)
-    }
-
-    let deadline = timeout.map { Deadline(pid: child.pid, after: $0) }
-    let status = child.wait()
-    deadline?.end()
-    deadline?.settle()
-    Interrupts.shared.holdIfInterrupted()
-    return (status, deadline?.passed ?? false)
+    stream(
+      arguments, in: directory, environment: environment, output: output, errorOutput: errorOutput, input: input,
+      timeout: timeout, group: timeout != nil,
+    )
   }
 
   /// first | second, as bash runs them with pipefail: the second's status when it fails, and the first's otherwise
@@ -331,8 +323,8 @@ public enum Shell {
 
   /// Runs a command with both its outputs in a log file, under `caffeinate -i` when the environment's PATH has it,
   /// so the Mac doesn't sleep while it runs: caffeinate starts the command as its child, holds the assertion while
-  /// it runs, and exits with its status, which ends the assertion. An interruption reaches the command through it.
-  /// Without caffeinate the command runs as it is
+  /// it runs, and exits with its status, which ends the assertion. Without caffeinate the command runs as it is.
+  /// Either way it leads a group of its own, as a check, so an interruption stops everything the command started
   public static func logged(_ arguments: [String], in directory: String, environment: [String: String], to log: String)
     -> Int32
   {
@@ -345,8 +337,8 @@ public enum Shell {
     let awake = which("caffeinate", environment: environment) == nil ? [] : ["caffeinate", "-i"]
     return stream(
       awake + arguments, in: directory, environment: environment, output: handle, errorOutput: handle,
-      input: FileHandle.nullDevice,
-    )
+      input: FileHandle.nullDevice, timeout: nil, group: true,
+    ).status
   }
 
   /// Replaces this process with the command, as a script's exec does, so the command owns the terminal. It only
@@ -395,16 +387,43 @@ public enum Shell {
     formatter.formatOptions = [.withInternetDateTime]
     return formatter.string(from: Date())
   }
+
+  // MARK: Private
+
+  /// stream, its tool leading a group of its own when group is set, as one with a time limit has to
+  private static func stream(
+    _ arguments: [String], in directory: String?, environment: [String: String], output: FileHandle?,
+    errorOutput: FileHandle?, input: FileHandle?, timeout: TimeInterval?, group: Bool,
+  ) -> (status: Int32, timedOut: Bool) {
+    guard
+      let child = try? Child(
+        arguments, in: directory, environment: environment, input: input ?? FileHandle.standardInput,
+        output: output ?? FileHandle.standardOutput, errorOutput: errorOutput ?? FileHandle.standardError,
+        group: group,
+      )
+    else {
+      return (127, false)
+    }
+
+    let deadline = timeout.map { Deadline(pid: child.pid, after: $0) }
+    let status = child.wait()
+    deadline?.end()
+    deadline?.settle()
+    Interrupts.shared.holdIfInterrupted()
+    return (status, deadline?.passed ?? false)
+  }
 }
 
 // MARK: - Interrupts
 
-/// The session's interruption, Ctrl-C or a TERM, taken over at the start. The tools a command runs share its
-/// process group, so the terminal's Ctrl-C reaches them on its own; a TERM is passed on to each tool still
-/// running and everything under it, as the scripts' traps killed a check's whole group, and whatever is left
-/// after ten seconds is killed. Then the cleanups the commands pushed run, newest first, and the tool exits with
-/// 130, as the traps did for either signal. A command that was waiting on a tool holds until then, rather than
-/// go on as if the tool had failed.
+/// The session's interruption, Ctrl-C or a TERM, taken over at the start. Most tools a command runs share its
+/// process group, so the terminal's Ctrl-C reaches them on its own. Either signal is passed on as a TERM to each
+/// tool still running and everything under it: to the whole group of a tool that leads its own, a check or one
+/// with a time limit, as the scripts' traps killed a check's whole group, which takes in a process the tool forks
+/// while the interruption is under way, and to each other process ps lists under the tools. Whatever is left after
+/// ten seconds is killed. Then the cleanups the commands pushed run, newest first, and the tool exits with 130, as
+/// the traps did for either signal. A command that was waiting on a tool holds until then, rather than go on as if
+/// the tool had failed.
 public final class Interrupts: @unchecked Sendable {
   // MARK: Public
 
@@ -467,15 +486,25 @@ public final class Interrupts: @unchecked Sendable {
       triggered = true
       return (children, self.cleanups)
     }
-    let pids = descendants(of: roots)
+    // A tool that leads a group of its own is stopped through the group, which takes in what it forks after the
+    // listing, and what its parent's end left to launchd. Each other process listed gets its own TERM, once
+    let groups = roots.filter { getpgid($0) == $0 }
+    let pids = descendants(of: roots).filter { groups.contains(getpgid($0)) == false }
+    for group in groups {
+      kill(-group, SIGTERM)
+    }
     for pid in pids {
       kill(pid, SIGTERM)
     }
-    for _ in 0..<100 where pids.contains(where: { kill($0, 0) == 0 }) {
+    let running = { pids.contains { kill($0, 0) == 0 } || groups.contains { kill(-$0, 0) == 0 } }
+    for _ in 0..<100 where running() {
       usleep(100_000)
     }
     for pid in pids where kill(pid, 0) == 0 {
       kill(pid, SIGKILL)
+    }
+    for group in groups where kill(-group, 0) == 0 {
+      kill(-group, SIGKILL)
     }
     for cleanup in cleanups.reversed() {
       cleanup.run()

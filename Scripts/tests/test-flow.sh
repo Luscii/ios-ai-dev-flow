@@ -32,11 +32,18 @@ cp "$SCRIPTS/dev" "$SCRIPTS/flow.sh" "$SCRIPTS/task.sh" "$SCRIPTS/review.sh" "$S
 printf '.dev/\nScripts/\n.github/\n' >> "$REPO/.git/info/exclude"
 mkdir -p "$REPO/.github"
 cp "$SCRIPTS/../Templates/pull_request_template.md" "$REPO/.github/"
-# Checks that log each run and pass, unless a test makes one fail
+# Checks that log each run and pass, unless a test makes one fail. One that waits sleeps through this run's own
+# sleep, $TMP/checks/sleep, which pgrep tells apart from another run's. One that forks starts another sleep when
+# it gets a TERM, as a build starts its next compiler while it's being stopped
 mkdir -p "$TMP/checks" "$TMP/bin" "$TMP/fake"
+ln -s /bin/sleep "$TMP/checks/sleep"
 for name in check build test; do
-  printf 'echo %s >> "%s/checks.log"\n[ ! -e "%s/fake/wait-%s" ] || sleep 37\n[ ! -e "%s/fake/fail-%s" ]\n' \
-    "$name" "$TMP" "$TMP" "$name" "$TMP" "$name" > "$TMP/checks/$name"
+  cat > "$TMP/checks/$name" <<EOF
+[ ! -e "$TMP/fake/fork-$name" ] || trap '"$TMP/checks/sleep" 3 & exit 143' TERM
+echo $name >> "$TMP/checks.log"
+[ ! -e "$TMP/fake/wait-$name" ] || "$TMP/checks/sleep" 37
+[ ! -e "$TMP/fake/fail-$name" ]
+EOF
 done
 mkdir -p "$REPO/.dev"
 jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name)")' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
@@ -140,7 +147,7 @@ design_answer() {
 # reset: no saved task, a clean worktree, and reviewers that accept a code review at once
 reset() {
   rm -rf "$REPO/.dev/tasks" "$REPO/.dev/.env" "$TMP/calls.log" "$TMP/checks.log" "$TMP/gh.log" "$TMP/fake/fail-"* \
-    "$TMP/fake/wait-"*
+    "$TMP/fake/wait-"* "$TMP/fake/fork-"*
   git -C "$REPO" checkout --quiet -B chore/race-screen origin/main
   git -C "$REPO" clean --quiet -fd -e Scripts
   # The branch changes a test, so S4's tests gate passes, except where a case takes it out
@@ -457,7 +464,8 @@ task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake wait 30
 (cd "$REPO" && exec env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > /dev/null 2>&1) &
 RUNNER=$!
-for _ in $(seq 50); do
+# Each interrupted runner gets 30 seconds to reach the step it's interrupted in, since a loaded Mac starts it slowly
+for _ in $(seq 300); do
   [ "$(grep -c "^== codex" "$TMP/calls.log")" = "2" ] && break
   sleep 0.1
 done
@@ -486,7 +494,7 @@ task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake wait 30
 (cd "$REPO" && exec env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > /dev/null 2>&1) &
 RUNNER=$!
-for _ in $(seq 50); do
+for _ in $(seq 300); do
   [ "$(grep -c "^== codex" "$TMP/calls.log")" = "4" ] && break
   sleep 0.1
 done
@@ -618,7 +626,7 @@ task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake wait 30
 (cd "$REPO" && exec env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > "$TMP/interrupted.out" 2>&1) &
 RUNNER=$!
-for _ in $(seq 50); do
+for _ in $(seq 300); do
   grep -q "^== codex" "$TMP/calls.log" 2> /dev/null && break
   sleep 0.1
 done
@@ -667,15 +675,15 @@ task stage S4 completed > /dev/null
 touch "$TMP/fake/wait-check"
 (cd "$REPO" && exec env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > "$TMP/interrupted.out" 2>&1) &
 RUNNER=$!
-for _ in $(seq 50); do
-  grep -q "^check$" "$TMP/checks.log" 2> /dev/null && break
+for _ in $(seq 300); do
+  pgrep -f "$TMP/checks/sleep 37" > /dev/null && break
   sleep 0.1
 done
 kill -TERM "$RUNNER"
 wait "$RUNNER"
 status=$?
 expect "Interrupting the runner during a check stops the check too, before the lock is released" test "$status" -eq 130 \
-  -a -z "$(pgrep -f "sleep 37")"
+  -a "$(runs check)" = "1" -a -z "$(pgrep -f "$TMP/checks/sleep")"
 rm "$TMP/fake/wait-check" "$TMP/checks.log"
 touch "$TMP/fake/fail-test"
 output="$(flow_from claude)"
@@ -698,6 +706,27 @@ fake exit 0
 output="$(flow_from claude)"
 status=$?
 expect "The next run retries the review" test "$status" -eq 0 -a "$(state '.stages[7].status')" = "completed"
+
+# A check that forks while the interruption is under way, as a build starts its next compiler: the runner stops
+# what it forked too, before the lock is released
+reset
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+flow_from claude > /dev/null
+commit "// the splits"
+task stage S4 completed > /dev/null
+touch "$TMP/fake/wait-check" "$TMP/fake/fork-check"
+(cd "$REPO" && exec env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" ./Scripts/flow.sh > "$TMP/interrupted.out" 2>&1) &
+RUNNER=$!
+for _ in $(seq 300); do
+  pgrep -f "$TMP/checks/sleep 37" > /dev/null && break
+  sleep 0.1
+done
+kill -TERM "$RUNNER"
+wait "$RUNNER"
+status=$?
+expect "Interrupting the runner stops what a check forks meanwhile too, before the lock is released" \
+  test "$status" -eq 130 -a "$(runs check)" = "1" -a -z "$(pgrep -f "$TMP/checks/sleep")"
 
 # A fix committed at S5, after a check failed, goes back through S4's rules: a risk the classification left out
 # stops the flow there

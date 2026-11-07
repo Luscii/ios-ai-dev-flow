@@ -740,7 +740,8 @@ at_s7
 fake wait 30
 env -u CLAUDECODE PATH="$TMP/bin:$PATH" "$REPO/Scripts/review.sh" code --context "$TMP/ticket.md" > "$TMP/interrupted.out" 2>&1 &
 launcher=$!
-for _ in $(seq 1 50); do
+# 30 seconds to reach the reviewer, since a loaded Mac starts the launcher slowly
+for _ in $(seq 1 300); do
   grep -q thread-7 "$REPO/.dev/tasks/chore-race-screen/reviews/1/run-1.out" 2> /dev/null && break
   sleep 0.1
 done
