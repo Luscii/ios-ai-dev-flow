@@ -370,7 +370,8 @@ extension PublishCommand {
       before.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(base):\(path)"]) ?? "", type: type))
       after.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(commit):\(path)"]) ?? "", type: type))
     }
-    let diff = paths.isEmpty ? "" : ctx.git(["diff", "--no-renames", base, commit, "--"] + paths) ?? ""
+    let diff =
+      paths.isEmpty ? "" : ctx.git(["diff", "--no-ext-diff", "--no-renames", base, commit, "--"] + paths) ?? ""
     let gating = diff.split(separator: "\n").contains {
       ($0.hasPrefix("+") || $0.hasPrefix("-")) && $0.contains(gate)
     }
