@@ -255,7 +255,8 @@ public enum SyncWorktreesCommand {
     let parent = (pattern as NSString).deletingLastPathComponent
     let name = (pattern as NSString).lastPathComponent
     let entries = ((try? FileManager.default.contentsOfDirectory(atPath: "\(directory)/\(parent)")) ?? []).sorted()
-    return entries.filter { fnmatch(name, $0, 0) == 0 }.map { "\(parent)/\($0)" }.filter {
+    // A pattern at the root, as .env*, has no parent folder to join its matches to
+    return entries.filter { fnmatch(name, $0, 0) == 0 }.map { parent.isEmpty ? $0 : "\(parent)/\($0)" }.filter {
       exists("\(directory)/\($0)")
     }
   }

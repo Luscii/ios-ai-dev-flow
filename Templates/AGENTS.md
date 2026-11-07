@@ -121,10 +121,10 @@ checkout's setup against the framework version it pins.
 
 - Prefix any script with `DEBUG=1` for verbose output.
 - The checks `.dev/config.json` names are the candidate's gate (S5), which `flow.sh`
-  runs on its commit: {{checks}}. `./Scripts/task.sh check <name>` runs one again.
+  runs on its commit, and whose results S8 reads: {{checks}}. `./Scripts/task.sh check <name>` runs one again.
 - The flow is the same in every project; this project's own scripts are its steps
   under `steps` in `.dev/config.json`, or `Scripts/<step>.sh` by convention: `check`
-  (S5, S8), `verify-ui` (S6, run by `task.sh candidate` for a visual candidate, with
+  (S5, whose results S8 reads), `verify-ui` (S6, run by `task.sh candidate` for a visual candidate, with
   its captures taken in), `after-merge` (S10), `validate-release` (S11) and `deploy`
   (S12). A step this project skips says why, and the reviewer sees it. `./Scripts/dev
   deploy` runs the deploy step only when the developer asks for a deploy, never on its own.

@@ -4,7 +4,7 @@ Versions a project pins by tag. Every change that a project will see goes under 
 
 ## Unreleased
 
-Fixes from the audit of 3.0.0. No project migrates: `dev install` writes the new git hook.
+Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the AGENTS.md block and writes the new git hook, and a project that copied the template config before keeps its own steps.
 
 - `merged.sh` tags a merge with the version its changelog names first only when its first parent's names another, so only the merge that brings the version in releases it. A fix merged after a release and recorded first was tagged with the release's version. A heading such as `## 2.0.0-beta.1` names no version.
 - `publish.sh` updates a PR whose body GitHub's editor saved with `\r\n` line endings, keeping its sections and screenshots, where it refused it as missing every heading.
@@ -12,6 +12,35 @@ Fixes from the audit of 3.0.0. No project migrates: `dev install` writes the new
 - `merged.sh` records a merge whose PR head holds the branch's commits as the same patches, as after GitHub's "Update with rebase", where it said they were in no PR.
 - The report's neutralizing leaves no `@claude` or `@codex` behind several `@`.
 - The size count, publish's Size, the pre-push hook and `mark-viewed.sh` read the size rules from the config the task started with, as every gate does, so a branch's own edit of them applies from its next task on. A checkout without a task reads its own.
+- `build.sh`, the zero-warnings gate, builds into a DerivedData folder of its own per checkout, under `~/Library/Developer/Xcode/DerivedData/dev-flow-gate/`, and keeps it only while its last build left no warning. An incremental build lists only the warnings of the files it recompiles, so a warned file that Xcode, `test.sh` or the previews had compiled passed the gate. A worktree's first gate build, and the one after a build that failed, warned or was interrupted, is a full build. One gate build runs at a time per checkout. `run.sh` launches the app built last, the gate's or Xcode's, and on the Mac a copy of the gate's. `clean-derived.sh` and `clean.sh` delete the gate's folder.
+- `generate --auto` regenerates when a Swift file git lists is added, removed or renamed, whatever glob takes it in, one a helper builds by interpolation included, and when `Workspace.swift`, `Tuist/Package.swift` or a file in `Tuist/ProjectDescriptionHelpers/` changes. An edit of a file's contents still regenerates nothing.
+- `check --all` runs Sourcery for every top-level folder with a `.sourcery.yml`, as the incremental pass does, not only the Kits.
+- `kit-deps` reads Project.swift's test targets as `tuist dump project` evaluates the manifest, so a target a helper names is checked. Without Tuist, a test target whose name isn't a literal fails the check, naming it. A dependency list is read past a condition's nested brackets, and a `.target(name:)` among a target's dependencies no longer reads as a target.
+- A code review's answer is recorded only while S7 is active, and an architecture review's while S3 is, so a return to an earlier stage during the review no longer leaves the task stuck with a blocked S7 behind an active S4.
+- A reviewer's answer with a blank question is malformed. `[""]` read as no question while the engine counted one, so S7 was neither blocked nor completable, and `flow.sh` ran the review again and again.
+- A reviewer run, and Codex's MCP listing, that passes 30 minutes is stopped and recorded as failed, "timed out after 30 minutes", for the next `flow.sh` to retry. It used to hold the task's lock until interrupted.
+- The start and `doctor` refuse two checks with the same name, of which only the first ran while both passed, and a check with an empty command.
+- The start refuses a config without `risks`, with which no ticket could leave S1: `{}` names none.
+- A config number past `Int`'s range reads as no number, where it crashed the tool.
+- Completing S4 replaces an earlier completion's `--no-tests` and `--shared-pr` reasons. Recording a merge completes a blocked S9. A run's end is recorded on that run, not the review's last one.
+- The timings count the PR stage's time after a publish that left it active, and a return from a block to the same stage is no new visit.
+- The hint in a worktree without a task names `flow.sh start --ticket <note> | --no-ticket`, which records the ticket and checks it's ready, or `task.sh start --release` for a release. A design changed after its review names `task.sh back S2` first, and S6 says when a check failed on the same commit rather than that HEAD moved.
+- Shell gains `stream(…, timeout:)` and `capture(…, timeout:)`, and TaskEngine `finishRun(reviewID:run:…)`, beside the signatures they keep.
+- The gates read git the same whatever the developer's git config says. Every git call the tools parse runs with colors off and a patch's `a/` and `b/` prefixes, and a parsed or saved patch with no external diff driver, so `color.ui=always` no longer hides every changed line from risk detection, and the reviewer's diffs carry no color codes. The dirty checks see untracked files under `status.showUntrackedFiles=no`.
+- The changed and untracked paths are read NUL-separated, so a path with a quote, a backslash or a tab is no longer quoted past the detectors.
+- A diff of a file with Windows line endings yields every hunk, and a ticket note with them starts.
+- `review.sh --context` and `task.sh design <file>` read a relative path from the folder the script runs in, as `flow.sh`, `evidence.sh` and `publish.sh` do.
+- `task.sh --release <version> <command>`, as the process doc and the AGENTS.md block wrote it, works: `--release` reads the same before the command as after it.
+- The AGENTS.md block names each check by its name, which `task.sh check <name>` takes, with its command, and says S8 reads S5's results.
+- The process doc and the steps' comment say S8 reads the checks' results on the commit rather than running them again. They name a task's file as its branch with `/` turned into `-`, and `--body` as a file, and point dev-flow's own checkout at `Templates/pull_request_template.md`, as the `opening-pr` skill does.
+- `validate-ui` says only Codex's block allows Xcode's calls without asking, and what a Claude subagent does at a prompt.
+- `dev deploy --help` names `dev deploy`.
+- `wt.sh new` syncs a pattern at the root, such as `.env*`, which it joined to an empty folder as `/.env.dev` and failed on, skipping install and generate.
+- The bootstrap hashes the sources again after a build, and caches and runs nothing when they changed during it, saying to run the command again. A build of mixed sources could be cached under the earlier hash, for the main checkout's hooks to run.
+- The bootstrap keeps the 20 builds used last rather than built last, so the main checkout's, which every hook runs, is never evicted by worktree builds.
+- `config.sh size.target`, `size.limit` and `sync` print the engine's defaults, 300, 500 and none, when the config leaves them out, where they exited 1 for the skills that call them.
+- Install refuses a file whose dev-flow markers don't pair, naming it and writing nothing. An opening marker without its closing one made it append a second block, which the next install swallowed the project's own text into.
+- `Templates/config.json` skips `validate-release` and `deploy`, with reasons that say to replace them, so a fresh project's first release completes S11.
 - The agents' hook denies an assignment of `PR_SIZE_OVERRIDE` or `DEV_FLOW_PUBLISH` behind any wrapper, as `nohup env …`, `exec env …`, `xargs env …`, `mise exec -- env …` or `sudo -E NAME=…`, which it let through.
 - It follows a `cd` or `pushd` after `{`, `if`, `then`, `do`, `while`, `until` or `!` into a task's records, which it missed.
 - A `.dev/tasks/` in a folder that exists without a `.dev/config.json`, such as a test fixture's, holds no task's records, so it's written freely. A folder that doesn't exist yet still counts, as the hook fails closed.

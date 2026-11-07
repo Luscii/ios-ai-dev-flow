@@ -29,7 +29,8 @@ ln -s ../../.dev/framework/Skills/process/opening-pr "$MAIN/.agents/skills/openi
 ln -s ../.dev/framework/Docs/development-process.md "$MAIN/Docs/development-process.md"
 printf 'framework\ntasks/\n' > "$MAIN/.dev/.gitignore"
 echo ".env.dev" > "$MAIN/.gitignore"
-jq '.sync = [".env.dev", ".netrc"]' "$SCRIPTS/tests/config.json" > "$MAIN/.dev/config.json"
+# A pattern at the root, .env*, matches .env.dev there, which it syncs to the worktree's root
+jq '.sync = [".env*", ".netrc"]' "$SCRIPTS/tests/config.json" > "$MAIN/.dev/config.json"
 cat > "$MAIN/Scripts/install.sh" <<STUB
 #!/bin/bash
 echo "install in \$(pwd -P)" >> "$TMP/calls.log"

@@ -35,7 +35,7 @@ public enum DeployCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: deploy.sh
+    Usage: dev deploy
 
     Runs the project's deploy step (steps.deploy, or Scripts/deploy.sh), only when the developer asks for a deploy.
     """

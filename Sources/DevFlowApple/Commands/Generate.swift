@@ -21,7 +21,7 @@ public enum GenerateCommand {
       // removed from a globbed target since, which the workspace's targets don't have
       if ctx.directoryExists(workspace) {
         var needsGeneration = false
-        for manifest in ["Project.swift", "Tuist.swift"] where isNewer("\(ctx.root)/\(manifest)", than: workspace) {
+        for manifest in manifests(ctx) where isNewer("\(ctx.root)/\(manifest)", than: workspace) {
           needsGeneration = true
           Log.debug("\(manifest) is newer than workspace")
           break
@@ -29,7 +29,7 @@ public enum GenerateCommand {
         let stamped = try? String(contentsOfFile: "\(workspace)/\(sourcesStamp)", encoding: .utf8)
         if needsGeneration == false, stamped != sources {
           needsGeneration = true
-          Log.info("The files in the manifest's globbed targets changed since the workspace was generated")
+          Log.info("A Swift file was added, removed or renamed since the workspace was generated")
         }
         if needsGeneration == false {
           Log.info("Workspace up to date, skipping generation")
@@ -72,34 +72,32 @@ public enum GenerateCommand {
   /// Where the workspace keeps the files its globbed targets took in
   static let sourcesStamp = ".globbed-sources"
 
-  /// The Swift files under every `**` glob of Project.swift, as one sorted list of paths. A target's glob is
-  /// expanded when the workspace is generated, so a file added since isn't in it: #163's checks passed with three
-  /// test files that never compiled, which the next worktree's generation took in
+  /// The Swift files git lists, tracked or untracked and not ignored, that exist, as one sorted list of paths. A
+  /// target's glob is expanded when the workspace is generated, so a file added, removed or renamed since isn't in
+  /// it: #163's checks passed with three test files that never compiled. Every file counts, so a glob a helper
+  /// builds with string interpolation is covered too, and git lists a deleted file until its deletion is staged
   static func globbedSources(_ ctx: Context) -> String {
-    let manifest = (try? String(contentsOfFile: "\(ctx.root)/Project.swift", encoding: .utf8)) ?? ""
-    guard let regex = try? NSRegularExpression(pattern: #""([^"*]+)/\*\*[^"]*""#) else {
-      return ""
-    }
+    let listed = ctx.gitOutput(["ls-files", "-co", "--exclude-standard", "-z", "--", "*.swift"])
+    return listed.stdout
+      .split(separator: "\0")
+      .map(String.init)
+      .filter { ctx.fileExists("\(ctx.root)/\($0)") }
+      .sorted()
+      .joined(separator: "\n")
+  }
 
-    var roots = Set<String>()
-    for match in regex.matches(in: manifest, range: NSRange(manifest.startIndex..., in: manifest)) {
-      if let range = Range(match.range(at: 1), in: manifest) {
-        roots.insert(String(manifest[range]))
-      }
-    }
-    var paths: [String] = []
-    for root in roots.sorted() {
-      guard let enumerator = FileManager.default.enumerator(atPath: "\(ctx.root)/\(root)") else {
-        continue
-      }
-
+  /// The manifests whose edit changes the workspace: Tuist's own, its package's, and its helpers'
+  static func manifests(_ ctx: Context) -> [String] {
+    var paths = ["Project.swift", "Tuist.swift", "Workspace.swift", "Tuist/Package.swift"]
+    let helpers = "Tuist/ProjectDescriptionHelpers"
+    if let enumerator = FileManager.default.enumerator(atPath: "\(ctx.root)/\(helpers)") {
       while let path = enumerator.nextObject() as? String {
         if path.hasSuffix(".swift") {
-          paths.append("\(root)/\(path)")
+          paths.append("\(helpers)/\(path)")
         }
       }
     }
-    return paths.sorted().joined(separator: "\n")
+    return paths
   }
 
   /// [ file -nt other ]: the file exists and was modified after the other

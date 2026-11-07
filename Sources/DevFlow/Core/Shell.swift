@@ -45,7 +45,7 @@ private struct Child {
 
   init(
     _ arguments: [String], in directory: String?, environment: [String: String], input: FileHandle,
-    output: FileHandle, errorOutput: FileHandle,
+    output: FileHandle, errorOutput: FileHandle, group: Bool = false,
   ) throws {
     var actions: posix_spawn_file_actions_t?
     posix_spawn_file_actions_init(&actions)
@@ -77,8 +77,16 @@ private struct Child {
     var none = sigset_t()
     sigemptyset(&none)
     posix_spawnattr_setsigmask(&attributes, &none)
+    // A tool with a time limit leads a group of its own, so the limit stops whatever it started too
+    if group {
+      posix_spawnattr_setpgroup(&attributes, 0)
+    }
     posix_spawnattr_setflags(
-      &attributes, Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT),
+      &attributes,
+      Int16(
+        POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT
+          | (group ? POSIX_SPAWN_SETPGROUP : 0)
+      ),
     )
     let argv = (["env"] + arguments).map { strdup($0) } + [nil]
     let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -107,6 +115,69 @@ private struct Child {
   }
 }
 
+// MARK: - Deadline
+
+/// A time limit on a tool, which leads a process group of its own: past it, the group gets SIGTERM, and SIGKILL ten
+/// seconds later while any of it still runs, as a child that outlives the tool and holds its output would. On a
+/// thread of its own, as the captures' readers are, since a global-queue block may never get a worker while the
+/// caller's thread waits. A tool that ended first is never signaled
+private final class Deadline: @unchecked Sendable {
+  // MARK: Lifecycle
+
+  init(pid: pid_t, after seconds: TimeInterval) {
+    Thread.detachNewThread { [self] in
+      Thread.sleep(forTimeInterval: seconds)
+      guard expire() else {
+        return
+      }
+
+      kill(-pid, SIGTERM)
+      // Up to ten seconds for the group to go, then SIGKILL. Its id is no new process's while any of it lives
+      for _ in 0..<50 where kill(-pid, 0) == 0 {
+        Thread.sleep(forTimeInterval: 0.2)
+      }
+      if kill(-pid, 0) == 0 {
+        kill(-pid, SIGKILL)
+      }
+      escalated.signal()
+    }
+  }
+
+  // MARK: Internal
+
+  /// Whether the limit passed before the tool ended
+  var passed: Bool {
+    lock.withLock { expired }
+  }
+
+  /// The tool ended: nothing is signaled from here on
+  func end() {
+    lock.withLock { ended = true }
+  }
+
+  /// Waits, once the limit passed, until its signals stopped the whole group, so none of it outlives the caller
+  func settle() {
+    if passed {
+      escalated.wait()
+    }
+  }
+
+  // MARK: Private
+
+  private let lock: NSLock = .init()
+  private let escalated: DispatchSemaphore = .init(value: 0)
+  private var ended = false
+  private var expired = false
+
+  /// Marks the limit passed, unless the tool ended first
+  private func expire() -> Bool {
+    lock.withLock {
+      expired = ended == false
+      return expired
+    }
+  }
+}
+
 // MARK: - Shell
 
 /// Runs the tools the commands drive. A command is found on the environment's PATH, as /usr/bin/env finds it,
@@ -124,6 +195,14 @@ public enum Shell {
     _ arguments: [String], in directory: String? = nil, environment: [String: String],
     errorOutput: ErrorOutput = .capture,
   ) -> Output {
+    capture(arguments, in: directory, environment: environment, errorOutput: errorOutput, timeout: nil).output
+  }
+
+  /// capture, stopped once it runs past the time limit given, with whether it did
+  public static func capture(
+    _ arguments: [String], in directory: String? = nil, environment: [String: String],
+    errorOutput: ErrorOutput = .capture, timeout: TimeInterval?,
+  ) -> (output: Output, timedOut: Bool) {
     let output = Pipe()
     // Its own pipe, read apart so neither stream can fill up while the other is read; merged after the fact
     let errorPipe = errorOutput == .capture || errorOutput == .merge ? Pipe() : nil
@@ -134,10 +213,12 @@ public enum Shell {
         output: output.fileHandleForWriting,
         errorOutput: errorPipe?.fileHandleForWriting
           ?? (errorOutput == .discard ? FileHandle.nullDevice : FileHandle.standardError),
+        group: timeout != nil,
       )
     } catch {
-      return Output(status: 127, stdout: "", stderr: "\(error)")
+      return (Output(status: 127, stdout: "", stderr: "\(error)"), false)
     }
+    let deadline = timeout.map { Deadline(pid: child.pid, after: $0) }
     // The child's ends are its alone now, so each read ends when it exits
     try? output.fileHandleForWriting.close()
     try? errorPipe?.fileHandleForWriting.close()
@@ -154,16 +235,20 @@ public enum Shell {
     }
     var data = output.fileHandleForReading.readDataToEndOfFile()
     let status = child.wait()
+    // The limit lasts until both streams close, which a child the tool left behind may hold open
     reading.wait()
+    deadline?.end()
+    deadline?.settle()
     Interrupts.shared.holdIfInterrupted()
     if errorOutput == .merge {
       data += errors.data
       errors.data = Data()
     }
-    return Output(
+    let result = Output(
       status: status, stdout: String(decoding: data, as: UTF8.self),
       stderr: String(decoding: errors.data, as: UTF8.self),
     )
+    return (result, deadline?.passed ?? false)
   }
 
   /// Runs a command with the terminal's input and output, as the scripts' tools run, and returns its status.
@@ -173,18 +258,33 @@ public enum Shell {
     _ arguments: [String], in directory: String? = nil, environment: [String: String], output: FileHandle? = nil,
     errorOutput: FileHandle? = nil, input: FileHandle? = nil,
   ) -> Int32 {
+    stream(
+      arguments, in: directory, environment: environment, output: output, errorOutput: errorOutput, input: input,
+      timeout: nil,
+    ).status
+  }
+
+  /// stream, stopped once it runs past the time limit given, with whether it did
+  public static func stream(
+    _ arguments: [String], in directory: String? = nil, environment: [String: String], output: FileHandle? = nil,
+    errorOutput: FileHandle? = nil, input: FileHandle? = nil, timeout: TimeInterval?,
+  ) -> (status: Int32, timedOut: Bool) {
     guard
       let child = try? Child(
         arguments, in: directory, environment: environment, input: input ?? FileHandle.standardInput,
         output: output ?? FileHandle.standardOutput, errorOutput: errorOutput ?? FileHandle.standardError,
+        group: timeout != nil,
       )
     else {
-      return 127
+      return (127, false)
     }
 
+    let deadline = timeout.map { Deadline(pid: child.pid, after: $0) }
     let status = child.wait()
+    deadline?.end()
+    deadline?.settle()
     Interrupts.shared.holdIfInterrupted()
-    return status
+    return (status, deadline?.passed ?? false)
   }
 
   /// first | second, as bash runs them with pipefail: the second's status when it fails, and the first's otherwise

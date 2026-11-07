@@ -31,11 +31,19 @@ extension TaskState {
   /// How the review's last run ended, and the reviewer's session to resume: the one the run named, or for a
   /// Claude review whose runs never reached the model, as on an expired login, none
   public mutating func finishRun(reviewID: Int, status: String, reason: String, reached: Bool, session: String) {
+    let last = review(reviewID)["runs"].elements.last?["run"].int ?? 0
+    finishRun(reviewID: reviewID, run: last, status: status, reason: reason, reached: reached, session: session)
+  }
+
+  /// How the run given ended, not the review's last one, which another review.sh may have started since
+  public mutating func finishRun(
+    reviewID: Int, run: Int, status: String, reason: String, reached: Bool, session: String,
+  ) {
     let stamp = now
     updateReview(reviewID) { review in
       var runs = review["runs"].elements
-      if runs.isEmpty == false {
-        runs[runs.count - 1].merge([
+      if let index = runs.lastIndex(where: { $0["run"].int == run }) {
+        runs[index].merge([
           "status": .string(status), "reason": .string(reason), "finished": .string(stamp), "reached": .bool(reached),
         ])
       }
@@ -53,6 +61,24 @@ extension TaskState {
     throws
   {
     let s3 = try position("S3")
+    // Only while S3 is active: a return to S2 during the review leaves it
+    guard stages[s3]["status"] == "active" else {
+      throw TaskError(
+        "S3 isn't active, so review \(reviewID) run \(run)'s answer, which came after the task left S3, isn't recorded: the review runs again once S3 is active"
+      )
+    }
+
+    // Only review.sh's own run, still running, of the design recorded now: a design recorded again during the
+    // review is one its answer doesn't cover
+    let current = review(reviewID)["runs"].elements.last ?? .null
+    guard current["run"].int == run, current["status"] == "running", design["version"] == self.design["version"],
+      design["sha"] == self.design["sha"]
+    else {
+      throw TaskError(
+        "Review \(reviewID) run \(run) isn't the architecture review running on design v\(self.design["version"].int ?? 0), so its answer isn't recorded: the review runs again on that design"
+      )
+    }
+
     update(stage: s3) { stage in
       stage["review"] = [
         "id": .int(reviewID), "run": .int(run), "design": design["version"], "sha": design["sha"],

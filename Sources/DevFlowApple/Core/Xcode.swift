@@ -1,3 +1,4 @@
+import CryptoKit
 import DevFlow
 import Foundation
 
@@ -69,6 +70,14 @@ public enum Xcode {
   /// run_xcodebuild: builds the scheme, through xcbeautify when it's installed, and fails with xcodebuild's code, or
   /// on any warning the build leaves, since this project builds with none
   public static func build(scheme: String, configuration: String, destination: String, _ ctx: Context) throws {
+    try build(scheme: scheme, configuration: configuration, destination: destination, derivedData: nil, ctx)
+  }
+
+  /// The build, into the DerivedData folder given, with its build settings, or into Xcode's own for the checkout
+  public static func build(
+    scheme: String, configuration: String, destination: String, derivedData: String?, settings: [String] = [],
+    _ ctx: Context,
+  ) throws {
     Log.step("Building \(scheme) (\(configuration))...")
     let start = Date()
     let results = "\(NSTemporaryDirectory())dev-flow-build-\(UUID().uuidString).xcresult"
@@ -76,8 +85,7 @@ public enum Xcode {
     let arguments =
       ["xcodebuild"] + containerOptions(ctx) + [
         "-scheme", scheme, "-configuration", configuration, "-destination", destination, "-resultBundlePath", results,
-        "build",
-      ]
+      ] + (derivedData.map { ["-derivedDataPath", $0] } ?? []) + settings + ["build"]
     let code: Int32
     if ctx.which("xcbeautify") != nil {
       code = Shell.pipeline(arguments, ["xcbeautify"], environment: ctx.environment)
@@ -139,19 +147,24 @@ public enum Xcode {
     return nil
   }
 
-  /// The app this checkout built, in its DerivedData folder
+  /// The app this checkout built last: in its DerivedData folder, where Xcode and test.sh build, or in the build
+  /// gate's, where build.sh does, whichever was built last. The gate's counts only once its build was verified, so
+  /// an unverified or half-written one is never taken. Run it under the gate's lock, shared (withGateLock)
   public static func app(named name: String, configuration: String, sdk: String = "iphonesimulator", _ ctx: Context)
     -> String?
   {
-    guard let derivedData = derivedDataDirectory(ctx) else {
-      return nil
-    }
-
     let products = sdk == "macosx" ? configuration : "\(configuration)-\(sdk)"
-    let path = "\(derivedData)/Build/Products/\(products)/\(name).app"
-    guard ctx.directoryExists(path) else {
-      Log.error("App '\(name).app' not found in \(derivedData) (config=\(configuration), sdk=\(sdk))")
-      Log.info("Make sure the build completed successfully", to: .stderr)
+    var folders = derivedDataDirectory(ctx, quiet: true).map { [$0] } ?? []
+    let gate = gateFolder(ctx)
+    if ctx.fileExists("\(gate)/\(gateMarker)") == false {
+      folders.append(gate)
+    }
+    let found = folders.map { "\($0)/Build/Products/\(products)/\(name).app" }.filter { ctx.directoryExists($0) }
+    guard let path = found.max(by: { built($0) < built($1) }) else {
+      Log.error(
+        "App '\(name).app' not found in this checkout's DerivedData or its build gate's (config=\(configuration), sdk=\(sdk))"
+      )
+      Log.info("Build it first: ./Scripts/build.sh", to: .stderr)
       return nil
     }
 
@@ -179,6 +192,124 @@ public enum Xcode {
 
   // MARK: Internal
 
+  /// The marker a gate build leaves in its folder until it's verified clean: a folder with it is deleted first
+  static let gateMarker = ".dev-flow-gate-unverified"
+
+  /// The zero-warnings gate's own DerivedData, one per checkout, by the SHA-256 of its resolved root, outside it.
+  /// It holds only the products of gate builds that left no warning, so a file a gate build doesn't recompile had
+  /// none when it last compiled. Xcode, test.sh and the previews build into the checkout's own, which the gate's
+  /// incremental build would otherwise not see: it lists only the warnings of the files it recompiles
+  static func gateFolder(_ ctx: Context) -> String {
+    let root = URL(fileURLWithPath: ctx.root).resolvingSymlinksInPath().path
+    let digest = SHA256.hash(data: Data(root.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
+    let name = ctx.project.name.replacing(" ", with: "_")
+    return "\(ctx.home)/Library/Developer/Xcode/DerivedData/dev-flow-gate/\(name)-\(digest)"
+  }
+
+  /// The gate's lock, a file beside its folder, never in it: exclusive for a gate build and the cleanup, shared for
+  /// run.sh while it takes an app. The system releases a flock however its process ends
+  static func withGateLock<T>(_ ctx: Context, shared: Bool, _ body: () throws -> T) throws -> T {
+    let path = "\(gateFolder(ctx)).lock"
+    try FileManager.default.createDirectory(
+      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    let lock = open(path, O_CREAT | O_RDWR, 0o644)
+    guard lock >= 0 else {
+      throw Failure("Couldn't open the build gate's lock, \(path)")
+    }
+
+    defer { close(lock) }
+    let mode = shared ? LOCK_SH : LOCK_EX
+    if flock(lock, mode | LOCK_NB) != 0 {
+      Log.info("Waiting for this checkout's other build gate run, build or launch, to finish...")
+      guard flock(lock, mode) == 0 else {
+        throw Failure("Couldn't take the build gate's lock, \(path)")
+      }
+    }
+    return try body()
+  }
+
+  /// build.sh's build, the zero-warnings gate: into the gate's folder, under its lock. A folder a build left
+  /// unverified (failed, warned or interrupted) is deleted first, and this build's marker goes only once it passes
+  static func gateBuild(scheme: String, configuration: String, destination: String, _ ctx: Context) throws {
+    let gate = gateFolder(ctx)
+    try withGateLock(ctx, shared: false) {
+      let marker = "\(gate)/\(gateMarker)"
+      if ctx.fileExists(marker) {
+        Log.info("The build gate's last build wasn't verified clean, so this one starts from scratch")
+        try FileManager.default.removeItem(atPath: gate)
+      }
+      try FileManager.default.createDirectory(atPath: gate, withIntermediateDirectories: true)
+      guard FileManager.default.createFile(atPath: marker, contents: nil) else {
+        throw Failure("Couldn't write the build gate's marker, \(marker)")
+      }
+
+      do {
+        try build(
+          scheme: scheme, configuration: configuration, destination: destination, derivedData: gate,
+          settings: ["COMPILER_INDEX_STORE_ENABLE=NO"], ctx,
+        )
+      } catch {
+        try? FileManager.default.removeItem(atPath: gate)
+        throw error
+      }
+      try FileManager.default.removeItem(atPath: marker)
+    }
+  }
+
+  /// The app run.sh launches on the Mac, which runs a bundle in place: the gate's is copied, under the gate's lock,
+  /// into a folder of this launch's own, which no other launch touches and only the cleanup deletes
+  static func launchCopy(of app: String, _ ctx: Context) throws -> String {
+    let gate = gateFolder(ctx)
+    guard app.hasPrefix("\(gate)/") else {
+      return app
+    }
+
+    let copy = "\(gate)-run/\(UUID().uuidString)/\((app as NSString).lastPathComponent)"
+    try FileManager.default.createDirectory(
+      atPath: (copy as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    guard ctx.run(["ditto", app, copy]) == 0 else {
+      throw Failure("Couldn't copy the build gate's app to launch it: \(copy)")
+    }
+
+    return copy
+  }
+
+  /// Deletes the checkout's gate folder and the Mac launches' copies, under the gate's lock, so no build or launch
+  /// is using them. Whether there was anything to delete
+  @discardableResult
+  static func removeGate(_ ctx: Context) throws -> Bool {
+    let gate = gateFolder(ctx)
+    // No lock and no folder: no gate build or launch ever ran here. Otherwise the folders are looked for under the
+    // lock, after any build or launch holding it made them
+    guard ctx.fileExists("\(gate).lock") || ctx.directoryExists(gate) || ctx.directoryExists("\(gate)-run") else {
+      return false
+    }
+
+    return try withGateLock(ctx, shared: false) {
+      let folders = [gate, "\(gate)-run"].filter { ctx.directoryExists($0) }
+      for folder in folders {
+        try FileManager.default.removeItem(atPath: folder)
+      }
+      return folders.isEmpty == false
+    }
+  }
+
+  /// When a bundle was built: the latest of its own date and its executable's, plist's and signature's, which a
+  /// build rewrites in place without always touching the bundle's folder
+  static func built(_ app: String) -> Date {
+    let name = ((app as NSString).lastPathComponent as NSString).deletingPathExtension
+    let paths = [
+      app, "\(app)/\(name)", "\(app)/Info.plist", "\(app)/_CodeSignature/CodeResources",
+      "\(app)/Contents/MacOS/\(name)",
+      "\(app)/Contents/Info.plist", "\(app)/Contents/_CodeSignature/CodeResources",
+    ]
+    return paths.compactMap { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }
+      .max() ?? .distantPast
+  }
+
+  /// xcodebuild's option for what this checkout builds, -workspace or -project, and its file
   /// xcodebuild's option for what this checkout builds, -workspace or -project, and its file
   static func containerOptions(_ ctx: Context) -> [String] {
     let container = container(ctx)

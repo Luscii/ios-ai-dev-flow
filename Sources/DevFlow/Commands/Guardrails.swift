@@ -125,12 +125,17 @@ public enum PreToolUseCommand {
       {
         folder = resolve(target, from: folder, home: home)
       }
-      for (index, word) in words.enumerated().dropLast() where words[index + 1] == "start" {
+      for (index, word) in words.enumerated().dropLast() {
         let name = (word as NSString).lastPathComponent
-        if ["flow.sh", "task.sh"].contains(name) {
+        var call = Array(words[(index + 1)...])
+        // task.sh reads a leading --release <version> as it reads it after the command, and so is the call stamped
+        if name == "task.sh", call.first == "--release", call.count > 2 {
+          call = Array(call.dropFirst(2)) + call.prefix(2)
+        }
+        if ["flow.sh", "task.sh"].contains(name), call.first == "start" {
           let script = resolve(word, from: folder, home: home) as NSString
           let root = (script.deletingLastPathComponent as NSString).deletingLastPathComponent
-          starts.append((root, [String(name.dropLast(3))] + words[(index + 1)...]))
+          starts.append((root, [String(name.dropLast(3))] + call))
         }
       }
     }

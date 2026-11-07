@@ -58,7 +58,11 @@ public struct Task {
 
   public func load() throws -> TaskState {
     guard exists else {
-      throw Failure("No task is saved for \(name). Start it with: task.sh start --model <id> --effort <level>")
+      throw Failure(
+        kind == "release"
+          ? "No task is saved for \(name). Start it with: task.sh start --release <version> --model <id> [--effort <level>]"
+          : "No task is saved for \(name). Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket>"
+      )
     }
 
     do {
@@ -409,7 +413,7 @@ public struct Task {
     let sources = ["*.swift", ":(exclude)*Tests/*"]
     var changes = ctx.paths(["diff", "--name-only", "-z", base]).joined(separator: "\n") + "\n"
     changes += ctx.paths(["ls-files", "-z", "-o", "--exclude-standard"]).joined(separator: "\n") + "\n"
-    let diff = ctx.git(["diff", base, "--"] + sources) ?? ""
+    let diff = ctx.git(["diff", "--no-ext-diff", base, "--"] + sources) ?? ""
     // The changed lines, without the headers that name each file's two sides, quoted for a path git quotes
     let headers = ["+++ b/", "--- a/", "+++ \"b/", "--- \"a/", "+++ /dev/null", "--- /dev/null"]
     changes +=
@@ -442,6 +446,10 @@ public enum TaskCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
+    // --release <version> before the command reads as it does after it
+    if arguments.first == "--release", arguments.count > 2 {
+      return try run(Array(arguments.dropFirst(2)) + arguments.prefix(2), ctx: ctx)
+    }
     // Every command answers --help, with the risks a classification takes from .dev/config.json
     guard let command = arguments.first, arguments.contains("-h") == false, arguments.contains("--help") == false else {
       let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
@@ -612,7 +620,8 @@ public enum TaskCommand {
 
     case "design":
       var state = try task.load()
-      guard let given = positional.first, FileManager.default.fileExists(atPath: given) else {
+      // From the folder the script runs in, as the other scripts read a file
+      guard let given = positional.first.map(ctx.absolute), FileManager.default.fileExists(atPath: given) else {
         throw Failure("Give the design's file: design <file>")
       }
 
@@ -725,7 +734,7 @@ public enum TaskCommand {
       // recorded here, so neither a later commit nor a later capture changes what it reviews
       try? FileManager.default.removeItem(atPath: dir)
       try FileManager.default.createDirectory(atPath: "\(dir)/evidence", withIntermediateDirectories: true)
-      let diff = ctx.capture(["git", "diff", base, commit], errorOutput: .discard).stdout
+      let diff = ctx.gitOutput(["diff", "--no-ext-diff", base, commit], errorOutput: .discard).stdout
       try diff.write(toFile: "\(dir)/changes.diff", atomically: true, encoding: .utf8)
       let diffSha = Shell.sha256(of: "\(dir)/changes.diff") ?? "missing"
       let copied = try captures.map { capture -> JSON in
