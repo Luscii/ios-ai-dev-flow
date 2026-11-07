@@ -1,23 +1,91 @@
 # dev-flow
 
-The shared development flow behind the `dev` command: a ticket's stages (requirements and risk, a design and its review when the task is risky, implementation, the local checks, the review candidate, the reviewer's review, the final gate, the PR, the developer's review, the merge), the gates that make each step deterministic, and the generic skills and process doc the coding agents follow. Every project on it pins a version, so a rule or a gate added here reaches each one on its next version bump.
+dev-flow is a development process for AI coding agents, written as code. It lets Claude Code or Codex work on a project the way a careful team would: every change starts from a ticket, gets built on its own branch, passes the project's own checks, is reviewed by a different AI model, and reaches `main` only when the developer merges its pull request.
 
-## Layout
+The agent doesn't have to remember any of that. It runs `./Scripts/flow.sh`, which does every step that needs no one, stops when it's the agent's turn or the developer's, says what comes next, and refuses a step taken out of order.
 
-- `Sources/TaskEngine`: the task's state, stages, gates, findings and timings, the only writer of a task's state.
-- `Sources/DevFlow`: the engine's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `mark-viewed`, `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `setup-hooks`, `wt`, `sync-worktrees`.
-- `Sources/DevFlowApple`: the Apple platform's commands: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
+This repository holds the flow for every project that uses it. A project pins a version, so a rule added here reaches it on its next version bump.
+
+**New here?** Open [`Docs/development-flow.html`](Docs/development-flow.html) in a browser. It follows one ticket through the flow, stop by stop.
+
+## Why it exists
+
+Agents are fast, but they forget instructions, skip steps once a conversation gets long, and can't see their own blind spots. dev-flow answers each of those:
+
+- **Scripts, not memory.** A rule a script can check is checked by a script, which refuses what breaks it and names the fix. Where a real exception exists, the refusal has an escape that takes a written reason, and the reviewer sees it.
+- **A second pair of eyes.** A model shares its own blind spots, so by default a GPT model reviews what a Claude session builds, and a Claude model reviews what a Codex session builds. A project can name a reviewer of the same family only with a reason, which the PR shows.
+- **The developer decides what's theirs.** Agents open pull requests; only the developer merges. Rejecting a review finding, accepting a risk, and approving a PR past the size limit are the developer's calls, and each one is recorded.
+- **Small, readable PRs.** One ticket is one PR. Only added lines of logic and infrastructure count toward its size, the process rules and skills included, so tests, other docs and deleted lines are free. The target is 300 lines and the hard limit 500, unless the project's config says otherwise.
+
+## How a change travels
+
+Three roles share the work: the **session** (the agent working the ticket), the **reviewer** (a second model, from another family by default) and the **developer**.
+
+| Stage | What happens | Who |
+|---|---|---|
+| Before | A feature is grilled, planned, written as a spec and split into tickets. A bug fix or chore goes straight to one ticket. | developer and session |
+| S1 | Read the ticket and classify it: routine, or risky (it needs a design) | session |
+| S2–S3 | Risky tickets only: write a design, and the reviewer reviews it | session, reviewer |
+| S4 | Implement with tests, and commit | session |
+| S5 | Run the project's checks on that exact commit | session |
+| S6 | Freeze the review candidate: the commit, its diff, its checks and its screenshots | session |
+| S7 | The reviewer reviews the candidate. A fix goes back to S4 and comes round again. | reviewer |
+| S8 | Final gate: nothing changed since the review, and no finding is left to fix | session |
+| PR | `publish.sh` opens the PR, with a report of everything above | session |
+| S9 | The developer reviews the PR | developer |
+| S10 | The developer merges, and `merged.sh` records it, closes the ticket and cleans up | developer |
+
+A release has a checklist of its own, S11 (release validation) and S12 (deploy and monitor).
+
+In a session, a ticket looks like this:
+
+```bash
+./Scripts/wt.sh new fix/keep-event-names              # a worktree on a new branch, cut from origin/main; it prints its path
+cd .worktrees/keep-event-names                        # every later command runs in the worktree, never the main checkout
+./Scripts/flow.sh start --model <id> --ticket <note>  # start the task; it prints the checklist
+./Scripts/flow.sh                                     # run again after each step it stops at; it names the next one
+./Scripts/publish.sh --title <title> --body <file>    # open the PR once the final gate passes
+./Scripts/merged.sh                                   # after the developer merges
+```
+
+`./Scripts/task.sh status` prints the checklist at any time, and `./Scripts/task.sh --help` lists every command a stage needs.
+
+## What it guards
+
+Two kinds of hooks refuse the moves that would damage `main` or skip the flow:
+
+- **The git hooks** refuse a commit on `main`, any push to it, a branch push that `publish.sh` didn't make, and a push past the size limit. `--no-verify` is the developer's way around them, for a commit or push of their own.
+- **The agents' hook** runs inside Claude Code and Codex before each shell command and file edit. It denies merging or approving a PR, opening or editing one outside `publish.sh`, the size override, skipping or moving the git hooks, and writing a task's records by hand. It reads a command the way the shell would, without running it, and denies a command it can't read when it names `gh` or `git`.
+
+The hooks catch an agent's mistake, not an agent set on getting around them. The full list, with what they don't catch, is under "Guardrails" in [`Docs/development-process.md`](Docs/development-process.md).
+
+## What's in this repository
+
+- `Sources/TaskEngine`: the task's state, stages, gates, findings and timings. It is the only writer of a task's state.
+- `Sources/DevFlow`: the flow's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `mark-viewed`, `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `suites`, `deploy`, `setup-hooks`, `wt`, `sync-worktrees`, `install`, `doctor`, `config`.
+- `Sources/DevFlowApple`: the commands for Apple projects: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-packages`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
-- `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources, the shims (`./Scripts/<command>.sh`), the git hooks, and the bash suites in `tests/`.
-- `Templates/`: a project's starting `.dev/config.json` and thin `Tool/` package, the PR template, the dev-flow block of `AGENTS.md`, Codex's guardrails hook, and Xcode's MCP server for both agents of a project with the `apple` set, which install merges among the project's own entries.
-- `Skills/`: the generic skills, in two sets a project's config picks from: `process`, for every project, and `apple`, for an Apple app. They read a project's values through `dev config` and its specifics from its `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`.
-- `Docs/development-process.md`: the rules of the flow and the reasons for them, which every project links as its own `Docs/development-process.md`.
-- `Docs/development-flow.html`: the flow on one page: the stages, who owns each, what each gate refuses, and where a project's own steps are called. Open it in a browser.
-- What `dev install` writes from this repository's sources, which it commits: the shims in `Scripts/`, the `process` skills linked into `.agents/skills` and `.claude/skills` from `Skills/process/`, and the agents' hooks in `.claude/settings.json` and `.codex/config.toml`, which run the main checkout's tool, built from `main`.
+- `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources; the shims, where `./Scripts/<command>.sh` runs `dev <command>`; the git hooks; and the bash suites in `tests/`.
+- `Templates/`: what a project starts from: its `.dev/config.json`, the thin `Tool/` package, the PR template, the dev-flow block of `AGENTS.md`, Codex's guardrails hook, and Xcode's MCP server for both agents of a project with the `apple` skill set, which install merges among the project's own entries.
+- `Skills/`: the generic skills, in two sets a project's config picks from: `process`, for every project, and `apple`, for an Apple app. They read a project's values through `dev config`, and its specifics from its `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`.
+- `Docs/development-process.md`: every rule of the flow with the reason behind it, which every project links as its own `Docs/development-process.md`.
+- `Docs/development-flow.html`: the flow explained on one page, with a walk through a ticket's stages. Open it in a browser.
+- What `dev install` writes here from this repository's sources, and commits: the shims in `Scripts/`, the `process` skills linked into `.agents/skills` and `.claude/skills` from `Skills/process/`, and the agents' hooks in `.claude/settings.json` and `.codex/config.toml`, which run the main checkout's tool, built from `main`.
 
-## A project
+## Using dev-flow in a project
 
-A project depends on the package by exact tag through a thin `Scripts/Tool` package (`Templates/Tool/`) whose `dev` executable registers `Tool.commands + Apple.commands` and its own, and keeps its config in `.dev/config.json`: its name, bundle ids, build names (its scheme, configuration and test scheme), platforms, development flags, size rules, sync allowlist, Kit layer rules and skill sets, beside the review settings, checks, risks and checklists the flow reads. `dev install` sets the checkout up on the pinned version (shims, the git hooks and the agents' guardrails hooks, skills, the process doc, the templates and the `AGENTS.md` block), `dev doctor` checks it, and `dev config <key>` gives the skills the project's values. Each clone sets the vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. The task's state is saved in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`, all ignored by git with `.dev/.env`. `DEV_FLOW_PATH=<folder>` builds the thin package against a folder of this repository instead of the tag, to try a change before it's tagged.
+A project depends on dev-flow by exact tag, through a thin Swift package in `Scripts/Tool` (from `Templates/Tool/`). Its `tool` executable, which `Scripts/dev` runs as `dev`, registers the framework's commands (`Tool.commands + Apple.commands`) and any of the project's own.
+
+To set a project up:
+
+1. From a dev-flow checkout at the version you'll pin, copy `Scripts/dev` into the project's `Scripts/`, `Templates/Tool/` to `Scripts/Tool/`, and `Templates/config.json` to `.dev/config.json`.
+2. Fill in `.dev/config.json`: the project's name, bundle IDs, build names (scheme, configuration and test scheme), platforms, development flags, checks, size rules, the files a worktree needs copied in, Kit layer rules and skill sets, beside the review settings, risks and checklists the flow reads.
+3. Run `./Scripts/dev install`. It sets the checkout up on the pinned version: the shims, the git hooks and the agents' hooks, the skills, the process doc, the templates and the dev-flow block of `AGENTS.md`. Running it again changes nothing.
+4. Run `./Scripts/dev doctor` to check the setup, and commit what install wrote.
+
+From then on, `dev config <key>` gives the skills the project's values, and `dev doctor` names whatever is missing or behind. Each clone sets its vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. A task's state lives in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`; git ignores all of them, and `.dev/.env`.
+
+To try a change to dev-flow in a project before it's tagged, set `DEV_FLOW_PATH=<folder of this repository>`: the thin package then builds against that folder instead of the tag.
 
 ## A new computer
 
@@ -26,13 +94,20 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - Xcode, for an Apple project, with its MCP server permitted to serve the main checkout: `sudo xcrun mcp-server allow-folder <main checkout> --always`.
 - `mise` (`brew install mise`), which installs the tools a project pins.
 - `gh`, signed in: `gh auth login`.
-- The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's by default. A family another CLI runs needs its two lines in the main checkout's `.dev/.env`, `DEV_FLOW_SHELL_<FAMILY>` and `DEV_FLOW_REVIEW_<FAMILY>` (see Reviews in `Docs/development-process.md`).
-- What a reviewer's CLI needs beyond the clean environment a review runs it in, such as a proxy or its config folder: the variables' names in the main checkout's `.dev/.env`, `DEV_FLOW_REVIEWER_ENV="HTTPS_PROXY NO_PROXY CODEX_HOME"`, separated by spaces or commas. `dev doctor` checks the reviewers' sign-in with them.
-- The CLI `wt.sh` starts a picked worktree's session in, when it isn't Claude Code: `DEV_FLOW_SESSION=<command>` in the main checkout's `.dev/.env`, such as `DEV_FLOW_SESSION=codex`, run with `bash -c` in the worktree, with the session's name in `DEV_FLOW_SESSION_NAME`.
-- Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use`. Codex runs no project hook until you do, and asks again after the hook's entry changes, so until then a task's start there is refused, since no hook stamps it. Claude Code runs it from the project's settings.
+- The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's by default. A family another CLI runs needs two lines in the main checkout's `.dev/.env`, `DEV_FLOW_SHELL_<FAMILY>` and `DEV_FLOW_REVIEW_<FAMILY>` (see "Reviews" in `Docs/development-process.md`).
+- Anything a reviewer's CLI needs beyond the clean environment a review runs it in, such as a proxy or its config folder: the variables' names in the main checkout's `.dev/.env`, separated by spaces or commas, such as `DEV_FLOW_REVIEWER_ENV="HTTPS_PROXY NO_PROXY CODEX_HOME"`. `dev doctor` checks the reviewers' sign-in with them.
+- The CLI `wt.sh` starts a picked worktree's session in, when it isn't Claude Code: `DEV_FLOW_SESSION=<command>` in the main checkout's `.dev/.env`, such as `DEV_FLOW_SESSION=codex`. It runs with `bash -c` in the worktree, with the session's name in `DEV_FLOW_SESSION_NAME`.
+- Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use`. Codex runs no project hook until you do, and asks again after the hook's entry changes; until then, a task's start there is refused, since no hook stamps it. Claude Code runs the hook from the project's settings.
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.
 
 ## Tests
 
-`swift test` runs the engine's and the commands' Swift suites; `Scripts/tests/test-<name>.sh` are the bash acceptance suites, each running a stand-in checkout with copies of the shims against the tool `Scripts/dev engine` builds.
+`swift test` runs the engine's and the commands' Swift suites. `Scripts/tests/test-<name>.sh` are the bash acceptance suites: each runs a stand-in checkout, with copies of the shims, against the tool `Scripts/dev engine` builds. `./Scripts/suites.sh` runs all of them.
+
+## Learn more
+
+- [`Docs/development-flow.html`](Docs/development-flow.html): the flow explained, one stage at a time.
+- [`Docs/development-process.md`](Docs/development-process.md): every rule, with the dated decisions behind it.
+- [`AGENTS.md`](AGENTS.md): the hard rules coding agents follow in this repository.
+- [`CHANGELOG.md`](CHANGELOG.md): what each version changed, and how to migrate.
