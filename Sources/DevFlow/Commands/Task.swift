@@ -442,6 +442,10 @@ public enum TaskCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
+    // --release <version> before the command reads as it does after it
+    if arguments.first == "--release", arguments.count > 2 {
+      return try run(Array(arguments.dropFirst(2)) + arguments.prefix(2), ctx: ctx)
+    }
     // Every command answers --help, with the risks a classification takes from .dev/config.json
     guard let command = arguments.first, arguments.contains("-h") == false, arguments.contains("--help") == false else {
       let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))

@@ -659,6 +659,10 @@ expect "A release saves its own S11–S12 checklist" test "$status" -eq 0 \
 output="$(task status --release 1.23)"
 status=$?
 expect "A release is named by its version" test "$status" -eq 1
+output="$(task --release 1.23.0 status)"
+status=$?
+expect "--release before the command reads as after it" test "$status" -eq 0 \
+  -a -n "$(grep -F "S11 Release validation" <<< "$output")"
 task stage S11 completed --release 1.23.0 > /dev/null
 task stage S12 active --release 1.23.0 > /dev/null
 output="$(task back S11 --release 1.23.0 --reason "Release validation needs another pass")"

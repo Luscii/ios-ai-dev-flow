@@ -2,6 +2,16 @@
 
 Versions a project pins by tag. Every change that a project will see goes under Unreleased: a stricter gate, or an optional config key whose absence keeps the old behavior, is a minor version; a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
 
+## Unreleased
+
+Fixes from the audit of 3.0.0, where the docs, skills and templates said what the code doesn't do. No project migrates: `dev install` rewrites the AGENTS.md block.
+
+- `task.sh --release <version> <command>`, as the process doc and the AGENTS.md block wrote it, works: `--release` reads the same before the command as after it.
+- The AGENTS.md block names each check by its name, which `task.sh check <name>` takes, with its command, and says S8 reads S5's results.
+- The process doc and the steps' comment say S8 reads the checks' results on the commit rather than running them again. They name a task's file as its branch with `/` turned into `-`, and `--body` as a file, and point dev-flow's own checkout at `Templates/pull_request_template.md`, as the `opening-pr` skill does.
+- `validate-ui` says only Codex's block allows Xcode's calls without asking, and what a Claude subagent does at a prompt.
+- `dev deploy --help` names `dev deploy`.
+
 ## 3.0.0
 
 The final review's fixes: every gate holds on every path, an Apple project on Xcode's defaults builds and tests with no app's names, the agents' hook fails closed for any CLI, and dev-flow's own checkout runs the hooks and skills it ships. Defaults change, so a project on 2.2.0 migrates as below.
