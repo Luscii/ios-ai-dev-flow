@@ -38,7 +38,7 @@ public enum BuildCommand {
     try ctx.requireXcodeTool("xcodebuild")
     try Xcode.requireContainer(ctx)
     try Xcode.requireScheme(Xcode.appScheme(ctx), ctx)
-    try Xcode.build(
+    try Xcode.gateBuild(
       scheme: Xcode.appScheme(ctx), configuration: ctx.project.configuration, destination: destination, ctx,
     )
   }

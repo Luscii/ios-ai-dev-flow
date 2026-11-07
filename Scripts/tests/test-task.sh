@@ -659,6 +659,20 @@ expect "A release saves its own S11–S12 checklist" test "$status" -eq 0 \
 output="$(task status --release 1.23)"
 status=$?
 expect "A release is named by its version" test "$status" -eq 1
+output="$(task --release 1.23.0 status)"
+status=$?
+expect "--release before the command reads as after it" test "$status" -eq 0 \
+  -a -n "$(grep -F "S11 Release validation" <<< "$output")"
+branch="$(git -C "$REPO" branch --show-current)"
+work="$(git -C "$REPO" rev-parse HEAD)"
+git -C "$REPO" checkout --quiet -B "$branch" origin/main
+hook_sees "$REPO" "$REPO/Scripts/task.sh" --release 9.9.9 start --model claude-opus-5-5 --effort high
+output="$(env -u CODEX_THREAD_ID CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" \
+  "$REPO/Scripts/task.sh" --release 9.9.9 start --model claude-opus-5-5 --effort high 2>&1)"
+status=$?
+git -C "$REPO" checkout --quiet -B "$branch" "$work"
+expect "A release started with --release before start is the call the hook stamped, and starts" test "$status" -eq 0 \
+  -a -e "$REPO/.dev/tasks/release-9.9.9.json"
 task stage S11 completed --release 1.23.0 > /dev/null
 task stage S12 active --release 1.23.0 > /dev/null
 output="$(task back S11 --release 1.23.0 --reason "Release validation needs another pass")"

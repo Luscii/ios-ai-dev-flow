@@ -26,8 +26,9 @@ public enum JSON: Equatable, Sendable {
     switch self {
     case .int(let value):
       value
-    case .double(let value) where value == value.rounded():
-      Int(value)
+    // A whole number in Int's range: a larger one, such as 1e19, is none rather than a trap
+    case .double(let value):
+      Int(exactly: value)
     default:
       nil
     }

@@ -177,10 +177,11 @@ public enum PublishCommand {
         throw Failure("Couldn't read PR #\(pr)'s body from GitHub, so nothing was pushed or changed. Run this again.")
       }
 
-      current = view.stdout
+      // GitHub's editor saves a body with "\r\n" line endings, which no line below would match
+      current = view.stdout.replacing("\r\n", with: "\n")
     }
     if body.isEmpty == false {
-      base = (try? String(contentsOfFile: body, encoding: .utf8)) ?? ""
+      base = ((try? String(contentsOfFile: body, encoding: .utf8)) ?? "").replacing("\r\n", with: "\n")
     } else {
       base = current
     }

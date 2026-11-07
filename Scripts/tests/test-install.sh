@@ -176,7 +176,7 @@ expect "AGENTS.md keeps the project's lines and gets the version's block with th
   && grep -q "^## Development Process$" "$PROJECT/AGENTS.md"'
 expect "The block has the Apple rules, since the project's skills list apple, and the project's own checks" \
   'grep -q "goes behind a development flag, a case of the enum the config" "$PROJECT/AGENTS.md" \
-  && grep -q "runs on its commit: \`./Scripts/check.sh\`, \`./Scripts/build.sh\`, \`./Scripts/test.sh\`." "$PROJECT/AGENTS.md" \
+  && grep -qF "results S8 reads: check (\`./Scripts/check.sh\`), build (\`./Scripts/build.sh\`), test (\`./Scripts/test.sh\`)." "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 expect "The runtime state, the framework link and the clone's vault file are ignored" \
   '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env")" ] \

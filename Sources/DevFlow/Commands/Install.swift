@@ -26,11 +26,12 @@ enum Framework {
     )
   }
 
-  /// The version of a changelog's first "## <major>.<minor>.<patch>" heading
+  /// The version of a changelog's first "## <major>.<minor>.<patch>" heading, alone on its line, so a pre-release's
+  /// "## 2.0.0-beta.1" names none. Lines end at "\n" or "\r\n", as an editor may save them
   static func version(in changelog: String) -> String? {
-    changelog.split(separator: "\n")
+    changelog.split(whereSeparator: \.isNewline)
       .lazy
-      .compactMap { $0.firstMatch(of: /^## ([0-9]+\.[0-9]+\.[0-9]+)/) }
+      .compactMap { $0.wholeMatch(of: /## ([0-9]+\.[0-9]+\.[0-9]+)\s*/) }
       .first
       .map { String($0.1) }
   }
@@ -95,6 +96,13 @@ enum Framework {
     let version = try version(of: commit, ctx)
     guard let number = try task.load().json["pr"]["number"].int else {
       throw Failure("This task has no PR, so there's no merge to tag")
+    }
+
+    // Only the merge that brought the version in releases it. A PR merged after the release names it too, and
+    // recording that merge first would otherwise tag it with the release's version
+    if let before = try? self.version(of: "\(commit)^1", ctx), before == version {
+      Log.info("PR #\(number) releases nothing: its merge's changelog names \(version), as main's did before it")
+      return
     }
 
     let remote = ctx.capture(["git", "ls-remote", "--tags", "origin", "refs/tags/\(version)"])
@@ -217,7 +225,10 @@ struct Setup {
     // The Apple rules go to a project with the Apple set; the checks are the project's own
     let appleRules = apple ? try read("Templates/AGENTS-apple.md") : ""
     let config = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))) ?? .null
-    let checks = ((try? Steps.checks(config)) ?? []).compactMap { $0["command"].string }.map { "`\($0)`" }
+    // Each by its name, which task.sh check takes, with its command
+    let checks = ((try? Steps.checks(config)) ?? []).compactMap { check in
+      check["command"].string.map { "\(check["name"].string ?? "") (`\($0)`)" }
+    }
     let rules = try read("Templates/AGENTS.md")
       .replacing("{{commands}}", with: table.joined(separator: "\n"))
       .replacing("{{apple}}\n", with: appleRules)
