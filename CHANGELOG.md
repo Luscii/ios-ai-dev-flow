@@ -8,7 +8,7 @@ Fixes from the audit of 3.0.0. No project migrates: `dev install` writes the new
 
 - The agents' hook denies an assignment of `PR_SIZE_OVERRIDE` or `DEV_FLOW_PUBLISH` behind any wrapper, as `nohup env …`, `exec env …`, `xargs env …`, `mise exec -- env …` or `sudo -E NAME=…`, which it let through.
 - It follows a `cd` or `pushd` after `{`, `if`, `then`, `do`, `while`, `until` or `!` into a task's records, which it missed.
-- Only a `.dev/tasks/` beside a `.dev/config.json` holds a task's records, so a fixture's folder of that name elsewhere is written freely.
+- A `.dev/tasks/` in a folder that exists without a `.dev/config.json`, such as a test fixture's, holds no task's records, so it's written freely. A folder that doesn't exist yet still counts, as the hook fails closed.
 - `(( … ))` is arithmetic, whose `<<` shifts, not a heredoc that swallowed the rest of the command, unless it holds a substitution, whose commands are read as any others.
 - `gh api` is denied only when it merges or approves: a PUT or POST to a pull's `/merge`, GraphQL's `mergePullRequest`, `enablePullRequestAutoMerge` or an approving review, and a review posted with `event=APPROVE`. A query that reads a PR's merge or review state passes, as the developer chose.
 - A `pre-merge-commit` hook refuses a merge commit on `main` or `master`, for which git runs no pre-commit. `dev install` and `./Scripts/setup-hooks.sh` install it.

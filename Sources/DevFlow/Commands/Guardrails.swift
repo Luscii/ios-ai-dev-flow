@@ -444,8 +444,9 @@ public enum PreToolUseCommand {
     paths.contains { path in folders.contains { isRecord(resolve(path, from: $0, home: home)) } }
   }
 
-  /// Whether a resolved path is a task's record: under a checkout's .dev/tasks/, or that folder itself, beside the
-  /// checkout's .dev/config.json, so a fixture's folder of that name elsewhere is no task's
+  /// Whether a resolved path is a task's record: under a checkout's .dev/tasks/, or that folder itself. A folder
+  /// that exists without a .dev/config.json, such as a fixture's, is no checkout. One that doesn't exist yet can't
+  /// be told apart, so it counts, as the hook fails closed
   private static func isRecord(_ path: String) -> Bool {
     guard
       let range = path.range(of: "/\(Task.folder)/")
@@ -456,6 +457,7 @@ public enum PreToolUseCommand {
 
     let checkout = String(path[..<range.lowerBound])
     return FileManager.default.fileExists(atPath: "\(checkout)/\(Project.configFile)")
+      || FileManager.default.fileExists(atPath: checkout) == false
   }
 
   /// Whether a short option is among the words, alone or run together with others as getopt reads them: up to
