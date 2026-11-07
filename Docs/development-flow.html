@@ -233,7 +233,7 @@
 
   <section aria-labelledby="line-h">
     <h2 id="line-h">The line every ticket rides</h2>
-    <p>A ticket stops at every station in order. Each station has an owner and a gate: a check that refuses what breaks a rule and says how to fix it. Select a station to read about it below.</p>
+    <p>A ticket stops at every station in order: no stage moves before the ones ahead of it are done, and the only skips are a routine ticket's S2 and S3 and the developer's skip of S7. Each station has an owner and a gate, a check that refuses what breaks a rule and says how to fix it. Select a station to read about it below.</p>
     <div class="line-wrap">
       <ol class="line" id="line" aria-label="The stages in order">
         <li><button class="stop o-both" data-go="start"><span class="dot"></span><span class="id">start</span><span class="nm">An idea becomes a ticket</span></button></li>
@@ -261,7 +261,7 @@
       <div class="why"><h3>Scripts, not memory</h3><p>A rule a script can check is checked by a script, which refuses what breaks it. Where a real exception exists, the refusal has an escape that takes a written reason, and the reviewer sees it.</p><p class="eg">A Swift change with no test? Implementation can't complete unless the session writes down why it needs none.</p></div>
       <div class="why"><h3>A second pair of eyes</h3><p>A model shares its own blind spots, so another family reviews its work: by default a GPT model reviews a Claude session, and a Claude model reviews a Codex session.</p><p class="eg">A same-family reviewer is allowed only when the config says why, and the PR shows that reason.</p></div>
       <div class="why"><h3>You decide what's yours</h3><p>Agents open pull requests and fix what reviews find. Merging, rejecting a finding, accepting a risk and approving an oversized PR stay with the developer, and each decision is recorded.</p><p class="eg">An agent that runs <code>gh pr merge</code> is stopped before the command runs.</p></div>
-      <div class="why"><h3>Small, readable PRs</h3><p>One ticket is one PR. Its size counts only added lines of logic and infrastructure, so tests, docs and deletions are free. The target is 300 lines and the hard limit 500, unless the project's config says otherwise.</p><p class="eg">Past the limit, the agent proposes a split. Only the developer can approve the size.</p></div>
+      <div class="why"><h3>Small, readable PRs</h3><p>One ticket is one PR. Its size counts only added lines of logic and infrastructure, the process rules and skills included, so tests, other docs and deleted lines are free. The target is 300 lines and the hard limit 500, unless the project's config says otherwise.</p><p class="eg">Past the limit, the agent proposes a split. Only the developer can approve the size.</p></div>
     </div>
   </section>
 
@@ -281,8 +281,9 @@
           <div class="top"><span class="num">Before S1</span><span class="chip o-developer">developer</span><span class="chip o-session">session</span><h3>An idea becomes a ticket</h3></div>
           <p>A new feature doesn't start with code. The agent interviews the developer about the idea, one question at a time (the <code>grilling</code> skill), presents a plan in the chat, and once the developer approves it, writes it up as a spec and proposes tickets small enough for one PR each. Bug fixes and chores skip this and go straight to one ticket, or to a short note for a trivial chore.</p>
           <p>The ticket then gets a worktree: a separate folder of the repository on a new branch cut from the latest <code>origin/main</code>, so tickets worked in parallel never touch each other's files. Starting the task saves its settings for good: the session's model and effort, the reviewer's, and the project's config as committed.</p>
-          <div class="gate"><b>The start refuses</b><span>A branch not named <code>&lt;type&gt;/&lt;kebab-slug&gt;</code>, a starting point other than <code>origin/main</code>, an uncommitted edit to <code>.dev/config.json</code>, a ticket not marked <code>status: ready-for-agent</code>, a model of another family than the shell's, and a start the agents' hook didn't see.</span></div>
-          <div class="run"><b>Run</b><pre><code>./Scripts/wt.sh new fix/keep-event-names
+          <div class="gate"><b>The start refuses</b><span>A branch not named <code>&lt;type&gt;/&lt;kebab-slug&gt;</code>, a starting point other than <code>origin/main</code>, a file the config syncs missing from the worktree, an uncommitted edit to <code>.dev/config.json</code> or one the gates can't read, a ticket not marked <code>status: ready-for-agent</code>, a model of another family than the shell's, a reviewer this computer can't run, a main checkout Xcode doesn't permit (in an Apple project), and a start the agents' hook didn't see.</span></div>
+          <div class="run"><b>Run</b><pre><code>./Scripts/wt.sh new fix/keep-event-names    # prints the worktree's path
+cd .worktrees/keep-event-names              # the rest runs in the worktree
 ./Scripts/flow.sh start --model claude-opus-5-5 --ticket &lt;ticket note&gt;</code></pre></div>
         </article>
 
@@ -330,7 +331,7 @@
         <article class="card o-session" id="s6" data-stage="S6">
           <div class="top"><span class="num">S6</span><span class="chip o-session">session</span><h3>Review candidate snapshot</h3></div>
           <p>The session freezes what the reviewer will see: the commit, its diff, its check results and, for a change anything on screen shows, its screenshots. Nothing can change what's under review without recording a new candidate.</p>
-          <p>A visual change is checked in its SwiftUI previews first, then in the simulator for what previews can't show. A change no screen shows says so, with a reason.</p>
+          <p>A visual change is checked in its SwiftUI previews first, then in the simulator for what previews can't show. The project's <code>verify-ui</code> step takes captures on its own, and the session keeps any others worth showing with <code>evidence.sh add</code>, each with the source it shows; <code>evidence.sh drop</code> leaves one out, which the reviewer is told of. A change no screen shows says so, with a reason.</p>
           <div class="gate"><b>The gate refuses</b><span>A branch that conflicts with <code>origin/main</code> (found by merging in memory, which changes nothing). A visual change with no screenshot. A changed file with a <code>#Preview</code> and no preview capture of it. A change the config's <code>ui.detect</code> flags as visual, recorded as not visual without saying what keeps every screen the same.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/task.sh candidate --no-ui --reason "Validation logic only"</code></pre></div>
         </article>
@@ -338,7 +339,8 @@
         <article class="card o-reviewer" id="s7" data-stage="S7">
           <div class="top"><span class="num">S7</span><span class="chip o-reviewer">reviewer</span><h3>Independent local review</h3></div>
           <p>The reviewer reads the candidate's diff, its checks, its screenshots and the ticket's acceptance criteria, and judges the code against the project's vision. It runs on this computer, in a clean environment, with read-only access. A reviewer that changes the worktree fails the review.</p>
-          <p>It answers with findings, F1, F2 and so on, each with a severity. They keep their ids across rechecks, so nothing gets lost between rounds. <a href="#detour-h">What happens next</a> depends on what it found.</p>
+          <p>The reviewer and the session share no memory, even when they're the same model. The reviewer gets a handoff with everything it needs: the ticket, the checklist, the escapes the session used, and the project's steps and skips.</p>
+          <p>It answers with findings, F1, F2 and so on, each with a severity. They keep their ids across rechecks, so nothing gets lost between rounds. <a href="#detour-h">What happens next</a> depends on what it found. Only the developer can skip this review, with the reason recorded; the PR's report then says the candidate wasn't reviewed.</p>
           <div class="gate"><b>The gate refuses</b><span>A review of a worktree with uncommitted changes, or of a commit other than the candidate.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # runs review.sh code for you</code></pre></div>
         </article>
@@ -353,8 +355,8 @@
 
         <article class="card o-session" id="pr" data-stage="PR">
           <div class="top"><span class="num">PR</span><span class="chip o-session">session</span><h3>Open or update the pull request</h3></div>
-          <p><code>publish.sh</code> runs the final gate again, pushes the branch and opens the PR with a "Local review" report: the commit, its checks, where the time went, the review's outcomes and what became of each finding. It ticks the files that don't count toward the size as viewed on GitHub, so you read only what counts. Then the session stops and tells you the PR is ready.</p>
-          <div class="gate"><b>The gate refuses</b><span>A branch that conflicts with <code>origin/main</code>. A size past the limit you haven't approved. A title such as <code>feat: Add sorting.</code>, with a type prefix or a trailing period. A body missing a section of the PR template, or giving a Size that isn't the real count, or mentioning an agent.</span></div>
+          <p><code>publish.sh</code> runs the final gate again, pushes the branch and opens the PR with a "Local review" report: the commit, its checks, where the time went, the review's outcomes and what became of each finding. It ticks the files that don't count toward the size as viewed on GitHub, so you read only what counts. For a visual change it also writes a page of every capture, which you see as an Artifact or opened locally, never on the PR. Then the session stops and tells you the PR is ready.</p>
+          <div class="gate"><b>The gate refuses</b><span>A branch that conflicts with <code>origin/main</code>. A size past the limit you haven't approved. A title such as <code>feat: Add sorting.</code>, with a type prefix or a trailing period. A body missing a section of the PR template, keeping one of its comments, giving a Size that isn't the real count, linking an Artifact, or mentioning an agent.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/publish.sh --title "Keep event names as typed" --body body.md</code></pre></div>
         </article>
 
@@ -368,14 +370,14 @@
 
         <article class="card o-developer" id="s10" data-stage="S10">
           <div class="top"><span class="num">S10</span><span class="chip o-developer">developer</span><h3>Merge</h3></div>
-          <p>Only you merge, with a squash merge. When you say it merged, the agent runs <code>merged.sh</code> in the ticket's worktree. It checks GitHub and <code>origin/main</code> first and changes nothing until all is in order. Then it records the merge, tags the version (in dev-flow itself), marks the ticket done in your notes with its real size against its estimate, runs the project's cleanup, and removes the worktree and its branch.</p>
+          <p>Only you merge, with a squash merge. When you say it merged, the agent runs <code>merged.sh</code> in the ticket's worktree. It checks GitHub, <code>origin/main</code> and the branch first, and in an Apple project that Xcode doesn't have the worktree's workspace open, and changes nothing until all is in order. Then it records the merge, tags the version (in dev-flow itself), marks the ticket done in your notes with its real size against its estimate, runs the project's cleanup, and removes the worktree and its branch.</p>
           <div class="gate"><b>The gate refuses</b><span>A merge recorded any other way: <code>task.sh</code> won't complete S9 or S10 by hand.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/merged.sh</code></pre></div>
         </article>
 
         <article class="card o-both" id="release" data-stage="release">
           <div class="top"><span class="num">S11–S12</span><span class="chip o-session">session</span><span class="chip o-developer">developer</span><h3>A release, on its own checklist</h3></div>
-          <p>Releases come from <code>main</code>: a clean commit tagged with its version. A release gets a checklist apart from any ticket's. In <strong>S11</strong>, release validation, the session validates everything the release ships, on the build that's archived, and the project's <code>validate-release</code> step has to pass. <strong>S12</strong>, deploy and monitor, is yours: the project's <code>deploy</code> step runs only when you ask, and you watch the release once it's out.</p>
+          <p>Releases come from <code>main</code>: a clean commit tagged with its version. A release gets a checklist apart from any ticket's. In <strong>S11</strong>, release validation, the session validates everything the release ships, on the build that's archived, and the project's <code>validate-release</code> step has to pass, or be skipped in the config with a reason. <strong>S12</strong>, deploy and monitor, is yours: the project's <code>deploy</code> step runs only when you ask, and you watch the release once it's out.</p>
           <p>A hotfix is an ordinary PR to <code>main</code> followed by a patch release. Unfinished work already hides behind development flags, so there are no release branches.</p>
           <div class="run"><b>Run</b><pre><code>./Scripts/task.sh start --release 2.4.0 --model claude-opus-5-5
 ./Scripts/task.sh stage S11 completed --release 2.4.0
@@ -440,6 +442,7 @@
       <li><strong>Two rounds on their own.</strong> If the third review still finds something to fix, the flow stops and shows the developer what's left, so two agents never argue in circles while you're away. A finding that survived two fixes gets its root cause investigated and recorded before a third attempt.</li>
       <li><strong>A fix that changes the design</strong> goes back to S2, so its architecture review comes before it's built.</li>
       <li><strong>Only the developer</strong> rejects a finding as wrong, accepts a risk, or lets a fix go beyond the ticket. The agent asks, then records the answer with <code>task.sh decide</code>.</li>
+      <li><strong>Two days without a PR</strong> gets a warning on every <code>flow.sh</code> run. Work that won't fit lands what's done behind a flag and continues on a new branch.</li>
       <li><strong>Waiting on you counts as waiting.</strong> <code>flow.sh</code> records each wait for your answer, so <code>task.sh timings</code> shows where a ticket's time really went.</li>
     </ul>
   </section>
@@ -457,6 +460,7 @@
       <div class="verdict"><span class="v ok">Allowed</span><code>git commit -m "Say gh pr merge is the developer's"</code><p>A message that only names a move is just text.</p></div>
       <div class="verdict"><span class="v ok">Allowed</span><code>./Scripts/publish.sh --title "Keep event names as typed" --body body.md</code><p>The one way a PR opens, once the final gate passes.</p></div>
     </div>
+    <p>In full, the agents' hook denies merging or approving a PR; <code>gh pr create</code> or <code>new</code>, and <code>gh pr edit</code> with a title or body; a <code>gh api</code> call naming a merge or an approval; setting <code>PR_SIZE_OVERRIDE</code> or <code>DEV_FLOW_PUBLISH</code>; <code>--no-verify</code> on a commit or push; moving <code>core.hooksPath</code>; <code>sqlite3</code> on a simulator's store; writing a task's records by hand; and a command it can't read that names <code>gh</code>, <code>git</code> or <code>sqlite3</code>. Claude Code runs it before each shell command, Monitor command and file tool call, and Codex before each shell command and patch.</p>
     <p>The hooks catch an agent's mistake, not an agent set on getting around them: they don't read a program hidden in a variable or a file, or what a script runs inside it. And your own commands in your own terminal never go through the agents' hook. <code>--no-verify</code> remains your way around the git hooks.</p>
   </section>
 
@@ -486,7 +490,7 @@
   "after-merge":      "./Scripts/clean-derived.sh",
   "validate-release": {"skip": "A version is its tag, made on the merge"}
 }</code></pre>
-    <p>Beside the steps, the config holds the rest of what's the project's own: the reviewer for each model family, the risks that make a ticket need a design (each with a pattern or a detector that finds it in the changes), the size rules, the files a new worktree needs copied in, and the skill sets it installs. Everything else belongs to the flow, and a project gets each new version of it by bumping one pinned tag.</p>
+    <p>Beside the steps, the config holds the rest of what's the project's own: the reviewer for each model family, the risks that make a ticket need a design (each with a pattern or a detector that finds it in the changes, such as lines across several Kits or a change inside a public protocol), the size rules, the files a new worktree needs copied in, and the skill sets it installs. Everything else belongs to the flow, and a project gets each new version of it by bumping one pinned tag.</p>
   </section>
 
   <section aria-labelledby="words-h">
@@ -505,7 +509,7 @@
       <div><dt>Capture</dt><dd>A screenshot of a SwiftUI preview or the simulator, kept with the source files it shows, so a fix to another screen doesn't make it stale.</dd></div>
       <div><dt>Finding</dt><dd>One problem the reviewer reports, with an id (F1, F2…) and a severity: Critical, High, Medium or Low.</dd></div>
       <div><dt>Round</dt><dd>One fix and its recheck. Two run without the developer; a third needs them.</dd></div>
-      <div><dt>Size</dt><dd>The PR's added lines of logic and infrastructure. Tests, docs, generated files and deleted lines don't count.</dd></div>
+      <div><dt>Size</dt><dd>The PR's added lines of logic and infrastructure, the process rules and skills included. Tests, other docs, generated files and deleted lines don't count.</dd></div>
       <div><dt>Step</dt><dd>A script the project supplies that the flow calls at a fixed stage: <code>check</code>, <code>verify-ui</code>, <code>after-merge</code>, <code>validate-release</code> or <code>deploy</code>.</dd></div>
       <div><dt>Vault</dt><dd>The folder of the project's notes: tickets, specs and the backlog. Each computer sets it in the main checkout's <code>.dev/.env</code>.</dd></div>
     </dl>

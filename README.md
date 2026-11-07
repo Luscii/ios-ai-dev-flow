@@ -15,7 +15,7 @@ Agents are fast, but they forget instructions, skip steps once a conversation ge
 - **Scripts, not memory.** A rule a script can check is checked by a script, which refuses what breaks it and names the fix. Where a real exception exists, the refusal has an escape that takes a written reason, and the reviewer sees it.
 - **A second pair of eyes.** A model shares its own blind spots, so by default a GPT model reviews what a Claude session builds, and a Claude model reviews what a Codex session builds. A project can name a reviewer of the same family only with a reason, which the PR shows.
 - **The developer decides what's theirs.** Agents open pull requests; only the developer merges. Rejecting a review finding, accepting a risk, and approving a PR past the size limit are the developer's calls, and each one is recorded.
-- **Small, readable PRs.** One ticket is one PR. Only added lines of logic and infrastructure count toward its size, so tests, docs and deletions are free. The target is 300 lines and the hard limit 500, unless the project's config says otherwise.
+- **Small, readable PRs.** One ticket is one PR. Only added lines of logic and infrastructure count toward its size, the process rules and skills included, so tests, other docs and deleted lines are free. The target is 300 lines and the hard limit 500, unless the project's config says otherwise.
 
 ## How a change travels
 
@@ -40,7 +40,8 @@ A release has a checklist of its own, S11 (release validation) and S12 (deploy a
 In a session, a ticket looks like this:
 
 ```bash
-./Scripts/wt.sh new fix/keep-event-names              # a worktree on a new branch, cut from origin/main
+./Scripts/wt.sh new fix/keep-event-names              # a worktree on a new branch, cut from origin/main; it prints its path
+cd .worktrees/keep-event-names                        # every later command runs in the worktree, never the main checkout
 ./Scripts/flow.sh start --model <id> --ticket <note>  # start the task; it prints the checklist
 ./Scripts/flow.sh                                     # run again after each step it stops at; it names the next one
 ./Scripts/publish.sh --title <title> --body <file>    # open the PR once the final gate passes
