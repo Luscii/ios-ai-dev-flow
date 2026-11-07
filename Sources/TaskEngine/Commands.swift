@@ -518,6 +518,23 @@ extension TaskState {
     json["directed"] = .null
   }
 
+  /// Completes S6 as recordCandidate does, and records on the candidate why its branch adds no changelog entry
+  /// (`changelog`), the reason a framework checkout's gate passed it with, for the reviewer
+  public mutating func recordCandidate(
+    id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
+    reason: String, step: JSON = .null, detected: [String] = [], override: String = "", previewed: [String] = [],
+    noPreview: String = "", dropped: [JSON] = [], changelog: String,
+  ) throws {
+    try recordCandidate(
+      id: id, commit: commit, base: base, tree: tree, diff: diff, diffSha: diffSha, captures: captures, noUI: noUI,
+      reason: reason, step: step, detected: detected, override: override, previewed: previewed, noPreview: noPreview,
+      dropped: dropped,
+    )
+    if changelog.isEmpty == false {
+      json["candidates"][json["candidates"].elements.count - 1]["changelog"] = ["reason": .string(changelog)]
+    }
+  }
+
   /// A capture's source as a path from the worktree's root, its . and .. resolved and with no trailing slash, as git
   /// names a changed file: empty for the root itself
   internal static func fromRoot(_ source: String) -> String {

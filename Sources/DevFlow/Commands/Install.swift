@@ -165,8 +165,9 @@ struct Setup {
 
       return content
     }
-    // No shim for deploy, which is the project's own step by convention, or for the hooks' commands
-    let unshimmed = ["deploy", "pre-commit", "pre-push", "pre-tool-use"]
+    // No shim for deploy, which is the project's own step by convention, or for the hooks' commands, nor in a
+    // project for changes, since only the framework's own checkout keeps changelog files
+    let unshimmed = ["deploy", "pre-commit", "pre-push", "pre-tool-use"] + (isFramework ? [] : ["changes"])
     let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
     // The framework's own checkout has its sources in their place: the bootstrap, the git hooks and the doc
     var items: [Item] =

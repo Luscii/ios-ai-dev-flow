@@ -1,0 +1,119 @@
+@testable import DevFlow
+import Foundation
+import Testing
+
+/// What changes.sh reads and writes without git: a file's kind, entry and History, the merge order, the next
+/// version, and the changelog and History a release writes. The release on a real repository is in
+/// Scripts/tests/test-changes.sh, and the candidate's gate in test-task.sh.
+struct ChangesTests {
+  // MARK: Internal
+
+  @Test func `a file names its kind, its entry, and its History's dated entries with their continuation lines`() throws
+  {
+    let change = try ChangesCommand.Change.read(
+      "Kind: minor\r\n\r\n- The entry\r\n  - Its detail\r\n\r\n## History\r\n\r\n- **2026-11-07**: the decision\r\n  - Its part\r\n- **2026-11-06**: an earlier one\r\n",
+      named: Self.name,
+    )
+    #expect(change.kind == .minor)
+    #expect(change.entry == "- The entry\n  - Its detail")
+    #expect(
+      change.history == [
+        .init(date: "2026-11-07", text: "- **2026-11-07**: the decision\n  - Its part"),
+        .init(date: "2026-11-06", text: "- **2026-11-06**: an earlier one"),
+      ]
+    )
+  }
+
+  @Test func `a file without a History has none`() throws {
+    let change = try ChangesCommand.Change.read("Kind: patch\n\n- The fix\n", named: Self.name)
+    #expect(change == .init(kind: .patch, entry: "- The fix", history: []))
+  }
+
+  @Test(arguments: [
+    ("- The entry\n", "names no kind on its first line"),
+    ("Kind: huge\n\n- The entry\n", "names no kind on its first line"),
+    ("Kind: minor\n\n", "has no entry for the changelog after its kind"),
+    ("Kind: minor\n\n## History\n\n- **2026-11-07**: the decision\n", "has no entry for the changelog after its kind"),
+    ("Kind: minor\n\n- The entry\n\n## History\n\n", "has a History heading with no dated entry under it"),
+    (
+      "Kind: minor\n\n- The entry\n\n## History\n\nA note\n- **2026-11-07**: the decision\n",
+      "starts with no dated entry",
+    ),
+  ])
+  func `a file that lacks a part is refused, naming the file and the part`(text: String, refusal: String) {
+    #expect {
+      try ChangesCommand.Change.read(text, named: Self.name)
+    } throws: { error in
+      "\(error)".contains(Self.name) && "\(error)".contains(refusal)
+    }
+  }
+
+  @Test func `a branch's file is its name with - for /, and the entries are the Markdown files right in Changes/`() {
+    #expect(ChangesCommand.file(of: "feat/changelog-files") == "Changes/feat-changelog-files.md")
+    #expect(
+      ChangesCommand.entries(["Changes/a.md", "Changes/sub/b.md", "Changes/notes.txt", "Docs/c.md"]) == ["Changes/a.md"]
+    )
+  }
+
+  @Test func `the merge order is oldest first, a name added again counting at its newest add`() {
+    // A first-parent log of the adds, newest first, as git prints it with -z
+    let order = ChangesCommand.mergeOrder(["Changes/c.md", "Changes/a.md", "", "Changes/b.md", "Changes/a.md"])
+    #expect(order == ["Changes/b.md": 0, "Changes/a.md": 1, "Changes/c.md": 2])
+  }
+
+  @Test func `the largest kind names the version after the last one`() {
+    #expect(ChangesCommand.next(after: "3.1.0", kind: .patch) == "3.1.1")
+    #expect(ChangesCommand.next(after: "3.1.4", kind: .minor) == "3.2.0")
+    #expect(ChangesCommand.next(after: "3.1.4", kind: .major) == "4.0.0")
+    #expect([ChangesCommand.Kind.patch, .major, .minor].max() == .major)
+  }
+
+  @Test func `the version and its entries go before the last version, in merge order`() {
+    #expect(
+      ChangesCommand.released(
+        "# Changelog\n\nThe intro.\n\n## 3.1.0\n\n- Old\n", version: "3.2.0",
+        entries: ["- First\n  - Its detail", "- Second"],
+      ) == "# Changelog\n\nThe intro.\n\n## 3.2.0\n\n- First\n  - Its detail\n- Second\n\n## 3.1.0\n\n- Old\n"
+    )
+  }
+
+  @Test
+  func `History entries go first, newest first, a later merge first on the same date, then in their file's order`() {
+    let blocks = [
+      // The first merge, with two entries of the same date
+      Self.block("2026-11-07", "a", merge: 0, index: 0),
+      Self.block("2026-11-07", "b", merge: 0, index: 1),
+      // The second, dated earlier though it merged later
+      Self.block("2026-11-05", "c", merge: 1, index: 0),
+      // The third, of the first's date, with a part
+      Self.block("2026-11-07", "d\n  - Its part", merge: 2, index: 0),
+    ]
+    #expect(
+      ChangesCommand.historied(
+        "# The process\n\n## History\n\nThe intro.\n\n- **2026-11-01**: old\n\n## Next\n", blocks: blocks,
+      )
+        == "# The process\n\n## History\n\nThe intro.\n\n- **2026-11-07**: d\n  - Its part\n- **2026-11-07**: a\n- **2026-11-07**: b\n- **2026-11-05**: c\n\n- **2026-11-01**: old\n\n## Next\n"
+    )
+  }
+
+  @Test func `a History with no entry gets them at its end, after a blank line`() {
+    let block = Self.block("2026-11-07", "a", merge: 0, index: 0)
+    #expect(
+      ChangesCommand.historied("## History\n\nThe intro.\n", blocks: [block])
+        == "## History\n\nThe intro.\n\n- **2026-11-07**: a\n\n"
+    )
+    #expect(
+      ChangesCommand.historied("## History\n\nThe intro.\n\n## Next\n", blocks: [block])
+        == "## History\n\nThe intro.\n\n- **2026-11-07**: a\n\n## Next\n"
+    )
+  }
+
+  // MARK: Private
+
+  private static let name = "Changes/feat-changelog-files.md"
+
+  /// A History entry of a date and text, from the merge and position given
+  private static func block(_ date: String, _ text: String, merge: Int, index: Int) -> ChangesCommand.Block {
+    .init(dated: .init(date: date, text: "- **\(date)**: \(text)"), merge: merge, index: index)
+  }
+}

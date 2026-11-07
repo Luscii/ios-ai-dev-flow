@@ -178,6 +178,19 @@ struct ReviewedTests {
 struct GateTests {
   /// A routine task with its first candidate recorded and S7 active, on commit abc1234def with diff sha "d1"
   static func atS7() throws -> TaskState {
+    var state = try atS6()
+    try state.recordCandidate(
+      id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+      noUI: true, reason: "Only the store changed",
+    )
+    try state.setStage(
+      "S7", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+    return state
+  }
+
+  /// A routine task with S6 active on commit abc1234def, its checks passed
+  static func atS6() throws -> TaskState {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
     for (stage, status) in [("S4", "active"), ("S4", "completed"), ("S5", "active")] {
@@ -196,14 +209,35 @@ struct GateTests {
         stage, status, reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [], tree: "tree",
       )
     }
+    return state
+  }
+
+  @Test func `a candidate records why its branch adds no changelog entry, and the call without one records none`()
+    throws
+  {
+    var state = try Self.atS6()
     try state.recordCandidate(
       id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
-      noUI: true, reason: "Only the store changed",
+      noUI: true, reason: "Only the store changed", changelog: "Only a suite changed",
     )
-    try state.setStage(
-      "S7", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
-    )
-    return state
+    #expect(state.json["candidates"][0]["changelog"] == ["reason": .string("Only a suite changed")])
+    #expect(state.stageStatus("S6") == "completed")
+    for changelog in [nil, ""] {
+      var plain = try Self.atS6()
+      if let changelog {
+        try plain.recordCandidate(
+          id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+          noUI: true, reason: "Only the store changed", changelog: changelog,
+        )
+      } else {
+        try plain.recordCandidate(
+          id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+          noUI: true, reason: "Only the store changed",
+        )
+      }
+      #expect(plain.json["candidates"][0]["changelog"] == .null)
+      #expect(plain.stageStatus("S6") == "completed")
+    }
   }
 
   @Test func `a routine task skips the design`() throws {

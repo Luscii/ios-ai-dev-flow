@@ -1,0 +1,317 @@
+import Foundation
+
+/// changes.sh: the changelog's entries waiting for a release, one file per PR in Changes/, named after its branch,
+/// so that no PR's merge makes another conflict. A file's first line names its kind, "Kind: patch", "Kind: minor"
+/// or "Kind: major", by the changelog's rule. Its entry for the changelog follows, and under "## History", its
+/// dated entries for the process doc's History. release gathers them: it names the version from the largest kind,
+/// writes the entries under it in CHANGELOG.md in the order their PRs merged into origin/main, puts the History
+/// entries at the top of the doc's, newest first, and deletes the files. Only the framework's own checkout keeps
+/// them, and task.sh candidate requires a branch's there. See "Releases" in Docs/development-process.md.
+/// Tests: ChangesTests, Scripts/tests/test-changes.sh and test-task.sh
+public enum ChangesCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    guard ctx.isFramework else {
+      throw Failure("Only dev-flow's own checkout keeps changelog files, since a project keeps no changelog")
+    }
+    guard arguments == ["release"] else {
+      throw Failure("Gather the files waiting for a release: changes.sh release")
+    }
+
+    // A run that stopped partway leaves its writes behind, and a release on top of them would release twice
+    guard ctx.isDirty == false else {
+      throw Failure("Commit or discard the changes first: a release gathers the files as committed")
+    }
+    guard ctx.gitOutput(["fetch", "--quiet", "origin", "main"], errorOutput: .terminal).succeeded else {
+      throw Failure(
+        "Couldn't fetch origin main, whose history orders the files. Run this again once it fetches: git fetch origin main"
+      )
+    }
+
+    let files = entries(ctx.paths(["ls-files", "-z", "--", "\(folder)/"]))
+    // origin/main's files that HEAD lacks: ones an earlier run of the release deleted, or ones merged since the
+    // branch last took in origin/main
+    let behind = entries(ctx.paths(["ls-tree", "-r", "-z", "--name-only", "origin/main", "--", "\(folder)/"]))
+      .filter { files.contains($0) == false }
+    if behind.isEmpty == false {
+      let base = ctx.git(["merge-base", "origin/main", "HEAD"]) ?? "origin/main"
+      let deleted = ctx.paths(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", base, "HEAD", "--"])
+      let gathered = behind.filter(deleted.contains)
+      throw Failure(
+        gathered.isEmpty
+          ? "origin/main has \(behind.joined(separator: ", ")), which this branch doesn't. Merge origin/main first, so the release gathers every merged PR's entry"
+          : "This branch deleted \(gathered.joined(separator: ", ")), which origin/main still has: an earlier run of the release gathered them. Revert the release's commits, merge origin/main, and run this again, so one release gathers every file"
+      )
+    }
+    guard files.isEmpty == false else {
+      throw Failure("No file waits in \(folder)/, so there's nothing to release")
+    }
+
+    // Every file is read and placed before anything is written, so a refusal leaves the worktree as it was
+    let changes = try files.map { file in
+      try Change.read((try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? "", named: file)
+    }
+    let order = mergeOrder(
+      ctx.paths([
+        "log", "-z", "--first-parent", "--diff-filter=A", "--name-only", "--format=", "origin/main", "--",
+        "\(folder)/",
+      ])
+    )
+    let unmerged = files.filter { order[$0] == nil }
+    guard unmerged.isEmpty else {
+      throw Failure(
+        "origin/main's history adds no \(unmerged.joined(separator: ", ")): a release gathers only the files of PRs merged into main"
+      )
+    }
+
+    let changelogPath = "\(ctx.root)/CHANGELOG.md"
+    let changelog = (try? String(contentsOfFile: changelogPath, encoding: .utf8)) ?? ""
+    guard let last = Framework.version(in: changelog) else {
+      throw Failure("CHANGELOG.md names no version to release after (a \"## <major>.<minor>.<patch>\" heading)")
+    }
+
+    let docPath = "\(ctx.root)/Docs/development-process.md"
+    let doc = (try? String(contentsOfFile: docPath, encoding: .utf8)) ?? ""
+    let merged = zip(files, changes).sorted { order[$0.0, default: 0] < order[$1.0, default: 0] }.map(\.1)
+    let blocks = merged.enumerated().flatMap { merge, change in
+      change.history.enumerated().map { Block(dated: $1, merge: merge, index: $0) }
+    }
+    guard blocks.isEmpty || historyHeading(in: doc) != nil else {
+      throw Failure("Docs/development-process.md has no \"## History\" heading to put the History entries under")
+    }
+
+    let version = next(after: last, kind: changes.map(\.kind).max() ?? .patch)
+    try released(changelog, version: version, entries: merged.map(\.entry))
+      .write(toFile: changelogPath, atomically: true, encoding: .utf8)
+    if blocks.isEmpty == false {
+      do {
+        try historied(doc, blocks: blocks).write(toFile: docPath, atomically: true, encoding: .utf8)
+      } catch {
+        throw Failure(
+          "CHANGELOG.md has \(version)'s entries, but Docs/development-process.md couldn't be written: \(error.localizedDescription). Restore both before running this again: git checkout -- CHANGELOG.md Docs/development-process.md"
+        )
+      }
+    }
+    for file in files {
+      try FileManager.default.removeItem(atPath: "\(ctx.root)/\(file)")
+    }
+    // The folder goes with its last file, as git, which keeps no empty folder, sees it
+    if (try? FileManager.default.contentsOfDirectory(atPath: "\(ctx.root)/\(folder)"))?.isEmpty == true {
+      try? FileManager.default.removeItem(atPath: "\(ctx.root)/\(folder)")
+    }
+    Log.info(
+      "\(version) gathers \(files.count) file\(files.count == 1 ? "" : "s"). Write its intro under its heading in CHANGELOG.md, pin it in Templates/Tool/Package.swift, and commit"
+    )
+    Log.write(version)
+  }
+
+  // MARK: Internal
+
+  /// A change's kind, by the changelog's rule: a fix that changes no contract, a stricter gate or an optional
+  /// config key whose absence keeps the old behavior, or a change a project must migrate
+  enum Kind: Int, Comparable {
+    case patch
+    case minor
+    case major
+
+    // MARK: Internal
+
+    static func < (lhs: Kind, rhs: Kind) -> Bool {
+      lhs.rawValue < rhs.rawValue
+    }
+  }
+
+  /// A dated entry of the process doc's History: its date, and its text, continuation lines included
+  struct Dated: Equatable {
+    let date: String
+    let text: String
+  }
+
+  /// A file's kind, its entry for the changelog, and its dated entries for the process doc's History
+  struct Change: Equatable {
+    let kind: Kind
+    let entry: String
+    let history: [Dated]
+
+    /// The file read, or refused with what it lacks, naming it. Lines end at "\n" or "\r\n"
+    static func read(_ text: String, named name: String) throws -> Change {
+      let lines = text.components(separatedBy: "\n").map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
+      guard let first = lines.first?.wholeMatch(of: /Kind: (patch|minor|major)[ \t]*/),
+        let kind = ["patch": Kind.patch, "minor": .minor, "major": .major][String(first.1)]
+      else {
+        throw Failure("\(name) names no kind on its first line: Kind: patch, Kind: minor or Kind: major")
+      }
+
+      let rest = Array(lines.dropFirst())
+      let heading = rest.firstIndex { $0.trimmingCharacters(in: .whitespaces) == "## History" }
+      let entry = rest[..<(heading ?? rest.endIndex)]
+        .joined(separator: "\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard entry.isEmpty == false else {
+        throw Failure("\(name) has no entry for the changelog after its kind")
+      }
+
+      var history: [Dated] = []
+      for line in rest[(heading.map { $0 + 1 } ?? rest.endIndex)...] {
+        if let dated = line.prefixMatch(of: /- \*\*([0-9]{4}-[0-9]{2}-[0-9]{2})\*\*/) {
+          history.append(Dated(date: String(dated.1), text: line))
+        } else if let last = history.popLast() {
+          history.append(Dated(date: last.date, text: last.text + "\n" + line))
+        } else if line.trimmingCharacters(in: .whitespaces).isEmpty == false {
+          throw Failure("\(name)'s History starts with no dated entry: - **YYYY-MM-DD**: <the decision>")
+        }
+      }
+      if heading != nil, history.isEmpty {
+        throw Failure("\(name) has a History heading with no dated entry under it: - **YYYY-MM-DD**: <the decision>")
+      }
+      return Change(
+        kind: kind, entry: entry,
+        history: history.map { Dated(date: $0.date, text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines)) },
+      )
+    }
+  }
+
+  /// A History entry to gather, with the position of its file's merge and its own position in the file
+  struct Block {
+    let dated: Dated
+    let merge: Int
+    let index: Int
+  }
+
+  /// The folder of the files waiting for a release
+  static let folder = "Changes"
+
+  /// The file a branch adds: its name with "-" for "/"
+  static func file(of branch: String) -> String {
+    "\(folder)/\(branch.replacing("/", with: "-")).md"
+  }
+
+  /// The entries among paths: the Markdown files right in the folder
+  static func entries(_ paths: [String]) -> [String] {
+    paths.filter {
+      $0.hasPrefix("\(folder)/") && $0.hasSuffix(".md") && $0.dropFirst(folder.count + 1).contains("/") == false
+    }
+  }
+
+  /// Each file's position in the order its PR merged, oldest first, from a first-parent log of its adds, newest
+  /// first: a name added again after a release counts at its newest add
+  static func mergeOrder(_ adds: [String]) -> [String: Int] {
+    var newest: [String] = []
+    for file in adds where file.isEmpty == false && newest.contains(file) == false {
+      newest.append(file)
+    }
+    return Dictionary(uniqueKeysWithValues: newest.reversed().enumerated().map { ($1, $0) })
+  }
+
+  /// The version after the last one, for the largest kind
+  static func next(after version: String, kind: Kind) -> String {
+    let parts = version.split(separator: ".").compactMap { Int($0) }
+    guard parts.count == 3 else {
+      return version
+    }
+
+    switch kind {
+    case .major:
+      return "\(parts[0] + 1).0.0"
+    case .minor:
+      return "\(parts[0]).\(parts[1] + 1).0"
+    case .patch:
+      return "\(parts[0]).\(parts[1]).\(parts[2] + 1)"
+    }
+  }
+
+  /// The changelog with the version's heading and its entries, in merge order, before its first version
+  static func released(_ changelog: String, version: String, entries: [String]) -> String {
+    var released = changelog
+    let first = changelog.firstRange(of: #/^## [0-9]+\.[0-9]+\.[0-9]+[ \t\r]*$/#.anchorsMatchLineEndings())
+    released.insert(
+      contentsOf: "## \(version)\n\n" + entries.joined(separator: "\n") + "\n\n",
+      at: first?.lowerBound ?? changelog.endIndex,
+    )
+    return released
+  }
+
+  /// The doc with the entries first in its History: newest first, a later merge first on the same date, then in
+  /// their file's order, and a blank line after them, as the doc groups each release's
+  static func historied(_ doc: String, blocks: [Block]) -> String {
+    guard let heading = historyHeading(in: doc) else {
+      return doc
+    }
+
+    let sorted = blocks.sorted { ($0.dated.date, $0.merge, $1.index) > ($1.dated.date, $1.merge, $0.index) }
+    let text = sorted.map(\.dated.text).joined(separator: "\n") + "\n\n"
+    let end = doc[heading.upperBound...].firstRange(of: #/^## /#.anchorsMatchLineEndings())?.lowerBound ?? doc.endIndex
+    let at = doc[heading.upperBound..<end].firstRange(of: #/^- /#.anchorsMatchLineEndings())?.lowerBound ?? end
+    // A blank line before them too, where the text before has none
+    let before = doc[..<at]
+    let gap = before.hasSuffix("\n\n") ? "" : before.hasSuffix("\n") ? "\n" : "\n\n"
+    var historied = doc
+    historied.insert(contentsOf: gap + text, at: at)
+    return historied
+  }
+
+  /// Refuses a candidate of the framework's own checkout whose branch doesn't add its file, or adds one the
+  /// release couldn't read, unless the reason says why it needs none. A release's branch, which deletes files and
+  /// whose merge with origin/main leaves none, needs none
+  static func requireEntry(branch: String, base: String, reason: String, ctx: Context) throws {
+    let file = file(of: branch)
+    if ctx.paths(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, "HEAD", "--", file])
+      .isEmpty == false
+    {
+      guard reason.isEmpty else {
+        throw Failure("--no-changelog-reason is for a branch that adds no changelog entry, and this one adds \(file)")
+      }
+
+      _ = try Change.read((try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? "", named: file)
+      return
+    }
+    let deleted = entries(
+      ctx.paths(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", base, "HEAD", "--", "\(folder)/"])
+    )
+    let tree = ctx.gitOutput(["merge-tree", "--write-tree", "origin/main", "HEAD"]).lines.first ?? ""
+    if deleted.isEmpty == false, tree.isEmpty == false,
+      entries(ctx.paths(["ls-tree", "-r", "-z", "--name-only", tree, "--", "\(folder)/"])).isEmpty
+    {
+      return
+    }
+    // A change to the waiting file of an earlier PR whose branch had this name would lose its entry
+    if ctx.git(["cat-file", "-e", "\(base):\(file)"]) != nil {
+      throw Failure(
+        "\(file) holds an earlier PR's entry, waiting for its release, so this branch can't add its own. Do this work on a branch of another name: wt.sh new <type>/<slug>"
+      )
+    }
+    guard reason.isEmpty == false else {
+      throw Failure(
+        "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: --no-changelog-reason <why>"
+      )
+    }
+  }
+
+  // MARK: Private
+
+  private static let usage = """
+    Usage: changes.sh release
+
+    The changelog's entries waiting for a release, one file per PR in Changes/<branch>.md, its branch's name
+    with "-" for "/". A file's first line names its kind, by the changelog's rule: Kind: patch, Kind: minor or
+    Kind: major. Its entry for the changelog follows, and under "## History", its dated entries for the process
+    doc's History, each starting - **YYYY-MM-DD**:, when it has them. task.sh candidate requires a branch's.
+
+      release   Gather the files into a version, on the release's branch with a clean worktree: name it from
+                the largest kind over the changelog's last version, write the entries under it in CHANGELOG.md
+                in the order their PRs merged into origin/main, fetched, put the History entries at the top of
+                Docs/development-process.md's History, newest first, and delete the files. It commits nothing:
+                write the version's intro under its heading, pin it in Templates/Tool/Package.swift, and commit.
+
+    Only dev-flow's own checkout keeps these files, since a project keeps no changelog.
+    """
+
+  /// The History's heading line in the doc
+  private static func historyHeading(in doc: String) -> Range<String.Index>? {
+    doc.firstRange(of: #/^## History[ \t\r]*\n/#.anchorsMatchLineEndings())
+  }
+}
