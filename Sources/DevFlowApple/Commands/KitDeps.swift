@@ -55,6 +55,16 @@ public struct KitDependencies {
     let to: String
   }
 
+  /// What `tuist dump project` gives of Project.swift's unit test targets
+  enum Dump {
+    /// Each one's name, the package products it depends on, and its sources' globs
+    case targets([(name: String, products: [String], sources: [String])])
+    /// Tuist ran and couldn't read the manifest, with why
+    case failed(String)
+    /// Tuist isn't installed, through mise or on the PATH
+    case unavailable
+  }
+
   static let ranks = ["foundation": 1, "shared": 2, "feature": 3, "composition": 4]
 
   let ctx: Context
@@ -202,11 +212,31 @@ public struct KitDependencies {
   /// reads the manifest, with every name a helper builds resolved, or from its text without Tuist, where a test
   /// target whose name isn't a literal fails the check, since its rules can't be checked
   mutating func readProject() {
-    if let targets = dumpedTestTargets() {
+    switch dumpedTestTargets() {
+    case .targets(let targets):
       for target in targets {
         addTestTarget(target.name, products: target.products, sources: target.sources)
       }
       return
+
+    case .failed(let reason):
+      errors.append(
+        "Project.swift: tuist dump project couldn't read it, so its test targets can't be checked: \(reason)"
+      )
+      return
+
+    case .unavailable:
+      break
+    }
+    // Without Tuist only Project.swift's text is read, so a test target a helper declares can't be: that fails
+    let helpers = "\(ctx.root)/Tuist/ProjectDescriptionHelpers"
+    let declaring = (FileManager.default.enumerator(atPath: helpers)?.allObjects as? [String] ?? []).filter { file in
+      file.hasSuffix(".swift") && (ctx.lines(of: "\(helpers)/\(file)") ?? []).contains { $0.contains(".unitTests") }
+    }
+    for helper in declaring.sorted() {
+      errors.append(
+        "Tuist/ProjectDescriptionHelpers/\(helper) declares unit test targets, which only Tuist reads: install Tuist (mise install)"
+      )
     }
     let text = ((try? String(contentsOfFile: "\(ctx.root)/Project.swift", encoding: .utf8)) ?? "")
       .replacing("\n", with: " ")
@@ -244,33 +274,43 @@ public struct KitDependencies {
     readImports(of: target, under: sources.map { $0.hasSuffix("/**") ? String($0.dropLast(3)) : $0 })
   }
 
-  /// Project.swift's unit test targets as `tuist dump project` evaluates the manifest: each one's name, the package
-  /// products it depends on and its sources' globs. Nil without Tuist, or when it can't read the manifest
-  func dumpedTestTargets() -> [(name: String, products: [String], sources: [String])]? {
+  /// Project.swift's unit test targets as `tuist dump project` evaluates the manifest, every name a helper builds
+  /// resolved: through mise when it pins Tuist, or from the PATH
+  func dumpedTestTargets() -> Dump {
     let command = ["tuist", "dump", "project"]
-    guard ctx.which("mise") != nil || ctx.which("tuist") != nil else {
-      return nil
+    let viaMise = ctx.which("mise") != nil && ctx.capture(["mise", "which", "tuist"], in: ctx.root).succeeded
+    guard viaMise || ctx.which("tuist") != nil else {
+      return .unavailable
     }
 
-    let dump = ctx.capture(ctx.which("mise") != nil ? ["mise", "exec", "--"] + command : command, in: ctx.root)
+    let dump = ctx.capture(viaMise ? ["mise", "exec", "--"] + command : command, in: ctx.root)
     guard dump.succeeded,
       let project = try? JSONSerialization.jsonObject(with: Data(dump.stdout.utf8)) as? [String: Any],
       let targets = project["targets"] as? [[String: Any]]
     else {
-      return nil
+      let reason = [dump.stderr, dump.stdout]
+        .lazy
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .first { $0.isEmpty == false }?
+        .split(separator: "\n")
+        .first
+        .map(String.init)
+      return .failed(reason ?? "it exited with \(dump.status) and printed nothing")
     }
 
-    return targets.filter { $0["product"] as? String == "unit_tests" }.compactMap { target in
-      guard let name = target["name"] as? String else {
-        return nil
+    return .targets(
+      targets.filter { $0["product"] as? String == "unit_tests" }.compactMap { target in
+        guard let name = target["name"] as? String else {
+          return nil
+        }
+
+        let dependencies = target["dependencies"] as? [[String: Any]] ?? []
+        let products = dependencies.compactMap { ($0["package"] as? [String: Any])?["product"] as? String }
+        let globs = (target["sources"] as? [String: Any])?["globs"] as? [[String: Any]] ?? []
+        let sources = globs.compactMap { ($0["glob"] as? [String: Any])?["pathString"] as? String }
+        return (name, products, sources)
       }
-
-      let dependencies = target["dependencies"] as? [[String: Any]] ?? []
-      let products = dependencies.compactMap { ($0["package"] as? [String: Any])?["product"] as? String }
-      let globs = (target["sources"] as? [String: Any])?["globs"] as? [[String: Any]] ?? []
-      let sources = globs.compactMap { ($0["glob"] as? [String: Any])?["pathString"] as? String }
-      return (name, products, sources)
-    }
+    )
   }
 
   /// One import fact per module the Swift files under the folders import

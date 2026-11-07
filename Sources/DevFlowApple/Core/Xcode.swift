@@ -281,17 +281,19 @@ public enum Xcode {
   @discardableResult
   static func removeGate(_ ctx: Context) throws -> Bool {
     let gate = gateFolder(ctx)
-    let folders = [gate, "\(gate)-run"].filter { ctx.directoryExists($0) }
-    guard folders.isEmpty == false else {
+    // No lock and no folder: no gate build or launch ever ran here. Otherwise the folders are looked for under the
+    // lock, after any build or launch holding it made them
+    guard ctx.fileExists("\(gate).lock") || ctx.directoryExists(gate) || ctx.directoryExists("\(gate)-run") else {
       return false
     }
 
-    try withGateLock(ctx, shared: false) {
-      for folder in folders where ctx.directoryExists(folder) {
+    return try withGateLock(ctx, shared: false) {
+      let folders = [gate, "\(gate)-run"].filter { ctx.directoryExists($0) }
+      for folder in folders {
         try FileManager.default.removeItem(atPath: folder)
       }
+      return folders.isEmpty == false
     }
-    return true
   }
 
   /// When a bundle was built: the latest of its own date and its executable's, plist's and signature's, which a

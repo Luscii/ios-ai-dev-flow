@@ -11,14 +11,18 @@ trees=()
 trap 'rm -rf "${trees[@]}"' EXIT
 # The tool the stand-in's copies of the scripts run, built once here
 export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
-# Stand-ins first on the PATH: mise runs what follows its --, and tuist prints the evaluated manifest TUIST_DUMP
-# names, or fails, as on a computer without Tuist
+# Stand-ins first on the PATH: mise runs what follows its --, and pins Tuist while the stand-in tuist runs, which
+# prints the evaluated manifest TUIST_DUMP names, or fails as on a manifest that doesn't compile
 BIN="$(mktemp -d)"
 trees+=("$BIN")
-printf '#!/bin/bash\n[ "$1" = exec ] && shift 2 && exec "$@"\nexit 1\n' > "$BIN/mise"
-printf '#!/bin/bash\n[ -n "${TUIST_DUMP:-}" ] && [ "$1 $2" = "dump project" ] && exec cat "$TUIST_DUMP"\nexit 1\n' > "$BIN/tuist"
-chmod +x "$BIN"/*
-export PATH="$BIN:$PATH"
+printf '#!/bin/bash\ncase "$1" in\n  exec) shift 2; exec "$@" ;;\n  which) [ -x "%s/tuist" ] ;;\n  *) exit 1 ;;\nesac\n' "$BIN" \
+  > "$BIN/mise"
+printf '#!/bin/bash\n[ -n "${TUIST_DUMP:-}" ] && [ "$1 $2" = "dump project" ] && exec cat "$TUIST_DUMP"\necho "The manifest does not compile" >&2\nexit 1\n' \
+  > "$BIN/tuist"
+# A computer without Tuist by default, which reads Project.swift's text: the stand-in tuist runs only in the cases
+# that make it executable, and this computer's own is off the PATH
+chmod +x "$BIN/mise"
+export PATH="$BIN:/usr/bin:/bin"
 
 # make_kit <Kit> "<library deps>" "<test deps, or empty for no test target>" ["<third-party products>"]
 # Writes <Kit>/Package.swift and one source file per target that imports each declared Kit.
@@ -204,10 +208,18 @@ cat > "$BIN/dump.json" << 'EOF'
     {"package": {"product": "BKit", "type": {"runtime": {}}}}]}]}
 EOF
 echo "import BKit" >> AKit/Tests/AKitTests/AKitTests.swift
+chmod +x "$BIN/tuist"
 TUIST_DUMP="$BIN/dump.json" check "a test target a helper names is read from Tuist's evaluated manifest, and checked" 1 \
   "Project.swift: AKitTests depends on BKit: feature Kits never depend on each other"
+check "a manifest Tuist can't read fails the check, saying why" 1 \
+  "Project.swift: tuist dump project couldn't read it, so its test targets can't be checked: The manifest does not compile"
+chmod -x "$BIN/tuist"
 check "without Tuist, a test target whose name isn't a literal fails the check, named" 1 \
   'Project.swift: a unit test target named by "\(kit)Tests", which only Tuist reads'
+mkdir -p Tuist/ProjectDescriptionHelpers
+printf 'func kitTests() -> Target {\n  .target(name: "AKitTests", product: .unitTests)\n}\n' > Tuist/ProjectDescriptionHelpers/Kits.swift
+check "without Tuist, a helper that declares test targets fails the check, named" 1 \
+  "Tuist/ProjectDescriptionHelpers/Kits.swift declares unit test targets, which only Tuist reads"
 
 # A dependency list read to its own closing bracket, past a condition's nested one, and a .target(name:) among
 # a target's dependencies is one of them, not the start of another target

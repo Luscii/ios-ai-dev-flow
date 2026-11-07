@@ -192,6 +192,28 @@ struct DerivedDataTests {
     #expect(try Xcode.removeGate(ctx) == false)
   }
 
+  @Test func `the cleanup waits for a gate build that holds the lock, and deletes what it made under it`() throws {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let gate = Xcode.gateFolder(ctx)
+    try FileManager.default.createDirectory(
+      atPath: (gate as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    let lock = open("\(gate).lock", O_CREAT | O_RDWR, 0o644)
+    #expect(flock(lock, LOCK_EX) == 0)
+    // The build makes its folder and a Mac launch's copy only after the cleanup started waiting
+    Thread.detachNewThread {
+      Thread.sleep(forTimeInterval: 0.5)
+      try? FileManager.default.createDirectory(atPath: "\(gate)/Build", withIntermediateDirectories: true)
+      try? FileManager.default.createDirectory(atPath: "\(gate)-run/launch", withIntermediateDirectories: true)
+      flock(lock, LOCK_UN)
+      close(lock)
+    }
+
+    #expect(try Xcode.removeGate(ctx))
+    #expect(ctx.directoryExists(gate) == false && ctx.directoryExists("\(gate)-run") == false)
+  }
+
   @Test func `a checkout with no workspace runs the app its Xcode project built`() {
     let fixture = Fixture()
     try? FileManager.default.createDirectory(
