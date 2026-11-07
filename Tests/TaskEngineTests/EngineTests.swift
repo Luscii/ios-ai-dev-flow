@@ -1044,6 +1044,26 @@ struct DetectConfigTests {
       .appendingPathComponent("Templates/config.json")
     try Self.start(JSON.read(file: template))
   }
+
+  @Test func `the template's config skips the release's steps, so a fresh project's first release completes s 11`()
+    throws
+  {
+    let template = try JSON.read(
+      file: URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Templates/config.json")
+    )
+    for step in ["validate-release", "deploy"] {
+      guard case .skipped(let reason) = Steps.entry(step, in: template) else {
+        Issue.record("The template's \(step) isn't skipped")
+        continue
+      }
+
+      #expect(reason.contains("replace this skip"))
+    }
+  }
 }
 
 // MARK: - RoleTests

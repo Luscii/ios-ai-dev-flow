@@ -38,6 +38,8 @@ while [ "\$#" -gt 0 ] && [ "\$1" != "--package-path" ]; do shift; done
 echo "\$2" >> "$TMP/builds.log"
 echo "\${DEV_FLOW_PATH:-none}" >> "$TMP/overrides.log"
 version="\$(cat "\$2/Sources/main.swift")"
+# A build during which the sources change, as an agent editing while flow.sh builds
+[ -e "$TMP/edit-during-build" ] && echo "edited" >> "\$2/Sources/main.swift"
 if [ "\$version" = "broken" ]; then
   echo "error: broken"
   exit 1
@@ -138,24 +140,56 @@ gone="$(for minute in 10 11 12 13; do [ -e "$BUILDS/old$minute" ] || echo "$minu
 dev "$MAIN" hello
 expect "the ones built last among them" $? 0 5 "v1 hello"
 
+# A build in use stays among the 20 kept, which go by when each was last used: v1, built long ago, runs between
+# new builds and stays, while builds no run used since go
+for build in "$BUILDS"/*/; do
+  [ "$("$build/dev" probe 2> /dev/null)" = "v1 probe" ] && V1="${build%/}"
+done
+touch -t 201901010000 "$V1"
+for minute in 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39; do
+  mkdir -p "$BUILDS/idle$minute"
+  touch -t "2020010100$minute" "$BUILDS/idle$minute"
+done
+dev "$MAIN" hello
+set_version "$WORKTREE" v4
+dev "$WORKTREE" hello
+kept="$(ls "$BUILDS" | wc -l | tr -d ' ')"
+[ -d "$V1" ] && [ "$kept" -eq 20 ] && [ ! -e "$BUILDS/idle20" ] && pass "a build in use outlives the ones no run used since" \
+  || fail "a build in use outlives the ones no run used since" "kept $kept, v1 $( [ -d "$V1" ] && echo kept || echo gone), idle20 $( [ -e "$BUILDS/idle20" ] && echo kept || echo gone)"
+
+# A build during which the sources changed is of neither version: nothing caches or runs it, and engine prints no
+# path, so the next run builds the sources as they are
+set_version "$MAIN" v5
+touch "$TMP/edit-during-build"
+before="$(ls "$BUILDS" | wc -l | tr -d ' ')"
+PATH="$TMP/bin:$PATH" "$MAIN/Scripts/dev" hello > "$TMP/output" 2>&1
+status=$?
+engine="$(PATH="$TMP/bin:$PATH" "$MAIN/Scripts/dev" engine 2> /dev/null)"
+rm "$TMP/edit-during-build"
+[ "$status" -eq 1 ] && grep -qF "The sources changed while the tool built" "$TMP/output" && ! grep -q "hello" "$TMP/output" \
+  && [ -z "$engine" ] && [ "$(ls "$BUILDS" | wc -l | tr -d ' ')" -le "$before" ] \
+  && pass "a build whose sources changed while it built is neither cached nor run, and engine prints no path" \
+  || fail "a build whose sources changed while it built is neither cached nor run, and engine prints no path" "exit $status: $(cat "$TMP/output") | engine: $engine"
+set_version "$MAIN" v1
+
 # DEV_FLOW_PATH: the package builds against that folder of the framework's sources, which count in the hash,
 # and the tool gets the folder
 mkdir -p "$TMP/framework/Sources"
 echo "// the framework" > "$TMP/framework/Package.swift"
 echo "f1" > "$TMP/framework/Sources/Tool.swift"
 DEV_FLOW_PATH="$TMP/framework" dev "$MAIN" hello
-expect "an override builds the sources against the framework's folder" $? 0 6 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
+expect "an override builds the sources against the framework's folder" $? 0 9 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
 v1 hello"
 [ "$(tail -n 1 "$TMP/overrides.log")" = "$TMP/framework" ] && pass "which the build reads from DEV_FLOW_PATH" \
   || fail "which the build reads from DEV_FLOW_PATH" "built with: $(tail -n 1 "$TMP/overrides.log")"
 echo "f2" > "$TMP/framework/Sources/Tool.swift"
 DEV_FLOW_PATH="$TMP/framework" dev "$MAIN" hello
-expect "a change in the framework's sources builds again" $? 0 7 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
+expect "a change in the framework's sources builds again" $? 0 10 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
 v1 hello"
 dev "$MAIN" hello
-expect "while the pinned build stays" $? 0 7 "v1 hello"
+expect "while the pinned build stays" $? 0 10 "v1 hello"
 DEV_FLOW_PATH="$TMP/nowhere" dev "$MAIN" hello
-expect "an override that names no folder is refused" $? 1 7 "❌ DEV_FLOW_PATH names no folder: $TMP/nowhere"
+expect "an override that names no folder is refused" $? 1 10 "❌ DEV_FLOW_PATH names no folder: $TMP/nowhere"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

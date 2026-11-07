@@ -2,6 +2,17 @@
 
 Versions a project pins by tag. Every change that a project will see goes under Unreleased: a stricter gate, or an optional config key whose absence keeps the old behavior, is a minor version; a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
 
+## Unreleased
+
+Fixes from the audit of 3.0.0. No project migrates: a project that copied the template config before keeps its own steps.
+
+- `wt.sh new` syncs a pattern at the root, such as `.env*`, which it joined to an empty folder as `/.env.dev` and failed on, skipping install and generate.
+- The bootstrap hashes the sources again after a build, and caches and runs nothing when they changed during it, saying to run the command again. A build of mixed sources could be cached under the earlier hash, for the main checkout's hooks to run.
+- The bootstrap keeps the 20 builds used last rather than built last, so the main checkout's, which every hook runs, is never evicted by worktree builds.
+- `config.sh size.target`, `size.limit` and `sync` print the engine's defaults, 300, 500 and none, when the config leaves them out, where they exited 1 for the skills that call them.
+- Install refuses a file whose dev-flow markers don't pair, naming it and writing nothing. An opening marker without its closing one made it append a second block, which the next install swallowed the project's own text into.
+- `Templates/config.json` skips `validate-release` and `deploy`, with reasons that say to replace them, so a fresh project's first release completes S11.
+
 ## 3.0.0
 
 The final review's fixes: every gate holds on every path, an Apple project on Xcode's defaults builds and tests with no app's names, the agents' hook fails closed for any CLI, and dev-flow's own checkout runs the hooks and skills it ships. Defaults change, so a project on 2.2.0 migrates as below.

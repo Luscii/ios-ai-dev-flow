@@ -610,6 +610,25 @@ cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 output="$(dev config nothing)"
 status=$?
 expect "config exits 1 for a key the file lacks" '[ "$status" -eq 1 ] && grep -q "has no nothing" <<< "$output"'
+# The size rules and the sync list a config leaves out print as the engine reads them, as the skills call them
+jq 'del(.size, .sync)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+expect "config prints the size rules and the sync list the engine uses when a config leaves them out" \
+  '[ "$(dev config size.target)" = "300" ] && [ "$(dev config size.limit)" = "500" ] && [ -z "$(dev config sync)" ] \
+    && dev config sync > /dev/null'
+cp "$TMP/current.json" "$PROJECT/.dev/config.json"
+
+# An AGENTS.md whose block lost its closing marker, as an edit or a conflict can leave it: install refuses, naming
+# the file, and writes nothing, where it appended a second block that the next run swallowed the project's lines into
+cp "$PROJECT/AGENTS.md" "$TMP/agents.saved"
+sed -i '' '/^<!-- \/dev-flow -->$/d' "$PROJECT/AGENTS.md"
+printf '\nThe project'"'"'s own line below the block.\n' >> "$PROJECT/AGENTS.md"
+cp "$PROJECT/AGENTS.md" "$TMP/agents.broken"
+output="$(dev install)"
+status=$?
+expect "install refuses an AGENTS.md whose dev-flow markers don't pair, and writes nothing to it" \
+  '[ "$status" -eq 1 ] && grep -q "AGENTS.md has 1 opening and 0 closing dev-flow marker" <<< "$output" \
+    && cmp -s "$PROJECT/AGENTS.md" "$TMP/agents.broken"'
+cp "$TMP/agents.saved" "$PROJECT/AGENTS.md"
 
 # The build names the Apple commands use, which the config leaves out: Xcode's defaults from the app's name and
 # bundle id, the config's once it sets them, and the app's scheme for its tests when it sets no test scheme

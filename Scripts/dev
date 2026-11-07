@@ -35,11 +35,16 @@ else
   fi
   # The build of these sources, under a hash of the files and their paths, so a new worktree, or a pull that
   # brings in a version another checkout built, runs that build. Times don't count: a pull stamps new ones
-  SOURCES="$(cd "$PACKAGE" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)"
-  # The override's sources count too, so an edit there rebuilds
-  if [ -n "${FRAMEWORK:-}" ]; then
-    SOURCES="$(printf '%s\n' "$SOURCES" "$(cd "$FRAMEWORK" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)" | md5 -q)"
-  fi
+  sources() {
+    local hash
+    hash="$(cd "$PACKAGE" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)"
+    # The override's sources count too, so an edit there rebuilds
+    if [ -n "${FRAMEWORK:-}" ]; then
+      hash="$(printf '%s\n' "$hash" "$(cd "$FRAMEWORK" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)" | md5 -q)"
+    fi
+    echo "$hash"
+  }
+  SOURCES="$(sources)"
   BUILDS="$(git -C "$SCRIPT_DIR" rev-parse --path-format=absolute --git-common-dir)/dev-flow-tool"
   TOOL="$BUILDS/$SOURCES/dev"
   if [ ! -x "$TOOL" ]; then
@@ -52,13 +57,21 @@ else
       echo "❌ The tool didn't build. Its log: $WHERE/.build/build.log" >&2
       exit 1
     fi
+    # A source edited while it built makes a build of neither version, which nothing caches or runs
+    if [ "$(sources)" != "$SOURCES" ]; then
+      echo "❌ The sources changed while the tool built, so the build is of neither version: run the command again, which builds them as they are now." >&2
+      exit 1
+    fi
     # Built in this checkout's own .build, so builds stay incremental and two checkouts never build in one
     # folder, then copied in under another name and renamed, so a checkout running it never runs half a file.
-    # Only the 20 versions built last are kept
+    # Only the 20 versions used last are kept
     mkdir -p "$BUILDS/$SOURCES"
     cp "$PACKAGE/.build/release/$PRODUCT" "$TOOL.$$"
     mv -f "$TOOL.$$" "$TOOL"
     (cd "$BUILDS" && ls -t | tail -n +21 | xargs rm -rf)
+  else
+    # A build in use stays among the 20 kept, which go by when each was last used
+    touch "$BUILDS/$SOURCES"
   fi
 fi
 

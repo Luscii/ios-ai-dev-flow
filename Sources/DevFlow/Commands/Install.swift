@@ -428,8 +428,17 @@ struct Setup {
 
   /// A project's file with the flow's block replaced, or added at the end after the project's own lines, and
   /// whether that changed it: AGENTS.md's block, or Codex's, whose markers follow a TOML comment's `# `
-  func merged(_ file: String, _ block: String, marker: String = "") -> (text: String, changed: Bool) {
+  func merged(_ file: String, _ block: String, marker: String = "") throws -> (text: String, changed: Bool) {
     let existing = (try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? ""
+    // None of the markers, or one of each with the opening first: a lone one would make the block swallow the
+    // project's own text between it and the next install's
+    let openings = existing.ranges(of: marker + Self.opening).count
+    let closings = existing.ranges(of: marker + Self.closing).count
+    if openings + closings > 0, openings != 1 || closings != 1 || blockRange(in: existing, marker: marker) == nil {
+      throw Failure(
+        "\(file) has \(openings) opening and \(closings) closing dev-flow marker(s): leave one of each around the flow's block, or none, then install again. Nothing was written"
+      )
+    }
     guard let range = blockRange(in: existing, marker: marker) else {
       let separator = existing.isEmpty || existing.hasSuffix("\n\n") ? "" : (existing.hasSuffix("\n") ? "\n" : "\n\n")
       return (existing + separator + block + "\n", true)
@@ -473,7 +482,7 @@ struct Setup {
   /// and the hook would run twice. A table the block doesn't define, as Xcode's without the Apple set, is the
   /// project's
   func codexConfig() throws -> (text: String, changed: Bool) {
-    let merged = merged(Self.codexFile, codexBlock, marker: "# ")
+    let merged = try merged(Self.codexFile, codexBlock, marker: "# ")
     let outside = merged.text.replacing(codexBlock, with: "")
     if (["pre-tool-use"] + (codexXcode.isEmpty ? [] : ["[mcp_servers.xcode]"])).contains(where: outside.contains) {
       throw Failure(
@@ -592,6 +601,8 @@ public enum InstallCommand {
     // leaves the project as it was
     let settings = try setup.settings()
     let merges = try [(Setup.mcpFile, setup.mcp()), (Setup.codexFile, setup.codexConfig())]
+    // The framework's own AGENTS.md is hand-written
+    let agents = setup.isFramework ? nil : try setup.merged("AGENTS.md", setup.block)
     let owned = setup.owned()
     if let last = owned.last {
       let paths = owned.count == 1 ? last : owned.dropLast().joined(separator: ", ") + " and \(last)"
@@ -620,9 +631,7 @@ public enum InstallCommand {
 
       written.append("core.hooksPath = \(hooks)")
     }
-    // The framework's own AGENTS.md is hand-written
-    let agents = setup.merged("AGENTS.md", setup.block)
-    if setup.isFramework == false, agents.changed {
+    if let agents, agents.changed {
       try agents.text.write(toFile: "\(ctx.root)/AGENTS.md", atomically: true, encoding: .utf8)
       written.append("AGENTS.md (the dev-flow \(setup.version) block)")
     }
@@ -1013,6 +1022,15 @@ public enum ConfigCommand {
     }
     if value == .null {
       value = key.split(separator: ".").reduce(json) { $0[String($1)] }
+    }
+    // The size rules and the files a worktree syncs, as the engine reads them when the config leaves them out
+    if value == .null {
+      let project = Project(json: json)
+      let defaults: [String: JSON] = [
+        "size.target": .int(project.sizeTarget), "size.limit": .int(project.sizeLimit),
+        "sync": .array(project.syncPaths.map(JSON.string)),
+      ]
+      value = defaults[key] ?? .null
     }
     // A path the config starts with ~, such as the vault folder, prints whole, so a command can use it quoted
     let expanded = { (string: String) in
