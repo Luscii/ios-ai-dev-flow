@@ -227,6 +227,28 @@ new_tree
 sed -i '' 's/^        "CoreKit",$/        .target(name: "CoreKit", condition: .when(platforms: [.iOS])),/' AKit/Package.swift
 check "a dependency list with nested brackets and a .target(name:) dependency is read whole" 0 "follow the layer rules"
 
+# A library declared apart, beside a test target declared inline in the targets list: each is a target of its own,
+# whatever its depth, and the test target's rules are checked
+new_tree
+cat > AKit/Package.swift << 'EOF'
+// swift-tools-version: 6.0
+import PackageDescription
+
+let library: Target = .target(name: "AKit", dependencies: ["SharedKit", "CoreKit"])
+
+let package = Package(
+  name: "AKit",
+  dependencies: [
+    .package(path: "../SharedKit"), .package(path: "../CoreKit"), .package(path: "../TestSupportKit"),
+    .package(path: "../BKit"),
+  ],
+  targets: [library, .testTarget(name: "AKitTests", dependencies: ["AKit", "TestSupportKit", "BKit"])]
+)
+EOF
+echo "import BKit" >> AKit/Tests/AKitTests/AKitTests.swift
+check "a test target declared inline beside a library declared apart is checked too" 1 \
+  "AKitTests depends on BKit: feature Kits never depend on each other"
+
 # Kits are a convention: a project with none and no rules has nothing to check, and Kits without their rules fail
 new_tree
 rm -rf ./*Kit .dev/kit-dependencies.txt

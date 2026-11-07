@@ -91,20 +91,18 @@ public struct KitDependencies {
       .sorted()
   }
 
-  /// How many brackets and parentheses are open at a position of the text
-  static func depth(of text: String, at position: String.Index) -> Int {
-    text[..<position].reduce(0) { depth, character in
-      switch character {
-      case "(",
-        "[":
-        depth + 1
-      case ")",
-        "]":
-        depth - 1
-      default:
-        depth
+  /// Every `dependencies: [ … ]` list of the text, each to its own closing bracket, nested ones included
+  static func dependencyLists(in text: String) -> [Range<String.Index>] {
+    var lists: [Range<String.Index>] = []
+    var from = text.startIndex
+    while let label = text.range(of: "dependencies:", range: from..<text.endIndex) {
+      from = label.upperBound
+      if let list = bracketed(after: "dependencies:", in: String(text[label.lowerBound...])) {
+        let start = text[label.upperBound...].firstIndex(of: "[") ?? label.upperBound
+        lists.append(start..<text.index(start, offsetBy: list.count))
       }
     }
+    return lists
   }
 
   /// The bracketed list after a label, such as "dependencies:", read to its own closing bracket, nested ones included
@@ -171,11 +169,12 @@ public struct KitDependencies {
     for match in matches(#"\.package\( *path: *"\.\./([A-Za-z0-9_]+)""#, in: text) {
       packageDependencies.insert(Pair(from: kit, to: match[1]))
     }
-    // A target's own declaration, not a .target(name:) among another's dependencies: the outermost ones
-    let all = matches(#"\.(target|testTarget)\("#, in: text, ranges: true)
-    let depths = all.map { Self.depth(of: text, at: $0.range.lowerBound) }
-    let outermost = depths.min()
-    let starts = zip(all, depths).filter { $0.1 == outermost }.map(\.0)
+    // A target's own declaration, not a .target(name:) among another's dependencies: one in no dependencies list,
+    // wherever the manifest declares it
+    let lists = Self.dependencyLists(in: text)
+    let starts = matches(#"\.(target|testTarget)\("#, in: text, ranges: true).filter { start in
+      lists.contains { $0.contains(start.range.lowerBound) } == false
+    }
     for (index, start) in starts.enumerated() {
       let kind = start.text.contains("testTarget") ? "test" : "lib"
       let end = index + 1 < starts.count ? starts[index + 1].range.lowerBound : text.endIndex
