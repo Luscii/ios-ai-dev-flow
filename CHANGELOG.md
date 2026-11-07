@@ -4,7 +4,7 @@ Versions a project pins by tag. Every change that a project will see goes under 
 
 ## Unreleased
 
-Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the AGENTS.md block.
+Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the AGENTS.md block, and a project that copied the template config before keeps its own steps.
 
 - `merged.sh` tags a merge with the version its changelog names first only when its first parent's names another, so only the merge that brings the version in releases it. A fix merged after a release and recorded first was tagged with the release's version. A heading such as `## 2.0.0-beta.1` names no version.
 - `publish.sh` updates a PR whose body GitHub's editor saved with `\r\n` line endings, keeping its sections and screenshots, where it refused it as missing every heading.
@@ -35,6 +35,12 @@ Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the A
 - The process doc and the steps' comment say S8 reads the checks' results on the commit rather than running them again. They name a task's file as its branch with `/` turned into `-`, and `--body` as a file, and point dev-flow's own checkout at `Templates/pull_request_template.md`, as the `opening-pr` skill does.
 - `validate-ui` says only Codex's block allows Xcode's calls without asking, and what a Claude subagent does at a prompt.
 - `dev deploy --help` names `dev deploy`.
+- `wt.sh new` syncs a pattern at the root, such as `.env*`, which it joined to an empty folder as `/.env.dev` and failed on, skipping install and generate.
+- The bootstrap hashes the sources again after a build, and caches and runs nothing when they changed during it, saying to run the command again. A build of mixed sources could be cached under the earlier hash, for the main checkout's hooks to run.
+- The bootstrap keeps the 20 builds used last rather than built last, so the main checkout's, which every hook runs, is never evicted by worktree builds.
+- `config.sh size.target`, `size.limit` and `sync` print the engine's defaults, 300, 500 and none, when the config leaves them out, where they exited 1 for the skills that call them.
+- Install refuses a file whose dev-flow markers don't pair, naming it and writing nothing. An opening marker without its closing one made it append a second block, which the next install swallowed the project's own text into.
+- `Templates/config.json` skips `validate-release` and `deploy`, with reasons that say to replace them, so a fresh project's first release completes S11.
 - A simulator is found by its whole name, followed by its UDID as `simctl` lists it, so "Summit race" no longer matches "WildSummit race" or "Summit race (archive)". `simulators.sh delete` could delete another project's simulator, and `test.sh` take "QuickNotes Tests" for "Notes Tests".
 - A worktree is told from the main checkout by absolute git paths, so the main checkout of a project kept in a subfolder of its repository no longer reads as a worktree, whose `clean-derived.sh` deleted its DerivedData. Its worktrees' simulators are named after each worktree's folder, where all of them shared the subfolder's.
 - With no "<name>" simulator to copy, a worktree creates one of its own like the newest runtime's first iPhone, where every worktree ran on that one iPhone. The main checkout still uses it.
