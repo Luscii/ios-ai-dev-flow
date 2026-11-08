@@ -2,6 +2,97 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 3.2.0
+
+The run's review, and fixes from the rollout of 3.1.0. A task records its run's notes and anomalies, and when a PR merges, the `run-review` skill asks the developer which of the flow's problems to log as `needs-triage` tickets, in dev-flow's backlog or the project's. No project migrates: the bump's `dev install` links the new skill and rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes. Optionally, `DEV_FLOW_FRAMEWORK_VAULT` in `~/.config/dev-flow/settings` names the folder of dev-flow's notes on each computer, where a run's review logs dev-flow's findings, and a project can replace its per-Kit `size.uncounted` prefixes with one pattern and drop the Mac's steps from its `.dev/skills/validate-ui.md`.
+
+- Interrupting a run during a check stops everything the check started, including a process it forks while the interruption is under way. Each check leads a process group of its own, as a reviewer run already does, and an interruption stops the whole group, as the old scripts' traps did.
+  - It used to signal only the processes `ps` had listed. One forked after the listing, such as a build's next compiler, outlived the runner, and the flow suite's interrupt case failed on a loaded Mac.
+  - On Ctrl-C, a check now gets the tool's TERM. Before, the terminal's SIGINT reached it as well.
+- dev-flow's changelog entries wait in one file per PR, so a merge no longer makes every other open PR conflict in `CHANGELOG.md` and the process doc's History. In 3.1.0, each of those conflicts cost a merge of `main`, the checks again, and a re-publish.
+  - A PR adds `Changes/<branch>.md`, its branch's name with `-` for `/`. Its first line names its kind, `Kind: patch`, `Kind: minor` or `Kind: major`. Its entry follows, and under `## History`, its dated History entries.
+  - `changes.sh release`, a command of dev-flow's own checkout:
+    - names the version from the largest kind;
+    - writes the entries under it in the order their PRs merged into `origin/main`;
+    - puts the History entries in the process doc, by date, newest first;
+    - deletes the files.
+  - In dev-flow's own checkout, `task.sh candidate` refuses a branch that doesn't add its file, or adds one the release couldn't read. `--no-changelog-reason <why>` says why a branch needs none, and the reviewer's handoff shows it. A release's branch needs none.
+  - `TaskState.recordCandidate` gains an overload with `changelog:`, beside the signature it keeps.
+  - No project migrates: none keeps a changelog, and a project's install writes no `changes.sh`.
+- `task.sh note "<what happened>"` records, at once, what broke in the flow or needed a workaround, with the stage and the time, for the run's review. An empty note is refused.
+- `task.sh run-review` lists the run's notes and its anomalies, oldest first. The task records the anomalies by itself:
+  - the checks, review runs and steps that didn't pass;
+  - the returns to S4 that fixed no finding;
+  - each reason given to pass a gate: `--no-tests`, `--logic-unchanged`, `--no-hook`, `--shared-pr`, a size approval, `--no-ui-reason`, `--no-preview` and `--no-changelog-reason`;
+  - the agents' hook's denials in the task's worktree.
+- `task.sh run-review --logged <note>`, once for each ticket note it logged, records the run's review once. `--nothing-to-log --reason <what it looked at>` records a review that logged none.
+- Notes, denials and the review's outcome go in the run's log, `.dev/tasks/<task>/run.jsonl`. Each is only appended there, under the log's lock, so no command's save of the task's state writes over them.
+- The agents' hook logs each call it denies in a ticket's worktree: one the worktree's folder runs, or that names a path in it. A release, in the main checkout, gets none.
+- `merged.sh` prints the run's notes and anomalies. In the ticket's merge comment, after the PR's size, it writes the run's review:
+  - the tickets it logged;
+  - nothing to log, with what it looked at;
+  - or "not reviewed", with the run's notes and anomalies, which the worktree's removal would delete.
+
+  A later run writes the review again. merged.sh never refuses for the review.
+- A release's S12, once completed, prints its notes and anomalies, and its record keeps them.
+- `DEV_FLOW_FRAMEWORK_VAULT`, in `~/.config/dev-flow/settings`, is optional. It names dev-flow's own vault folder on the computer, where a run's review logs dev-flow's findings from any project. `config.sh frameworkVault` prints it, and `doctor` notes when it's unset or isn't a folder.
+- Migration: none.
+- The process doc's background-task rule covers a command that can run past about ten seconds, where it said one that takes minutes, which left the agent to guess. It now names the usual ones:
+  - `flow.sh` when it runs the S5 checks or a review;
+  - an S5 check run on its own: the suites, an app's build and test, and even `format.sh`, `lint.sh`, `swift build` and `swift test`, which take about ten to thirty seconds;
+  - `install.sh` and `doctor.sh` when they build the tool;
+  - `merged.sh` in an app, whose after-merge step deletes the worktree's DerivedData and simulators.
+- The `run-review` skill, in the process set, reviews a run of the flow from its notes and anomalies. It tells dev-flow's problems from those of the project's own process, asks the developer which to log only when there are findings, and writes each one chosen as a `needs-triage` ticket in the backlog that owns its fix:
+  - dev-flow's, the folder `config.sh frameworkVault` prints;
+  - or the project's. A dev-flow finding goes there too when the computer names no folder for dev-flow's notes, marked as dev-flow's.
+
+  It then records the outcome with `task.sh run-review`.
+- `writing-tickets` has the `needs-triage` status. No agent starts such a ticket: its task line reads `Triage:`, and the frontier skips it. The developer triages it into `ready-for-agent`, with its criteria and estimate, or drops it.
+- The process doc's "The run's review", the AGENTS.md block, `opening-pr` and the flow page give the rules:
+  - the agent notes a flow problem at once with `task.sh note`;
+  - it reviews the run before `merged.sh` when the developer says a PR merged, and a release's run once its S12 completes;
+  - it asks only with findings;
+  - the review never holds up the merge's record.
+- `task.sh run-review` refuses a value given without its own `--logged`, so no logged ticket goes unrecorded. Its help, its hint and its errors say to give one for each note.
+- Migration: none. Run `./Scripts/dev install` after the bump, for the skill's links and the AGENTS.md block.
+- A checkout with no simulator of its own, nor "<name>" to copy, takes the first iPhone of the newest iOS runtime that has one by its device type, where it looked for "iPhone" in the names. On a Mac whose iPhones were all named after projects, every build, test and run stopped with "No iPhone simulator found".
+  - With no iPhone simulator on the Mac, the checkout creates its own, "<name>" or "<name> <worktree folder>", as the newest iOS runtime's newest iPhone.
+  - A runtime made for one device, such as a foldable's, has the general runtime's version, and comes after it: its device isn't taken for the checkout's iPhone.
+- `simulators.sh ipad` prints the checkout's iPad simulator, "<name> iPad" in the main checkout and "<name> <worktree folder> iPad" in a worktree, with `--udid` for its id. It's created on first use as the newest iOS runtime's newest iPad Pro. `simulators.sh delete`, and so `clean-derived.sh`, deletes it with the worktree's phone and Watch. validate-ui says when to use it.
+- Migration: none.
+- An entry of `size.uncounted` can be a pattern, `{"pattern": "<pattern>"}`, which leaves out of the size every path it matches. The pattern is matched over the path from the root, as `size.tests` is, so one entry covers every Kit's folder, such as `{"pattern": "^[A-Za-z]+Kit/SourceryTemplates/"}`. In 3.1.0, a project listed each Kit's folder as its own prefix, and a new Kit's folder counted until someone added its line.
+  - A string entry is still a path prefix, as before. `mark-viewed` ticks what a pattern leaves out, as it does what a prefix leaves out.
+  - `task.sh start` refuses an entry that's neither a string nor `{"pattern": …}` with a pattern that compiles, which would leave nothing out.
+  - `Project` gains `uncountedPatterns`, beside the `uncounted` prefixes it keeps.
+- Migration: none. A project that lists a folder for each Kit can replace them with one pattern.
+- `doctor` checks a pinned checkout against its pin before anything reads the framework's files, and a checkout behind it is the one problem it names, with its fix, `./Scripts/dev install`. A bump pulled without install runs the new version's tool on the version before's checkout, and doctor used to stop on a file that version lacks, as "The framework at …/checkouts/dev-flow has no Scripts/hooks/pre-merge-commit", before its own check of the checkout, which names the fix, could run.
+- `merged.sh` pulls the main checkout's `main` from `origin/main` in a project too, when the checkout has `main` checked out, as it did only in dev-flow's own. After a merge that changed `Scripts/Tool/Package.swift`, the thin package's pin, it then runs the main checkout's `install.sh`, saying so, so a session started there reads the new version's skills and process doc, not only its tool.
+  - A main checkout on another branch, or whose `main` can't fast-forward, is a warning with the commands to run, the install's included.
+- S5's `task.sh check` refuses, in a project and before any check runs, a commit that doesn't hold what `dev install` writes from its config and framework, such as the AGENTS.md block after a check added to `steps.check` without install, naming each file and `./Scripts/dev install`. A pinned checkout behind its pin, or a thin package with no framework linked, is refused the same way. Before, the next worktree's install put the difference in another ticket's PR.
+- Migration: none. The bump's own install brings a project's committed setup up to its config, such as an AGENTS.md block that lists fewer checks than `steps.check`, and its PR commits the change.
+- validate-ui works on Xcode 27.2, which has no Simulator app:
+  - It rotates a simulator with Xcode's DeviceInteraction, `DeviceInteractionSynthesize` with `orientation landscapeLeft`. DeviceHub, which replaces the Simulator app, ignores the Simulator's `DevicePreferences`, and RocketSim can't rotate.
+  - Where RocketSim reads nothing, as on an iPad Pro simulator, whose `elements` come back empty on a 0×0 canvas, it taps at positions from DeviceInteraction's hierarchy, in place of Computer Use on the Simulator window.
+  - It gives `RenderPreview` a file by its path in the Xcode project, which `XcodeGlob` gives. Xcode refuses a local package's file by its path from the repository's root, with `SourceFileNotFoundInProjectError`. Codex's block approves `XcodeGlob` with the other calls of a preview check.
+  - It asks for the narrowest `--sources` that render a capture, the view's file and those of what it draws. A capture kept with a whole `Sources` folder goes stale on any fix there.
+- validate-ui's Other platforms has the Mac's steps, which each project's `.dev/skills/validate-ui.md` carried: build, run, a screenshot of the app's window, window sizes, menus and keys, and how to keep a screenshot, with `evidence.sh add simulator`.
+  - They take the instance `run.sh --mac` opened, by the bundle path it prints and `./Scripts/config.sh devBundleID`, since `run.sh` leaves an older one running. Its window comes from the window server, which needs no permission.
+  - The steps name the three permissions they need of the terminal, which only the developer gives: Screen Recording for `screencapture`, and Accessibility and Automation of System Events for clicks, keys and window sizes.
+  - The running app shows the Mac's own appearance, and previews rendered on the Mac check the other one. Nothing outside an app switches its appearance alone on macOS 27.2, and the projects' `defaults write -g AppleInterfaceStyle Dark` changed the developer's whole Mac.
+- `doctor` warns, for a project the apple set ships on the Mac, of each of Screen Recording, Accessibility and Automation of System Events that the terminal lacks, with where in System Settings to allow it: Accessibility's list there is Device Control and Data Access, which earlier macOS calls Accessibility. It reads macOS's answers without a prompt, and launches System Events hidden, since macOS answers for a running app only.
+- `ui.detect` reads the changes outside `Scripts/` and `.dev/`, the flow's tooling, which no screen shows. A candidate whose changes match only there needs no capture and no `--no-ui-reason`. In 3.1.0, every migration's candidate stopped on the old engine's deleted Swift under `Scripts/Tool`, where a line such as `state.timingsText(…)` matched the template's `Text\(`. A match elsewhere, a deleted line included, still counts.
+- Migration: none. A project can drop the Mac's steps from its `.dev/skills/validate-ui.md`, keeping what's its own, and its bump's install writes Codex's block with `XcodeGlob`.
+- `merged.sh` ticks the ticket's own task line: the first whose first link is the ticket's note, as the `writing-tickets` skill writes it after the title. It took the first task line that links the note, open or ticked, so a ticked to-do of the developer's whose answer linked the note left the ticket's own line open. A backlog with no such line is refused before anything changes, as one with no line was.
+- The `contracts` risk's `publicAPI` detector leaves a stored property's value out of its signature when it declares its type: the lines inside the brackets its `=` opens, binding by binding, while a line one closes on, where another binding may start, still counts. A change to the entries of a list such as the engine's `Tool.commands` or `Apple.commands`, a command's summary or a new command, read as a change to the engine's public API, since the list's brackets kept the signature open. A property whose type is inferred keeps its value in its signature, since the value gives the type.
+- `writing-tickets`: a ticket's acceptance criteria name its own outcome, never what the flow requires of every PR, such as its checks passing, or its `Changes/` file in the framework's own checkout, and a criterion that asks for what the process has since replaced follows the process, with a Comment saying so. A task line's first link is the ticket's note, which `merged.sh` finds it by.
+- Migration: none. A backlog line that links another note before the ticket's own, which the `writing-tickets` skill never writes, gets the ticket's link first.
+- `writing-tickets`: the developer may triage a needs-triage ticket combined with others into one new ticket, beside into `ready-for-agent` and dropped, as its Combining written tickets says. A needs-triage note it replaces gets a bullet in the new note's What to build that links it, where its what happened and evidence stay, and the comments carried from it end their headings with `(from [[<note>]])`. The new note's criteria and estimate are the ones the developer approves at the triage, since a needs-triage note has none. The process doc's run review names the outcome.
+- Migration: none.
+- `flow.sh start`'s usage says `--ticket` takes the ticket note's path: `--ticket <note's path> --context <spec's path>`. It says so in the AGENTS.md block, the process doc, the README, the flow page, and the commands' usage and next-step lines. A start whose `--ticket` has no note at its path is refused with `--ticket needs a note's path: no note is at <path>`. A `--context` with no file at its path, in `flow.sh` or `review.sh`, is refused with `--context needs a file's path: no file is at <path>`. A note given by its name thus shows the path it was read as.
+- Migration: none.
+- `writing-tickets`: a ticket triaged into `ready-for-agent` links the spec of the area its fix changes, in `spec:` and `Spec:` as its step 2 writes them. When no spec covers that area, it has neither line. The start's usage in the AGENTS.md block reads `--ticket <note's path> [--context <spec's path>]`, and the process doc passes the ticket's spec as context when the ticket links one.
+- Migration: none.
+
 ## 3.1.0
 
 Fixes from the audit of 3.0.0. No project migrates: `dev install` rewrites the AGENTS.md block and writes the new git hook, and a project that copied the template config before keeps its own steps.
