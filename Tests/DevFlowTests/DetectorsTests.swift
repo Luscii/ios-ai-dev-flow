@@ -130,6 +130,17 @@ struct DetectorsTests {
       }
     }
 
+    public enum Catalog {
+      public static let commands: [Entry] = [
+        Entry(name: "start", summary: "Starts a task"),
+        Entry(name: "stage", summary: "Sets a stage"),
+      ]
+
+      public static let aliases = [
+        "begin": "start",
+      ]
+    }
+
     public let legacy = 1 < 2
 
     public enum Gear {
@@ -451,10 +462,10 @@ struct DetectorsTests {
     #expect(
       api.ranges == [
         4...4, 5...5, 15...19, 23...25, 32...32, 34...34, 36...38, 42...46, 50...53, 57...62, 67...67, 69...69,
-        70...70, 76...76, 77...77, 78...78, 91...91, 93...93, 94...94,
+        70...70, 76...76, 77...77, 78...78, 91...91, 92...92, 97...99, 102...102, 104...104, 105...105,
       ]
     )
-    #expect(api.enums == ["TaskCommand", "Steps.Resolution", "Gear"])
+    #expect(api.enums == ["TaskCommand", "Steps.Resolution", "Catalog", "Gear"])
   }
 
   @Test func `an attribute attaches to the declaration below it, past comments and other attributes`() {
@@ -500,6 +511,20 @@ struct DetectorsTests {
     // A public enum's case, its associated values changed or the case removed, with the enum's header as it was
     #expect(try changed("case command(String, source: String)", "case command(String, source: String, at: Int)"))
     #expect(try changed("    case command(String, source: String)\n", ""))
+  }
+
+  @Test func `a typed property's value is no part of its signature, while an inferred type's value is`() throws {
+    let api = "Sources/Engine/API.swift"
+    let changed = { (old: String, new: String) in
+      try Self.changesAPI { $0.write(api, Self.api.replacing(old, with: new)) }
+    }
+    // An entry's summary changed, and an entry added, in the value of a property that declares its type
+    #expect(try changed("\"Sets a stage\"", "\"Sets a task's stage\"") == false)
+    let stage = "    Entry(name: \"stage\", summary: \"Sets a stage\"),\n"
+    #expect(try changed(stage, stage + "    Entry(name: \"note\", summary: \"Notes it\"),\n") == false)
+    // The declared type, and the value of a property whose type it gives
+    #expect(try changed("commands: [Entry] = [", "commands: [Entry?] = ["))
+    #expect(try changed("\"begin\": \"start\"", "\"begin\": 1"))
   }
 
   @Test func `a line that starts a declaration ends a signature its counts left open above it`() {

@@ -193,7 +193,7 @@ public enum MergedCommand {
 
     if Merged.taskLine(tasks.components(separatedBy: "\n"), note: Merged.name(note)) == nil {
       problems.append(
-        "No task line in \(backlog) links [[\(Merged.name(note))]], so the ticket can't be ticked: add the one the writing-tickets skill writes"
+        "No task line in \(backlog) has [[\(Merged.name(note))]] as its first link, so the ticket can't be ticked: add the one the writing-tickets skill writes"
       )
     }
     return problems
@@ -350,10 +350,12 @@ enum Merged {
     ((note as NSString).lastPathComponent as NSString).deletingPathExtension
   }
 
-  /// The first task line, open or ticked, that links the note: [[name]] or [[name|alias]]
+  /// The ticket's task line, open or ticked: the first whose first link is the note, [[name]] or [[name|alias]], as
+  /// the writing-tickets skill writes it after the title. A line that links the note after another, such as a
+  /// developer's to-do whose answer links it, is another's
   static func taskLine(_ lines: [String], note: String) -> Int? {
     lines.firstIndex {
-      $0.firstMatch(of: /^\s*- \[[ x]\][ ]/) != nil && ($0.contains("[[\(note)]]") || $0.contains("[[\(note)|"))
+      $0.firstMatch(of: /^\s*- \[[ x]\][ ]/) != nil && $0.firstMatch(of: /\[\[([^\]|]*)/)?.1 == Substring(note)
     }
   }
 

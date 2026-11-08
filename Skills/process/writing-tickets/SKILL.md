@@ -76,6 +76,8 @@ Spec: [[<spec-note-name>]]
 
 Mention the flag in "What to build" when the ticket works behind one.
 
+Acceptance criteria name the ticket's own outcome, never what the flow requires of every PR, such as its checks passing, or its `Changes/` file in the framework's own checkout: the flow already refuses a PR without them, and a criterion that repeats one goes stale when the process changes.
+
 A visual ticket's criteria say how it's validated: the text sizes, devices and appearances to check, for each item. They always include the default text size for a layout change, since a layout fixed for large sizes can regress there. With the apple set, its `validate-ui` skill builds the simulator check's matrix from these criteria. Without it, the screens are checked as `.dev/skills/opening-pr.md` says, against each criterion as written.
 
 **Findings from an audit**, such as a simulator pass over a screen, are triaged before they're written into a ticket:
@@ -94,6 +96,7 @@ Append one line per ticket to `## Tasks` in `<folder>-tasks.md`, inside its rele
 
 - `🆔` and `⛔` are the Tasks plugin's dependency fields. Ids are short kebab-case slugs, unique within the file. A line with no `⛔` can start immediately.
 - The plugin only reads its signifiers (priority, `🆔`, `⛔`, `✅`) from the end of the line, so the wikilink goes before them.
+- The note's link is the line's first: `merged.sh` ticks the first task line whose first link is the ticket's note, so another line that links the note later, such as a developer's answer, stays as it is.
 - Keep the title identical in the task line and the note. The task line is the index; the note is the ticket.
 
 ## Combining written tickets
@@ -116,7 +119,7 @@ A `Triage (dev-flow):` line is a dev-flow finding logged in the project's backlo
 ## Working from tickets
 
 - **Next ticket**: the frontier is the open task lines whose `⛔` ids are all checked, less the `Triage:` lines, whose tickets wait for the developer's triage. Work top to bottom within it.
-- **Fetching a ticket**: open the issue note (the task line links to it) and the spec it names. The developer normally names the ticket or pastes its task line.
+- **Fetching a ticket**: open the issue note (the task line links to it) and the spec it names. The developer normally names the ticket or pastes its task line. A criterion that asks for what the process has since replaced follows the process instead: say so in the ticket's Comments.
 - **Progress**: append decisions and findings under `## Comments` as `### YYYY-MM-DD — <topic>`.
 - **Too big**: if a ticket's estimate comes out over the size target, or the work heads past the limit, stop and propose a split before writing more code.
 - **Done**: when the developer says the PR merged, review the run first (`run-review` skill). Then `./Scripts/merged.sh` in its worktree marks its ticket done right away. It ticks the task line and appends `✅ YYYY-MM-DD` with the merge date, since the Tasks plugin only stamps boxes ticked inside Obsidian. It sets the note's `status:` to `done`, and appends the PR's counted size against the note's `estimate:` to its Comments. A PR without a ticket needs nothing. Never move done items to the archive yourself.

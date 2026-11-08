@@ -178,7 +178,8 @@ public struct ChangedFiles {
   /// of a public extension, and its identity is the names of the types and extensions around it and its own, joined
   /// by dots. A public protocol counts whole, as protocols(in:) reads it. A string or a comment across lines is
   /// skipped outside a signature, its brackets and braces uncounted, and inside one makes the rest of the file count:
-  /// read wide, never short.
+  /// read wide, never short. A stored property that declares its type ends on the line of its value's =, since the
+  /// value isn't its type, while one whose type is inferred keeps its value, which gives the type.
   static func signatures(in source: String) -> Signatures {
     let lines = source.components(separatedBy: "\n")
     var found = Signatures(ranges: protocols(in: source))
@@ -223,6 +224,7 @@ public struct ChangedFiles {
         (brackets, angles) = (0, 0)
       }
       // A line inside a signature, or inside an attribute's brackets, goes on with it
+      var valued = false
       if open == nil, attributes == nil || brackets <= 0 {
         if let match = declaration(trimmed) {
           let modifiers = Set(match.modifiers.split(separator: " ").map(String.init))
@@ -239,6 +241,8 @@ public struct ChangedFiles {
           let isCase = match.keyword == "case" && scope?.isEnum == true
           if (isPublic && match.keyword != "protocol") || isCase {
             open = (attributes ?? index, isCase ? names.joined(separator: ".") : nil)
+            // A stored property that declares its type after its name ends on its value's line
+            valued = ["let", "var"].contains(match.keyword) && trimmed.contains(#/\b(?:let|var)\s+\w+\s*:[^=]* =[^=]/#)
           }
           attributes = nil
         } else if trimmed.hasPrefix("@") {
@@ -295,7 +299,7 @@ public struct ChangedFiles {
       }
       // A line that leaves its return type, its constraints or its inheritance unfinished goes on below too
       let unfinished = code.trimmingCharacters(in: .whitespaces).contains(#/(->|,|:|&|==|\bwhere|\bsome|\bany)$/#)
-      let closed = brackets <= 0 && angles <= 0 && goesOn == false && unfinished == false
+      let closed = valued || (brackets <= 0 && angles <= 0 && goesOn == false && unfinished == false)
       if let signature = open, body || closed {
         found.ranges.append((signature.start + 1)...(index + 1))
         if let type = signature.type {
