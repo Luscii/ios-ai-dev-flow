@@ -1,0 +1,15 @@
+Kind: minor
+
+- `doctor` checks a pinned checkout against its pin before anything reads the framework's files, and a checkout behind it is the one problem it names, with its fix, `./Scripts/dev install`. A bump pulled without install runs the new version's tool on the version before's checkout, and doctor used to stop on a file that version lacks, as "The framework at …/checkouts/dev-flow has no Scripts/hooks/pre-merge-commit", before its own check of the checkout, which names the fix, could run.
+- `merged.sh` pulls the main checkout's `main` from `origin/main` in a project too, when the checkout has `main` checked out, as it did only in dev-flow's own. After a merge that changed `Scripts/Tool/Package.swift`, the thin package's pin, it then runs the main checkout's `install.sh`, saying so, so a session started there reads the new version's skills and process doc, not only its tool.
+  - A main checkout on another branch, or whose `main` can't fast-forward, is a warning with the commands to run, the install's included.
+- S5's `task.sh check` refuses, in a project and before any check runs, a commit that doesn't hold what `dev install` writes from its config and framework, such as the AGENTS.md block after a check added to `steps.check` without install, naming each file and `./Scripts/dev install`. A pinned checkout behind its pin is refused the same way. Before, the next worktree's install put the difference in another ticket's PR.
+- Migration: none. The bump's own install brings a project's committed setup up to its config, such as an AGENTS.md block that lists fewer checks than `steps.check`, and its PR commits the change.
+
+## History
+
+- **2026-11-08**: a framework bump reaches the main checkout, and S5 refuses a commit whose setup isn't what install writes, for the two gaps the adoption review of 2026-11-07 found, which the developer chose to fix in 3.2.0.
+  - A project's bump, pulled into its main checkout without install, ran the new version's tool, since the bootstrap keeps one build per version of the thin package's sources, which the merge's worktree had made, on the version before's checkout. A session started there read the old skills and process doc, and doctor stopped on a file the old version lacked before its own check of the checkout, which names the fix, ran. `merged.sh` pulled the main checkout only in dev-flow's own repository, and nothing resolved the pin there.
+  - A check added to a project's config without install left its AGENTS.md block behind on `main`, which the next worktree's install put in an unrelated ticket's PR. Doctor would have named it, but no stage runs doctor.
+  - Doctor stops at a checkout behind its pin rather than listing its other problems too, since each would compare the setup with the version before's files.
+  - S5 compares a project's setup only. The framework's own checkout has what install writes there checked by its suites, and a checkout with no framework linked, as the suites' stand-ins, was never installed.

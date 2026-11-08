@@ -594,6 +594,14 @@ output="$(dev_pinned doctor)"
 status=$?
 expect "doctor names a manifest pin the last resolve was not of" '[ "$status" -eq 1 ] \
   && grep -q "Scripts/Tool/Package.swift pins dev-flow 1.4.0, but the last resolve was of 1.3.0: run ./Scripts/dev install" <<< "$output"'
+# The version before may lack a file this one's setup reads, as 3.0.0's checkout lacked the pre-merge-commit hook
+# after a pull of the bump to 3.1.0: the checkout behind its pin is doctor's first problem, and none names that file
+rm "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow/Scripts/hooks/pre-merge-commit"
+output="$(dev_pinned doctor)"
+status=$?
+expect "doctor names a checkout behind its pin first, with install, and no file the version before lacks" \
+  '[ "$status" -eq 1 ] && ! grep -q "pre-merge-commit" <<< "$output" \
+    && grep -m 1 "❌" <<< "$output" | grep -qF "Scripts/Tool/Package.swift pins dev-flow 1.4.0, but the last resolve was of 1.3.0: run ./Scripts/dev install"'
 sed -i '' 's/exact: "1.4.0"/exact: "1.3.0"/' "$PROJECT/Scripts/Tool/Package.swift"
 printf '# Changelog\n\n## 1.1.0\n' > "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow/CHANGELOG.md"
 output="$(dev_pinned install)"

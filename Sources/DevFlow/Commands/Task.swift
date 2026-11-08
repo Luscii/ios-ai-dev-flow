@@ -247,12 +247,24 @@ public struct Task {
   }
 
   /// Runs the checks named, or every configured one, on the commit the worktree holds, recording each result
-  /// with that commit and its log, for S5. Fails on the first check that doesn't pass.
+  /// with that commit and its log, for S5. Fails on the first check that doesn't pass, and in a project before
+  /// any runs on a commit install would change.
   public func check(_ names: [String], state initial: TaskState) throws -> TaskState {
     var state = initial
     if headCommit() == "dirty" {
       throw Failure("Commit the changes first: checks run on a commit, so the candidate is exactly what they checked")
     }
+    // A project's commit holds what install writes from its config and framework, or the next worktree's install
+    // would put the difference in another ticket's PR
+    let drift = try Setup.drift(ctx)
+    guard drift.isEmpty else {
+      throw Failure(
+        "The commit doesn't hold what install writes from its config and framework:\n"
+          + drift.lazy.map { "- \($0)" }.joined(separator: "\n")
+          + "\nRun ./Scripts/dev install, then commit what it changes"
+      )
+    }
+
     let commit = ctx.headCommit ?? ""
     let configured = try Steps.checks(state.config)
     let names = names.isEmpty ? configured.compactMap { $0["name"].string } : names

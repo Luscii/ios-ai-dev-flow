@@ -129,9 +129,9 @@ hard rules:
   the merge commit with the version its `CHANGELOG.md` names first and pushes the tag,
   once per version: a release's PR writes its version with `changes.sh release`. Then it
   marks the ticket done in the vault, with its counted size against its estimate,
-  and removes the worktree and local branch. Here, it also writes the release on the
-  ticket's task line, "released as X.Y.Z (tagged <date> as `<sha>`, PR #N)", and
-  pulls `main` in the main checkout when it has `main` checked out. End your reply
+  and removes the worktree and local branch, then pulls `main` in the main checkout
+  when it has `main` checked out. Here, it also writes the release on the
+  ticket's task line, "released as X.Y.Z (tagged <date> as `<sha>`, PR #N)". End your reply
   by asking the developer to
   run `/compact`.
 - The generic skills (`Skills/process/`, `Skills/apple/`) and the process doc carry

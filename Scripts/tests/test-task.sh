@@ -950,6 +950,47 @@ status=$?
 expect "In a project, --no-changelog-reason is refused" test "$status" -eq 1 \
   -a -n "$(grep -F -- "--no-changelog-reason is for a branch of dev-flow's own checkout" <<< "$output")"
 
+# In a project, the checks run on a commit that holds what install writes from its config and framework, here this
+# repository's files: a config that changes it, as a check added without install, fails before any check runs,
+# naming the file and install, and passes once install's changes are committed. Every case above has no framework
+# linked, so nothing is compared. The case leaves the branch, its hooks and the link as it found them
+reset
+setup_head="$(git -C "$REPO" rev-parse HEAD)"
+FRAMEWORK="$(cd "$SCRIPTS/.." && pwd -P)"
+# install_setup: install on this repository's files, with the git hooks it sets off, and its changes committed
+install_setup() {
+  (cd "$REPO" && DEV_FLOW_PATH="$FRAMEWORK" ./Scripts/dev install > /dev/null 2>&1)
+  git -C "$REPO" config --unset core.hooksPath
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Set up on the framework"
+}
+install_setup
+task start --model claude-opus-5-5 --effort high > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+commit RaceScreen.swift "struct RaceScreen {}"
+task stage S4 active > /dev/null
+task stage S4 completed > /dev/null
+task stage S5 active > /dev/null
+output="$(task check)"
+status=$?
+expect "A project's checks pass on a commit that holds what install writes" test "$status" -eq 0 \
+  -a "$(state '.checks | length')" = "3"
+jq --arg dir "$TMP/checks" '.steps.check += [{name: "lint", command: "bash \($dir)/check"}]' "$CONFIG" > "$TMP/next.json" \
+  && mv "$TMP/next.json" "$CONFIG"
+output="$(task check)"
+status=$?
+expect "A config that changes what install writes, as a check added without install, fails before any check runs, naming the file and install" \
+  test "$status" -eq 1 -a "$(state '.checks | length')" = "3" \
+  -a -n "$(grep -F "AGENTS.md's dev-flow block differs from version" <<< "$output")" \
+  -a -n "$(grep -F "Run ./Scripts/dev install, then commit what it changes" <<< "$output")"
+install_setup
+output="$(task check)"
+status=$?
+expect "Once install's changes are committed, the checks run and pass" test "$status" -eq 0 \
+  -a "$(state '.checks | length')" = "6"
+rm "$REPO/.dev/framework"
+git -C "$REPO" reset --quiet --hard "$setup_head"
+
 # In the framework's own checkout, the branch adds its changelog entry, Changes/<branch>.md, which the candidate
 # reads as the release does, or says why it needs none. A release's branch, which deletes files and whose merge with
 # origin/main leaves none, needs none. The stand-in is the framework's while it has Sources/DevFlow/Tool.swift, and

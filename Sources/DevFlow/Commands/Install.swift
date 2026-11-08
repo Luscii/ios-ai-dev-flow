@@ -354,6 +354,40 @@ struct Setup {
     }
   }
 
+  /// The setup of the framework's files at that folder, once a pinned checkout is the pin's version: one behind its
+  /// pin holds the version before's files, which may lack one this version reads, as 3.0.0's lacked the
+  /// pre-merge-commit hook, so the checkout is the problem to name, with install, before anything reads them
+  static func current(_ ctx: Context, framework: String) throws -> Setup {
+    if framework == ctx.frameworkCheckout, let stale = Framework.staleCheckout(ctx) {
+      throw Failure(stale)
+    }
+    return try Setup(ctx, framework: framework)
+  }
+
+  /// What install would change in a project's checkout, which S5 refuses before its checks run: a config edit
+  /// without install leaves the AGENTS.md block behind, and the next worktree's install would put the change in
+  /// that ticket's PR. None before install linked a framework, nor in the framework's own checkout, whose suites
+  /// check what install writes there
+  static func drift(_ ctx: Context) throws -> [String] {
+    guard ctx.isFramework == false, let framework = ctx.framework else {
+      return []
+    }
+
+    return try current(ctx, framework: framework).problems()
+  }
+
+  /// What's wrong with what install writes, as doctor and S5 check it: an item, a link to a skill no configured set
+  /// holds, the AGENTS.md block outside the framework's own checkout, Claude's settings, and the flow's entries in
+  /// .mcp.json and .codex/config.toml
+  func problems() -> [String] {
+    let stale = staleSkills().map {
+      "\($0) links to a skill no configured set has at \(version): ./Scripts/dev install removes it, and a "
+        + "project that still uses the skill keeps a copy of its own there"
+    }
+    let block = isFramework ? nil : blockProblem()
+    return items.compactMap(problem) + stale + [block, settingsProblem()].compactMap(\.self) + mergeProblems()
+  }
+
   /// Writes an item when what's there differs, and says so. A project's own file where a link goes was refused
   /// before anything was written (owned())
   func write(_ item: Item) throws -> String? {
@@ -731,7 +765,7 @@ public enum DoctorCommand {
       )
     }
 
-    let setup = try Setup(ctx, framework: framework)
+    let setup = try Setup.current(ctx, framework: framework)
     if let override = ctx.frameworkOverride {
       Log.warning("A path override is in use, DEV_FLOW_PATH=\(override), not the pinned version")
     } else if framework != ctx.frameworkCheckout, ctx.isFramework == false {
@@ -739,15 +773,7 @@ public enum DoctorCommand {
         "The framework link points at \(framework), an override an earlier install left, not the pinned checkout"
       )
     }
-    var problems: [String] = []
-    if framework == ctx.frameworkCheckout, let stale = Framework.staleCheckout(ctx) {
-      problems.append(stale)
-    }
-    problems += setup.items.compactMap(setup.problem)
-    problems += setup.staleSkills().map {
-      "\($0) links to a skill no configured set has at \(setup.version): ./Scripts/dev install removes it, and a "
-        + "project that still uses the skill keeps a copy of its own there"
-    }
+    var problems = setup.problems()
     if ctx.git(["config", "core.hooksPath"]) != "Scripts/hooks" {
       problems.append("The git hooks aren't installed: core.hooksPath isn't Scripts/hooks")
     }
@@ -766,13 +792,6 @@ public enum DoctorCommand {
         "Steps: \(Steps.names.lazy.map { Steps.describe($0, config: config, ctx: ctx) }.joined(separator: "; "))"
       )
     }
-    if setup.isFramework == false, let problem = setup.blockProblem() {
-      problems.append(problem)
-    }
-    if let problem = setup.settingsProblem() {
-      problems.append(problem)
-    }
-    problems += setup.mergeProblems()
     if let latest = Framework.latestTag(of: framework, ctx) {
       let note = latest == setup.version ? "the latest" : "the latest tag is \(latest)"
       Log.info("dev-flow \(setup.version), \(note)")
@@ -799,7 +818,8 @@ public enum DoctorCommand {
     a link to a skill no configured set holds, an AGENTS.md block missing or of another version, a PR template
     differing from the version's, Claude's settings without the guardrails' hook, a .codex/config.toml without
     the version's block or with the flow's entries outside it, and, for the apple set, a .mcp.json without
-    Xcode's MCP server.
+    Xcode's MCP server. A pinned checkout behind its pin, as a pull of a bump without install leaves it, is
+    the one problem it names, before anything reads the version before's files.
     It reports the version against the latest tag, and a path override in use. It warns of what this computer
     lacks for the flow: mise, gh, the review command of each family the reviewers are of, signed in for codex and
     claude where a reviewer runs, in the environment DEV_FLOW_REVIEWER_ENV adds to, the vault the main

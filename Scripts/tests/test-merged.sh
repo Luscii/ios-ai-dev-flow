@@ -89,6 +89,12 @@ git init --quiet -b main "$MAIN"
 mkdir -p "$MAIN/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/merged.sh" "$SCRIPTS/pr-size.sh" "$SCRIPTS/review.sh" \
   "$SCRIPTS/publish.sh" "$MAIN/Scripts/"
+# Its install.sh stands in for the framework's: it logs where it ran, and on which commit
+cat > "$MAIN/Scripts/install.sh" <<STUB
+#!/bin/bash
+echo "install in \$(pwd -P) at \$(git rev-parse HEAD)" >> "$TMP/installs.log"
+STUB
+chmod +x "$MAIN/Scripts/install.sh"
 mkdir -p "$MAIN/.github" && cp "$SCRIPTS/../Templates/pull_request_template.md" "$MAIN/.github/"
 printf '.dev/\n.mcp.json\n' > "$MAIN/.gitignore"
 git -C "$MAIN" add -A
@@ -159,8 +165,16 @@ clean() {
   for branch in $(git -C "$MAIN" for-each-ref --format='%(refname:short)' refs/heads/feat/); do
     git -C "$MAIN" branch --quiet -D "$branch"
   done
-  rm -rf "$TMP/fake" "$TMP/after" && mkdir -p "$TMP/fake" "$TMP/after"
+  rm -rf "$TMP/fake" "$TMP/after" "$TMP/installs.log" && mkdir -p "$TMP/fake" "$TMP/after"
   vault
+}
+
+# bump <version>: the PR's commit that changes the thin package's pin, as a bump to that version does
+bump() {
+  mkdir -p "$WT/Scripts/Tool"
+  echo "// The thin package, pinned to $1" > "$WT/Scripts/Tool/Package.swift"
+  git -C "$WT" add -A
+  git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Move to $1"
 }
 
 # run <script> <args...>: one of the worktree's scripts, which a case's setup needs to pass
@@ -624,6 +638,57 @@ expect "Once it's released, each runs in turn, and both tickets end ticked once 
     && grep -qx "status: done" "$TMP/vault/summit/issues/race-splits-01-screen.md" \
     && grep -qx "status: done" "$TMP/vault/summit/issues/race-splits-02-export.md" \
     && [ ! -e "$FIRST_WT" ] && [ ! -e "$SECOND_WT" ]'
+
+# In a project too, the main checkout's main is pulled from origin/main, which the next worktree starts from, and a
+# merge that changed the thin package's pin runs the main checkout's install.sh after the pull, saying so, or the
+# pull would run the bump's tool on the version before's skills and doc. The main checkout is behind origin's main,
+# as the developer's merge on GitHub leaves it
+clean
+ready race-pull race-splits-01-screen 170
+merge
+git -C "$MAIN" checkout --quiet -B main HEAD~1
+output="$(merged)"
+status=$?
+expect "A project's main checkout is pulled from origin/main, and a merge that leaves the pin as it was installs nothing" \
+  '[ "$status" -eq 0 ] && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ ! -e "$TMP/installs.log" ] && gone'
+clean
+ready race-bump race-splits-01-screen 171
+bump 1.6.0
+merge
+git -C "$MAIN" checkout --quiet -B main HEAD~1
+output="$(merged)"
+status=$?
+expect "A merge that changed the pin runs the main checkout's install.sh once it's pulled, saying so" '[ "$status" -eq 0 ] \
+  && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ "$(cat "$TMP/installs.log")" = "install in $MAIN at $MERGE" ] \
+  && says "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: $MAIN/Scripts/install.sh" \
+  && gone'
+# A main checkout on another branch, or one whose main can't fast-forward, is named with the commands, the install's
+# after the pull's, and nothing runs there
+clean
+ready race-bump-elsewhere race-splits-01-screen 172
+bump 1.7.0
+merge
+git -C "$MAIN" checkout --quiet -b elsewhere HEAD~1
+output="$(merged)"
+status=$?
+expect "A main checkout on another branch is named with the pull and the install to run, and nothing runs" \
+  '[ "$status" -eq 0 ] && [ ! -e "$TMP/installs.log" ] && [ "$(git -C "$MAIN" branch --show-current)" = "elsewhere" ] \
+    && says "not main, so it wasn'"'"'t pulled: git -C $MAIN switch main && git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" \
+    && gone'
+git -C "$MAIN" checkout --quiet main
+git -C "$MAIN" branch --quiet -D elsewhere
+clean
+ready race-bump-diverged race-splits-01-screen 173
+bump 1.8.0
+merge
+git -C "$MAIN" checkout --quiet -B main HEAD~1
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Here only"
+output="$(merged)"
+status=$?
+expect "A main checkout that can't fast-forward is named with the pull and the install to run, and nothing runs" \
+  '[ "$status" -eq 0 ] && [ ! -e "$TMP/installs.log" ] \
+    && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" && gone'
+git -C "$MAIN" checkout --quiet -B main origin/main
 
 # The main checkout has no worktree to remove
 clean

@@ -109,7 +109,10 @@ The hard rules:
   `./Scripts/merged.sh` in its worktree. It checks the merge on GitHub and
   `origin/main` first, then records S10 with the after-merge step, marks the
   ticket done in the vault, with its counted size against its estimate, and
-  removes the worktree and local branch. End your reply by asking the developer
+  removes the worktree and local branch. Then it pulls `main` in the main
+  checkout when it has `main` checked out, and runs the main checkout's
+  `install.sh` after a merge that changed `Scripts/Tool/Package.swift`, or names
+  the commands to run when it can't pull. End your reply by asking the developer
   to run `/compact`. A release's validation and monitoring (S11–S12) have their
   own checklist (`task.sh --release`), and its run is reviewed the same way once
   S12 completes.
