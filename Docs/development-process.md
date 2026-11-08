@@ -174,7 +174,11 @@ These rules lived in one agent's memory until 1.6.0, where no other agent, model
 
 - **A decision that's the developer's** is asked as a question with two to four options, the recommended first, with the CLI's question tool where it has one, such as Claude's `AskUserQuestion`, and in the chat otherwise, one decision at a time. The question stands on its own, since the dialog may hide the chat around it.
 - **A worktree is addressed by absolute paths and `git -C`**, never by a leading `cd` in a call that changes files. A shell's directory may not carry over to the next call, and a `cd` that didn't run once wrote a worktree's change into the main checkout.
-- **A command that takes minutes**, such as the suites or a `flow.sh` that runs a review, runs as a background task where the CLI has one, such as Claude's `run_in_background`, and the agent waits for its notification that it ended. A long call in the foreground can stay listed as running in the Claude app after it ends, where the developer follows the session, and one past its time limit is moved to the background mid-run anyway.
+- **A command that can run past about ten seconds** runs as a background task where the CLI has one, such as Claude's `run_in_background`, and the agent waits for its notification that it ended. A call in the foreground can stay listed as running in the Claude app after it ends, where the developer follows the session, even one of 30 seconds, and one past its time limit is moved to the background mid-run anyway. The usual ones:
+  - `flow.sh` when it runs the S5 checks or a review;
+  - an S5 check run on its own: the suites, an app's build and test, and even `format.sh`, `lint.sh`, `swift build` and `swift test`, which take about ten to thirty seconds;
+  - `install.sh` and `doctor.sh` when they build the tool, about half a minute;
+  - `merged.sh` in an app, whose after-merge step deletes the worktree's DerivedData and simulators.
 - **A review ticket**, which changes no code, runs without `flow.sh`: it works in a detached worktree at `origin/main`, records its findings in the ticket's Comments, and proposes the tickets that fix them for the developer's approval.
 
 ### Task progress
