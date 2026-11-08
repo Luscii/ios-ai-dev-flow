@@ -61,7 +61,7 @@ public struct Task {
       throw Failure(
         kind == "release"
           ? "No task is saved for \(name). Start it with: task.sh start --release <version> --model <id> [--effort <level>]"
-          : "No task is saved for \(name). Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket>"
+          : "No task is saved for \(name). Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>"
       )
     }
 

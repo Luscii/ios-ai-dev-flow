@@ -53,7 +53,7 @@ public enum ReviewCommand {
 
         // From the folder the script runs in, as flow.sh, evidence.sh and publish.sh read theirs
         guard ctx.fileExists(ctx.absolute(value)) else {
-          throw Failure("--context needs a file: \(value)")
+          throw Failure("--context needs a file's path: no file is at \(ctx.absolute(value))")
         }
 
         context.append(ctx.absolute(value))

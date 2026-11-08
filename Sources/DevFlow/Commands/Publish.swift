@@ -339,7 +339,7 @@ public enum PublishCommand {
 
   static let usage = """
     Usage: publish.sh [--title <title>] [--body <file>] [--screenshot <capture id>[#<alt text>]]...
-                      [--ticket <note>]
+                      [--ticket <note's path>]
 
     Publishes the candidate S8 passed: pushes the branch, then opens its PR with --title and --body, the
     filled-in PR template, or updates the PR the task already has, or the branch's open PR when the task

@@ -61,7 +61,7 @@ public enum FlowCommand {
         default:
           let file = ctx.absolute(value)
           guard ctx.fileExists(file) else {
-            throw Failure("--context needs a file: \(value)")
+            throw Failure("--context needs a file's path: no file is at \(file)")
           }
 
           context.append(file)
@@ -102,12 +102,12 @@ public enum FlowCommand {
     if starting {
       // The ticket the task works, ready for an agent, or a chore's word that it has none, before anything is saved
       guard (ticket != nil) != noTicket else {
-        throw Failure("Name the task's ticket: --ticket <note>, or --no-ticket for a chore that has none")
+        throw Failure("Name the task's ticket: --ticket <note's path>, or --no-ticket for a chore that has none")
       }
 
       if let ticket {
         guard let text = try? String(contentsOfFile: ticket, encoding: .utf8) else {
-          throw Failure("--ticket needs a note: \(ticket)")
+          throw Failure("--ticket needs a note's path: no note is at \(ticket)")
         }
 
         let status = status(ofNote: text)
@@ -341,7 +341,7 @@ public enum FlowCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket> [--context <file>]...
+    Usage: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket> [--context <file>]...
                          [--no-hook --reason <why>]
            flow.sh [--model <id>] [--effort <level>] [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
