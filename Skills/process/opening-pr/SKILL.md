@@ -39,7 +39,7 @@ Every check must pass on the commit. A check that changes the sources doesn't pa
 
 A change is visual when anything a screen shows changes, not only its layout or styling: a flow (a sheet that no longer opens), a control's state (a timer that pauses), or a value now filled in, on every platform the app ships on (`./Scripts/config.sh platforms`). When unsure, treat it as visual.
 
-For a visual change, take the screenshots of each changed screen and state once the last change is committed, formatting included, with the `validate-ui` skill's subagent, in light and dark mode, with the relevant flags on. A platform beyond the iPhone takes its screenshots as `.dev/platforms.md` says. Check them against the `ux-design` skill's audit checklist, so the change looks like Apple built it: fix what fails and take them again, or note why it stays. Keep them, and the previews worth showing, right after taking them:
+For a visual change, take the screenshots of each changed screen and state once the last change is committed, formatting included, with the `validate-ui` skill's subagent, in light and dark mode, with the relevant flags on. A platform beyond the iPhone takes its screenshots as the `validate-ui` skill's Other platforms says. Check them against the `ux-design` skill's audit checklist, so the change looks like Apple built it: fix what fails and take them again, or note why it stays. Keep them, and the previews worth showing, right after taking them:
 
 ```bash
 ./Scripts/evidence.sh add simulator <image>... --caption "<what it shows>"
