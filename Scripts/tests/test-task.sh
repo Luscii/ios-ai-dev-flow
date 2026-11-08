@@ -762,6 +762,12 @@ output="$(task status --logged "$TMP/ticket.md")"
 status=$?
 expect "--logged and --nothing-to-log belong to run-review" test "$status" -eq 1 \
   -a -n "$(grep -F -- "--logged and --nothing-to-log record the run's review" <<< "$output")"
+cp "$TMP/ticket.md" "$TMP/summit-06-sync.md"
+output="$(task run-review --logged "$TMP/ticket.md" "$TMP/summit-06-sync.md")"
+status=$?
+expect "run-review refuses a note given without its own --logged, recording no review" test "$status" -eq 1 \
+  -a -n "$(grep -F "Give each note its own --logged, which $TMP/summit-06-sync.md lacks" <<< "$output")" \
+  -a "$(jq -s '[.[] | select(.kind == "review")] | length' "$RUNLOG")" = "0"
 cp "$TMP/ticket.md" "$TMP/summit-07-sync.md"
 (task run-review --logged "$TMP/summit-07-sync.md" > "$TMP/first.out"; echo "$?" > "$TMP/first.status") &
 (task run-review --nothing-to-log --reason "The record" > "$TMP/second.out"; echo "$?" > "$TMP/second.status") &

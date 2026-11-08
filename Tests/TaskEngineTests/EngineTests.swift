@@ -1412,7 +1412,7 @@ struct RunReviewTests {
     #expect(empty.outcome == "not reviewed")
     #expect(empty.reviewed == false)
     let neither = TaskError(
-      "Record the tickets the run's review logged, or that it logged none and what it looked at: run-review --logged <note>... or run-review --nothing-to-log --reason <what it looked at>"
+      "Record the tickets the run's review logged, or that it logged none and what it looked at: run-review --logged <note>, once for each note, or run-review --nothing-to-log --reason <what it looked at>"
     )
     #expect(throws: neither) { try empty.review(logged: [], nothing: "", at: at) }
     #expect(throws: neither) { try empty.review(logged: ["/vault/issues/a.md"], nothing: "The record", at: at) }

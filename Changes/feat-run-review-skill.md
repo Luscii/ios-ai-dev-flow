@@ -11,6 +11,7 @@ Kind: minor
   - it reviews the run before `merged.sh` when the developer says a PR merged, and a release's run once its S12 completes;
   - it asks only with findings;
   - the review never holds up the merge's record.
+- `task.sh run-review` refuses a value given without its own `--logged`, so no logged ticket goes unrecorded. Its help, its hint and its errors say to give one for each note.
 - Migration: none. Run `./Scripts/dev install` after the bump, for the skill's links and the AGENTS.md block.
 
 ## History
