@@ -16,5 +16,8 @@ approval_mode = "approve"
 [mcp_servers.xcode.tools.XcodeSwitchRunDestination]
 approval_mode = "approve"
 
+[mcp_servers.xcode.tools.XcodeGlob]
+approval_mode = "approve"
+
 [mcp_servers.xcode.tools.RenderPreview]
 approval_mode = "approve"

@@ -156,7 +156,8 @@ public struct Task {
   }
 
   /// The lines of the changes that ui.detect matches, each once, or none when the task's configuration has no
-  /// ui.detect: what tells the gate a screen may show the changes
+  /// ui.detect: what tells the gate a screen may show the changes. Files under Scripts/ and .dev/ are the flow's
+  /// tooling, which no screen shows, so it reads the changes outside them, where a deleted line still counts
   public func detectedUI(_ state: TaskState) throws -> [String] {
     guard let pattern = state.config["ui"]["detect"].string, pattern.isEmpty == false,
       let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
@@ -164,7 +165,7 @@ public struct Task {
       return []
     }
 
-    let changes = try changes() as NSString
+    let changes = try changes(outside: ["Scripts/", ".dev/"]) as NSString
     var lines: [String] = []
     for match in regex.matches(in: changes as String, range: NSRange(location: 0, length: changes.length)) {
       let line = changes.substring(with: changes.lineRange(for: NSRange(location: match.range.location, length: 0)))
@@ -480,15 +481,19 @@ public struct Task {
   }
 
   /// The changes since origin/main as a pattern of the configuration reads them: the paths changed, untracked ones
-  /// included, and the lines changed in Swift sources outside tests, each with its + or -
-  func changes() throws -> String {
+  /// included, and the lines changed in Swift sources outside tests, each with its + or -, all outside the folders
+  /// given, each a path from the root that ends in /
+  func changes(outside folders: [String] = []) throws -> String {
     guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
       throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
     }
 
-    let sources = ["*.swift", ":(exclude)*Tests/*"]
-    var changes = ctx.paths(["diff", "--name-only", "-z", base]).joined(separator: "\n") + "\n"
-    changes += ctx.paths(["ls-files", "-z", "-o", "--exclude-standard"]).joined(separator: "\n") + "\n"
+    // Pathspecs that only exclude leave out their folders from everything, as no pathspec would list it
+    let excluded = folders.map { ":(exclude)\($0)" }
+    let sources = ["*.swift", ":(exclude)*Tests/*"] + excluded
+    var changes = ctx.paths(["diff", "--name-only", "-z", base, "--"] + excluded).joined(separator: "\n") + "\n"
+    changes +=
+      ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + excluded).joined(separator: "\n") + "\n"
     let diff = ctx.git(["diff", "--no-ext-diff", base, "--"] + sources) ?? ""
     // The changed lines, without the headers that name each file's two sides, quoted for a path git quotes
     let headers = ["+++ b/", "--- a/", "+++ \"b/", "--- \"a/", "+++ /dev/null", "--- /dev/null"]

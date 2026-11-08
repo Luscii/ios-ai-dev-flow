@@ -831,9 +831,12 @@ public enum DoctorCommand {
     It reports the version against the latest tag, and a path override in use. It warns of what this computer
     lacks for the flow: mise, gh, the review command of each family the reviewers are of, signed in for codex and
     claude where a reviewer runs, in the environment DEV_FLOW_REVIEWER_ENV adds to, the vault the main
-    checkout's .dev/.env sets and its folder, and Xcode's permission when the project's agents use its MCP
-    server. It also warns of a project.vault in the config, which .dev/.env holds now, and notes when this computer
-    names no dev-flow vault, DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings, or one that isn't a folder.
+    checkout's .dev/.env sets and its folder, Xcode's permission when the project's agents use its MCP
+    server, and, for a project the apple set ships on the Mac, the terminal's Screen Recording, Accessibility
+    and Automation of System Events, which validate-ui's steps there need, read without asking for any, with
+    System Events launched hidden to answer. It also warns of a project.vault in the config, which .dev/.env
+    holds now, and notes when this computer names no dev-flow vault, DEV_FLOW_FRAMEWORK_VAULT in
+    ~/.config/dev-flow/settings, or one that isn't a folder.
     In the framework's own checkout, it checks what install writes there.
     """
 
@@ -920,7 +923,7 @@ public enum DoctorCommand {
         )
       }
     }
-    return warnings
+    return warnings + MacPermission.warnings(ctx)
   }
 
   /// What .dev/config.json lacks for the flow to run

@@ -1955,6 +1955,51 @@ cp "$TMP/workflow.json" "$CONFIG"
 git -C "$REPO" checkout --quiet chore/gates
 git -C "$REPO" branch --quiet -D chore/size-tests
 
+# ui.detect reads the changes outside Scripts/ and .dev/, the flow's tooling, which no screen shows. A match only
+# there, as each migration's deleted engine under Scripts/Tool matched Text\( with a line like this one, needs no
+# capture and no --no-ui-reason, while a deleted line elsewhere still does. The branch is off a main with both lines
+GATES_MAIN="$(git -C "$REPO" rev-parse origin/main)"
+TOOLING="$REPO/.dev/tasks/chore-tooling.json"
+git -C "$REPO" checkout --quiet -b tooling-main origin/main
+change Scripts/Tool/Sources/Engine/Show.swift "let line = state.timingsText(now)"
+printf 'struct Race {}\nlet title = Text("Race")\n' > "$REPO/SummitKit/Sources/SummitKit/Models/Race.swift"
+git -C "$REPO" add -f Scripts/Tool/Sources/Engine/Show.swift
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -am "An engine, and a race's title"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" checkout --quiet -b chore/tooling
+task start --model claude-opus-5-5 --effort high > /dev/null
+task classify routine --reason "A migration" > /dev/null
+task stage S4 active > /dev/null
+git -C "$REPO" rm --quiet Scripts/Tool/Sources/Engine/Show.swift
+change .dev/notes/RaceView.swift 'var body: some View { Text("Race") }'
+git -C "$REPO" add -f .dev/notes/RaceView.swift
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Drop the engine"
+to_candidate() {
+  for step in "stage S4 completed --no-tests --reason Tooling" "stage S5 active" "check" "stage S5 completed" \
+    "stage S6 active"; do
+    task $step > /dev/null
+  done
+}
+to_candidate
+output="$(task candidate --no-ui --reason "Only the flow's tooling changed")"
+status=$?
+expect "A match only under Scripts/ and .dev/ needs no capture and no --no-ui-reason" test "$status" -eq 0 \
+  -a "$(jq -r '.candidates[0].ui | "\(.applies) \(.reason) \(.detected // "none")"' "$TOOLING")" \
+  = "false Only the flow's tooling changed none"
+task back S4 --reason "The title goes too" > /dev/null
+printf 'struct Race {}\n' > "$REPO/SummitKit/Sources/SummitKit/Models/Race.swift"
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Drop the title"
+to_candidate
+output="$(task candidate --no-ui --reason "Only the flow's tooling changed")"
+status=$?
+expect "but a deleted line elsewhere still does" test "$status" -eq 1 -a "$(jq -r '.candidates | length' "$TOOLING")" = "1" \
+  -a -n "$(grep -F 'The changes match ui.detect, so a screen may show them: -let title = Text("Race"). Take' <<< "$output")"
+git -C "$REPO" reset --quiet --hard
+git -C "$REPO" checkout --quiet chore/gates
+git -C "$REPO" branch --quiet -D tooling-main chore/tooling
+git -C "$REPO" push --quiet --force origin "$GATES_MAIN:main"
+rm -rf "$TOOLING" "$REPO/.dev/tasks/chore-tooling"
+
 # A candidate without UI whose changes ui.detect matches says what keeps every screen the same
 gates_task
 printf 'struct RaceRow: View {\n  var body: some View { Text("Races") }\n}\n\n#Preview { RaceRow() }\n' \
