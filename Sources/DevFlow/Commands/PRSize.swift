@@ -17,8 +17,10 @@ public enum CountedFiles {
       return false
     }
     // What the project leaves out, such as demo fixtures: the Dev datasets, the demo history, the previews'
-    // sample data
-    if project.uncounted.contains(where: { path.hasPrefix($0) }) {
+    // sample data, by a prefix or a pattern
+    if project.uncounted.contains(where: { path.hasPrefix($0) })
+      || project.uncountedPatterns.contains(where: { matches(path, $0) })
+    {
       return false
     }
     // Generated: Sourcery mocks and SwiftGen strings

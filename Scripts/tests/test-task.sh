@@ -379,6 +379,21 @@ configure '.size.counted = "("'
 refused "A size pattern that doesn't compile is refused at the start" \
   "size.counted in .dev/config.json isn't a pattern the size count can match: (" --model claude-opus-5-5 --effort high
 reset
+configure '.size.uncounted += [{pattern: "("}]'
+refused "An uncounted pattern that doesn't compile is refused at the start" \
+  'size.uncounted[2] in .dev/config.json is neither a path prefix nor {"pattern": <a pattern the size count can match>}' \
+  --model claude-opus-5-5 --effort high
+reset
+configure '.size.uncounted += [{patern: "^AlphaKit/"}]'
+refused "An uncounted entry that's neither a prefix nor a pattern is refused at the start" \
+  "size.uncounted[2] in .dev/config.json is neither a path prefix nor" --model claude-opus-5-5 --effort high
+reset
+configure '.size.uncounted += [{pattern: "^[A-Za-z]+Kit/SourceryTemplates/"}]'
+output="$(task start --model claude-opus-5-5 --effort high)"
+status=$?
+expect "An uncounted pattern beside the prefixes starts the task" test "$status" -eq 0 \
+  -a "$(state '.config.size.uncounted[2].pattern')" = "^[A-Za-z]+Kit/SourceryTemplates/"
+reset
 echo "{" > "$CONFIG"
 refused "A broken configuration is refused" "" --model claude-opus-5-5 --effort high
 
