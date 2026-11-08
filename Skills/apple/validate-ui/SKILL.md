@@ -115,16 +115,18 @@ The Mac's steps need three permissions of the terminal, the app the agent's shel
 
 ```bash
 ./Scripts/build.sh --mac
-./Scripts/run.sh --mac    # opens the built app
+A=$(./Scripts/run.sh --mac | sed -n 's/^.*App path: //p')   # opens the built app, and gives the bundle it opened
 B=$(./Scripts/config.sh devBundleID)   # the Dev build's bundle id, its Mac app's too
-# The app's front window, from the window server, which needs no permission
-W=$(osascript -l JavaScript -e "ObjC.import('AppKit'); ObjC.import('CoreGraphics'); var p = \$.NSRunningApplication.runningApplicationsWithBundleIdentifier('$B').firstObject.processIdentifier; ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(\$.kCGWindowListOptionOnScreenOnly, 0))).find(function (w) { return w.kCGWindowOwnerPID === p && w.kCGWindowLayer === 0; }).kCGWindowNumber")
+# The instance opened from that bundle, once it's up (0 before), since run.sh leaves an older one running
+P=$(osascript -l JavaScript -e "ObjC.import('AppKit'); var a = \$.NSRunningApplication.runningApplicationsWithBundleIdentifier('$B'), p = 0; for (var i = 0; i < a.count; i++) { if (a.objectAtIndex(i).bundleURL.path.stringByResolvingSymlinksInPath.js === \$('$A').stringByResolvingSymlinksInPath.js) { p = a.objectAtIndex(i).processIdentifier; } } p")
+# Its front window, from the window server, which needs no permission
+W=$(osascript -l JavaScript -e "ObjC.import('CoreGraphics'); ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(\$.kCGWindowListOptionOnScreenOnly, 0))).find(function (w) { return w.kCGWindowOwnerPID === $P && w.kCGWindowLayer === 0; }).kCGWindowNumber")
 screencapture -o -l "$W" <screenshots>/mac-<what>.png    # Screen Recording
 # A narrow window, through System Events: Accessibility and Automation
-osascript -e "tell application \"System Events\" to tell (first process whose bundle identifier is \"$B\") to set size of window 1 to {700, 600}"
+osascript -e "tell application \"System Events\" to tell (first process whose unix id is $P) to set size of window 1 to {700, 600}"
 ```
 
-Check the default window size, a narrow one, the sidebar collapsed where the screen has one, and the menus and keyboard shortcuts the change touches, which System Events clicks and presses in the app's process (`click menu item …`, `keystroke …`). Keep the screenshots as the simulator's, with `./Scripts/evidence.sh add simulator <image>... --caption "<what it shows, on the Mac>" --sources <path>...`. The app shows the Mac's own appearance: nothing outside an app switches its appearance alone, and no step switches the developer's whole Mac, so the other appearance is checked in previews rendered on the Mac (see Previews first).
+Check the default window size, a narrow one, the sidebar collapsed where the screen has one, and the menus and keyboard shortcuts the change touches, which System Events clicks and presses in that process (`click menu item …`, `keystroke …`). Keep the screenshots as the simulator's, with `./Scripts/evidence.sh add simulator <image>... --caption "<what it shows, on the Mac>" --sources <path>...`. The app shows the Mac's own appearance: nothing outside an app switches its appearance alone, and no step switches the developer's whole Mac, so the other appearance is checked in previews rendered on the Mac (see Previews first).
 
 ## Checklist for a UI validation pass
 
