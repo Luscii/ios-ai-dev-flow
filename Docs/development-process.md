@@ -70,7 +70,7 @@ A PR's size is its added lines of **logic and infrastructure**, counted against 
 Nothing else counts:
 
 - Tests: anything in a `Tests` or `tests` folder, or in one named like `KitTests`, and the paths the config's `size.tests` pattern matches, such as a package of helpers only tests use
-- Demo fixtures: the folders the config's `size.uncounted` lists, such as datasets only a debug build loads, or the previews' sample data
+- Demo fixtures, and anything else the config's `size.uncounted` lists: each entry a path prefix, such as a folder of datasets only a debug build loads or of the previews' sample data, or `{"pattern": "<pattern>"}`, a pattern over the paths from the root as `size.tests` is, such as one for every Kit's folder of datasets
 - Generated files: anything in a `Generated/` folder (Sourcery mocks and SwiftGen strings)
 - Frozen model snapshots, kept for a schema migration: the paths the config's `size.snapshots` pattern matches
 - Localizations, other docs (such as the README and the App Store texts), asset catalogs, images, and any other file

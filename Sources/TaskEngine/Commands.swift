@@ -53,6 +53,15 @@ extension TaskState {
         )
       }
     }
+    // Nor would an entry of size.uncounted that's neither a path prefix nor such a pattern, as {"pattern": …}
+    for (index, entry) in config["size"]["uncounted"].elements.enumerated() where entry.string == nil {
+      let pattern = Array(entry.fields.keys) == ["pattern"] ? entry["pattern"].string : nil
+      if pattern.flatMap({ try? NSRegularExpression(pattern: $0) }) == nil {
+        throw TaskError(
+          "size.uncounted[\(index)] in .dev/config.json is neither a path prefix nor {\"pattern\": <a pattern the size count can match>}"
+        )
+      }
+    }
     // Nor would publish's Flags rule, with a flags that lacks its enum or the call a gate reads one with
     let flags = config["flags"]
     if flags != .null, ["type", "gate"].contains(where: { flags[$0].string?.isEmpty != false }) {

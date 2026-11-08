@@ -27,6 +27,7 @@ public struct Project: Sendable {
     sizeTarget = size["target"].int ?? 300
     sizeLimit = size["limit"].int ?? 500
     uncounted = size["uncounted"].elements.compactMap(\.string)
+    uncountedPatterns = size["uncounted"].elements.compactMap { $0["pattern"].string }
     tests = size["tests"].string
     counted = size["counted"].string
     snapshots = size["snapshots"].string
@@ -68,6 +69,9 @@ public struct Project: Sendable {
   public let sizeLimit: Int
   /// Path prefixes the size count leaves out beyond the general rules, such as demo fixtures
   public let uncounted: [String]
+  /// The patterns of size.uncounted's {"pattern": …} entries, over the paths from the root as tests is, whose
+  /// matches the size count leaves out too, such as any Kit's copy of one template
+  public let uncountedPatterns: [String]
   /// A pattern over the paths of tests, or of helpers only tests use, beyond Tests, tests and KitTests folders
   public let tests: String?
   /// A pattern over the paths that count whatever their kind, such as the prompts a package ships with

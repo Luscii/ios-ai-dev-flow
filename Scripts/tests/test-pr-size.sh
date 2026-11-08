@@ -124,6 +124,23 @@ lines 12 > Templates/AGENTS.md
 lines 40 > Templates/Tool/Tests/ToolTests/ToolTests.swift
 check "A template size.counted names counts whatever its kind, and a test under it doesn't" 0 12 ./Scripts/pr-size.sh
 
+# An entry of size.uncounted that's a pattern leaves out every path it matches, such as any Kit's copy of one
+# template, beside the prefixes, which still leave out what they start
+new_repo
+jq '.size.uncounted += [{pattern: "^[A-Za-z]+Kit/SourceryTemplates/"}]' .dev/config.json > .dev/next.json \
+  && mv .dev/next.json .dev/config.json
+commit_all "Uncount any Kit's templates" && git update-ref refs/remotes/origin/main HEAD
+mkdir -p AlphaKit/SourceryTemplates BetaKit/SourceryTemplates Tools/SourceryTemplates AlphaKit/Sources/AlphaKit \
+  DataKit/Sources/DataKit/Services/DebugSeed ModelPreviewKit/Sources/ModelPreviewKit
+lines 432 > AlphaKit/SourceryTemplates/AutoMockable.stencil
+lines 432 > BetaKit/SourceryTemplates/AutoMockable.stencil
+lines 1000 > DataKit/Sources/DataKit/Services/DebugSeed/DebugNewRecipe.swift
+lines 1000 > ModelPreviewKit/Sources/ModelPreviewKit/SampleData.swift
+lines 5 > Tools/SourceryTemplates/AutoMockable.stencil
+lines 7 > AlphaKit/Sources/AlphaKit/Alpha.swift
+check "A pattern in size.uncounted leaves out two Kits' folders it matches, beside the prefixes, and counts what it doesn't match" \
+  0 12 ./Scripts/pr-size.sh
+
 new_repo
 git rm -q Kit/Sources/Kit/Big.swift
 check "deletions are free" 0 0 ./Scripts/pr-size.sh
