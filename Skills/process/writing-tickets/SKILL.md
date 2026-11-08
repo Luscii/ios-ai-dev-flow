@@ -104,6 +104,7 @@ Append one line per ticket to `## Tasks` in `<folder>-tasks.md`, inside its rele
 To bring written tickets up to the range of step 1, from 150 lines to the size target, propose the combined breakdown in chat as in step 1, with the tickets each new one replaces, and wait for approval. Then:
 
 - Write one new note per combined ticket, carrying every acceptance criterion and comment of the notes it replaces, with the combined estimate as its `estimate:`, and give it its own task line and `🆔`.
+- A needs-triage note it replaces gets a bullet in the new note's What to build that links it, where its what happened and evidence stay, and the comments carried from it end their headings with `(from [[<note>]])`. It has no criteria or `estimate:`, so the new note's are the ones the developer approves at the triage.
 - Set each replaced note's `status:` to `superseded`, add `Superseded by [[<new-note>]].` under its title, and remove its task line.
 - Point every `⛔` that named a replaced id at the new id, including the release and launch lines.
 
@@ -112,6 +113,7 @@ To bring written tickets up to the range of step 1, from 150 lines to the size t
 A run's review (`run-review` skill) writes each finding the developer chose to log as a ticket with `status: needs-triage`: what happened and its evidence, with no acceptance criteria or estimate yet, and a `Triage:` task line at the end of `## Tasks`. No agent starts one, and `flow.sh start` refuses it. Only the developer triages it, and an agent edits it at their word:
 
 - **Into `ready-for-agent`**: the note gains its "What to build", acceptance criteria and `estimate:` as step 2 writes them, keeping what happened and its evidence. Its task line takes its prefix, priority, blockers and release group as step 3 writes them.
+- **Combined**: with other tickets into one new ticket, as [Combining written tickets](#combining-written-tickets) says, when its fix measures below 150 lines, which step 1 combines with work in the same area.
 - **Dropped**: its `status:` becomes `dropped`, with the developer's reason under its Comments, and its task line is removed.
 
 A `Triage (dev-flow):` line is a dev-flow finding logged in the project's backlog, on a computer that names no folder for dev-flow's notes. Its note and line move to dev-flow's backlog when the developer triages it.
