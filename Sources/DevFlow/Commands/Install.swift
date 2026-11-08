@@ -366,10 +366,18 @@ struct Setup {
 
   /// What install would change in a project's checkout, which S5 refuses before its checks run: a config edit
   /// without install leaves the AGENTS.md block behind, and the next worktree's install would put the change in
-  /// that ticket's PR. None before install linked a framework, nor in the framework's own checkout, whose suites
-  /// check what install writes there
+  /// that ticket's PR. A thin package with no framework linked was never set up, so it's refused. None in a checkout
+  /// with neither, as the suites' stand-ins, nor in the framework's own, whose suites check what install writes there
   static func drift(_ ctx: Context) throws -> [String] {
-    guard ctx.isFramework == false, let framework = ctx.framework else {
+    guard ctx.isFramework == false else {
+      return []
+    }
+    guard let framework = ctx.framework else {
+      if ctx.fileExists("\(ctx.root)/Scripts/Tool/Package.swift") {
+        throw Failure(
+          "No framework is linked at \(ctx.relative(ctx.frameworkLink)), so the setup can't be compared with what install writes: run ./Scripts/dev install"
+        )
+      }
       return []
     }
 

@@ -952,8 +952,9 @@ expect "In a project, --no-changelog-reason is refused" test "$status" -eq 1 \
 
 # In a project, the checks run on a commit that holds what install writes from its config and framework, here this
 # repository's files: a config that changes it, as a check added without install, fails before any check runs,
-# naming the file and install, and passes once install's changes are committed. Every case above has no framework
-# linked, so nothing is compared. The case leaves the branch, its hooks and the link as it found them
+# naming the file and install, and passes once install's changes are committed. Every case above has neither a
+# framework linked nor a thin package, so nothing is compared. The case leaves the branch, its hooks and the link as
+# it found them
 reset
 setup_head="$(git -C "$REPO" rev-parse HEAD)"
 FRAMEWORK="$(cd "$SCRIPTS/.." && pwd -P)"
@@ -988,7 +989,15 @@ output="$(task check)"
 status=$?
 expect "Once install's changes are committed, the checks run and pass" test "$status" -eq 0 \
   -a "$(state '.checks | length')" = "6"
+# A thin package pins the framework install links, so a project's checkout without the link was never set up
+mkdir -p "$REPO/Scripts/Tool" && echo "// swift-tools-version: 6.0" > "$REPO/Scripts/Tool/Package.swift"
 rm "$REPO/.dev/framework"
+output="$(task check)"
+status=$?
+expect "A thin package with no framework linked fails before any check runs, naming the link and install" \
+  test "$status" -eq 1 -a "$(state '.checks | length')" = "6" \
+  -a -n "$(grep -F "No framework is linked at .dev/framework, so the setup can't be compared with what install writes: run ./Scripts/dev install" <<< "$output")"
+rm -r "$REPO/Scripts/Tool"
 git -C "$REPO" reset --quiet --hard "$setup_head"
 
 # In the framework's own checkout, the branch adds its changelog entry, Changes/<branch>.md, which the candidate

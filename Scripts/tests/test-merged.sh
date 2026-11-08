@@ -177,6 +177,15 @@ bump() {
   git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Move to $1"
 }
 
+# unbump: origin's main and the main checkout's without the thin package again, so the next worktree, with no
+# framework linked, isn't refused its checks as a project install never set up
+unbump() {
+  git -C "$MAIN" checkout --quiet -B main origin/main
+  git -C "$MAIN" rm --quiet -r Scripts/Tool
+  git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "No thin package"
+  git -C "$MAIN" push --quiet origin main
+}
+
 # run <script> <args...>: one of the worktree's scripts, which a case's setup needs to pass
 run() {
   (cd "$WT" && "./Scripts/$1" "${@:2}" > "$TMP/setup.out" 2>&1) || {
@@ -662,6 +671,7 @@ expect "A merge that changed the pin runs the main checkout's install.sh once it
   && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ "$(cat "$TMP/installs.log")" = "install in $MAIN at $MERGE" ] \
   && says "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: $MAIN/Scripts/install.sh" \
   && gone'
+unbump
 # A main checkout on another branch, or one whose main can't fast-forward, is named with the commands, the install's
 # after the pull's, and nothing runs there
 clean
@@ -677,6 +687,7 @@ expect "A main checkout on another branch is named with the pull and the install
     && gone'
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D elsewhere
+unbump
 clean
 ready race-bump-diverged race-splits-01-screen 173
 bump 1.8.0
@@ -688,7 +699,7 @@ status=$?
 expect "A main checkout that can't fast-forward is named with the pull and the install to run, and nothing runs" \
   '[ "$status" -eq 0 ] && [ ! -e "$TMP/installs.log" ] \
     && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" && gone'
-git -C "$MAIN" checkout --quiet -B main origin/main
+unbump
 
 # The main checkout has no worktree to remove
 clean
