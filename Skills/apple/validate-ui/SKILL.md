@@ -75,6 +75,8 @@ xcrun simctl install "$P" "$PRODUCTS/$(./Scripts/config.sh configuration)-iphone
 xcrun simctl launch --terminate-running-process "$P" "$(./Scripts/config.sh devBundleID)"
 ```
 
+A check a ticket's criteria give the iPad runs on this checkout's iPad simulator, an iPad Pro that `./Scripts/simulators.sh ipad` names and creates on first use, `<name> iPad` in the main checkout and `<name> <worktree> iPad` in a worktree, and that the worktree's clean-up deletes with its others: `./Scripts/run.sh --simulator "$(./Scripts/simulators.sh ipad)"`, or `P=$(./Scripts/simulators.sh ipad --udid)` in the commands above.
+
 To launch it with a development flag on without `run.sh`, pass the flag in the variable the app reads at launch, named after the config's prefix (`./Scripts/config.sh environmentPrefix`): `SIMCTL_CHILD_<prefix>_DEVELOPMENT_FLAGS=<name> xcrun simctl launch …`.
 
 ## Test data
