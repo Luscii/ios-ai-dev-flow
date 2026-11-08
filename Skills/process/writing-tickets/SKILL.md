@@ -112,7 +112,7 @@ To bring written tickets up to the range of step 1, from 150 lines to the size t
 
 A run's review (`run-review` skill) writes each finding the developer chose to log as a ticket with `status: needs-triage`: what happened and its evidence, with no acceptance criteria or estimate yet, and a `Triage:` task line at the end of `## Tasks`. No agent starts one, and `flow.sh start` refuses it. Only the developer triages it, and an agent edits it at their word:
 
-- **Into `ready-for-agent`**: the note gains its "What to build", acceptance criteria and `estimate:` as step 2 writes them, keeping what happened and its evidence. Its task line takes its prefix, priority, blockers and release group as step 3 writes them.
+- **Into `ready-for-agent`**: the note gains its "What to build", acceptance criteria and `estimate:` as step 2 writes them, keeping what happened and its evidence. It links the spec of the area its fix changes, in `spec:` and `Spec:` as step 2 writes them, or has neither line when no spec covers that area. Its task line takes its prefix, priority, blockers and release group as step 3 writes them.
 - **Combined**: with other tickets into one new ticket, as [Combining written tickets](#combining-written-tickets) says, when its fix measures below 150 lines, which step 1 combines with work in the same area.
 - **Dropped**: its `status:` becomes `dropped`, with the developer's reason under its Comments, and its task line is removed.
 
