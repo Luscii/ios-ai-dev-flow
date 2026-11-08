@@ -1,6 +1,6 @@
 ---
 name: writing-tickets
-description: Split a spec into tickets that each land as one PR — propose the breakdown, then after approval write ticket notes in the vault's issues/ folder and task lines in the project's backlog. Also covers combining written tickets into bigger ones, fetching a ticket, finding the next one, logging progress on it, and marking it done when its PR merges. Use when the developer says "break this into tickets", "create the tickets", "split the spec", "combine the tickets", "re-slice the tickets", "what's the next ticket", "fetch the ticket", "work on <ticket>", "the PR is merged", or right after a spec note is written.
+description: Split a spec into tickets that each land as one PR — propose the breakdown, then after approval write ticket notes in the vault's issues/ folder and task lines in the project's backlog. Also covers combining written tickets into bigger ones, triaging a needs-triage ticket, fetching a ticket, finding the next one, logging progress on it, and marking it done when its PR merges. Use when the developer says "break this into tickets", "create the tickets", "split the spec", "combine the tickets", "re-slice the tickets", "triage the tickets", "what's the next ticket", "fetch the ticket", "work on <ticket>", "the PR is merged", or right after a spec note is written.
 ---
 
 # Writing Tickets
@@ -72,6 +72,8 @@ Spec: [[<spec-note-name>]]
 
 `estimate:` is the ticket's estimate in counted lines, a whole number, from the breakdown the developer approved in step 1. `merged.sh` sets the PR's counted size against it when the PR merges.
 
+`status:` is `ready-for-agent`, the only one `flow.sh start` takes. A run's review writes `needs-triage` instead, for a ticket the developer triages first (see [Triaging](#triaging)).
+
 Mention the flag in "What to build" when the ticket works behind one.
 
 A visual ticket's criteria say how it's validated: the text sizes, devices and appearances to check, for each item. They always include the default text size for a layout change, since a layout fixed for large sizes can regress there. With the apple set, its `validate-ui` skill builds the simulator check's matrix from these criteria. Without it, the screens are checked as `.dev/skills/opening-pr.md` says, against each criterion as written.
@@ -102,10 +104,19 @@ To bring written tickets up to the range of step 1, from 150 lines to the size t
 - Set each replaced note's `status:` to `superseded`, add `Superseded by [[<new-note>]].` under its title, and remove its task line.
 - Point every `⛔` that named a replaced id at the new id, including the release and launch lines.
 
+## Triaging
+
+A run's review (`run-review` skill) writes each finding the developer chose to log as a ticket with `status: needs-triage`: what happened and its evidence, with no acceptance criteria or estimate yet, and a `Triage:` task line at the end of `## Tasks`. No agent starts one, and `flow.sh start` refuses it. Only the developer triages it, and an agent edits it at their word:
+
+- **Into `ready-for-agent`**: the note gains its "What to build", acceptance criteria and `estimate:` as step 2 writes them, keeping what happened and its evidence. Its task line takes its prefix, priority, blockers and release group as step 3 writes them.
+- **Dropped**: its `status:` becomes `dropped`, with the developer's reason under its Comments, and its task line is removed.
+
+A `Triage (dev-flow):` line is a dev-flow finding logged in the project's backlog, on a computer that names no folder for dev-flow's notes. Its note and line move to dev-flow's backlog when the developer triages it.
+
 ## Working from tickets
 
-- **Next ticket**: the frontier is the open task lines whose `⛔` ids are all checked. Work top to bottom within it.
+- **Next ticket**: the frontier is the open task lines whose `⛔` ids are all checked, less the `Triage:` lines, whose tickets wait for the developer's triage. Work top to bottom within it.
 - **Fetching a ticket**: open the issue note (the task line links to it) and the spec it names. The developer normally names the ticket or pastes its task line.
 - **Progress**: append decisions and findings under `## Comments` as `### YYYY-MM-DD — <topic>`.
 - **Too big**: if a ticket's estimate comes out over the size target, or the work heads past the limit, stop and propose a split before writing more code.
-- **Done**: when the developer says the PR merged, `./Scripts/merged.sh` in its worktree marks its ticket done right away. It ticks the task line and appends `✅ YYYY-MM-DD` with the merge date, since the Tasks plugin only stamps boxes ticked inside Obsidian. It sets the note's `status:` to `done`, and appends the PR's counted size against the note's `estimate:` to its Comments. A PR without a ticket needs nothing. Never move done items to the archive yourself.
+- **Done**: when the developer says the PR merged, review the run first (`run-review` skill). Then `./Scripts/merged.sh` in its worktree marks its ticket done right away. It ticks the task line and appends `✅ YYYY-MM-DD` with the merge date, since the Tasks plugin only stamps boxes ticked inside Obsidian. It sets the note's `status:` to `done`, and appends the PR's counted size against the note's `estimate:` to its Comments. A PR without a ticket needs nothing. Never move done items to the archive yourself.

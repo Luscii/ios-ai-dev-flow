@@ -387,7 +387,7 @@ public struct Task {
     Log.info("The run's review: \(log.outcome)")
     if recordable, log.reviewed == false {
       Log.write(
-        "Record it once reviewed: task.sh run-review --logged <ticket note>..., or --nothing-to-log --reason <what it looked at>"
+        "Record it once reviewed: task.sh run-review --logged <ticket note>, once for each note, or --nothing-to-log --reason <what it looked at>"
       )
     }
   }
@@ -627,8 +627,12 @@ public enum TaskCommand {
     }
     if logged.isEmpty == false || nothingToLog, command != "run-review" {
       throw Failure(
-        "--logged and --nothing-to-log record the run's review: run-review --logged <note>..., or run-review --nothing-to-log --reason <what it looked at>"
+        "--logged and --nothing-to-log record the run's review: run-review --logged <note>, once for each note, or run-review --nothing-to-log --reason <what it looked at>"
       )
+    }
+    // A note after another's --logged would go unrecorded, and the review is recorded once
+    if command == "run-review", let stray = positional.first {
+      throw Failure("Give each note its own --logged, which \(stray) lacks: run-review --logged <note> --logged <note>")
     }
     let task = try Task.current(release: release, ctx)
 
@@ -1008,9 +1012,10 @@ public enum TaskCommand {
       timings [--summary]                      Where the task's time went: each stage, the reviews, the checks, and
                                                waiting on the developer, replayed from its events. --summary is one line
       note "<what happened>"                   Note at once what broke or needed a workaround, for the run's review
-      run-review [--logged <note>... | --nothing-to-log --reason <what it looked at>]
+      run-review [--logged <note> [--logged <note>]... | --nothing-to-log --reason <what it looked at>]
                                                List the run's notes and anomalies, or record its review once: the
-                                               tickets it logged, or none. merged.sh writes it in the ticket's note
+                                               tickets it logged, a --logged for each note, or none. merged.sh writes
+                                               it in the ticket's note
       path                                     Print where the task's state is saved
       reviewer                                 Print the reviewer the saved settings choose, for review.sh
 

@@ -39,7 +39,7 @@ expect() {
 
 # The sets and their skills, as the spec names them
 output="$(ls "$REPO/Skills/process" | tr '\n' ' ')"
-expect "the process set holds its skills" '[ "$output" = "opening-pr roadmap sync-worktrees writing-spec writing-tickets " ]'
+expect "the process set holds its skills" '[ "$output" = "opening-pr roadmap run-review sync-worktrees writing-spec writing-tickets " ]'
 output="$(ls "$REPO/Skills/apple" | tr '\n' ' ')"
 expect "the apple set holds its skills" '[ "$output" = "bump-version deploy-device release-notes run-tests ux-design validate-ui " ]'
 
@@ -122,7 +122,7 @@ echo "# App" > "$PROJECT/AGENTS.md"
 output="$(cd "$PROJECT" && DEV_FLOW_PATH="$FW" ./Scripts/dev install 2>&1)"
 status=$?
 expect "install sets the project up on the real skills" '[ "$status" -eq 0 ] \
-  && [ "$(ls "$PROJECT/.agents/skills" | wc -l | tr -d " ")" = 11 ] && [ "$(ls "$PROJECT/.claude/skills" | wc -l | tr -d " ")" = 11 ] \
+  && [ "$(ls "$PROJECT/.agents/skills" | wc -l | tr -d " ")" = 12 ] && [ "$(ls "$PROJECT/.claude/skills" | wc -l | tr -d " ")" = 12 ] \
   && [ -f "$PROJECT/.claude/skills/roadmap/SKILL.md" ] && [ -f "$PROJECT/Docs/development-process.md" ]'
 
 # Every link in the skills and the doc, read where the project has them: a relative path from the file's

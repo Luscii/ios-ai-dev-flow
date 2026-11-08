@@ -100,12 +100,19 @@ The hard rules:
   When a started task otherwise pauses for the developer's answer in the chat, record it
   with `task.sh wait start --reason <what's asked>` before asking, and `task.sh
   wait end` once they answer, so the timings count it as waiting on them.
-- When the developer says a PR merged, run `./Scripts/merged.sh` in its worktree. It
-  checks the merge on GitHub and `origin/main` first, then records S10 with the
-  after-merge step, marks the ticket done in the vault, with its counted size
-  against its estimate, and removes the worktree and local branch. End your reply
-  by asking the developer to run `/compact`. A release's validation and monitoring
-  (S11–S12) have their own checklist (`task.sh --release`).
+- When the flow breaks or needs a workaround, at any stage, note it on the task at
+  once, for the run's review: `./Scripts/task.sh note "<what happened>"`.
+- When the developer says a PR merged, review the run first (`run-review` skill),
+  while its record is in the worktree: ask the developer which findings to log
+  only when there are some, and record the outcome with `task.sh run-review`. It's
+  never a gate: `merged.sh` records a run without it as "not reviewed". Then run
+  `./Scripts/merged.sh` in its worktree. It checks the merge on GitHub and
+  `origin/main` first, then records S10 with the after-merge step, marks the
+  ticket done in the vault, with its counted size against its estimate, and
+  removes the worktree and local branch. End your reply by asking the developer
+  to run `/compact`. A release's validation and monitoring (S11–S12) have their
+  own checklist (`task.sh --release`), and its run is reviewed the same way once
+  S12 completes.
 
 ## Commands
 
