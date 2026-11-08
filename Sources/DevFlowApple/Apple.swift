@@ -40,7 +40,7 @@ public enum Apple {
     ),
     Tool.Command(
       name: "simulators",
-      summary: "This checkout's iPhone and Watch simulators: phone, watch (--udid for simctl), delete",
+      summary: "This checkout's iPhone, Watch and iPad simulators: phone, watch, ipad (--udid for simctl), delete",
       run: SimulatorsCommand.run,
     ),
     Tool.Command(

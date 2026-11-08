@@ -1,8 +1,8 @@
 import DevFlow
 import Foundation
 
-/// simulators.sh: this checkout's simulators, the iPhone it runs on and takes screenshots with, and its Watch
-/// pair, each created on first use and deleted with the worktree. Tests: Scripts/tests/test-simulators.sh
+/// simulators.sh: this checkout's simulators, the iPhone it runs on and takes screenshots with, its Watch pair, and
+/// its iPad, each created on first use and deleted with the worktree. Tests: Scripts/tests/test-simulators.sh
 public enum SimulatorsCommand {
   // MARK: Public
 
@@ -49,11 +49,7 @@ public enum SimulatorsCommand {
             "No watchOS runtime with an Apple Watch Series simulator. Install one in Xcode → Settings → Components."
           )
         }
-
-        let model =
-          type.components(separatedBy: "SimDeviceType.").last?.replacing("-", with: " ") ?? type
-        Log.step("Creating the \(name) simulator, an \(model)...", to: .stderr)
-        guard ctx.capture(["xcrun", "simctl", "create", name, type, runtime], errorOutput: .terminal).succeeded else {
+        guard Simulators.create(name, type: type, runtime: runtime, ctx) != nil else {
           throw Exit(1)
         }
       }
@@ -70,6 +66,23 @@ public enum SimulatorsCommand {
       }
       Log.write(wantsUDID ? watchUDID : name)
 
+    case "ipad":
+      // For a check a ticket's criteria give the iPad, the checkout's own like its phone
+      let name = "\(Simulators.checkoutName(ctx)) iPad"
+      if Simulators.exists(name, ctx) == false {
+        guard let (type, runtime) = Simulators.newestType("iPad-Pro", ctx) else {
+          throw Failure("No iOS runtime with an iPad Pro simulator. Install one in Xcode → Settings → Components.")
+        }
+        guard Simulators.create(name, type: type, runtime: runtime, ctx) != nil else {
+          throw Exit(1)
+        }
+      }
+      guard let udid = Simulators.udid(of: name, ctx) else {
+        throw Exit(1)
+      }
+
+      Log.write(wantsUDID ? udid : name)
+
     case "delete":
       // Only the main checkout's Git directory is the one its worktrees share
       guard ctx.isLinkedWorktree else {
@@ -80,7 +93,7 @@ public enum SimulatorsCommand {
 
       let name = Simulators.checkoutName(ctx)
       var deleted = 0
-      for simulator in ["\(name) Watch", name] where Simulators.exists(simulator, ctx) {
+      for simulator in ["\(name) Watch", "\(name) iPad", name] where Simulators.exists(simulator, ctx) {
         guard let udid = Simulators.udid(of: simulator, ctx) else {
           throw Exit(1)
         }
@@ -107,13 +120,18 @@ public enum SimulatorsCommand {
   static let usage = """
     Usage: simulators.sh phone [--udid]
            simulators.sh watch [--udid]
+           simulators.sh ipad [--udid]
            simulators.sh delete
 
     phone prints this checkout's iPhone simulator, "<name>" in the main checkout and "<name> <worktree>"
-    in a worktree, created on first use with the device type and runtime of "<name>". watch prints its
-    Watch simulator, "<phone> Watch", created on first use with the newest Apple Watch Series the newest
-    watchOS runtime supports, and paired with the phone. --udid prints the UDID instead of the name, for
-    simctl. delete removes this worktree's two simulators, and refuses to run in the main checkout.
+    in a worktree, created on first use with the device type and runtime of "<name>". Without "<name>",
+    it's the first iPhone, by its device type, of the newest iOS runtime that has one, which a worktree's
+    is created like, and with no iPhone on the Mac the checkout's own, created as the newest runtime's
+    newest iPhone. watch prints its Watch simulator, "<phone> Watch", created on first use with the newest
+    Apple Watch Series the newest watchOS runtime supports, and paired with the phone. ipad prints its
+    iPad simulator, "<name> iPad" or "<name> <worktree> iPad", created on first use as the newest iOS
+    runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. delete removes this
+    worktree's simulators, and refuses to run in the main checkout.
 
     Options:
       -h, --help    Show this help message

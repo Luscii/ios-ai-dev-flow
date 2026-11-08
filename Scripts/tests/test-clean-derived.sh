@@ -41,8 +41,8 @@ derived_data_folder Summit-other "$MAIN/.worktrees/other/Summit.xcworkspace"
 derived_data_folder Summit-main "$MAIN/Summit.xcworkspace"
 mkdir -p "$DERIVED_DATA/ModuleCache.noindex"
 
-# A simctl stand-in whose devices are name|udid lines in $TMP/devices: the merged worktree's phone and
-# Watch, and the main checkout's
+# A simctl stand-in whose devices are name|udid lines in $TMP/devices: the merged worktree's phone, Watch
+# and iPad, and the main checkout's
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
@@ -59,7 +59,7 @@ esac
 EOF
 chmod +x "$TMP/bin/xcrun"
 printf '%s\n' "Summit merged|00000001-0000-0000-0000-000000000000" "Summit merged Watch|00000002-0000-0000-0000-000000000000" \
-  "Summit|00000003-0000-0000-0000-000000000000" > "$TMP/devices"
+  "Summit|00000003-0000-0000-0000-000000000000" "Summit merged iPad|00000004-0000-0000-0000-000000000000" > "$TMP/devices"
 
 # clean <checkout>: run that checkout's copy of the script
 clean() {
@@ -92,10 +92,10 @@ clean "$MAIN/.worktrees/merged"
 expect "in a worktree, only its own folder goes" $? 0 \
   "ModuleCache.noindex Summit-main Summit-other" "Deleted this worktree's DerivedData, Summit-merged"
 if grep -qF "Deleted the Summit merged Watch simulator" "$TMP/output" && grep -qF "Deleted the Summit merged simulator" "$TMP/output" \
-  && [ "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" ]; then
-  pass "and so do its two simulators"
+  && grep -qF "Deleted the Summit merged iPad simulator" "$TMP/output" && [ "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" ]; then
+  pass "and so do its simulators, the iPad with the phone and the Watch"
 else
-  fail "and so do its two simulators" "devices left: $(cut -d '|' -f 1 "$TMP/devices" | paste -sd ' ' -)"
+  fail "and so do its simulators, the iPad with the phone and the Watch" "devices left: $(cut -d '|' -f 1 "$TMP/devices" | paste -sd ' ' -)"
 fi
 
 clean "$MAIN/.worktrees/merged"

@@ -149,9 +149,10 @@ public enum Simulators {
     return created.succeeded ? created.text : nil
   }
 
-  /// This checkout's own simulator when it exists, created on first use in a worktree like the main checkout's, and
-  /// otherwise the first iPhone of the newest installed iOS runtime, so the pipeline never depends on a booted
-  /// simulator from an older runtime
+  /// This checkout's own simulator when it exists, created on first use in a worktree like the main checkout's.
+  /// Otherwise the first iPhone of the newest iOS runtime that has one, by its device type, since a Mac's iPhones may
+  /// all be named after projects, so the pipeline never depends on a booted simulator from an older runtime. With no
+  /// iPhone on the Mac, the checkout's own, created as the newest runtime's newest iPhone
   public static func resolveDefault(_ ctx: Context) -> String? {
     let name = checkoutName(ctx)
     if exists(name, ctx) {
@@ -165,34 +166,14 @@ public enum Simulators {
 
       return name
     }
-    var inIOS = false
-    var foundInRuntime = false
-    var chosen = ""
-    for line in available(ctx) {
-      if line.hasPrefix("-- iOS ") {
-        inIOS = true
-        foundInRuntime = false
-        continue
-      }
-      if line.hasPrefix("-- ") {
-        inIOS = false
-        continue
-      }
-      guard inIOS, foundInRuntime == false, line.range(of: #"iPhone[^(]*\("#, options: .regularExpression) != nil else {
-        continue
+    guard let chosen = newestIPhone(ctx) else {
+      guard let (type, runtime) = newestType("iPhone", ctx) else {
+        Log.error("No iPhone simulator, and no iOS runtime to create one from")
+        Log.info("Install one in Xcode → Settings → Components")
+        return nil
       }
 
-      var device = line.drop { $0 == " " || $0 == "\t" }
-      if let open = device.firstIndex(of: "(") {
-        device = device[..<open]
-      }
-      chosen = String(device).trimmingCharacters(in: .whitespaces)
-      foundInRuntime = true
-    }
-    guard chosen.isEmpty == false else {
-      Log.error("No iPhone simulator found")
-      Log.info("Create one in Xcode → Settings → Platforms")
-      return nil
+      return create(name, type: type, runtime: runtime, ctx) != nil ? name : nil
     }
 
     // A worktree gets one of its own, like it, so parallel tickets never install over each other
@@ -324,5 +305,74 @@ public enum Simulators {
   /// The simulators simctl lists as available
   static func available(_ ctx: Context) -> [String] {
     ctx.capture(["xcrun", "simctl", "list", "devices", "available"], errorOutput: .discard).lines
+  }
+
+  /// The first available simulator whose device type is an iPhone, whatever its name, of the newest iOS runtime that
+  /// has one
+  static func newestIPhone(_ ctx: Context) -> String? {
+    let json = ctx.capture(["xcrun", "simctl", "list", "devices", "available", "--json"], errorOutput: .discard).stdout
+    guard let data = json.data(using: .utf8),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let runtimes = root["devices"] as? [String: [[String: Any]]]
+    else {
+      return nil
+    }
+
+    for runtime in runtimes.keys.filter({ $0.contains("SimRuntime.iOS-") }).sorted(by: newer) {
+      let iPhone = runtimes[runtime]?.first {
+        ($0["deviceTypeIdentifier"] as? String)?.contains("SimDeviceType.iPhone-") == true
+      }
+      if let name = iPhone?["name"] as? String {
+        return name
+      }
+    }
+    return nil
+  }
+
+  /// The newest available iOS runtime with a device type of the kind, as "iPhone" or "iPad-Pro", and that runtime's
+  /// newest one, the first it lists
+  static func newestType(_ kind: String, _ ctx: Context) -> (type: String, runtime: String)? {
+    let json = ctx.capture(["xcrun", "simctl", "list", "runtimes", "--json"], errorOutput: .terminal).stdout
+    guard let data = json.data(using: .utf8),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let runtimes = root["runtimes"] as? [[String: Any]]
+    else {
+      return nil
+    }
+
+    var types: [String: [String]] = [:]
+    for runtime in runtimes where runtime["platform"] as? String == "iOS" && runtime["isAvailable"] as? Bool == true {
+      if let identifier = runtime["identifier"] as? String {
+        let supported = runtime["supportedDeviceTypes"] as? [[String: Any]] ?? []
+        types[identifier] = supported.compactMap { $0["identifier"] as? String }
+      }
+    }
+    for runtime in types.keys.sorted(by: newer) {
+      if let type = types[runtime]?.first(where: { $0.contains("SimDeviceType.\(kind)-") }) {
+        return (type, runtime)
+      }
+    }
+    return nil
+  }
+
+  /// Whether the first iOS runtime is newer than the second, by the version its identifier ends in, as
+  /// ...SimRuntime.iOS-27-2. A runtime made for one device, as ...iOS-27-2-iPhone19-4 for a foldable, has the general
+  /// one's version and comes after it
+  static func newer(_ first: String, _ second: String) -> Bool {
+    func version(_ runtime: String) -> [Int] {
+      let parts = runtime.components(separatedBy: "SimRuntime.iOS-").last?.split(separator: "-") ?? []
+      return parts.prefix { Int($0) != nil }.compactMap { Int($0) }
+    }
+    let one = version(first)
+    let other = version(second)
+    return one == other ? first < second : other.lexicographicallyPrecedes(one)
+  }
+
+  /// Creates the simulator with that device type and runtime, saying which model it is, and returns its UDID
+  static func create(_ name: String, type: String, runtime: String, _ ctx: Context) -> String? {
+    let model = type.components(separatedBy: "SimDeviceType.").last?.replacing("-", with: " ") ?? type
+    Log.step("Creating the \(name) simulator, an \(model)...", to: .stderr)
+    let created = ctx.capture(["xcrun", "simctl", "create", name, type, runtime], errorOutput: .terminal)
+    return created.succeeded ? created.text : nil
   }
 }

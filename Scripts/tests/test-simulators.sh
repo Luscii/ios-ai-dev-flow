@@ -1,6 +1,6 @@
 #!/bin/bash
-# Regression tests for simulators.sh: each checkout's iPhone and Watch simulators, created on first use,
-# paired once, and deleted with the worktree
+# Regression tests for simulators.sh: each checkout's iPhone, Watch and iPad simulators, created on first use,
+# the Watch paired once, and deleted with the worktree
 #
 # Usage: ./Scripts/tests/test-simulators.sh
 
@@ -80,8 +80,15 @@ chmod +x "$TMP/bin/log"
 PHONE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"
 IOS="com.apple.CoreSimulator.SimRuntime.iOS-27-0"
 SUMMIT_UDID="B81C59EE-A8F0-44F0-B1CC-1023FEAC68C6"
+NEW_IOS="com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+NEW_PHONE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro"
+IPAD_TYPE="com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-16GB"
+# A runtime made for one device, a foldable, with 27.2's version, which simctl lists after it
+FOLDABLE="com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
+WATCH_TYPE="com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm"
 
-# reset: the Mac has the Summit simulator, no pairs, and iOS, watchOS 26 and watchOS 27 runtimes
+# reset: the Mac has the Summit simulator, no pairs, and iOS 27.0, iOS 27.2 with the foldable's, watchOS 26 and
+# watchOS 27 runtimes, each with its device types newest first
 reset() {
   echo "Summit|$SUMMIT_UDID|$PHONE_TYPE|$IOS" > "$TMP/devices"
   : > "$TMP/pairs"
@@ -90,6 +97,12 @@ reset() {
 {"runtimes": [
   {"identifier": "$IOS", "platform": "iOS", "isAvailable": true, "version": "27.0",
    "supportedDeviceTypes": [{"identifier": "$PHONE_TYPE", "name": "iPhone 17 Pro Max"}]},
+  {"identifier": "$NEW_IOS", "platform": "iOS", "isAvailable": true, "version": "27.2",
+   "supportedDeviceTypes": [{"identifier": "$NEW_PHONE_TYPE", "name": "iPhone 18 Pro"},
+     {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-mini-A20-Pro", "name": "iPad mini (A20 Pro)"},
+     {"identifier": "$IPAD_TYPE", "name": "iPad Pro 13-inch (M5) (16GB)"}]},
+  {"identifier": "$FOLDABLE", "platform": "iOS", "isAvailable": true, "version": "27.2",
+   "supportedDeviceTypes": [{"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo", "name": "iPhone Duo"}]},
   {"identifier": "com.apple.CoreSimulator.SimRuntime.watchOS-27-0", "platform": "watchOS", "isAvailable": true, "version": "27.0",
    "supportedDeviceTypes": [{"identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-42mm", "name": "Apple Watch Series 12 (42mm)"},
      {"identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm", "name": "Apple Watch Series 12 (46mm)"},
@@ -209,6 +222,77 @@ output="$race $climb"
 expect "Each worktree gets a simulator of its own, like the stock iPhone" test "$(tail -1 <<< "$race")" = "Summit race" \
   -a "$(tail -1 <<< "$climb")" = "Summit climb" -a "$(calls create)" = "2" \
   -a -n "$(grep -xF "xcrun simctl create Summit climb $PHONE_TYPE $IOS" "$TMP/calls.log")"
+
+# On a Mac whose iPhones are all named after projects, the main checkout runs on the newest runtime's, found by its
+# device type, past an iPad of that runtime and before the foldable's runtime of its version, and a worktree gets
+# one of its own like it
+reset
+printf '%s\n' "Harbor|5C3A1F0E-0000-4000-8000-000000000001|$PHONE_TYPE|$IOS" \
+  "Quill iPad|5C3A1F0E-0000-4000-8000-000000000002|$IPAD_TYPE|$NEW_IOS" \
+  "Quill|5C3A1F0E-0000-4000-8000-000000000003|$NEW_PHONE_TYPE|$NEW_IOS" \
+  "Fold|5C3A1F0E-0000-4000-8000-000000000004|com.apple.CoreSimulator.SimDeviceType.iPhone-Duo|$FOLDABLE" > "$TMP/devices"
+output="$(simulators "$MAIN" phone)"
+status=$?
+expect "With only iPhones named after projects, the main checkout runs on the newest runtime's, by its device type" \
+  test "$status" -eq 0 -a "$output" = "Quill" -a "$(calls create)" = "0"
+output="$(simulators "$WORKTREE" phone)"
+status=$?
+expect "And a worktree gets one of its own, like it" test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "Summit race" \
+  -a -n "$(grep -xF "xcrun simctl create Summit race $NEW_PHONE_TYPE $NEW_IOS" "$TMP/calls.log")"
+
+# On a Mac with no iPhone simulator, the main checkout creates Summit, and a worktree its own, as the newest iOS
+# runtime's newest iPhone type, not the foldable's listed after it
+reset
+echo "Quill Watch|5C3A1F0E-0000-4000-8000-000000000001|$WATCH_TYPE|com.apple.CoreSimulator.SimRuntime.watchOS-27-0" > "$TMP/devices"
+output="$(simulators "$MAIN" phone)"
+status=$?
+expect "With no iPhone on the Mac, the main checkout creates Summit as the newest runtime's newest iPhone" \
+  test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "Summit" -a "$(calls create)" = "1" \
+  -a -n "$(grep -xF "xcrun simctl create Summit $NEW_PHONE_TYPE $NEW_IOS" "$TMP/calls.log")"
+output="$(simulators "$MAIN" phone)"
+status=$?
+expect "And the next run finds it" test "$status" -eq 0 -a "$output" = "Summit" -a "$(calls create)" = "1"
+reset
+echo "Quill Watch|5C3A1F0E-0000-4000-8000-000000000001|$WATCH_TYPE|com.apple.CoreSimulator.SimRuntime.watchOS-27-0" > "$TMP/devices"
+output="$(simulators "$WORKTREE" phone)"
+status=$?
+expect "And a worktree creates its own the same way" test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "Summit race" \
+  -a "$(calls create)" = "1" -a -n "$(grep -xF "xcrun simctl create Summit race $NEW_PHONE_TYPE $NEW_IOS" "$TMP/calls.log")"
+reset
+: > "$TMP/devices"
+echo '{"runtimes": []}' > "$TMP/runtimes"
+output="$(simulators "$MAIN" phone)"
+status=$?
+expect "With no iPhone and no iOS runtime to create one from, there's no simulator" test "$status" -eq 1 \
+  -a "$(calls create)" = "0" -a -n "$(grep -F "No iPhone simulator" <<< "$output")"
+
+# The iPad, each checkout's own, created on first use as the newest runtime's newest iPad Pro, and deleted with the
+# worktree
+reset
+output="$(simulators "$MAIN" ipad)"
+status=$?
+expect "The main checkout's iPad is created on first use, as the newest runtime's newest iPad Pro" test "$status" -eq 0 \
+  -a "$(tail -1 <<< "$output")" = "Summit iPad" \
+  -a -n "$(grep -xF "xcrun simctl create Summit iPad $IPAD_TYPE $NEW_IOS" "$TMP/calls.log")"
+output="$(simulators "$MAIN" ipad --udid)"
+status=$?
+expect "The next run finds it, and --udid prints its UDID" test "$status" -eq 0 -a "$output" = "$(udid_of "Summit iPad")" \
+  -a "$(calls create)" = "1"
+output="$(simulators "$WORKTREE" ipad)"
+status=$?
+expect "A worktree's iPad is its own" test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "Summit race iPad" \
+  -a -n "$(grep -xF "xcrun simctl create Summit race iPad $IPAD_TYPE $NEW_IOS" "$TMP/calls.log")"
+simulators "$WORKTREE" phone > /dev/null
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+expect "delete deletes the worktree's iPad with its phone, and the main checkout's stay" test "$status" -eq 0 \
+  -a "$(cut -d '|' -f 1 "$TMP/devices" | paste -sd ',' -)" = "Summit,Summit iPad" \
+  -a "$(grep -F "Deleted the" <<< "$output" | paste -sd ' ' -)" = "✅ Deleted the Summit race iPad simulator ✅ Deleted the Summit race simulator"
+echo '{"runtimes": []}' > "$TMP/runtimes"
+output="$(simulators "$WORKTREE" ipad)"
+status=$?
+expect "Without an iOS runtime with an iPad Pro, the iPad can't be created" test "$status" -eq 1 -a "$(calls create)" = "3" \
+  -a -n "$(grep -F "No iOS runtime with an iPad Pro" <<< "$output")"
 
 # logs.sh streams the log of the checkout's simulator, where the app logs, and the Mac's with --mac
 cp "$SCRIPTS/logs.sh" "$WORKTREE/Scripts/"

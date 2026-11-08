@@ -72,23 +72,116 @@ struct SimulatorCheckTests {
     let (_, ctx) = Self.context()
     #expect(Simulators.check("Missing", ctx) == false)
   }
+}
 
-  @Test func `without Summit the first iPhone of the newest iOS runtime is chosen`() {
+// MARK: - DeviceTypeTests
+
+/// Without its own simulator, or Summit to copy, a checkout falls back on an iPhone of the newest iOS runtime that
+/// has one, found by its device type, since a Mac's iPhones may all be named after projects. With no iPhone on the
+/// Mac, it creates its own from the newest runtime's newest iPhone type
+struct DeviceTypeTests {
+  static let iOS26 = "com.apple.CoreSimulator.SimRuntime.iOS-26-0"
+  static let iOS27 = "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+  static let iOS272 = "com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+  /// A runtime made for one device, a foldable, with the general one's version, which simctl lists after it
+  static let foldable = "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
+  static let watchOS = "com.apple.CoreSimulator.SimRuntime.watchOS-27-2"
+
+  /// The Mac's runtimes as simctl lists them, oldest first, each with its device types newest first
+  static let macRuntimes = """
+    {"runtimes": [
+      {"identifier": "\(iOS27)", "platform": "iOS", "version": "27.0", "isAvailable": true,
+       "supportedDeviceTypes": [{"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"}]},
+      {"identifier": "\(iOS272)", "platform": "iOS", "version": "27.2", "isAvailable": true,
+       "supportedDeviceTypes": [{"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro"},
+         {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro-Max"},
+         {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-mini-A20-Pro"},
+         {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-16GB"}]},
+      {"identifier": "\(foldable)", "platform": "iOS", "version": "27.2", "isAvailable": true,
+       "supportedDeviceTypes": [{"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"}]},
+      {"identifier": "\(watchOS)", "platform": "watchOS", "version": "27.2", "isAvailable": true,
+       "supportedDeviceTypes": [{"identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm"}]}
+    ]}
+    """
+
+  /// A fake simctl listing these simulators, each a runtime, a name and a device type, oldest runtime first, in its
+  /// text and its JSON, with the Mac's runtimes. It logs each simulator it creates
+  static func fixture(_ simulators: [(runtime: String, name: String, type: String)], runtimes: String = macRuntimes)
+    -> Fixture
+  {
     let fixture = Fixture()
+    var text: [String] = []
+    var devices: [String: [[String: String]]] = [:]
+    for (index, simulator) in simulators.enumerated() {
+      let udid = String(format: "5C3A1F0E-0000-4000-8000-%012ld", index + 1)
+      if devices[simulator.runtime] == nil {
+        // As simctl heads each runtime's simulators, "-- iOS 27.2 --", the foldable's too
+        let parts = simulator.runtime.components(separatedBy: "SimRuntime.").last?.split(separator: "-") ?? []
+        text.append("-- \(parts.prefix(1).joined()) \(parts.dropFirst().prefix(2).joined(separator: ".")) --")
+      }
+      text.append("    \(simulator.name) (\(udid)) (Shutdown)")
+      devices[simulator.runtime, default: []].append([
+        "name": simulator.name, "udid": udid, "state": "Shutdown",
+        "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.\(simulator.type)",
+      ])
+    }
+    let json = (try? JSONSerialization.data(withJSONObject: ["devices": devices])) ?? Data()
+    fixture.write("devices.json", String(decoding: json, as: UTF8.self))
+    fixture.write("devices.txt", text.joined(separator: "\n") + "\n")
+    fixture.write("runtimes.json", runtimes)
     fixture.fakeTool(
       "xcrun",
       """
-      echo "-- iOS 26.0 --"
-      echo "    iPhone 16 (11111111-1111-4111-8111-111111111111) (Shutdown)"
-      echo "-- iOS 27.0 --"
-      echo "    iPad Pro (33333333-3333-4333-8333-333333333333) (Shutdown)"
-      echo "    iPhone 17 Pro (22222222-2222-4222-8222-222222222222) (Shutdown)"
-      echo "    iPhone 17 Pro Max (44444444-4444-4444-8444-444444444444) (Shutdown)"
-      echo "-- watchOS 27.0 --"
-      echo "    Apple Watch Series 12 (55555555-5555-4555-8555-555555555555) (Shutdown)"
+      case "$*" in
+        "simctl list devices"*"--json") cat "\(fixture.root)/devices.json" ;;
+        "simctl list devices"*) cat "\(fixture.root)/devices.txt" ;;
+        "simctl list runtimes --json") cat "\(fixture.root)/runtimes.json" ;;
+        "simctl create "*) echo "$*" >> "\(fixture.root)/calls.log"; echo "5C3A1F0E-0000-4000-8000-0000000000FF" ;;
+        *) echo "unexpected xcrun $*" >&2; exit 1 ;;
+      esac
       """,
     )
+    return fixture
+  }
+
+  @Test func `without Summit the first iPhone of the newest iOS runtime is chosen`() {
+    let fixture = Self.fixture([
+      (Self.iOS26, "iPhone 16", "iPhone-16"),
+      (Self.iOS27, "iPad Pro", "iPad-Pro-13-inch-M4-8GB"),
+      (Self.iOS27, "iPhone 17 Pro", "iPhone-17-Pro"),
+      (Self.iOS27, "iPhone 17 Pro Max", "iPhone-17-Pro-Max"),
+      (Self.watchOS, "Apple Watch Series 12", "Apple-Watch-Series-12-46mm"),
+    ])
     #expect(Simulators.resolveDefault(fixture.context) == "iPhone 17 Pro")
+  }
+
+  @Test func `with only iPhones named after projects, the newest runtime's is found by its device type`() {
+    // After an iPad of the same runtime, and before the foldable's, whose runtime has the same version
+    let fixture = Self.fixture([
+      (Self.iOS27, "Harbor", "iPhone-17-Pro"),
+      (Self.iOS272, "Quill iPad", "iPad-Pro-13-inch-M5-16GB"),
+      (Self.iOS272, "Quill", "iPhone-18-Pro"),
+      (Self.foldable, "Fold", "iPhone-Duo"),
+      (Self.watchOS, "Quill Watch", "Apple-Watch-Series-12-46mm"),
+    ])
+    #expect(Simulators.resolveDefault(fixture.context) == "Quill")
+    #expect(fixture.calls.isEmpty)
+  }
+
+  @Test func `with no iPhone on the Mac, Summit is created from the newest runtime's newest iPhone type`() {
+    let fixture = Self.fixture([(Self.watchOS, "Quill Watch", "Apple-Watch-Series-12-46mm")])
+    #expect(Simulators.resolveDefault(fixture.context) == "Summit")
+    #expect(
+      fixture.calls == ["simctl create Summit com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro \(Self.iOS272)"]
+    )
+  }
+
+  @Test func `with no iPhone and no iOS runtime to create one from, there's none`() {
+    let fixture = Self.fixture(
+      [(Self.watchOS, "Quill Watch", "Apple-Watch-Series-12-46mm")], runtimes: #"{"runtimes": []}"#,
+    )
+    #expect(Simulators.resolveDefault(fixture.context) == nil)
+    #expect(fixture.calls.isEmpty)
   }
 }
 
