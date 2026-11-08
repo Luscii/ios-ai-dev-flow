@@ -462,7 +462,7 @@ struct DetectorsTests {
     #expect(
       api.ranges == [
         4...4, 5...5, 15...19, 23...25, 32...32, 34...34, 36...38, 42...46, 50...53, 57...62, 67...67, 69...69,
-        70...70, 76...76, 77...77, 78...78, 91...91, 92...92, 97...99, 102...102, 104...104, 105...105,
+        70...70, 76...76, 77...77, 78...78, 91...91, 92...92, 95...95, 97...99, 102...102, 104...104, 105...105,
       ]
     )
     #expect(api.enums == ["TaskCommand", "Steps.Resolution", "Catalog", "Gear"])
@@ -525,6 +525,31 @@ struct DetectorsTests {
     // The declared type, and the value of a property whose type it gives
     #expect(try changed("commands: [Entry] = [", "commands: [Entry?] = ["))
     #expect(try changed("\"begin\": \"start\"", "\"begin\": 1"))
+  }
+
+  @Test func `each typed binding leaves out the lines inside its value's brackets, its type across lines too`() {
+    // A second binding after a comma, a type across lines, and a binding on the line its previous value closes on
+    let source = """
+      public enum Catalog {
+        public let first: Int = 1,
+          second: String = ""
+
+        public static let values: Array<
+          Int
+        > = [
+          1,
+        ]
+
+        public static let pairs: [Int] = [
+          1,
+        ], others: Set<String> = [
+          "a",
+        ]
+      }
+      """
+    #expect(
+      ChangedFiles.signatures(in: source).ranges == [1...1, 2...3, 5...7, 9...9, 11...11, 13...13, 15...15]
+    )
   }
 
   @Test func `a line that starts a declaration ends a signature its counts left open above it`() {
