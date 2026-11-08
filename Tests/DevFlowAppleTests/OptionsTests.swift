@@ -107,30 +107,29 @@ struct TestOptionsTests {
       echo "xcrun $*" >> "\(fixture.root)/calls.log"
       case "$*" in
         "simctl list devices available") cat "\(fixture.root)/devices.txt" ;;
-        "simctl list devices --json") cat "\(fixture.root)/devices.json" ;;
+        "simctl list devices"*"--json") cat "\(fixture.root)/devices.json" ;;
       esac
       """,
     )
     return (fixture, fixture.context.with(["TEST_TARGET_SOURCE": "\(fixture.root)/Project.swift"]))
   }
 
-  /// The simulators simctl lists, all with these device types and runtimes
+  /// The simulators simctl lists, all with these device types and runtimes, in its JSON those the listing names
   static func devices(_ fixture: Fixture, _ listing: String) {
     fixture.write("devices.txt", listing + "\n")
-    fixture.write(
-      "devices.json",
-      """
-      { "devices": {
-        "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [
-          { "name": "iPhone 16", "udid": "\(olderPhone)", "deviceTypeIdentifier": "iPhone-16" }
-        ],
-        "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
-          { "name": "Summit", "udid": "\(summit)", "deviceTypeIdentifier": "iPhone-18-Pro-Max" },
-          { "name": "iPhone 17 Pro", "udid": "\(newerPhone)", "deviceTypeIdentifier": "iPhone-17-Pro" }
-        ]
-      } }
-      """,
-    )
+    let known = [
+      ("iOS-26-0", "iPhone 16", olderPhone, "iPhone-16"),
+      ("iOS-27-0", "Summit", summit, "iPhone-18-Pro-Max"),
+      ("iOS-27-0", "iPhone 17 Pro", newerPhone, "iPhone-17-Pro"),
+    ]
+    var runtimes: [String: [[String: String]]] = [:]
+    for (runtime, name, udid, type) in known where listing.contains(udid) {
+      runtimes["com.apple.CoreSimulator.SimRuntime.\(runtime)", default: []].append([
+        "name": name, "udid": udid, "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.\(type)",
+      ])
+    }
+    let json = (try? JSONSerialization.data(withJSONObject: ["devices": runtimes])) ?? Data()
+    fixture.write("devices.json", String(decoding: json, as: UTF8.self))
     fixture.remove("calls.log")
   }
 
@@ -189,7 +188,9 @@ struct TestOptionsTests {
     #expect(TestOptions.resolveTestSimulator(ctx) == "Summit Tests")
     #expect(
       fixture.calls.filter { $0.contains("simctl create") }
-        == ["xcrun simctl create Summit Tests iPhone-18-Pro-Max com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
+        == [
+          "xcrun simctl create Summit Tests com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro-Max com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+        ]
     )
   }
 
@@ -202,7 +203,7 @@ struct TestOptionsTests {
     #expect(TestOptions.resolveTestSimulator(ctx) == "Summit Tests")
     #expect(
       fixture.calls.contains(
-        "xcrun simctl create Summit Tests iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+        "xcrun simctl create Summit Tests com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0"
       )
     )
   }
