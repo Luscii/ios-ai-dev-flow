@@ -417,7 +417,7 @@ snapshot
 output="$(merged)"
 status=$?
 expect "A backlog without the ticket's task line is refused" \
-  '[ "$status" -eq 1 ] && says "links [[race-splits-01-screen]], so the ticket can" && unchanged'
+  '[ "$status" -eq 1 ] && says "has [[race-splits-01-screen]] as its first link, so the ticket can" && unchanged'
 rm "$BACKLOG"
 snapshot
 output="$(merged)"

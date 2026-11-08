@@ -14,7 +14,7 @@ struct MacPermissionTests {
     #expect(
       MacPermission.warnings(ctx) { answers[$0] ?? .granted } == [
         "The terminal can't record the screen, which validate-ui's screenshots on the Mac need: allow the terminal in System Settings › Privacy & Security › Screen & System Audio Recording",
-        "The terminal can't use Accessibility, which validate-ui's clicks, keys and window sizes on the Mac need: allow the terminal in System Settings › Privacy & Security › Accessibility",
+        "The terminal can't use Accessibility, which validate-ui's clicks, keys and window sizes on the Mac need: allow the terminal in System Settings › Privacy & Security › Device Control and Data Access, which earlier macOS calls Accessibility",
         "The terminal hasn't been allowed to control System Events, which validate-ui's clicks, keys and window sizes on the Mac go through, and macOS asks the first time one runs: run osascript -e 'tell application \"System Events\" to count processes' while you're at the computer, and allow it",
       ]
     )

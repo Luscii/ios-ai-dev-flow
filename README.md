@@ -92,7 +92,7 @@ To try a change to dev-flow in a project before it's tagged, set `DEV_FLOW_PATH=
 What a developer needs before `dev install`, which `dev doctor` then checks where it can:
 
 - Xcode, for an Apple project, with its MCP server permitted to serve the main checkout: `sudo xcrun mcp-server allow-folder <main checkout> --always`.
-- For an Apple app that ships on the Mac, the permissions the `validate-ui` skill's checks there need, which macOS gives the terminal, the app the agent's shell runs in: Screen Recording, Accessibility, and Automation of System Events, in System Settings › Privacy & Security.
+- For an Apple app that ships on the Mac, the permissions the `validate-ui` skill's checks there need, which macOS gives the terminal, the app the agent's shell runs in: Screen Recording, Accessibility, and Automation of System Events, in System Settings › Privacy & Security, where Accessibility's list is Device Control and Data Access, called Accessibility on earlier macOS.
 - `mise` (`brew install mise`), which installs the tools a project pins.
 - `gh`, signed in: `gh auth login`.
 - The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's by default. A family another CLI runs needs two lines in the main checkout's `.dev/.env`, `DEV_FLOW_SHELL_<FAMILY>` and `DEV_FLOW_REVIEW_<FAMILY>` (see "Reviews" in `Docs/development-process.md`).

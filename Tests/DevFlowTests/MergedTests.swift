@@ -110,6 +110,19 @@ struct MergedTests {
     #expect(ticked.components(separatedBy: "\n")[8] == "- [x] Feature: Races [[races]] 🆔 r-01 ✅ 2026-11-04")
   }
 
+  @Test func `the ticket's line is the first whose first link is the note, past a to-do that links it later`() throws {
+    let answered =
+      "- [x] Developer: Decide the splits' order [[race-list-01-rows]]; answered, in [[race-splits-01-screen]] ✅ 2026-11-02"
+    let ticked = try #require(
+      Merged.tick("\(answered)\n\(Self.lines[3])\n", note: "race-splits-01-screen", date: "2026-11-04")
+    )
+    #expect(
+      ticked
+        == "\(answered)\n- [x] Feature: Race splits [[race-splits-01-screen]] ⏫ 🆔 rs-01 ⛔ rl-01 ✅ 2026-11-04\n"
+    )
+    #expect(Merged.tick("\(answered)\n", note: "race-splits-01-screen", date: "2026-11-04") == nil)
+  }
+
   @Test func `the estimate is the frontmatter's whole number`() {
     #expect(Merged.estimate(Self.note(estimate: "250")) == 250)
     #expect(Merged.estimate(Self.note(estimate: nil)) == nil)

@@ -97,8 +97,10 @@ hard rules:
 - Nothing here is visual but the flow page, `Docs/development-flow.html`, and no
   candidate takes captures: it's recorded with `task.sh candidate --no-ui --reason
   <why>`, and the reviewer judges the code, the suites and the docs. A candidate
-  that changes the flow page also says why no capture is needed, `--no-ui-reason
-  <why>`, which `ui.detect` requires and the reviewer sees with the match.
+  that changes the flow page also passes `--no-ui-reason <what>`, which `ui.detect`
+  requires and the reviewer sees with the match. Here it names what the page shows
+  that changed, which the reviewer reads in the diff, rather than what keeps every
+  screen the same, as the tool asks of an app.
 - Before the PR, the reviewer reviews the work locally: `flow.sh` hands a risky
   task's design to it at S3, and the committed candidate at S7. Ask the developer any
   open question first. When the final gate (S8) passes, open the PR without waiting

@@ -40,7 +40,7 @@ enum MacPermission: CaseIterable {
       case (.screenRecording, _):
         "The terminal can't record the screen, which validate-ui's screenshots on the Mac need: allow \(app) in \(settings) Screen & System Audio Recording"
       case (.accessibility, _):
-        "The terminal can't use Accessibility, which \(steps) need: allow \(app) in \(settings) Accessibility"
+        "The terminal can't use Accessibility, which \(steps) need: allow \(app) in \(settings) Device Control and Data Access, which earlier macOS calls Accessibility"
       case (.automation, .unasked):
         "The terminal hasn't been allowed to control System Events, which \(steps) go through, and macOS asks the first time one runs: run osascript -e 'tell application \"System Events\" to count processes' while you're at the computer, and allow it"
       case (.automation, .denied):

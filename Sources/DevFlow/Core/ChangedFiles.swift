@@ -178,15 +178,17 @@ public struct ChangedFiles {
   /// of a public extension, and its identity is the names of the types and extensions around it and its own, joined
   /// by dots. A public protocol counts whole, as protocols(in:) reads it. A string or a comment across lines is
   /// skipped outside a signature, its brackets and braces uncounted, and inside one makes the rest of the file count:
-  /// read wide, never short.
+  /// read wide, never short. A stored property's signature leaves out its value, as withoutValue(_:property:in:)
+  /// reads it.
   static func signatures(in source: String) -> Signatures {
     let lines = source.components(separatedBy: "\n")
     var found = Signatures(ranges: protocols(in: source))
     // The types and extensions open, each with its body's depth, the one the next brace opens, and the signature
-    // open: its first line, its attributes' included, and its enum's identity when it's a case
+    // open: its first line, its attributes' included, its enum's identity when it's a case, and whether it's a
+    // stored property's
     var scopes: [(name: String, depth: Int, members: Bool, isEnum: Bool)] = []
     var opening: (name: String, members: Bool, isEnum: Bool)?
-    var open: (start: Int, type: String?)?
+    var open: (start: Int, type: String?, property: Bool)?
     var attributes = Int?.none
     var depth = 0
     var brackets = 0
@@ -213,7 +215,7 @@ public struct ChangedFiles {
       let scope = scopes.last.flatMap { $0.depth == depth ? $0 : nil }
       // A line that starts a declaration ends a signature still open above it, whatever its counts left open
       if let signature = open, brackets <= 0, declaration(trimmed) != nil {
-        found.ranges.append((signature.start + 1)...index)
+        found.ranges += Self.withoutValue((signature.start + 1)...index, property: signature.property, in: lines)
         if let type = signature.type {
           found.cases.append(((signature.start + 1)...index, type))
         }
@@ -238,7 +240,9 @@ public struct ChangedFiles {
           }
           let isCase = match.keyword == "case" && scope?.isEnum == true
           if (isPublic && match.keyword != "protocol") || isCase {
-            open = (attributes ?? index, isCase ? names.joined(separator: ".") : nil)
+            open = (
+              attributes ?? index, isCase ? names.joined(separator: ".") : nil, ["let", "var"].contains(match.keyword),
+            )
           }
           attributes = nil
         } else if trimmed.hasPrefix("@") {
@@ -297,7 +301,7 @@ public struct ChangedFiles {
       let unfinished = code.trimmingCharacters(in: .whitespaces).contains(#/(->|,|:|&|==|\bwhere|\bsome|\bany)$/#)
       let closed = brackets <= 0 && angles <= 0 && goesOn == false && unfinished == false
       if let signature = open, body || closed {
-        found.ranges.append((signature.start + 1)...(index + 1))
+        found.ranges += Self.withoutValue((signature.start + 1)...(index + 1), property: signature.property, in: lines)
         if let type = signature.type {
           found.cases.append(((signature.start + 1)...(index + 1), type))
         }
@@ -306,6 +310,62 @@ public struct ChangedFiles {
     }
     found.ranges.sort { $0.lowerBound < $1.lowerBound }
     return found
+  }
+
+  /// A signature's lines, 1-based, less a stored property's value: each line inside the brackets a binding's = opens
+  /// when the binding declares its type before it, which the value then isn't. A line the brackets close on stays,
+  /// as another binding may start there after a comma, and so does an inferred type's value, which gives the type
+  static func withoutValue(_ range: ClosedRange<Int>, property: Bool, in lines: [String]) -> [ClosedRange<Int>] {
+    guard property else {
+      return [range]
+    }
+
+    var level = 0
+    var angles = 0
+    var typed = false
+    var value = false
+    var kept: [ClosedRange<Int>] = []
+    for number in range {
+      let inside = value && level > 0
+      var lowest = level
+      let code = Array(Self.code(lines[number - 1]).replacing(#/\/\*.*?\*\//#, with: ""))
+      for (offset, mark) in code.enumerated() {
+        let previous: Character = offset > 0 ? code[offset - 1] : " "
+        let next: Character = offset + 1 < code.count ? code[offset + 1] : " "
+        let top = level == 0 && angles == 0
+        switch mark {
+        case "(",
+          "[":
+          level += 1
+        case ")",
+          "]":
+          level -= 1
+        // A generic's < follows its name, and an arrow's > is no angle, as signatures(in:) reads them
+        case "<" where previous.isLetter || previous.isNumber || previous == "_":
+          angles += 1
+        case ">" where angles > 0 && previous != "-":
+          angles -= 1
+        case ":" where top && value == false:
+          typed = true
+        case "=" where top && typed && "=!<>".contains(previous) == false && next != "=":
+          value = true
+        case "," where top:
+          (typed, value) = (false, false)
+        default:
+          break
+        }
+        lowest = min(lowest, level)
+      }
+      if inside, lowest > 0 {
+        continue
+      }
+      if let last = kept.last, last.upperBound == number - 1 {
+        kept[kept.count - 1] = last.lowerBound...number
+      } else {
+        kept.append(number...number)
+      }
+    }
+    return kept
   }
 
   /// A line's code: what's left without its string literals and its // comment
