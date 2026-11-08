@@ -9,5 +9,5 @@ Kind: patch
 ## History
 
 - **2026-11-07**: the background-task rule names the usual long commands, and its bar drops from minutes to about ten seconds, at the developer's choice: "Name them, in 3.2.0", then "Widen it, do it next".
-  - Tepuy's `merged.sh` ran in the foreground for minutes, since its after-merge step deletes DerivedData, and stayed listed as running in the Claude app.
+  - An app's `merged.sh` ran in the foreground for minutes, since its after-merge step deletes DerivedData, and stayed listed as running in the Claude app.
   - Then a 30-second foreground call of `format.sh` and `lint.sh` stayed listed as running for over three hours after it ended, while the session's 36 background tasks all ended normally in the same panel.
