@@ -5,8 +5,9 @@ import TaskEngine
 
 /// merged.sh: what follows the developer's merge of a task's PR, as one command in its worktree. It checks the merge on
 /// GitHub and origin/main, the branch, the ticket's records and Xcode before anything changes, then records S10,
-/// marks the ticket done in the vault with the PR's counted size against its estimate, and removes the worktree
-/// and its branch. One run at a time per repository. See "After the merge" in Docs/development-process.md.
+/// marks the ticket done in the vault with the PR's counted size against its estimate, removes the worktree and its
+/// branch, and pulls the main checkout, which installs after a bump of the thin package's pin. One run at a time per
+/// repository. See "After the merge" in Docs/development-process.md.
 /// Tests: Scripts/tests/test-merged.sh
 public enum MergedCommand {
   // MARK: Public
@@ -88,8 +89,8 @@ public enum MergedCommand {
     try task.reportRun(recordable: false)
     let log = task.runLog()
     let review = try Merged.review(log, record: task.load().runRecord(log))
-    // The framework's merge that tags its version releases it, which its task line says, and its main checkout
-    // takes it in, all read before the worktree is gone
+    // The framework's merge that tags its version releases it, which its task line says, read before the worktree
+    // is gone
     let framework = ctx.isFramework
     if let note, let backlog {
       let size = try PRSizeCommand.count(ctx, commit: head, base: "\(merge)^1")
@@ -107,10 +108,7 @@ public enum MergedCommand {
       throw Failure("The worktree is removed, but not its branch: git -C \(main) branch -D \(branch)")
     }
 
-    if framework {
-      pull(main, ctx)
-    }
-
+    pull(main, merge: merge, ctx)
     Log.success(
       "PR #\(number)'s merge is recorded\(note == nil ? "" : ", its ticket is done"), and its worktree and branch are removed. The worktree's folder is gone: go on from \(main)."
     )
@@ -131,10 +129,12 @@ public enum MergedCommand {
     the ticket's task line with the merge date, sets its note's status to done with the PR's counted size against
     its estimate in its Comments, then the run's review: the tickets it logged, nothing to log, or not reviewed,
     with the run's notes and anomalies, written again on each run. It removes the worktree and its branch from the
-    main checkout, and reminds you to
-    ask the developer to run /compact. In the framework's own repository, the task line of a merge that tags a
-    version says it's released as that version, and the main checkout's main is pulled from origin/main, when
-    the checkout has main checked out. One run at a time per repository: another waits for it.
+    main checkout, pulls the main checkout's main from origin/main when the checkout has main checked out, then
+    runs the main checkout's install.sh when the merge changed Scripts/Tool/Package.swift, the thin package's
+    pin, and reminds you to ask the developer to run /compact. A main checkout on another branch, or whose main
+    can't fast-forward, is a warning with the commands to run. In the framework's own repository, the task line
+    of a merge that tags a version says it's released as that version. One run at a time per repository:
+    another waits for it.
     """
 
   /// Whether every commit the branch has past its merge base with the head is in the head as the same patch: git
@@ -249,10 +249,16 @@ public enum MergedCommand {
   }
 
   /// The main checkout's main brought to origin/main, which the next worktree starts from, when the checkout has
-  /// main checked out, whatever upstream it configures. Anything else is warned of: the merge is recorded either way
-  private static func pull(_ main: String, _ ctx: Context) {
+  /// main checked out, whatever upstream it configures, and set up again with its install.sh when the merge changed
+  /// the thin package's pin: the pull alone would run the bump's tool, which another checkout built, on the version
+  /// before's skills and doc. Anything else is warned of with the commands to run: the merge is recorded either way
+  private static func pull(_ main: String, merge: String, _ ctx: Context) {
     let branch = ctx.git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: main) ?? "a detached HEAD"
-    let command = "git -C \(main) pull --ff-only origin main"
+    let install = "\(main)/Scripts/install.sh"
+    let bumped =
+      ctx.gitOutput(["diff", "--quiet", "\(merge)^1", merge, "--", "Scripts/Tool/Package.swift"], in: main)
+      .succeeded == false
+    let command = "git -C \(main) pull --ff-only origin main" + (bumped ? " && \(install)" : "")
     if branch != "main" {
       Log.warning(
         "The main checkout has \(branch) checked out, not main, so it wasn't pulled: git -C \(main) switch main && \(command)"
@@ -261,6 +267,14 @@ public enum MergedCommand {
       .succeeded == false
     {
       Log.warning("The main checkout's main didn't fast-forward to origin/main: \(command)")
+    } else if bumped {
+      Log.step(
+        "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: \(install)"
+      )
+      // As wt.sh new runs a worktree's: on the main checkout's own scripts, root and pin
+      if ctx.with(["PROJECT_ROOT": nil, "DEV_FLOW_SCRIPTS": nil]).run([install], in: main) != 0 {
+        Log.warning("The main checkout's install didn't finish: once fixed, run \(install)")
+      }
     }
   }
 
