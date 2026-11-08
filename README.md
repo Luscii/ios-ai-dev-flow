@@ -40,12 +40,12 @@ A release has a checklist of its own, S11 (release validation) and S12 (deploy a
 In a session, a ticket looks like this:
 
 ```bash
-./Scripts/wt.sh new fix/keep-event-names              # a worktree on a new branch, cut from origin/main; it prints its path
-cd .worktrees/keep-event-names                        # every later command runs in the worktree, never the main checkout
-./Scripts/flow.sh start --model <id> --ticket <note>  # start the task; it prints the checklist
-./Scripts/flow.sh                                     # run again after each step it stops at; it names the next one
-./Scripts/publish.sh --title <title> --body <file>    # open the PR once the final gate passes
-./Scripts/merged.sh                                   # after the developer merges
+./Scripts/wt.sh new fix/keep-event-names                     # a worktree on a new branch, cut from origin/main; it prints its path
+cd .worktrees/keep-event-names                               # every later command runs in the worktree, never the main checkout
+./Scripts/flow.sh start --model <id> --ticket <note's path>  # start the task; it prints the checklist
+./Scripts/flow.sh                                            # run again after each step it stops at; it names the next one
+./Scripts/publish.sh --title <title> --body <file>           # open the PR once the final gate passes
+./Scripts/merged.sh                                          # after the developer merges
 ```
 
 `./Scripts/task.sh status` prints the checklist at any time, and `./Scripts/task.sh --help` lists every command a stage needs.

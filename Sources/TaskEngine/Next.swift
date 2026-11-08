@@ -89,7 +89,7 @@ extension TaskState {
     // The PR to open, while the task has none: at the PR stage's turn, or after a first publish that stopped
     let opening = turn(
       "session", "PR",
-      "Open the PR: publish.sh --title <title> --body <filled-in template> [--screenshot <capture id>]... --ticket <note>",
+      "Open the PR: publish.sh --title <title> --body <filled-in template> [--screenshot <capture id>]... --ticket <note's path>",
     )
 
     guard isTicket else {

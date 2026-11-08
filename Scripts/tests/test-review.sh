@@ -733,6 +733,10 @@ output="$(cd "$TMP/notes/deeper" && review_from claude code --context ../notes.m
 status=$?
 expect "A relative --context is read from the folder the script runs in" test "$status" -eq 0 \
   -a -z "$(grep -F -- "--context needs a file" <<< "$output")"
+output="$(cd "$TMP/notes/deeper" && review_from claude code --context notes)"
+status=$?
+expect "A context given by its note's name is refused, naming the path it was read as" test "$status" -eq 1 \
+  -a -n "$(grep -E -- "--context needs a file's path: no file is at /.+/notes/deeper/notes$" <<< "$output")"
 
 # Interrupted: the reviewer stops, the run is marked interrupted, and its session can still be resumed
 reset claude-opus-5-5 high
@@ -977,7 +981,7 @@ output="$(review_from claude code)"
 status=$?
 expect "No saved task: refused, instead of guessing the session" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a "$(grep -c "No task is saved for chore-race-screen" <<< "$output")" = "1" \
-  -a -n "$(grep -F "Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note> | --no-ticket>" <<< "$output")"
+  -a -n "$(grep -F "Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>" <<< "$output")"
 reset claude-opus-5-5 high
 jq '.reviewer = .session' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/state.json"
 mv "$TMP/state.json" "$REPO/.dev/tasks/chore-race-screen.json"

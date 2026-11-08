@@ -824,7 +824,7 @@ printf -- '---\nstatus: done\n---\n\n# Race form\n' > "$TMP/race-form-01.md"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md")"
 status=$?
 expect "A start that names no ticket is refused, and saves nothing" test "$status" -eq 1 \
-  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F -- "--ticket <note>, or --no-ticket" <<< "$output")"
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F -- "--ticket <note's path>, or --no-ticket" <<< "$output")"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-splits-01.md" --no-ticket)"
 status=$?
 expect "A start with a ticket and --no-ticket is refused" test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json"
@@ -834,7 +834,20 @@ expect "A ticket that isn't ready for an agent is refused, naming its status" te
   -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "status is done, not ready-for-agent" <<< "$output")"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/missing-01.md")"
 status=$?
-expect "A ticket that isn't a note is refused" test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json"
+expect "A ticket that isn't a note is refused, saying it needs a note's path" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -F -- "--ticket needs a note's path: no note is at $TMP/missing-01.md" <<< "$output")"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket race-splits-01)"
+status=$?
+expect "A ticket given by its note's name is refused, naming the path it was read as" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -E -- "--ticket needs a note's path: no note is at /.+/race-splits-01$" <<< "$output")"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-splits-01.md" \
+  --context race-splits-spec)"
+status=$?
+expect "A context given by its note's name is refused, naming the path it was read as" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -E -- "--context needs a file's path: no file is at /.+/race-splits-spec$" <<< "$output")"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-splits-01.md")"
 status=$?
 expect "A ticket ready for an agent is recorded, and every review gets it" test "$status" -eq 0 \
