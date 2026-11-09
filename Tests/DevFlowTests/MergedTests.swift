@@ -123,6 +123,56 @@ struct MergedTests {
     #expect(Merged.tick("\(answered)\n", note: "race-splits-01-screen", date: "2026-11-04") == nil)
   }
 
+  @Test func `the ticket's line carries the note's title, past another task's line that links the note first`() throws {
+    let other =
+      "- [ ] Maintenance: Uncount the stencil's copies, in [[race-splits-01-screen]] 🔼 🆔 stencil-size ⛔ rs-01"
+    let backlog = "\(other)\n\(Self.lines[3])\n"
+    let ticked = try #require(
+      Merged.tick(backlog, note: "race-splits-01-screen", title: "Race splits", date: "2026-11-04")
+    )
+    #expect(
+      ticked == "\(other)\n- [x] Feature: Race splits [[race-splits-01-screen]] ⏫ 🆔 rs-01 ⛔ rl-01 ✅ 2026-11-04\n"
+    )
+    // With no title, or no line that carries it, the first line whose first link is the note
+    for title in [nil, "Race splits, another title"] {
+      let first = try #require(Merged.tick(backlog, note: "race-splits-01-screen", title: title, date: "2026-11-04"))
+      #expect(first.components(separatedBy: "\n")[0] == "\(other.replacing("- [ ]", with: "- [x]")) ✅ 2026-11-04")
+    }
+  }
+
+  @Test func `a note's title is its first heading after its frontmatter`() {
+    #expect(Merged.title(Self.note(estimate: nil)) == "Race splits")
+    #expect(Merged.title("# Untitled frontmatter\n\nText\n") == "Untitled frontmatter")
+    #expect(Merged.title("---\ntype: task\n---\n\nNo heading\n") == nil)
+  }
+
+  @Test func `a release's line is ticked with its note before its signifiers, or at its end with none`() throws {
+    let release = "released as 1.7.0 (tagged 2026-11-04 as `abc1234`, PR #170)"
+    let backlog = "- [ ] Release: 1.7.0, the splits, as PR #170 🔼 🆔 r-170\n- [ ] Release: 1.7.01 ⏫\n"
+    let ticked = try #require(Merged.tickRelease(backlog, version: "1.7.0", date: "2026-11-04", release: release))
+    #expect(
+      ticked
+        == "- [x] Release: 1.7.0, the splits, as PR #170, \(release) 🔼 🆔 r-170 ✅ 2026-11-04\n- [ ] Release: 1.7.01 ⏫\n"
+    )
+    let plain = try #require(
+      Merged.tickRelease("- [ ] Release: 1.7.0\n", version: "1.7.0", date: "2026-11-04", release: release)
+    )
+    #expect(plain == "- [x] Release: 1.7.0, \(release) ✅ 2026-11-04\n")
+  }
+
+  @Test func `a release's line that has its note or is ticked keeps it, and a version with no line has none`() {
+    let noted = "- [ ] Release: 1.7.0, released as 1.7.0 by hand 🔼\n"
+    #expect(
+      Merged.tickRelease(noted, version: "1.7.0", date: "2026-11-04", release: "released as 1.7.0")
+        == "- [x] Release: 1.7.0, released as 1.7.0 by hand 🔼 ✅ 2026-11-04\n"
+    )
+    let ticked = "- [x] Release: 1.7.0 🔼 ✅ 2026-11-03\n"
+    #expect(Merged.tickRelease(ticked, version: "1.7.0", date: "2026-11-04", release: "released as 1.7.0") == ticked)
+    for backlog in ["- [ ] Release: 1.7.01 ⏫\n", "Release: 1.7.0\n", Self.backlog] {
+      #expect(Merged.tickRelease(backlog, version: "1.7.0", date: "2026-11-04", release: "released as 1.7.0") == nil)
+    }
+  }
+
   @Test func `the estimate is the frontmatter's whole number`() {
     #expect(Merged.estimate(Self.note(estimate: "250")) == 250)
     #expect(Merged.estimate(Self.note(estimate: nil)) == nil)

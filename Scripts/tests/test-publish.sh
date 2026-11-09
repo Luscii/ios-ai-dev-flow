@@ -761,6 +761,21 @@ output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
 status=$?
 expect "A branch's own raise of its size limit doesn't pass its task's size check" test "$status" -eq 1 \
   -a -n "$(grep -F "over the 500-line limit" <<< "$output")"
+# The checkout's rules leave Splits.swift out, so they count fewer lines than the task's
+by_checkout="$(sed -n "s/.*The checkout's .dev\/config.json has others, which apply from its next task on: by them, \([0-9]*\) \/ 300 .*/\1/p" <<< "$output")"
+expect "and says so, with the fewer lines the checkout's own rules count" \
+  test -n "$(grep -F "Counted by the size rules this task started with." <<< "$output")" -a -n "$by_checkout" \
+  -a "${by_checkout:-600}" -lt 600
+for broken in malformed missing; do
+  if [ "$broken" = malformed ]; then echo "{" > "$REPO/.dev/config.json"; else rm "$REPO/.dev/config.json"; fi
+  output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
+  status=$?
+  expect "A checkout config that's $broken shows no count of its own, and the task's still decides" \
+    test "$status" -eq 1 -a -n "$(grep -F "over the 500-line limit" <<< "$output")" \
+    -a -n "$(grep -F "The checkout's .dev/config.json can't be read" <<< "$output")" \
+    -a -z "$(grep -F "by them," <<< "$output")"
+done
+jq '.size.limit = 2000 | .size.uncounted = ["Splits.swift"]' "$TMP/config.saved" > "$REPO/.dev/config.json"
 cp "$REPO/.dev/tasks/chore-race-screen.json" "$TMP/state.saved"
 echo "{" > "$REPO/.dev/tasks/chore-race-screen.json"
 output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"

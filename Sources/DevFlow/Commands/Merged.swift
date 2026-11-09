@@ -91,13 +91,15 @@ public enum MergedCommand {
     let review = try Merged.review(log, record: task.load().runRecord(log))
     // The framework's merge that tags its version releases it, which its task line says, read before the worktree
     // is gone
-    let framework = ctx.isFramework
+    let released = ctx.isFramework ? released(ctx, merge: merge, date: date, pr: number) : nil
     if let note, let backlog {
       let size = try PRSizeCommand.count(ctx, commit: head, base: "\(merge)^1")
-      let release = framework ? releaseNote(ctx, merge: merge, date: date, pr: number) : nil
       try markDone(
-        note, backlog: backlog, pr: number, merge: merge, date: date, size: size, release: release, review: review,
+        note, backlog: backlog, pr: number, merge: merge, date: date, size: size, release: released?.note,
+        review: review,
       )
+    } else if let released {
+      try markReleased(released.version, note: released.note, backlog: backlog, date: date, unset: ctx.vaultUnset)
     } else {
       Log.info("No ticket to mark done: the task started without one")
     }
@@ -133,8 +135,10 @@ public enum MergedCommand {
     runs the main checkout's install.sh when the merge changed Scripts/Tool/Package.swift, the thin package's
     pin, and reminds you to ask the developer to run /compact. A main checkout on another branch, or whose main
     can't fast-forward, is a warning with the commands to run. In the framework's own repository, the task line
-    of a merge that tags a version says it's released as that version. One run at a time per repository:
-    another waits for it.
+    of a merge that tags a version says it's released as that version: the ticket's, or for a release's PR, which
+    has no ticket, the backlog's "Release: X.Y.Z" line, which it ticks. The ticket's task line is the first whose
+    first link is its note and that carries the note's title, or the first whose first link is its note. One run at
+    a time per repository: another waits for it.
     """
 
   /// Whether every commit the branch has past its merge base with the head is in the head as the same patch: git
@@ -191,7 +195,8 @@ public enum MergedCommand {
       return problems + ["The vault's backlog can't be read: \(backlog)"]
     }
 
-    if Merged.taskLine(tasks.components(separatedBy: "\n"), note: Merged.name(note)) == nil {
+    let title = (try? String(contentsOfFile: note, encoding: .utf8)).flatMap(Merged.title)
+    if Merged.taskLine(tasks.components(separatedBy: "\n"), note: Merged.name(note), title: title) == nil {
       problems.append(
         "No task line in \(backlog) has [[\(Merged.name(note))]] as its first link, so the ticket can't be ticked: add the one the writing-tickets skill writes"
       )
@@ -224,10 +229,10 @@ public enum MergedCommand {
     _ note: String, backlog: String, pr number: Int, merge: String, date: String, size: Int, release: String?,
     review: String,
   ) throws {
-    let tasks = try contents(of: backlog)
-    let ticked = Merged.tick(tasks, note: Merged.name(note), date: date, release: release)
-    try save(ticked ?? tasks, over: tasks, to: backlog)
     let text = try contents(of: note)
+    let tasks = try contents(of: backlog)
+    let ticked = Merged.tick(tasks, note: Merged.name(note), title: Merged.title(text), date: date, release: release)
+    try save(ticked ?? tasks, over: tasks, to: backlog)
     let against =
       Merged.estimate(text).map { " against the estimate of \($0)." }
       ?? ". The ticket gives no estimate (`estimate:` in its frontmatter)."
@@ -236,16 +241,41 @@ public enum MergedCommand {
     try save(Merged.done(text, comment: comment, marker: marker, review: review), over: text, to: note)
   }
 
-  /// The release note of a framework's merge that its own changelog's version tags: released as X.Y.Z (tagged <date>
-  /// as `<sha>`, PR #N). Nil when that version's tag is another commit's, as when the PR releases nothing
-  private static func releaseNote(_ ctx: Context, merge: String, date: String, pr number: Int) -> String? {
+  /// The version a framework's merge releases, which its own changelog names and tags it, with its release note:
+  /// released as X.Y.Z (tagged <date> as `<sha>`, PR #N). Nil when that version's tag is another commit's, as when
+  /// the PR releases nothing
+  private static func released(_ ctx: Context, merge: String, date: String, pr number: Int)
+    -> (version: String, note: String)?
+  {
     guard let version = try? Framework.version(of: merge, ctx),
       ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\(version)^{commit}"]) == merge
     else {
       return nil
     }
 
-    return "released as \(version) (tagged \(date) as `\(merge.prefix(7))`, PR #\(number))"
+    return (version, "released as \(version) (tagged \(date) as `\(merge.prefix(7))`, PR #\(number))")
+  }
+
+  /// A release's PR, which has no ticket, released: the backlog's "Release: <version>" line ticked with its note,
+  /// written whole and only when it changes. With no backlog or no such line, it says so and changes nothing
+  private static func markReleased(_ version: String, note: String, backlog: String?, date: String, unset: String)
+    throws
+  {
+    guard let backlog else {
+      Log.info("No backlog to write the release on: \(unset)")
+      return
+    }
+
+    let tasks = try contents(of: backlog)
+    guard let ticked = Merged.tickRelease(tasks, version: version, date: date, release: note) else {
+      Log.info(
+        "No task line in \(backlog) is Release: \(version), so the release isn't written on the backlog: add one, as the writing-tickets skill's release line, and tick it by hand"
+      )
+      return
+    }
+
+    try save(ticked, over: tasks, to: backlog)
+    Log.success("Ticked the backlog's Release: \(version) line, \(note)")
   }
 
   /// The main checkout's main brought to origin/main, which the next worktree starts from, when the checkout has
@@ -350,21 +380,39 @@ enum Merged {
     ((note as NSString).lastPathComponent as NSString).deletingPathExtension
   }
 
-  /// The ticket's task line, open or ticked: the first whose first link is the note, [[name]] or [[name|alias]], as
-  /// the writing-tickets skill writes it after the title. A line that links the note after another, such as a
-  /// developer's to-do whose answer links it, is another's
-  static func taskLine(_ lines: [String], note: String) -> Int? {
-    lines.firstIndex {
-      $0.firstMatch(of: /^\s*- \[[ x]\][ ]/) != nil && $0.firstMatch(of: /\[\[([^\]|]*)/)?.1 == Substring(note)
+  /// The ticket's task line, open or ticked: among the lines whose first link is the note, [[name]] or
+  /// [[name|alias]], as the writing-tickets skill writes it after the title, the first that carries the note's title
+  /// before that link, or the first. A line that links the note after another, such as a developer's to-do whose
+  /// answer links it, is another's, and so is one that links it first with another title, such as another task the
+  /// ticket closes
+  static func taskLine(_ lines: [String], note: String, title: String? = nil) -> Int? {
+    let linked = lines.indices.filter {
+      lines[$0].firstMatch(of: /^\s*- \[[ x]\][ ]/) != nil
+        && lines[$0].firstMatch(of: /\[\[([^\]|]*)/)?.1 == Substring(note)
     }
+    let titled = title.flatMap { title in
+      linked.first { index in
+        lines[index].range(of: "[[").map { lines[index][..<$0.lowerBound].contains(title) } ?? false
+      }
+    }
+    return titled ?? linked.first
+  }
+
+  /// A note's title: its first "# " line after its frontmatter
+  static func title(_ note: String) -> String? {
+    let lines = note.components(separatedBy: "\n")
+    let body = lines[(frontmatter(lines).map { $0.upperBound + 1 } ?? 0)...]
+    return body.first { $0.hasPrefix("# ") }.map { $0.dropFirst(2).trimmingCharacters(in: .whitespaces) }
   }
 
   /// The backlog with that line ticked and the date stamped at its end, where the Tasks plugin reads it, and a
   /// release's note after its title, or as it is when the line is ticked already; nil when no task line links the
   /// note
-  static func tick(_ backlog: String, note: String, date: String, release: String? = nil) -> String? {
+  static func tick(_ backlog: String, note: String, title: String? = nil, date: String, release: String? = nil)
+    -> String?
+  {
     var lines = backlog.components(separatedBy: "\n")
-    guard let index = taskLine(lines, note: note) else {
+    guard let index = taskLine(lines, note: note, title: title) else {
       return nil
     }
 
@@ -373,6 +421,35 @@ enum Merged {
       // A release's note goes after the title, before the link, unless the line has one
       if let release, text.contains("released as") == false, let link = text.range(of: " [[\(note)") {
         text.insert(contentsOf: ", \(release)", at: link.lowerBound)
+      }
+      lines[index] = "\(line.1)- [x] \(text) ✅ \(date)"
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// The backlog with its "Release: <version>" task line ticked, dated at its end, and the release's note before its
+  /// first signifier, which the Tasks plugin reads from the line's end, unless the line has one; as it is when the
+  /// line is ticked already, and nil when no line is the version's
+  static func tickRelease(_ backlog: String, version: String, date: String, release: String) -> String? {
+    var lines = backlog.components(separatedBy: "\n")
+    let prefix = "Release: \(version)"
+    guard
+      let index = lines.firstIndex(where: { line in
+        guard let text = line.firstMatch(of: /^\s*- \[[ x]\] (.*)/)?.1, text.hasPrefix(prefix) else {
+          return false
+        }
+
+        return text.dropFirst(prefix.count).first.map { " ,:".contains($0) } ?? true
+      })
+    else {
+      return nil
+    }
+
+    if let line = lines[index].wholeMatch(of: /(\s*)- \[ \] (.*?)\s*/) {
+      var text = String(line.2)
+      if text.contains("released as") == false {
+        let signifier = text.firstRange(of: /\ [🔺⏫🔼🔽⏬📅⏳🛫➕🆔⛔🔁]/)?.lowerBound ?? text.endIndex
+        text.insert(contentsOf: ", \(release)", at: signifier)
       }
       lines[index] = "\(line.1)- [x] \(text) ✅ \(date)"
     }

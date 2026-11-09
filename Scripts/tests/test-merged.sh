@@ -857,6 +857,31 @@ expect "The release's own record then tags its merge, not the fix's" '[ "$status
   && [ "$(git -C "$TMP/origin.git" rev-parse 1.9.0)" = "$ahead_merge" ] \
   && grep -qF "released as 1.9.0 (tagged 2026-11-04 as \`${ahead_merge:0:7}\`, PR #166)" "$BACKLOG" && gone'
 
+# A release's PR has no ticket: its merge ticks the backlog's Release: line of its version, with its release note
+clean
+echo "- [ ] Release: 1.10.0, the splits, as PR #168 🔼 🆔 r-1100" >> "$BACKLOG"
+ready race-release-line "" 168
+release 1.10.0
+merge
+output="$(merged)"
+status=$?
+expect "A release's PR, with no ticket, ticks its version's Release: line with its release note" '[ "$status" -eq 0 ] \
+  && says "as 1.10.0 and pushed it" && says "Ticked the backlog'"'"'s Release: 1.10.0 line" \
+  && grep -qxF -- "- [x] Release: 1.10.0, the splits, as PR #168, released as 1.10.0 (tagged 2026-11-04 as \`${MERGE:0:7}\`, PR #168) 🔼 🆔 r-1100 ✅ 2026-11-04" "$BACKLOG" \
+  && ! says "No ticket to mark done" && gone'
+
+# With no Release: line of its version, it says so, and the merge is recorded all the same
+clean
+snapshot
+ready race-release-none "" 169
+release 1.11.0
+merge
+output="$(merged)"
+status=$?
+expect "A release's PR with no Release: line of its version says so, leaves the backlog, and is recorded" \
+  '[ "$status" -eq 0 ] && says "as 1.11.0 and pushed it" && says "is Release: 1.11.0, so the release isn'"'"'t written on the backlog" \
+    && untouched && gone'
+
 # GitHub's "Update with rebase" replayed the PR's commits onto a newer main: its head holds the branch's commits as
 # copies of the same patches, so the merge is recorded
 clean

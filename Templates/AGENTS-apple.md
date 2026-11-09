@@ -1,7 +1,8 @@
 - `wt.sh new` syncs a new worktree's untracked files (`sync-worktrees` skill),
-  installs its framework and generates its workspace. Then, for every ticket, connect to Xcode's
-  MCP server and open the worktree's workspace (`validate-ui` skill, Previews
-  first). Xcode serves a workspace only from a folder the developer permitted, and
+  installs its framework and generates its workspace. Then, for a ticket with
+  something to preview, connect to Xcode's MCP server and open the worktree's
+  workspace (`validate-ui` skill, Previews first). A ticket whose criteria involve
+  nothing on screen, such as a version bump, skips it. Xcode serves a workspace only from a folder the developer permitted, and
   `sudo xcrun mcp-server allow-folder <main checkout> --always` permits the
   repository once, every worktree under it included. When Xcode asks anyway, as
   on a new Mac or after its permissions are reset, or `flow.sh start` refuses with

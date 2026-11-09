@@ -102,6 +102,9 @@ public enum PRSizeCommand {
     let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
     let approval = task.flatMap { try? $0.load() }.map(\.sizeApproval)
     let approved = approval?["count"].int ?? 0
+    // What the checkout's own rules count follows the result, and decides nothing
+    let note = task == nil ? nil : checkoutNote(ctx, commit: commit, task: project)
+    defer { note.map { Log.info($0) } }
     if total <= target {
       Log.success("PR size: \(summary)")
     } else if total <= limit {
@@ -197,6 +200,10 @@ public enum PRSizeCommand {
     unless the developer approved the count. Without COMMIT, counts the working
     tree, including uncommitted and untracked files.
 
+    In a worktree with a task, the count uses the size rules the task started
+    with, as every gate does. When the checkout's .dev/config.json has others, it
+    also prints what they count, which decides nothing.
+
     Counted: hand-written Swift, scripts, build and tool config, and the
     development process. Not counted: tests, demo fixtures, generated files,
     frozen model snapshots, localizations, other docs, assets, deleted lines, and
@@ -221,6 +228,32 @@ public enum PRSizeCommand {
     }
 
     return try Project(json: task.load().config)
+  }
+
+  /// What the checkout's own size rules count, for a worktree whose task counts by the rules it started with: nil
+  /// when they're the same, and said when the checkout's config can't be read, which Project.load would take for
+  /// the defaults
+  static func checkoutNote(_ ctx: Context, commit: String, task project: Project) -> String? {
+    let checkout: Project
+    do {
+      checkout = try Project(json: JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)")))
+    } catch {
+      return
+        "The checkout's .dev/config.json can't be read (\(error.localizedDescription)), so what its own size rules count isn't shown"
+    }
+    guard sizeRulesDiffer(checkout, project), let files = try? counted(ctx, commit: commit, project: checkout) else {
+      return nil
+    }
+
+    return
+      "Counted by the size rules this task started with. The checkout's .dev/config.json has others, which apply from its next task on: by them, \(files.reduce(0) { $0 + $1.added }) / \(checkout.sizeTarget) added lines of logic and infrastructure"
+  }
+
+  /// Whether two projects count a PR's size by different rules
+  static func sizeRulesDiffer(_ one: Project, _ other: Project) -> Bool {
+    one.uncounted != other.uncounted || one.uncountedPatterns != other.uncountedPatterns || one.tests != other.tests
+      || one.counted != other.counted || one.snapshots != other.snapshots || one.sizeTarget != other.sizeTarget
+      || one.sizeLimit != other.sizeLimit
   }
 
   /// Added lines per changed file, from git's -z numstat: a rename is "added<TAB>deleted<TAB>" followed by the

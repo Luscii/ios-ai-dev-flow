@@ -133,7 +133,9 @@ hard rules:
   marks the ticket done in the vault, with its counted size against its estimate,
   and removes the worktree and local branch, then pulls `main` in the main checkout
   when it has `main` checked out. Here, it also writes the release on the
-  ticket's task line, "released as X.Y.Z (tagged <date> as `<sha>`, PR #N)". End your reply
+  ticket's task line, "released as X.Y.Z (tagged <date> as `<sha>`, PR #N)", or for
+  a release's PR, which has no ticket, on the backlog's `Release: X.Y.Z` line, which
+  it ticks. End your reply
   by asking the developer to
   run `/compact`.
 - The generic skills (`Skills/process/`, `Skills/apple/`) and the process doc carry
@@ -153,20 +155,24 @@ hard rules:
   step's contract, the engine's public API, or a removed skill) a major one, whose
   entry writes out the migration: the commands and config edits, with those that
   must run on the version before, such as copying a removed skill while its link
-  still resolves, as commands to run before the bump. The entry's bullets follow,
+  still resolves, as commands to run before the bump. Its migration, or that it has
+  none, is its `- Migration: …` bullet, which the release moves under the version's
+  `### Migration`, leaving out a bare `- Migration: none.`. The entry's bullets follow,
   and a dated decision for the process doc's History goes under a `## History`
   line, as `- **YYYY-MM-DD**: <the decision>`. `task.sh candidate` refuses a
   branch that doesn't add its file, unless `--no-changelog-reason <why>` says why
   it needs none.
 - A release's PR gathers the files with `./Scripts/changes.sh release` on its
   branch: it names the version from the largest kind, writes the entries under it
-  in `CHANGELOG.md` in the order their PRs merged, puts the History entries in the
-  process doc, and deletes the files. Write the version's intro under its heading,
+  in `CHANGELOG.md` in the order their PRs merged, with their migrations after them,
+  puts the History entries in the process doc, and deletes the files. Write the version's intro under its heading,
   and pin the version in `Templates/Tool/Package.swift`, which `test-install.sh`
   checks. Between the release PR's candidate and its merge, the developer merges no
   other PR. If one merges anyway, the release goes back to S4: revert its commits,
   merge `origin/main`, run `changes.sh release` again, and write the intro and the
-  pin again.
+  pin again. The release runs no release checklist (S11–S12): its version is its
+  tag, which `merged.sh` makes on the merge, and its PR's run is reviewed at the
+  merge, as a ticket's is.
 
 ## Commands
 
