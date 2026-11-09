@@ -282,6 +282,16 @@ When the project has datasets, a simulator check's test data comes from them: `.
 
 The dated decisions behind the rules above, newest first, kept here so the rules read as rules. A decision not yet released waits in its PR's file in dev-flow's `Changes/`, which the release gathers here. Those before 2026-11-03 were made in the app the flow grew in, and are told without its names, PRs, Kits or screens.
 
+- **2026-11-09**: a design review's Medium finding is fixed first, as the candidate's is, unless the developer accepts its risk ("Fix first, like S8"), since `flow.sh` at S3 said to ask the developer first and counted a session's own revision as a wait on them, while AGENTS.md said to fix it without waiting.
+- **2026-11-09**: the eight findings of 3.2.0's release and rollout, which the developer triaged into one fix ("One ticket, all eight"):
+  - a release lists its files' migrations together under the version's `### Migration`, leaving out a bare "none" ("One Migration list"), since in 3.2.0's changelog each file's closing "Migration: none." read as a change of its own;
+  - the framework's release PR, which has no ticket, gets "released as" on its `Release:` line from `merged.sh`, since 3.1.0's and 3.2.0's were ticked by hand;
+  - the framework's release runs no release checklist ("None runs"), since its config skips both of its steps and its PR's run is reviewed at its merge;
+  - the worktree's Xcode workspace opens only for a ticket with something to preview ("Only when there's a preview"), since the six 3.2.0 bumps opened it for nothing, or departed from the rule;
+  - `merged.sh` finds the ticket's line by the note's title ("By the note's title"), since in one project's backlog another task's line linked the note first;
+  - `pr-size.sh` prints both counts when a branch changes its size rules ("Print both counts"), since checking new rules took a scratch clone with no task in three bumps;
+  - `build.sh --products` prints where it builds ("A command prints the folder"), since validate-ui's snippet looked for the app in the checkout's own DerivedData, and `build.sh` builds into its gate's.
+
 - **2026-11-08**: a ticket triaged into `ready-for-agent` links the spec of the area its fix changes, or none when no spec covers it, at the developer's triage ("Ready, before 3.2.0"). A run review's finding has no spec, and one triage had left the agent to pick a spec from the links of earlier tickets.
 - **2026-11-08**: `flow.sh start`'s usage says that `--ticket` and `--context` take the notes' paths, and its refusals say they need one. This followed a start, right after a compaction, that passed the notes' names, the way the skills' wikilinks name them. The developer chose saying "path" ("Ready: say path") over having the start also find a bare name in the vault's `issues/` and `specs/`.
 - **2026-11-08**: a needs-triage ticket may be triaged combined with others into one, the way the developer triaged the run reviews' first five findings ("One ticket, all five"), made the rule before 3.2.0 ("Ready, before 3.2.0"), since a run's review logs each finding as its own ticket and most take a few lines to fix. The new ticket links each note it replaces, where its what happened and evidence stay, and carries its comments with the note's name.

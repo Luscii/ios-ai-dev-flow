@@ -2,6 +2,24 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 3.3.0
+
+The eight findings of 3.2.0's release and rollout, and a design review's Medium findings fixed first. A release lists its migrations together, and `merged.sh` ticks a release's `Release:` line, and a ticket's own task line by the note's title. `pr-size.sh` prints both counts when a branch changes its size rules, `build.sh --products` prints where it builds the app, and the worktree's Xcode workspace opens only for a ticket with something to preview. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes.
+
+- `changes.sh release` moves each file's `- Migration:` bullet out of its entry, and lists the ones that say more than a bare "Migration: none." after the version's entries, under its `### Migration`, in the order their PRs merged. A migration keeps its indented lines, a command block after a blank line included.
+- `merged.sh`, on the framework's release PR, which has no ticket, ticks the backlog's `Release: X.Y.Z` line of the version it tags, with "released as X.Y.Z (tagged <date> as `<sha>`, PR #N)" before its signifiers. With no such line, it says so, and the merge is recorded all the same.
+- `merged.sh` ticks the ticket's own task line: among those whose first link is the ticket's note, the one that carries the note's title, or the first. A line of another task the ticket closes, which links the note first, stays open.
+- `pr-size.sh`, in a worktree whose task counts by the size rules it started with, also prints what the checkout's own `.dev/config.json` counts when its rules differ, which decides nothing, and says when that config can't be read. Its help says which rules count.
+- `build.sh --products` prints the folder `build.sh` builds the app into, its build gate's `Build/Products`, and builds nothing. It fails while the gate holds no build verified clean. validate-ui's `simctl` install takes `$PRODUCTS` from it, so it installs the app `build.sh` built, and so do a project's own steps that reuse it, such as a Watch app's.
+- The apple set's AGENTS.md block, the process doc and validate-ui open the worktree's Xcode workspace for a ticket with something to preview. A ticket whose criteria involve nothing on screen, such as a version bump, skips it. `flow.sh start` still checks that Xcode permits the folder.
+- `flow.sh`'s next step after S8 shows `publish.sh`'s `--ticket` as optional, since it defaults to the task's ticket.
+- dev-flow's AGENTS.md and the process doc say that the framework's release runs no release checklist (S11–S12): its version is its tag, made on the merge, and its PR's run is reviewed at the merge.
+- `flow.sh` at S3, after a design review with Medium findings, gives the session's turn with revising the design first, `task.sh back S2 --reason <why>`, and the developer's acceptance of the risk as the other way, as S8's step does. It no longer stops with exit 2 or records a wait on the developer, and `review.sh architecture`'s line and its prompt to the reviewer say the same. `task.sh stage S3 completed` still refuses a Medium finding with no `--reason`.
+
+### Migration
+
+- None. A project's bump rewrites its AGENTS.md block with the workspace rule, and a project's own steps that install from validate-ui's `$PRODUCTS` take it from `./Scripts/build.sh --products`.
+
 ## 3.2.0
 
 The run's review, and fixes from the rollout of 3.1.0. A task records its run's notes and anomalies, and when a PR merges, the `run-review` skill asks the developer which of the flow's problems to log as `needs-triage` tickets, in dev-flow's backlog or the project's. No project migrates: the bump's `dev install` links the new skill and rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes. Optionally, `DEV_FLOW_FRAMEWORK_VAULT` in `~/.config/dev-flow/settings` names the folder of dev-flow's notes on each computer, where a run's review logs dev-flow's findings, and a project can replace its per-Kit `size.uncounted` prefixes with one pattern and drop the Mac's steps from its `.dev/skills/validate-ui.md`.
