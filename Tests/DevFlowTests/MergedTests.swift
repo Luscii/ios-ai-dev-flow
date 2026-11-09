@@ -152,6 +152,23 @@ struct MergedTests {
         note: "race-splits-01-screen", title: "Race splits",
       ) == 1
     )
+    // A title that ends in the note's is another's too, and a title with a single bracket is still the note's
+    let verify = "- [ ] Maintenance: Verify: Race splits [[race-splits-01-screen]] 🆔 rs-v"
+    #expect(
+      Merged.taskLine([verify, Self.lines[3]], note: "race-splits-01-screen", title: "Race splits") == 1
+    )
+    #expect(
+      Merged.taskLine(
+        ["- [ ] Maintenance: Drafts [[draft-labels]]", "- [ ] Feature: Keep [Draft] labels [[draft-labels]] 🆔 dl-01"],
+        note: "draft-labels", title: "Keep [Draft] labels",
+      ) == 1
+    )
+    #expect(
+      Merged.taskLine(
+        ["- [ ] Maintenance: Drafts [[pr-size-rules]]", "- [ ] Fix: pr-size: its rules [[pr-size-rules]]"],
+        note: "pr-size-rules", title: "pr-size: its rules",
+      ) == 1
+    )
     // With no title, or no line that carries it, the first line whose first link is the note
     for title in [nil, "Race splits, another title"] {
       let first = try #require(Merged.tick(backlog, note: "race-splits-01-screen", title: title, date: "2026-11-04"))

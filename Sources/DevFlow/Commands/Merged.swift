@@ -390,16 +390,19 @@ enum Merged {
       lines[$0].firstMatch(of: /^\s*- \[[ x]\][ ]/) != nil
         && lines[$0].firstMatch(of: /\[\[([^\]|]*)/)?.1 == Substring(note)
     }
-    // The title is the text before the first link, after the line's prefix, and before a release's note
+    // The title is the text before the first link, after the line's prefix, up to its first ": ", and before a
+    // release's note
     let titled = title.flatMap { title in
       linked.first { index in
-        guard let text = lines[index].firstMatch(of: /^\s*- \[[ x]\] ([^\[]*)\[\[/)?.1 else {
+        let line = lines[index]
+        guard let box = line.firstMatch(of: /^\s*- \[[ x]\][ ]/), let link = line.range(of: "[[") else {
           return false
         }
 
-        let field = String(text[..<(text.range(of: ", released as ")?.lowerBound ?? text.endIndex)])
+        let field = line[box.range.upperBound..<link.lowerBound]
+        let text = field[..<(field.range(of: ", released as ")?.lowerBound ?? field.endIndex)]
           .trimmingCharacters(in: .whitespaces)
-        return field == title || field.hasSuffix(": \(title)")
+        return text == title || text.firstRange(of: ": ").map { String(text[$0.upperBound...]) == title } == true
       }
     }
     return titled ?? linked.first
