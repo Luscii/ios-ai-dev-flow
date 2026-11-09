@@ -907,8 +907,8 @@ status=$?
 expect "A shell Claude Code doesn't run doesn't read CLAUDE_EFFORT" test "$status" -eq 0 -a "$(state '.session.effort')" = "null"
 claude_effort=""
 
-# A stop for the developer's answer at a stage that isn't theirs records the wait on them, with the stop's reason, and the
-# command that records their answer ends it: S3's Medium findings, then S4's approval
+# S3's Medium findings are the session's to fix first, as S8's are, with no wait on the developer, and with their
+# acceptance of the risk as the other way
 reset
 flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify design --risk schema --reason "A new race goal model" > /dev/null
@@ -917,19 +917,40 @@ task design "$TMP/design.md" > /dev/null
 design_answer "[$(finding Medium | jq -c 'del(.id, .route, .inScope)')]"
 output="$(flow_from other)"
 status=$?
-expect "Medium findings at S3 record a wait on the developer, with the stop's reason" test "$status" -eq 2 \
-  -a "$(state '.waiting.reason')" = "Review 1 has Medium findings. Ask the developer, then: task.sh stage S3 completed --reason <what the developer decided>, or revise the design: task.sh back S2 --reason <why>"
+expect "Medium findings at S3 are the session's turn, and record no wait on the developer" test "$status" -eq 0 \
+  -a "$(state '.waiting')" = "null" -a "$(state '[.events[] | select(.event == "wait")] | length')" = "0"
+says "It accepted design v1. Revise it for its Medium findings: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>." \
+  && says "Next: S3 Independent architecture review · session" \
+  && says "Review 1 has Medium findings. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>. Then run flow.sh again."
+expect "The review's line and the next step put revising the design first, and the developer second" test $? -eq 0
+task back S2 --reason "F1 needs the sort on load" > /dev/null
+printf '# Design\nA RaceGoal model, sorted on load.\n' > "$TMP/design.md"
+task design "$TMP/design.md" > /dev/null
+design_answer "[$(finding Medium | jq -c 'del(.id, .route, .inScope)')]"
+output="$(flow_from other)"
+status=$?
+expect "A revised design is reviewed again, still with no wait" test "$status" -eq 0 \
+  -a "$(state '[.events[] | select(.event == "wait")] | length')" = "0"
+says "Review 1 (architecture, run 2, by claude-opus-5-5 at high): answered. It accepted design v2. Revise it for its Medium findings"
+expect "The recheck says so too" test $? -eq 0
+grep -qF "Critical and High send the design back, Medium needs a fix or the developer's decision" "$TMP/calls.log"
+expect "The reviewer's prompt says a Medium finding needs a fix or the developer's decision" test $? -eq 0
+task wait start --reason "Does the developer accept F1's risk?" > /dev/null
+task stage S3 completed --reason "The developer accepts F1's risk" > /dev/null
+expect "S3 completed with the developer's decision ends the wait the session recorded before asking" \
+  test "$(state '.waiting')" = "null" \
+  -a "$(state '[.events[] | select(.event == "wait") | .status] | join(",")')" = "start,end"
+
+# A stop for the developer's answer at a stage that isn't theirs records the wait on them, with the stop's reason, and the
+# command that records their answer ends it: S4's approval
+output="$(flow_from other)"
+status=$?
+expect "S4's approval records a wait, with the stop's reason" test "$status" -eq 2 \
+  -a -n "$(state '.waiting.reason' | grep -F "The developer approves the model design, for design v2")"
 output="$(flow_from other)"
 status=$?
 expect "Another run at the same stop keeps the one wait" test "$status" -eq 2 \
-  -a "$(state '[.events[] | select(.event == "wait")] | length')" = "1"
-task stage S3 completed --reason "The developer accepts F1's risk" > /dev/null
-expect "S3 completed with the developer's decision ends it" test "$(state '.waiting')" = "null" \
-  -a "$(state '[.events[] | select(.event == "wait") | .status] | join(",")')" = "start,end"
-output="$(flow_from other)"
-status=$?
-expect "S4's approval records the next wait" test "$status" -eq 2 \
-  -a -n "$(state '.waiting.reason' | grep -F "The developer approves the model design, for design v1")"
+  -a "$(state '[.events[] | select(.event == "wait" and .status == "start")] | length')" = "2"
 task approve schema --reason "The developer approved the RaceGoal model in the chat" > /dev/null
 expect "Their approval ends it" test "$(state '.waiting')" = "null"
 

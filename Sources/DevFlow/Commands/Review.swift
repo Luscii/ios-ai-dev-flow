@@ -504,8 +504,8 @@ struct Review {
     let refused = denied.isEmpty ? "" : " It was refused: \(denied)."
 
     // The architecture result decides S3: a Critical or High finding sends the design back to S2, questions
-    // block the task for the developer, and otherwise the session completes S3, with their decision on any Medium
-    // finding
+    // block the task for the developer, a Medium finding is the session's to revise unless they accept its risk, and
+    // otherwise the session completes S3
     if type == "architecture" {
       let findings = result["findings"].elements
       let outcome =
@@ -547,11 +547,11 @@ struct Review {
         )
 
       default:
-        return finish(
-          "answered",
-          "It accepted \(version). Complete S3 with task.sh stage S3 completed, with the developer's decision on any Medium finding.\(refused)",
-          0,
-        )
+        let next =
+          medium > 0
+          ? "Revise it for its Medium findings: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>"
+          : "Complete S3 with task.sh stage S3 completed"
+        return finish("answered", "It accepted \(version). \(next).\(refused)", 0)
       }
     }
 
@@ -786,7 +786,7 @@ struct Review {
       prompt += """
 
         Examine the technical design the handoff names before it's implemented: the approach, module boundaries, data and its storage, shared contracts, and risks, against the ticket's acceptance criteria, the code it touches, and \(vision).
-        Answer only with the JSON your output schema asks for. Give each finding a severity (Critical and High send the design back, Medium needs the developer's decision), its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
+        Answer only with the JSON your output schema asks for. Give each finding a severity (Critical and High send the design back, Medium needs a fix or the developer's decision), its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
         Put in questions what only the developer can decide: a product ambiguity, a scope decision, or an approval such as a schema's model design. Your review doesn't replace those approvals.
         """
     } else {
