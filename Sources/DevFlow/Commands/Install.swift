@@ -18,7 +18,7 @@ enum Framework {
 
   /// The version a commit's changelog names first: the one a merge tags, as the PR's head on GitHub left it
   static func version(of commit: String, _ ctx: Context) throws -> String {
-    if let version = version(in: ctx.git(["show", "\(commit):CHANGELOG.md"]) ?? "") {
+    if let version = version(in: ctx.git(["show", "\(commit):./CHANGELOG.md"]) ?? "") {
       return version
     }
     throw Failure(

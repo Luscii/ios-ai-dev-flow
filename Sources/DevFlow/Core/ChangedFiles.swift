@@ -21,7 +21,8 @@ public struct ChangedFiles {
   /// The commit the branch left origin/main at
   public let base: String
 
-  /// Every path changed since the base: committed, staged, unstaged, and untracked, deletions included
+  /// Every path changed since the base: committed, staged, unstaged, and untracked, deletions included, each from
+  /// the project's folder git runs in, which can be a subfolder of its repository, and none outside it
   public func changedPaths() -> [String] {
     // NUL-separated, as git writes every path: without -z it quotes one with a quote, a backslash or a tab
     let changed = ctx.paths(["diff", "--name-only", "--no-renames", "-z", base])
@@ -71,7 +72,7 @@ public struct ChangedFiles {
       } else if path.hasSuffix(".swift") {
         let marker = "sourcery: AutoMockable"
         let now = (try? String(contentsOfFile: "\(ctx.root)/\(path)", encoding: .utf8)) ?? ""
-        if now.contains(marker) || (ctx.git(["show", "\(base):\(path)"]) ?? "").contains(marker) {
+        if now.contains(marker) || (ctx.git(["show", "\(base):./\(path)"]) ?? "").contains(marker) {
           kits.insert(kit)
         }
       }
@@ -109,7 +110,7 @@ public struct ChangedFiles {
     if ctx.fileExists("\(ctx.root)/\(manifest)") {
       return folder
     }
-    guard let base, ctx.gitOutput(["cat-file", "-e", "\(base):\(manifest)"]).succeeded else {
+    guard let base, ctx.gitOutput(["cat-file", "-e", "\(base):./\(manifest)"]).succeeded else {
       return nil
     }
 
@@ -489,7 +490,7 @@ public struct ChangedFiles {
       }
 
       let now = (try? String(contentsOfFile: "\(ctx.root)/\(path)", encoding: .utf8)) ?? ""
-      let before = ctx.gitOutput(["show", "\(base):\(path)"])
+      let before = ctx.gitOutput(["show", "\(base):./\(path)"])
       let hunks =
         untracked.contains(path)
         ? [(removed: nil, added: 1...Int.max, after: 0)]

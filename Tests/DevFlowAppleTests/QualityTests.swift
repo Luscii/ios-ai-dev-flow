@@ -103,7 +103,7 @@ struct QualityTests {
     fixture.write("ios/App/New.swift", "struct New {}\n")
     fixture.write("web/Other.swift", "struct Other { let a = 1 }\n")
     fixture.write(".swiftlint.yml", "analyzer_rules: [unused_import]\n")
-    #expect(Self.changedFiles(project) == ["\(top)/ios/App/Store.swift", "\(top)/ios/App/New.swift"])
+    #expect(Self.changedFiles(project) == ["\(top)/ios/App/New.swift", "\(top)/ios/App/Store.swift"])
 
     fixture.write("ios/.swiftlint.yml", "# changed\n")
     #expect(Self.changedFiles(project) == nil)

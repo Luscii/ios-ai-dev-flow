@@ -367,8 +367,8 @@ extension PublishCommand {
     var before = Set<String>()
     var after = Set<String>()
     for path in paths {
-      before.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(base):\(path)"]) ?? "", type: type))
-      after.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(commit):\(path)"]) ?? "", type: type))
+      before.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(base):./\(path)"]) ?? "", type: type))
+      after.formUnion(PublishLint.flagCases(in: ctx.git(["show", "\(commit):./\(path)"]) ?? "", type: type))
     }
     let diff =
       paths.isEmpty ? "" : ctx.git(["diff", "--no-ext-diff", "--no-renames", base, commit, "--"] + paths) ?? ""
