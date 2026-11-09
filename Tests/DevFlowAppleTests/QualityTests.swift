@@ -48,4 +48,53 @@ struct QualityTests {
     try Self.run(AnalyzeCommand.run, in: fixture)
     #expect(fixture.calls.isEmpty)
   }
+
+  /// A repository whose origin/main has a source, SwiftLint's config and the pinned tools, on a branch with no change
+  static func repository() -> Fixture {
+    let fixture = Fixture()
+    fixture.write("App/Sources/Store.swift", "struct Store {}\n")
+    fixture.write("App/Sources/Gone.swift", "struct Gone {}\n")
+    fixture.write(".swiftlint.yml", "analyzer_rules: [unused_import]\n")
+    fixture.write("mise.toml", "[tools]\n")
+    fixture.repository()
+    return fixture
+  }
+
+  /// changedFiles, with what it logs kept off the test's output
+  static func changedFiles(_ fixture: Fixture) -> [String]? {
+    Log.$capture.withValue(Log.Capture()) {
+      AnalyzeCommand.changedFiles(fixture.context)
+    }
+  }
+
+  @Test func `analyze --changed has nothing to analyze when no Swift file changed`() {
+    let fixture = Self.repository()
+    fixture.write("README.md", "# Lantern\n")
+    #expect(Self.changedFiles(fixture) == [])
+  }
+
+  /// SwiftLint finds a file's compiler arguments by its absolute path, as the build log writes it with no symlink
+  /// left, and skips any other path without a word, passing. On a Mac a temporary folder's path starts with one
+  @Test func `analyze --changed names a changed file by the absolute path git resolves, and no deleted one`() throws {
+    let fixture = Self.repository()
+    fixture.write("App/Sources/Store.swift", "struct Store { let a = 1 }\n")
+    fixture.remove("App/Sources/Gone.swift")
+    let root = try #require(fixture.context.git(["rev-parse", "--show-toplevel"]))
+    #expect(root.hasPrefix("/"))
+    #expect(Self.changedFiles(fixture) == ["\(root)/App/Sources/Store.swift"])
+  }
+
+  @Test(arguments: [".swiftlint.yml", "mise.toml"])
+  func `analyze --changed runs a full pass when SwiftLint or its config changed`(path: String) {
+    let fixture = Self.repository()
+    fixture.write("App/Sources/Store.swift", "struct Store { let a = 1 }\n")
+    fixture.write(path, "# changed\n")
+    #expect(Self.changedFiles(fixture) == nil)
+  }
+
+  @Test func `analyze --changed runs a full pass with no origin/main to compare with`() {
+    let fixture = Self.repository()
+    fixture.git(["update-ref", "-d", "refs/remotes/origin/main"])
+    #expect(Self.changedFiles(fixture) == nil)
+  }
 }
