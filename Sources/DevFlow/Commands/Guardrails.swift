@@ -95,6 +95,10 @@ public enum PreToolUseCommand {
     if let reason = shell.commands.lazy.compactMap({ denial(of: $0, folders: folders, home: home) }).first {
       return reason
     }
+    if starts(in: command, cwd: cwd, home: home).contains(where: \.held) {
+      return
+        "The hook can't read which worktree this start runs in, since a variable or a command substitution holds its script's path, or a folder a cd before it moves to, so it can't stamp the start there, and the start would refuse to run. Run the start by its script's path written out, ./Scripts/flow.sh start … from the worktree or its absolute path, with its options as plain words."
+    }
     if writesRecord(shell.writes, folders: folders, home: home) {
       return records
     }
@@ -177,16 +181,23 @@ public enum PreToolUseCommand {
   }
 
   /// The starts a command runs, flow.sh's or task.sh's, each with its call as the start gets it and the worktree it
-  /// starts in: the parent of its script's folder, from the folder the command starts in and any cd before it
-  static func starts(in command: String, cwd: String, home: String) -> [(root: String, call: [String])] {
+  /// starts in: the parent of its script's folder, from the folder the command starts in and any cd before it. A
+  /// variable or a substitution that holds the script's path, or a folder a cd before it moves to, leaves the hook
+  /// unable to read which worktree that is (held); an option holding one is the stamp's to take
+  static func starts(in command: String, cwd: String, home: String) -> [(root: String, call: [String], held: Bool)] {
+    let holds = { (word: String) in word.contains("$") || word.contains("`") }
+    // A path read from the folder before it, which a held folder leaves held
+    let relative = { (path: String) in path.hasPrefix("/") == false && path.hasPrefix("~/") == false }
     var folder = cwd
-    var starts: [(root: String, call: [String])] = []
+    var held = false
+    var starts: [(root: String, call: [String], held: Bool)] = []
     for words in ShellCommands(command).commands {
       let moving = movement(words)
       if ["cd", "pushd"].contains(moving.first ?? ""),
         let target = moving.dropFirst().first(where: { $0.hasPrefix("-") == false })
       {
         folder = resolve(target, from: folder, home: home)
+        held = holds(target) || held && relative(target)
       }
       for (index, word) in words.enumerated().dropLast() {
         let name = (word as NSString).lastPathComponent
@@ -198,7 +209,7 @@ public enum PreToolUseCommand {
         if ["flow.sh", "task.sh"].contains(name), call.first == "start" {
           let script = resolve(word, from: folder, home: home) as NSString
           let root = (script.deletingLastPathComponent as NSString).deletingLastPathComponent
-          starts.append((root, [String(name.dropLast(3))] + call))
+          starts.append((root, [String(name.dropLast(3))] + call, holds(word) || held && relative(word)))
         }
       }
     }

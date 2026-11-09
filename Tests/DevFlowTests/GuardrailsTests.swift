@@ -352,6 +352,37 @@ struct GuardrailsTests {
     #expect(starts("./Scripts/flow.sh; ./Scripts/task.sh status; ./Scripts/flow.sh --model m").isEmpty)
   }
 
+  /// The hook can't tell which worktree a start's script is in when a variable or a substitution holds its path, or a
+  /// folder a cd before it moves to, so it would stamp none, and the start would refuse: the hook denies it instead
+  @Test(arguments: [
+    "W=/w/.worktrees/a && \"$W/Scripts/flow.sh\" start --model m --ticket t 2>&1 | tail -50",
+    "${W}/Scripts/flow.sh start",
+    "\"$(pwd)/Scripts/flow.sh\" start --model m",
+    "`pwd`/Scripts/task.sh start",
+    "\"$W/Scripts/task.sh\" --release 3.5.0 start",
+    "echo \"$(\"$W/Scripts/flow.sh\" start)\"",
+    "cd \"$W\" && ./Scripts/flow.sh start",
+    "cd \"$W\" && cd Scripts && ./flow.sh start",
+  ])
+  func `a start whose worktree a variable holds is denied with the fix`(command: String) throws {
+    let reason = try #require(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h"))
+    #expect(reason.hasPrefix("The hook can't read which worktree this start runs in"))
+    #expect(reason.contains("Run the start by its script's path written out"))
+  }
+
+  @Test(arguments: [
+    "./Scripts/flow.sh start --model m --ticket \"$NOTE\"",
+    "/w/.worktrees/a/Scripts/flow.sh start --context \"$(pwd)/a.md\"",
+    "cd \"$W\" && /w/.worktrees/a/Scripts/flow.sh start",
+    "cd \"$W\" && cd /w/.worktrees/a && ./Scripts/flow.sh start",
+    "cd \"$W\" && ~/a/Scripts/task.sh start",
+    "\"$W/Scripts/flow.sh\" status",
+    "\"$W/Scripts/task.sh\" note \"start\"",
+  ])
+  func `a start by its script's path passes, whatever its options hold`(command: String) {
+    #expect(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h") == nil)
+  }
+
   @Test func `the start takes the hook's stamp, which counts only for its own call from its own session`() {
     let (fixture, ctx) = AgentsTests.context(["CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "session-1"])
     let call = ["flow", "start", "--model", "m", "--context", "\(ctx.home)/note.md"]

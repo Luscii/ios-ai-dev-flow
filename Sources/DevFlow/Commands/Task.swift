@@ -427,7 +427,7 @@ public struct Task {
     // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
     if hooked == false, noHook.isEmpty {
       gates.problems.append(
-        "No agents' hook saw this call of the start in this session, so nothing shows this session's CLI runs the guardrails (dev pre-tool-use) before its commands. If it does, run the start again by its script's path, with its options as plain words. Otherwise ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or a start they run themselves, starts with --no-hook --reason <what the developer said>"
+        "No agents' hook saw this call of the start in this session: either this session's CLI runs no hook (dev pre-tool-use), or the hook didn't read the call, as with a start a script or bash -c runs. Run the start again by its script's path, with its options as plain words. If that's refused too, ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or a start they run themselves, starts with --no-hook --reason <what the developer said>"
       )
       gates.developer = true
     }
