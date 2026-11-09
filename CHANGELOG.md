@@ -2,6 +2,15 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 3.3.1
+
+Two fixes that runs' reviews logged. A review run that fails says why, and the checklist's "earlier results invalidated" counts only what a return really invalidated. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes.
+
+- A review run that fails gives the reviewer's own last error after its exit code, such as `codex exited with 1: You've hit your usage limit ...`, so `flow.sh`'s output, the task's record and `task.sh run-review` say why, where they gave only the exit code. A run with no answer names its log and `run-N.out`, rather than a `run-N.md` that holds nothing. Two runs that fail on different errors no longer count as failing the same way, which starts the next review afresh.
+- `flow.sh`'s stop at a step that didn't succeed says "Fix or wait out what it says", since a review can fail on what no fix changes, such as a usage limit.
+- The rules and `flow.sh`'s usage say a chore's short note is a file outside the worktree, whose path goes to `--context`, as `flow.sh start` already required, and that every review reads it.
+- The checklist's "earlier results invalidated" counts only the results a return really invalidated. A stage the return found active or blocked doesn't count unless it holds a review, and neither does the PR stage's result for the candidate it shows again, so `publish.sh` updating the same candidate during the developer's review shows nothing. The stages' history keeps every entry.
+
 ## 3.3.0
 
 The eight findings of 3.2.0's release and rollout, and a design review's Medium findings fixed first. A release lists its migrations together, and `merged.sh` ticks a release's `Release:` line, and a ticket's own task line by the note's title. `pr-size.sh` prints both counts when a branch changes its size rules, `build.sh --products` prints where it builds the app, and the worktree's Xcode workspace opens only for a ticket with something to preview. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes.
