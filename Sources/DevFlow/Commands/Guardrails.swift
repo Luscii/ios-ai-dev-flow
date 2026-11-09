@@ -191,9 +191,13 @@ public enum PreToolUseCommand {
     var folder = cwd
     var held = false
     var starts: [(root: String, call: [String], held: Bool)] = []
-    for words in ShellCommands(command).commands {
+    let shell = ShellCommands(command)
+    for (position, words) in shell.commands.enumerated() {
       let moving = movement(words)
-      if ["cd", "pushd"].contains(moving.first ?? ""),
+      // The word the shell runs, past the reserved words and the assignments that lead it: a start's script
+      // elsewhere, as echo's argument, is only mentioned
+      let runs = words.drop { leading.contains($0) }.drop { name($0) != nil }.startIndex
+      if ["cd", "pushd"].contains(moving.first ?? ""), shell.nested.contains(position) == false,
         let target = moving.dropFirst().first(where: { $0.hasPrefix("-") == false })
       {
         folder = resolve(target, from: folder, home: home)
@@ -209,7 +213,8 @@ public enum PreToolUseCommand {
         if ["flow.sh", "task.sh"].contains(name), call.first == "start" {
           let script = resolve(word, from: folder, home: home) as NSString
           let root = (script.deletingLastPathComponent as NSString).deletingLastPathComponent
-          starts.append((root, [String(name.dropLast(3))] + call, holds(word) || held && relative(word)))
+          let unread = index == runs && (holds(word) || held && relative(word))
+          starts.append((root, [String(name.dropLast(3))] + call, unread))
         }
       }
     }
@@ -625,6 +630,9 @@ struct ShellCommands {
   // MARK: Internal
 
   private(set) var commands: [[String]] = []
+  /// The indices in commands of those a command substitution runs, in a subshell, an unquoted heredoc's included: a
+  /// cd there moves no folder of the command around it
+  private(set) var nested: Set<Int> = []
   /// The files its output redirections write, its substitutions' included, as their words give them: not a
   /// descriptor one duplicates or closes
   private(set) var writes: [String] = []
@@ -808,6 +816,8 @@ struct ShellCommands {
   /// one is read in its turn
   private mutating func substitution() -> String {
     let start = index
+    let first = commands.count
+    defer { nested.formUnion(first..<commands.count) }
     guard text[index] == "`" else {
       index += 2
       parse(until: ")")
@@ -899,6 +909,7 @@ struct ShellCommands {
       }
       if heredoc.expands {
         let expanded = ShellCommands(expanding: body)
+        nested.formUnion(commands.count..<commands.count + expanded.commands.count)
         commands += expanded.commands
         writes += expanded.writes
         unread += expanded.unread
