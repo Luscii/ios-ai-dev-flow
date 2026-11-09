@@ -172,8 +172,8 @@ extension TaskState {
       }
       if (record["medium"].int ?? 0) > 0 {
         return turn(
-          "developer", "S3",
-          "Review \(record["id"].int ?? 0) has Medium findings. Ask the developer, then: task.sh stage S3 completed --reason <what the developer decided>, or revise the design: task.sh back S2 --reason <why>",
+          "session", "S3",
+          "Review \(record["id"].int ?? 0) has Medium findings. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>",
         )
       }
       return step("S3", "complete")
