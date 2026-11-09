@@ -36,9 +36,9 @@ struct QualityTests {
   }
 
   /// changedFiles, with what it logs kept off the test's output
-  static func changedFiles(_ fixture: Fixture) -> [String]? {
+  static func changedFiles(_ context: Context) -> [String]? {
     Log.$capture.withValue(Log.Capture()) {
-      AnalyzeCommand.changedFiles(fixture.context)
+      AnalyzeCommand.changedFiles(context)
     }
   }
 
@@ -70,7 +70,7 @@ struct QualityTests {
   @Test func `analyze --changed has nothing to analyze when no Swift file changed`() {
     let fixture = Self.repository()
     fixture.write("README.md", "# Lantern\n")
-    #expect(Self.changedFiles(fixture) == [])
+    #expect(Self.changedFiles(fixture.context) == [])
   }
 
   /// SwiftLint finds a file's compiler arguments by its absolute path, as the build log writes it with no symlink
@@ -81,7 +81,32 @@ struct QualityTests {
     fixture.remove("App/Sources/Gone.swift")
     let root = try #require(fixture.context.git(["rev-parse", "--show-toplevel"]))
     #expect(root.hasPrefix("/"))
-    #expect(Self.changedFiles(fixture) == ["\(root)/App/Sources/Store.swift"])
+    #expect(Self.changedFiles(fixture.context) == ["\(root)/App/Sources/Store.swift"])
+  }
+
+  /// git names a changed path from its repository's top, and an untracked one from the folder it runs in, which
+  /// differ for a project kept in a subfolder of its repository
+  @Test func `analyze --changed reads a project in a subfolder of its repository from that folder`() throws {
+    let fixture = Fixture()
+    fixture.write("ios/App/Store.swift", "struct Store {}\n")
+    fixture.write("ios/.swiftlint.yml", "analyzer_rules: [unused_import]\n")
+    fixture.write("web/Other.swift", "struct Other {}\n")
+    fixture.write(".swiftlint.yml", "analyzer_rules: []\n")
+    fixture.repository()
+    let folder = "\(fixture.root)/ios"
+    let project = Context(
+      root: folder, scripts: "\(folder)/Scripts", callerDirectory: folder, environment: fixture.context.environment,
+    )
+    let top = try #require(fixture.context.git(["rev-parse", "--show-toplevel"]))
+
+    fixture.write("ios/App/Store.swift", "struct Store { let a = 1 }\n")
+    fixture.write("ios/App/New.swift", "struct New {}\n")
+    fixture.write("web/Other.swift", "struct Other { let a = 1 }\n")
+    fixture.write(".swiftlint.yml", "analyzer_rules: [unused_import]\n")
+    #expect(Self.changedFiles(project) == ["\(top)/ios/App/Store.swift", "\(top)/ios/App/New.swift"])
+
+    fixture.write("ios/.swiftlint.yml", "# changed\n")
+    #expect(Self.changedFiles(project) == nil)
   }
 
   @Test(arguments: [".swiftlint.yml", "mise.toml"])
@@ -89,12 +114,12 @@ struct QualityTests {
     let fixture = Self.repository()
     fixture.write("App/Sources/Store.swift", "struct Store { let a = 1 }\n")
     fixture.write(path, "# changed\n")
-    #expect(Self.changedFiles(fixture) == nil)
+    #expect(Self.changedFiles(fixture.context) == nil)
   }
 
   @Test func `analyze --changed runs a full pass with no origin/main to compare with`() {
     let fixture = Self.repository()
     fixture.git(["update-ref", "-d", "refs/remotes/origin/main"])
-    #expect(Self.changedFiles(fixture) == nil)
+    #expect(Self.changedFiles(fixture.context) == nil)
   }
 }

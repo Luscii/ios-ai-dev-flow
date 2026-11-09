@@ -348,6 +348,7 @@ public enum AnalyzeCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
+    let changedOnly = arguments.contains("--changed")
     let target = try Simulators.Target.parse(
       arguments.filter { $0 != "--changed" }, script: "analyze.sh", usage: usage, ctx,
     )
@@ -357,7 +358,7 @@ public enum AnalyzeCommand {
       return
     }
 
-    let changed = arguments.contains("--changed") ? changedFiles(ctx) : nil
+    let changed = changedOnly ? changedFiles(ctx) : nil
     if changed?.isEmpty == true {
       Log.info("No Swift file changed, so analyze is skipped")
       return
@@ -435,7 +436,8 @@ public enum AnalyzeCommand {
       if let changed {
         try analyzeNamed(analyze + ["--force-exclude"] + compilerLog + changed, workDir: workDir, ctx)
       } else {
-        ctx.runTool("swiftlint", analyze + ["--quiet"] + compilerLog) == 0
+        // The full pass --changed falls back to says how many files it analyzed too
+        ctx.runTool("swiftlint", analyze + (changedOnly ? [] : ["--quiet"]) + compilerLog) == 0
       }
     guard passed else {
       Log.duration("Analysis", since: start)
@@ -475,14 +477,21 @@ public enum AnalyzeCommand {
       return nil
     }
 
-    if changes.changedPaths().contains(where: { ["mise.toml", ".swiftlint.yml"].contains($0) }) {
+    // From the project's own folder, which can be a subfolder of its repository, where changedPaths() names a path
+    // from the repository's top and takes in the rest of it
+    let paths =
+      ctx.paths(["diff", "--name-only", "--no-renames", "--relative", "-z", changes.base])
+      + ctx.paths(["ls-files", "--others", "--exclude-standard", "-z"])
+    if paths.contains(where: { ["mise.toml", ".swiftlint.yml"].contains($0) }) {
       Log.info("mise.toml or .swiftlint.yml changed, so this is a full pass")
       return nil
     }
 
-    // The top level as git resolves it, since the build log's paths have no symlink left in them to match
-    let root = ctx.git(["rev-parse", "--show-toplevel"]) ?? ctx.root
-    return changes.changedSwiftFiles().map { "\(root)/\($0)" }
+    // The folder as git resolves it, since the build log's paths have no symlink left in them to match
+    let top = ctx.git(["rev-parse", "--show-toplevel"]) ?? ctx.root
+    let prefix = ctx.git(["rev-parse", "--show-prefix"]) ?? ""
+    return paths.filter { $0.hasSuffix(".swift") && ctx.fileExists("\(ctx.root)/\($0)") }
+      .map { "\(top)/\(prefix)\($0)" }
   }
 
   /// SwiftLint on files it's given by name, whether it passed. SwiftLint finds a file's compiler arguments by its

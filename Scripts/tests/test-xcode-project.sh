@@ -264,15 +264,16 @@ expect "analyze.sh analyzes a Mac-only app on the Mac, with no simulator" '[ "$s
 rm "$REPO/.swiftlint.yml"
 
 # analyze.sh --changed, with .swiftlint.yml on origin/main for these cases, since a change to it means a full pass.
-# A full pass stays quiet and names no file
-full_pass="swiftlint analyze --config \.swiftlint\.yml --strict --quiet --compiler-log-path [^ ]+"
+# A full pass names no file. analyze.sh's stays quiet, and the one --changed falls back to says how many it analyzed
+quiet_pass="swiftlint analyze --config \.swiftlint\.yml --strict --quiet --compiler-log-path [^ ]+"
+full_pass="swiftlint analyze --config \.swiftlint\.yml --strict --compiler-log-path [^ ]+"
 base="$(git -C "$REPO" rev-parse HEAD)"
 echo 'analyzer_rules: [unused_import]' > "$REPO/.swiftlint.yml"
 git -C "$REPO" add .swiftlint.yml
 git -C "$REPO" -c user.name=test -c user.email=test@example.com commit -q -m "lint config"
 git -C "$REPO" update-ref refs/remotes/origin/main HEAD
 run analyze.sh
-expect "analyze.sh with no option stays the full pass" '[ "$status" -eq 0 ] && called "$full_pass"'
+expect "analyze.sh with no option stays the quiet full pass" '[ "$status" -eq 0 ] && called "$quiet_pass"'
 run analyze.sh --changed
 expect "analyze.sh --changed passes before any build on a branch that changed no Swift file" '[ "$status" -eq 0 ] \
   && grep -qF "No Swift file changed, so analyze is skipped" "$TMP/output" && ! grep -q "^xcodebuild" "$TMP/calls.log" \
