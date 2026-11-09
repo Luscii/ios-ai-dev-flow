@@ -2,6 +2,12 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 3.4.0
+
+The analyzer on a branch's changed files. `analyze.sh --changed` runs SwiftLint's analyzer rules only on the Swift files a branch changed, so a project can make it one of its checks. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes. A project that wants the check adds it to its `steps.check`.
+
+- `analyze.sh --changed` runs SwiftLint's analyzer rules on the Swift files the branch changed since `origin/main`, after the same clean build, so a project can make the analyzer one of its checks in `steps.check`. A branch that changed no Swift file passes before any build. With no `origin/main`, or when `mise.toml` or `.swiftlint.yml` changed, it runs the full pass and says why. It misses an import orphaned in a file the branch doesn't touch, which `analyze.sh` with no option and `local-pipeline.sh` still find.
+
 ## 3.3.1
 
 Two fixes that runs' reviews logged. A review run that fails says why, and the checklist's "earlier results invalidated" counts only what a return really invalidated. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes.
