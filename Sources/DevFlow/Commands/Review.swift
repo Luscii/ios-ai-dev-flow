@@ -452,7 +452,7 @@ struct Review {
       )
     }
     if code != 0 {
-      return finish("failed", "\(cli) exited with \(code).", 1)
+      return finish("failed", "\(cli) exited with \(code)\(lastError().map { ": \($0)" } ?? ".")", 1)
     }
     if cli == "claude", answer["is_error"].bool != false {
       return finish("failed", "claude reported an error.", 1)
@@ -908,6 +908,19 @@ struct Review {
     (try? JSON.read(file: URL(fileURLWithPath: outPath))) ?? .null
   }
 
+  /// The last error event of the reviewer's output, on one line: where codex says why it stopped
+  func lastError() -> String? {
+    var message: String?
+    for line in (try? String(contentsOfFile: outPath, encoding: .utf8))?.split(separator: "\n") ?? [] {
+      if let data = line.data(using: .utf8), let event = try? JSONDecoder().decode(JSON.self, from: data),
+        event["type"].string == "error", let text = event["message"].string
+      {
+        message = text
+      }
+    }
+    return message?.split(whereSeparator: \.isNewline).joined(separator: " ")
+  }
+
   func isValid(_ result: JSON) -> Bool {
     func validFindings(_ findings: JSON) -> Bool {
       findings.array != nil
@@ -1001,7 +1014,11 @@ struct Review {
     if ref.isEmpty == false {
       Log.write("Resume it, or have it recheck after fixes: review.sh resume \(reviewID)")
     }
-    Log.write("The answer is in \(ctx.relative(resultPath)), and the log in \(ctx.relative(logPath)).")
+    if result.isEmpty {
+      Log.write("The log is in \(ctx.relative(logPath)), and the reviewer's output in \(ctx.relative(outPath)).")
+    } else {
+      Log.write("The answer is in \(ctx.relative(resultPath)), and the log in \(ctx.relative(logPath)).")
+    }
     return code
   }
 }

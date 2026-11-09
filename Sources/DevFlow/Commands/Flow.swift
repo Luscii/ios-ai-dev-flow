@@ -328,7 +328,7 @@ public enum FlowCommand {
       }
       if code != 0 {
         throw Failure(
-          "Stopped at \(title(stage, state)): its \(step) didn't succeed, so nothing after it ran. Fix what it says, then run flow.sh again."
+          "Stopped at \(title(stage, state)): its \(step) didn't succeed, so nothing after it ran. Fix or wait out what it says, then run flow.sh again."
         )
       }
       if Shell.sha256(of: task.statePath) == before {
@@ -346,7 +346,7 @@ public enum FlowCommand {
            flow.sh [--model <id>] [--effort <level>] [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
     start saves the task with task.sh start, records its ticket, a note whose status is ready-for-agent, or
-    --no-ticket for a chore with none, whose short note of its why and what done looks like is a --context,
+    --no-ticket for a chore with none, with its why and what done looks like in a --context file outside the worktree,
     keeps the ticket and the --context files (the spec, decisions) for every review, and checks the tools the
     stages need. It needs the agents' hook of this session's CLI to have stamped its call, or --no-hook to say
     why none did: a CLI without hooks, or the developer's own start. Then, and on every later run, it takes each step
