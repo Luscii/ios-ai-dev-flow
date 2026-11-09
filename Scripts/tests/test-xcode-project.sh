@@ -130,7 +130,9 @@ case "\$1" in
   *) echo "unexpected mise \$*" >&2; exit 1 ;;
 esac
 EOF
-printf '#!/bin/bash\necho "swiftlint $*" >> "%s/calls.log"\n' "$TMP" > "$TMP/bin/swiftlint"
+# SwiftLint records its call, and fails with the error $SWIFTLINT_ERROR gives, on stderr with its status
+printf '#!/bin/bash\necho "swiftlint $*" >> "%s/calls.log"\n[ -z "${SWIFTLINT_ERROR:-}" ] || { echo "$SWIFTLINT_ERROR" >&2; exit 1; }\n' \
+  "$TMP" > "$TMP/bin/swiftlint"
 # The other tools record their calls and pass, and pgrep finds Xcode running, so a command that quit it would call
 # killall, which only records its call
 for tool in swiftformat swiftgen sourcery tuist killall; do
@@ -260,6 +262,46 @@ expect "analyze.sh analyzes a Mac-only app on the Mac, with no simulator" '[ "$s
   && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=macOS clean build" \
   && ! grep -q "^xcrun simctl" "$TMP/calls.log"'
 rm "$REPO/.swiftlint.yml"
+
+# analyze.sh --changed, with .swiftlint.yml on origin/main for these cases, since a change to it means a full pass.
+# A full pass names no file. analyze.sh's stays quiet, and the one --changed falls back to says how many it analyzed
+quiet_pass="swiftlint analyze --config \.swiftlint\.yml --strict --quiet --compiler-log-path [^ ]+"
+full_pass="swiftlint analyze --config \.swiftlint\.yml --strict --compiler-log-path [^ ]+"
+base="$(git -C "$REPO" rev-parse HEAD)"
+echo 'analyzer_rules: [unused_import]' > "$REPO/.swiftlint.yml"
+git -C "$REPO" add .swiftlint.yml
+git -C "$REPO" -c user.name=test -c user.email=test@example.com commit -q -m "lint config"
+git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+run analyze.sh
+expect "analyze.sh with no option stays the quiet full pass" '[ "$status" -eq 0 ] && called "$quiet_pass"'
+run analyze.sh --changed
+expect "analyze.sh --changed passes before any build on a branch that changed no Swift file" '[ "$status" -eq 0 ] \
+  && grep -qF "No Swift file changed, so analyze is skipped" "$TMP/output" && ! grep -q "^xcodebuild" "$TMP/calls.log" \
+  && ! grep -q "swiftlint" "$TMP/calls.log"'
+echo '// changed' >> "$REPO/Lantern/ContentView.swift"
+run analyze.sh --changed
+expect "analyze.sh --changed clean-builds, then names the changed file by its absolute path, and isn't quiet" \
+  '[ "$status" -eq 0 ] \
+  && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=macOS clean build" \
+  && called "swiftlint analyze --config \.swiftlint\.yml --strict --force-exclude --compiler-log-path [^ ]+ /[^ ]*/lantern/Lantern/ContentView\.swift"'
+FAILING=swiftlint run analyze.sh --changed
+expect "analyze.sh --changed fails on a violation" '[ "$status" -eq 1 ] && grep -qF "Analyzer found violations" "$TMP/output"'
+SWIFTLINT_ERROR="Error: No lintable files found at paths: 'x'" run analyze.sh --changed
+expect "analyze.sh --changed passes when the config excludes every changed Swift file, and says so" '[ "$status" -eq 0 ] \
+  && grep -qF "The config excludes every changed Swift file" "$TMP/output" && ! grep -qF "No lintable" "$TMP/output"'
+SWIFTLINT_ERROR="Error: Could not read the config" run analyze.sh --changed
+expect "analyze.sh --changed fails on any other error of SwiftLint, and shows it" '[ "$status" -eq 1 ] \
+  && grep -qF "Error: Could not read the config" "$TMP/output"'
+echo '# changed' >> "$REPO/.swiftlint.yml"
+run analyze.sh --changed
+expect "analyze.sh --changed runs the full pass when .swiftlint.yml changed, and says why" '[ "$status" -eq 0 ] \
+  && called "$full_pass" && grep -qF "mise.toml or .swiftlint.yml changed, so this is a full pass" "$TMP/output"'
+git -C "$REPO" update-ref -d refs/remotes/origin/main
+run analyze.sh --changed
+expect "analyze.sh --changed runs the full pass with no origin/main, and says why" '[ "$status" -eq 0 ] \
+  && called "$full_pass" && grep -qF "origin/main not found, so this is a full pass" "$TMP/output"'
+git -C "$REPO" reset -q --hard "$base"
+git -C "$REPO" update-ref refs/remotes/origin/main "$base"
 
 # A scheme the project lacks is refused before any build, naming the keys, and the schemes listed are the
 # project's schemes, not its targets
