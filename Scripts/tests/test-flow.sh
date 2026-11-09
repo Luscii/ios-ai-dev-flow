@@ -701,6 +701,7 @@ fake exit 1
 output="$(flow_from claude)"
 status=$?
 expect "A failed review stops at S7 without passing it" test "$status" -eq 1 -a "$(state '.stages[6].status')" = "active" \
+  -a -n "$(grep -F "Fix or wait out what it says, then run flow.sh again." <<< "$output")" \
   -a "$(state '.reviews[0].runs[0].status')" = "failed"
 fake exit 0
 output="$(flow_from claude)"

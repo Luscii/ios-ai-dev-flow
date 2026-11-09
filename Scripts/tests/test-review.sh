@@ -75,6 +75,7 @@ while [ "\$#" -gt 0 ]; do
   shift
 done
 echo '{"type":"thread.started","thread_id":"thread-7"}'
+[ -s "$TMP/fake/events" ] && cat "$TMP/fake/events"
 echo "codex progress" >&2
 [ -s "$TMP/fake/during" ] && bash "$TMP/fake/during"
 [ -s "$TMP/fake/edit" ] && echo "// edited" >> "$REPO/\$(cat "$TMP/fake/edit")"
@@ -160,6 +161,7 @@ reset() {
   git -C "$REPO" clean --quiet -fd
   code_result "[$(code_finding Low)]"
   fake exit 0
+  : > "$TMP/fake/events"
   : > "$TMP/fake/during"
   : > "$TMP/fake/edit"
   : > "$TMP/fake/wait"
@@ -297,6 +299,7 @@ at_s7
 output="$(review_from claude code --context "$TMP/spec.md" --context "$TMP/ticket.md")"
 status=$?
 expect "A Claude session's review goes to GPT-6.1 Sol High through codex" test "$status" -eq 0 \
+  -a -n "$(tail -n 1 <<< "$output" | grep -F "The answer is in" | grep -F "run-1.md" | grep -F "run-1.log")" \
   -a "$(head -1 "$TMP/calls.log")" = "codex | dir=$REPO | CLAUDECODE=unset" \
   -a "$(sed -n 2p "$TMP/calls.log")" = "exec"
 [ "$(grep -A1 -xF -- "-m" "$TMP/calls.log" | tail -1)" = "gpt-6.1-sol" ] && called 'model_reasoning_effort="high"' && called 'sandbox_mode="read-only"' && called "--json" \
@@ -661,6 +664,23 @@ status=$?
 expect "A failed run fails the review, with its log" test "$status" -eq 1 \
   -a "$(state '.reviews[0].runs[0] | "\(.status) \(.reason)"')" = "failed codex exited with 3." \
   -a "$(grep -c "codex progress" <<< "$output")" = "1"
+
+# A failed run says why, in the reviewer's last error on one line, and its record and the run's review keep it. With
+# no answer, it names the files that hold something
+reset claude-opus-5-5 high
+at_s7
+fake exit 1
+: > "$TMP/fake/answer"
+printf '%s\n' 'not an event' '{"type":"error","message":"Reconnecting"}' \
+  '{"type":"error","message":"You hit your limit.\nTry again at 11:00 AM."}' '{"type":"turn.failed"}' > "$TMP/fake/events"
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A failed run gives the reviewer's last error, and names the log and its output" test "$status" -eq 1 \
+  -a "$(state '.reviews[0].runs[0].reason')" = "codex exited with 1: You hit your limit. Try again at 11:00 AM." \
+  -a -n "$(grep -F "failed. codex exited with 1: You hit your limit. Try again at 11:00 AM." <<< "$output")" \
+  -a -n "$(task run-review | grep -F "failed. codex exited with 1: You hit your limit. Try again at 11:00 AM.")" \
+  -a -n "$(tail -n 1 <<< "$output" | grep -F "run-1.log" | grep -F "run-1.out")" \
+  -a -z "$(grep -F "run-1.md" <<< "$output")"
 
 # An empty answer is a failure, even when the process exits normally
 reset claude-opus-5-5 high

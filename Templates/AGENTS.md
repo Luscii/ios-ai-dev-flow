@@ -30,7 +30,8 @@ The hard rules:
   its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given,
   Codex reads both from its config, and neither comes from a settings file. With no way to read the effort, start without it
   and pass `--effort` to a later run once you know it. A chore with no ticket passes
-  `--no-ticket` and a short note of its why and what done looks like as `--context`. A start
+  `--no-ticket` and a short note of its why and what done looks like, in a file outside the
+  worktree that every review reads, as `--context`. A start
   no agents' hook saw is refused with exit 2: ask the developer, and pass `--no-hook
   --reason <what they said>` only on their word. Show the developer the checklist
   it prints at the start and whenever a stage changes, and run `flow.sh` again once
