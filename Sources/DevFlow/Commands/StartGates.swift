@@ -123,7 +123,7 @@ enum StartGates {
   /// The config isn't the one HEAD commits, so the task would keep an edit no PR reviewed for good. A HEAD that
   /// commits none, as on a project's adoption of the flow, has none it could differ from
   private static func configProblem(_ config: JSON, _ ctx: Context) -> String? {
-    let committed = ctx.gitOutput(["show", "HEAD:\(Project.configFile)"])
+    let committed = ctx.gitOutput(["show", "HEAD:./\(Project.configFile)"])
     guard committed.succeeded, (try? JSONDecoder().decode(JSON.self, from: Data(committed.stdout.utf8))) != config
     else {
       return nil

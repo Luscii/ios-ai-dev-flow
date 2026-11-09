@@ -32,7 +32,8 @@ The hard rules:
   and pass `--effort` to a later run once you know it. A chore with no ticket passes
   `--no-ticket` and a short note of its why and what done looks like, in a file outside the
   worktree that every review reads, as `--context`. A start
-  no agents' hook saw is refused with exit 2: ask the developer, and pass `--no-hook
+  no agents' hook saw is refused with exit 2: run it again by its script's path, with its
+  options as plain words, and if that's refused too, ask the developer, and pass `--no-hook
   --reason <what they said>` only on their word. Show the developer the checklist
   it prints at the start and whenever a stage changes, and run `flow.sh` again once
   the step it stopped at is done. A resumed session runs `flow.sh` in the worktree

@@ -314,7 +314,7 @@ public enum ChangesCommand {
       return
     }
     // A change to the waiting file of an earlier PR whose branch had this name would lose its entry
-    if ctx.git(["cat-file", "-e", "\(base):\(file)"]) != nil {
+    if ctx.git(["cat-file", "-e", "\(base):./\(file)"]) != nil {
       throw Failure(
         "\(file) holds an earlier PR's entry, waiting for its release, so this branch can't add its own. Do this work on a branch of another name: wt.sh new <type>/<slug>"
       )

@@ -5,8 +5,9 @@ import Foundation
 
 /// Every Kit dependency against the layer rules in the rules file the config's kitDependencies names
 /// (.dev/kit-dependencies.txt by default): dependencies point down a layer, feature Kits never depend on each other,
-/// no package cycles, test-only Kits only in test targets, third-party packages only in their wrapper Kit, and each
-/// target declares exactly the Kits it imports. The facts come from every *Kit/Package.swift (library and test
+/// no package cycles, test-only Kits only in test targets, third-party packages only in their wrapper Kit, no Kit
+/// depends on one the rules forbid it, and each target declares exactly the Kits it imports. A line the rules file
+/// can't read as one of its rules fails. The facts come from every *Kit/Package.swift (library and test
 /// targets) and the Kit test targets in Project.swift.
 public struct KitDependencies {
   // MARK: Lifecycle
@@ -75,6 +76,8 @@ public struct KitDependencies {
   var wrapper: [String: String] = [:]
   var testOnly: Set<String> = []
   var exceptions: Set<Pair> = []
+  /// Kit -> Kit dependencies the rules forbid whatever the layers allow, which no exception lifts
+  var forbidden: Set<Pair> = []
   var kits: Set<String> = []
   var moduleKit: [String: String] = [:]
   var packageDependencies: Set<Pair> = []
@@ -132,7 +135,9 @@ public struct KitDependencies {
   }
 
   mutating func readRules() {
-    for line in ctx.lines(of: "\(ctx.root)/\(rules)") ?? [] {
+    // Blank lines kept, so an error's line number is the file's
+    let text = (try? String(contentsOfFile: "\(ctx.root)/\(rules)", encoding: .utf8)) ?? ""
+    for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
       let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
       guard let first = fields.first, first.hasPrefix("#") == false else {
         continue
@@ -154,8 +159,14 @@ public struct KitDependencies {
       case ("exception", 3...):
         exceptions.insert(Pair(from: fields[1], to: fields[2]))
 
+      case ("forbid", 3...):
+        forbidden.insert(Pair(from: fields[1], to: fields[2]))
+
       default:
-        break
+        // A rule misspelled or missing a word would guard nothing without a word
+        fail(
+          "\(rules):\(number + 1): \"\(line)\" isn't a rule: each line is a layer, wrapper, test-only, exception or forbid rule with its words, or a # comment"
+        )
       }
     }
   }
@@ -352,6 +363,11 @@ public struct KitDependencies {
     for kit in layer.keys where kits.contains(kit) == false {
       fail("\(rules) lists \(kit), which has no Package.swift")
     }
+    for pair in forbidden {
+      for kit in [pair.from, pair.to] where kits.contains(kit) == false {
+        fail("\(rules) forbids \(pair.from) -> \(pair.to), but \(kit) has no Package.swift")
+      }
+    }
 
     // A .product(...) that names a Kit module is a Kit dependency, like a plain "Kit" string.
     for product in products where moduleKit[product.module] != nil {
@@ -386,6 +402,11 @@ public struct KitDependencies {
       let from = owner[target] ?? ""
       if target.manifest != "Project.swift" {
         usedPackages.insert(Pair(from: from, to: to))
+      }
+      // A standing decision, whatever the layers allow: an exception is for a breach a ticket will fix
+      if forbidden.contains(Pair(from: from, to: to)) {
+        fail("\(location) depends on \(to): \(rules) forbids \(from) from depending on \(to)")
+        continue
       }
       guard from != to, let fromLayer = layer[from], let toLayer = layer[to] else {
         continue
@@ -514,7 +535,8 @@ public enum KitDepsCommand {
     Check every Kit dependency against the layer rules the config names (.dev/kit-dependencies.txt):
     dependencies point down a layer, feature Kits never depend on each other, no package
     cycles, test-only Kits only in test targets, third-party packages only in their wrapper
-    Kit, and each target declares exactly the Kits it imports.
+    Kit, no Kit depends on one a "forbid <Kit> <Kit>" line forbids it, and each target
+    declares exactly the Kits it imports. A line that's no rule fails.
 
     Options:
       -h, --help    Show this help message

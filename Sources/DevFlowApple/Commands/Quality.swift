@@ -477,11 +477,8 @@ public enum AnalyzeCommand {
       return nil
     }
 
-    // From the project's own folder, which can be a subfolder of its repository, where changedPaths() names a path
-    // from the repository's top and takes in the rest of it
-    let paths =
-      ctx.paths(["diff", "--name-only", "--no-renames", "--relative", "-z", changes.base])
-      + ctx.paths(["ls-files", "--others", "--exclude-standard", "-z"])
+    // From the project's own folder, which can be a subfolder of its repository
+    let paths = changes.changedPaths()
     if paths.contains(where: { ["mise.toml", ".swiftlint.yml"].contains($0) }) {
       Log.info("mise.toml or .swiftlint.yml changed, so this is a full pass")
       return nil

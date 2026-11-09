@@ -95,6 +95,10 @@ public enum PreToolUseCommand {
     if let reason = shell.commands.lazy.compactMap({ denial(of: $0, folders: folders, home: home) }).first {
       return reason
     }
+    if starts(in: command, cwd: cwd, home: home).contains(where: \.held) {
+      return
+        "The hook can't read which worktree this start runs in, since a variable or a command substitution holds its script's path, or a folder a cd before it moves to, so it can't stamp the start there, and the start would refuse to run. Run the start by its script's path written out, ./Scripts/flow.sh start … from the worktree or its absolute path, with its options as plain words."
+    }
     if writesRecord(shell.writes, folders: folders, home: home) {
       return records
     }
@@ -177,17 +181,31 @@ public enum PreToolUseCommand {
   }
 
   /// The starts a command runs, flow.sh's or task.sh's, each with its call as the start gets it and the worktree it
-  /// starts in: the parent of its script's folder, from the folder the command starts in and any cd before it
-  static func starts(in command: String, cwd: String, home: String) -> [(root: String, call: [String])] {
-    var folder = cwd
-    var starts: [(root: String, call: [String])] = []
-    for words in ShellCommands(command).commands {
+  /// starts in: the parent of its script's folder, from the folder the command starts in and any cd before it. A
+  /// variable or a substitution that holds the script's path, or a folder a cd before it moves to, leaves the hook
+  /// unable to read which worktree that is (held); an option holding one is the stamp's to take
+  static func starts(in command: String, cwd: String, home: String) -> [(root: String, call: [String], held: Bool)] {
+    let holds = { (word: String) in word.contains("$") || word.contains("`") }
+    // A path read from the folder before it, which a held folder leaves held
+    let relative = { (path: String) in path.hasPrefix("/") == false && path.hasPrefix("~/") == false }
+    // Each scope's folder, and whether a variable holds it. A substitution begins in the folder of the scope around
+    // it as that is when the substitution runs, which the reader has read by then, and a cd there moves only its own
+    var places: [[Int]: (folder: String, held: Bool)] = [[]: (cwd, false)]
+    var starts: [(root: String, call: [String], held: Bool)] = []
+    let shell = ShellCommands(command)
+    for (words, scope) in zip(shell.commands, shell.scopes) {
+      let around = (0...scope.count).reversed().lazy.compactMap { places[Array(scope.prefix($0))] }.first
+      var (folder, held) = around ?? (cwd, false)
       let moving = movement(words)
       if ["cd", "pushd"].contains(moving.first ?? ""),
         let target = moving.dropFirst().first(where: { $0.hasPrefix("-") == false })
       {
         folder = resolve(target, from: folder, home: home)
+        held = holds(target) || held && relative(target)
       }
+      places[scope] = (folder, held)
+      // A start's script elsewhere than the word the shell runs, as echo's argument, is only mentioned
+      let runs = executed(words)
       for (index, word) in words.enumerated().dropLast() {
         let name = (word as NSString).lastPathComponent
         var call = Array(words[(index + 1)...])
@@ -198,11 +216,42 @@ public enum PreToolUseCommand {
         if ["flow.sh", "task.sh"].contains(name), call.first == "start" {
           let script = resolve(word, from: folder, home: home) as NSString
           let root = (script.deletingLastPathComponent as NSString).deletingLastPathComponent
-          starts.append((root, [String(name.dropLast(3))] + call))
+          let unread = index == runs && (holds(word) || held && relative(word))
+          starts.append((root, [String(name.dropLast(3))] + call, unread))
         }
       }
     }
     return starts
+  }
+
+  /// The index of the word a simple command runs, past the reserved words and the assignments that lead it and the
+  /// wrappers that run a program they're given: env, sudo, nohup, exec and a shell given a script, each with its own
+  /// arguments. Its count when none is left
+  static func executed(_ words: [String]) -> Int {
+    var rest = words.indices.drop { leading.contains(words[$0]) }.drop { name(words[$0]) != nil }
+    while let first = rest.first {
+      let after = Array(words[(first + 1)...])
+      let own: Int
+      switch words[first].split(separator: "/").last.map(String.init) ?? words[first] {
+      case "env":
+        own = env(after).count
+
+      case "sudo":
+        own = sudo(after).count
+
+      case "exec",
+        "nohup":
+        own = 0
+
+      case let shell where shells.contains(shell):
+        own = after.prefix { $0.hasPrefix("-") }.count
+
+      default:
+        return first
+      }
+      rest = rest.dropFirst(1 + own)
+    }
+    return words.count
   }
 
   /// A path as the shell reaches it from a folder: as it is when absolute, from the folder otherwise, and a leading
@@ -614,6 +663,9 @@ struct ShellCommands {
   // MARK: Internal
 
   private(set) var commands: [[String]] = []
+  /// Each command's scope: the command substitutions it runs in, an unquoted heredoc's included, outermost first, by
+  /// an id of its own, empty for the line's own. A substitution is a subshell, so a cd there moves only its scope
+  private(set) var scopes: [[Int]] = []
   /// The files its output redirections write, its substitutions' included, as their words give them: not a
   /// descriptor one duplicates or closes
   private(set) var writes: [String] = []
@@ -634,6 +686,9 @@ struct ShellCommands {
 
   private let text: [Character]
   private var index = 0
+  /// The substitutions the reader is in, and the last id it gave one
+  private var scope: [Int] = []
+  private var lastScope = 0
 
   /// Reads simple commands to the terminator, the `)` or backtick that closes a substitution, or to the end
   private mutating func parse(until terminator: Character?) {
@@ -666,6 +721,7 @@ struct ShellCommands {
       redirecting = false
       if words.isEmpty == false {
         commands.append(words)
+        scopes.append(scope)
       }
       words = []
     }
@@ -797,6 +853,9 @@ struct ShellCommands {
   /// one is read in its turn
   private mutating func substitution() -> String {
     let start = index
+    lastScope += 1
+    scope.append(lastScope)
+    defer { scope.removeLast() }
     guard text[index] == "`" else {
       index += 2
       parse(until: ")")
@@ -816,6 +875,7 @@ struct ShellCommands {
     }
     index += 1
     let substituted = ShellCommands(program)
+    adopt(substituted.scopes)
     commands += substituted.commands
     writes += substituted.writes
     unread += substituted.unread
@@ -888,11 +948,19 @@ struct ShellCommands {
       }
       if heredoc.expands {
         let expanded = ShellCommands(expanding: body)
+        adopt(expanded.scopes)
         commands += expanded.commands
         writes += expanded.writes
         unread += expanded.unread
       }
     }
+  }
+
+  /// Takes in the scopes of commands another reader read inside this one's scope, each id made this reader's own
+  private mutating func adopt(_ inner: [[Int]]) {
+    let offset = lastScope
+    scopes += inner.map { scope + $0.map { $0 + offset } }
+    lastScope += inner.joined().max() ?? 0
   }
 
   /// The text up to the next newline, which it reads past
