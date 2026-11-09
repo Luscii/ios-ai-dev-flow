@@ -381,8 +381,8 @@ enum Merged {
   }
 
   /// The ticket's task line, open or ticked: among the lines whose first link is the note, [[name]] or
-  /// [[name|alias]], as the writing-tickets skill writes it after the title, the first that carries the note's title
-  /// before that link, or the first. A line that links the note after another, such as a developer's to-do whose
+  /// [[name|alias]], as the writing-tickets skill writes it after the title, the first whose title, after its prefix,
+  /// is the note's, or the first. A line that links the note after another, such as a developer's to-do whose
   /// answer links it, is another's, and so is one that links it first with another title, such as another task the
   /// ticket closes
   static func taskLine(_ lines: [String], note: String, title: String? = nil) -> Int? {
@@ -390,9 +390,16 @@ enum Merged {
       lines[$0].firstMatch(of: /^\s*- \[[ x]\][ ]/) != nil
         && lines[$0].firstMatch(of: /\[\[([^\]|]*)/)?.1 == Substring(note)
     }
+    // The title is the text before the first link, after the line's prefix, and before a release's note
     let titled = title.flatMap { title in
       linked.first { index in
-        lines[index].range(of: "[[").map { lines[index][..<$0.lowerBound].contains(title) } ?? false
+        guard let text = lines[index].firstMatch(of: /^\s*- \[[ x]\] ([^\[]*)\[\[/)?.1 else {
+          return false
+        }
+
+        let field = String(text[..<(text.range(of: ", released as ")?.lowerBound ?? text.endIndex)])
+          .trimmingCharacters(in: .whitespaces)
+        return field == title || field.hasSuffix(": \(title)")
       }
     }
     return titled ?? linked.first

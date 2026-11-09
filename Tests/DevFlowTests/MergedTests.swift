@@ -133,6 +133,25 @@ struct MergedTests {
     #expect(
       ticked == "\(other)\n- [x] Feature: Race splits [[race-splits-01-screen]] ⏫ 🆔 rs-01 ⛔ rl-01 ✅ 2026-11-04\n"
     )
+    // A title that holds the note's is another's, and a release's note after the title is no part of it
+    let export = "- [ ] Maintenance: Race splits export [[race-splits-01-screen]] 🔼 🆔 rs-x"
+    let overlapping = try #require(
+      Merged.tick(
+        "\(export)\n\(Self.lines[3])\n", note: "race-splits-01-screen", title: "Race splits", date: "2026-11-04",
+      )
+    )
+    #expect(
+      overlapping.components(separatedBy: "\n") == [
+        export, "\(Self.lines[3].replacing("- [ ]", with: "- [x]").trimmingCharacters(in: .whitespaces)) ✅ 2026-11-04",
+        "",
+      ]
+    )
+    #expect(
+      Merged.taskLine(
+        [export, "- [x] Feature: Race splits, released as 1.6.0 [[race-splits-01-screen]] ✅ 2026-11-04"],
+        note: "race-splits-01-screen", title: "Race splits",
+      ) == 1
+    )
     // With no title, or no line that carries it, the first line whose first link is the note
     for title in [nil, "Race splits, another title"] {
       let first = try #require(Merged.tick(backlog, note: "race-splits-01-screen", title: title, date: "2026-11-04"))
