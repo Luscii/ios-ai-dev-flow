@@ -6,6 +6,14 @@ public enum BuildCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
+    if arguments.contains("--products") {
+      guard arguments == ["--products"] else {
+        throw Failure("--products prints a folder and takes no other option")
+      }
+
+      try printProducts(ctx)
+      return
+    }
     var kits: [String] = []
     var others: [String] = []
     var rest = arguments[...]
@@ -53,7 +61,8 @@ public enum BuildCommand {
     --kit <Kit> builds that Kit alone with swift build, for the simulator SDK, into the Kit's own .build
     folder: a subagent that edited one Kit compiles it there without touching the worktree's DerivedData,
     so several subagents build their Kits at once. It compiles the Kit and the Kits it depends on, and
-    runs no test; the app, its extensions and the Watch still build with build.sh alone.
+    runs no test; the app, its extensions and the Watch still build with build.sh alone. --products prints
+    the folder build.sh builds the app's products into, its build gate's Build/Products, and builds nothing.
 
     Options:
       -h, --help               Show this help message
@@ -61,6 +70,7 @@ public enum BuildCommand {
       -s, --simulator <name>   Build for a specific simulator
       -m, --mac                Build for the Mac, the default for a Mac-only app
       --kit <Kit>              Build only that Kit, with swift build (repeatable)
+      --products               Print the folder build.sh builds the app into, and build nothing
 
     Environment:
       DEBUG=1                  Enable verbose output
@@ -73,6 +83,18 @@ public enum BuildCommand {
       build.sh --mac                        # the Mac
       build.sh --kit WorkoutSessionKit      # that Kit alone, into WorkoutSessionKit/.build
     """
+
+  /// The build gate's Build/Products, where build.sh builds, alone on stdout for a snippet to read. It fails while
+  /// the gate holds no build verified clean: none yet, or one whose marker says it wasn't
+  static func printProducts(_ ctx: Context) throws {
+    let gate = Xcode.gateFolder(ctx)
+    let products = "\(gate)/Build/Products"
+    guard ctx.directoryExists(products), ctx.fileExists("\(gate)/\(Xcode.gateMarker)") == false else {
+      throw Failure("build.sh has no verified build in \(gate) yet: run ./Scripts/build.sh")
+    }
+
+    Log.write(products)
+  }
 
   /// Each Kit compiled by swift build for the simulator SDK, in its own .build folder, which clean-packages.sh
   /// removes. The manifest compiles for the Mac, so the SDK goes to the build alone, not to xcrun

@@ -202,6 +202,22 @@ run build.sh
 expect "A folder an unverified build left, interrupted, is deleted before the next gate build" '[ "$status" -eq 0 ] \
   && grep -qF "wasn'"'"'t verified clean, so this one starts from scratch" "$TMP/output" && [ ! -e "$GATE/stale" ] \
   && [ -d "$GATE" ] && [ ! -e "$GATE/.dev-flow-gate-unverified" ]'
+# --products prints where build.sh builds, for validate-ui's simctl install, and builds nothing. The stand-in's
+# xcodebuild makes no products, so they're made here
+run build.sh --products
+expect "build.sh --products fails while the gate holds no products" \
+  '[ "$status" -eq 1 ] && grep -qF "build.sh has no verified build in $GATE yet" "$TMP/output"'
+mkdir -p "$GATE/Build/Products"
+run build.sh --products
+expect "build.sh --products prints the gate's Build/Products alone, and builds nothing" \
+  '[ "$status" -eq 0 ] && [ "$(cat "$TMP/output")" = "$GATE/Build/Products" ] && [ ! -s "$TMP/calls.log" ]'
+touch "$GATE/.dev-flow-gate-unverified"
+run build.sh --products
+expect "and fails while the gate's last build isn't verified clean" \
+  '[ "$status" -eq 1 ] && grep -qF "has no verified build" "$TMP/output"'
+rm "$GATE/.dev-flow-gate-unverified"
+run build.sh --products --mac
+expect "and takes no other option" '[ "$status" -eq 1 ] && grep -qF "takes no other option" "$TMP/output"'
 python3 -c 'import fcntl, sys, time; f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(2)' \
   "$GATE.lock" "$TMP/held" &
 holder=$!

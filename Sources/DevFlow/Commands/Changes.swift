@@ -4,7 +4,8 @@ import Foundation
 /// so that no PR's merge makes another conflict. A file's first line names its kind, "Kind: patch", "Kind: minor"
 /// or "Kind: major", by the changelog's rule. Its entry for the changelog follows, and under "## History", its
 /// dated entries for the process doc's History. release gathers them: it names the version from the largest kind,
-/// writes the entries under it in CHANGELOG.md in the order their PRs merged into origin/main, puts the History
+/// writes the entries under it in CHANGELOG.md in the order their PRs merged into origin/main, with their migrations
+/// after them under the version's "### Migration", puts the History
 /// entries at the top of the doc's, newest first, and deletes the files. Only the framework's own checkout keeps
 /// them, and task.sh candidate requires a branch's there. See "Releases" in Docs/development-process.md.
 /// Tests: ChangesTests, Scripts/tests/test-changes.sh and test-task.sh
@@ -224,15 +225,49 @@ public enum ChangesCommand {
     }
   }
 
-  /// The changelog with the version's heading and its entries, in merge order, before its first version
+  /// The changelog with the version's heading and its entries, in merge order, before its first version, then
+  /// their migrations under the version's own "### Migration", when any says more than none
   static func released(_ changelog: String, version: String, entries: [String]) -> String {
     var released = changelog
     let first = changelog.firstRange(of: #/^## [0-9]+\.[0-9]+\.[0-9]+[ \t\r]*$/#.anchorsMatchLineEndings())
+    let gathered = migrations(entries)
+    let list = gathered.migrations.isEmpty ? "" : "\n\n### Migration\n\n" + gathered.migrations.joined(separator: "\n")
     released.insert(
-      contentsOf: "## \(version)\n\n" + entries.joined(separator: "\n") + "\n\n",
+      contentsOf: "## \(version)\n\n" + gathered.entries.joined(separator: "\n") + list + "\n\n",
       at: first?.lowerBound ?? changelog.endIndex,
     )
     return released
+  }
+
+  /// The entries without their migration bullets, and the bullets that say more than none, in the same order, each
+  /// without its "Migration: ", which the heading says. A migration bullet is a line "- Migration: …" at column 0,
+  /// with the indented lines after it and the blank lines between them, up to the next line at column 0. An entry
+  /// that held only its migration is left out
+  static func migrations(_ entries: [String]) -> (entries: [String], migrations: [String]) {
+    var kept: [String] = []
+    var migrations: [String] = []
+    for entry in entries {
+      var lines = entry.components(separatedBy: "\n")
+      while let start = lines.firstIndex(where: { $0.hasPrefix("- Migration:") }) {
+        let rest = lines[(start + 1)...]
+        let next = rest.firstIndex { $0.isEmpty == false && $0.first?.isWhitespace == false } ?? lines.endIndex
+        let end =
+          rest[..<next].lastIndex { $0.trimmingCharacters(in: .whitespaces).isEmpty == false }.map { $0 + 1 }
+          ?? start + 1
+        let bullet = Array(lines[start..<end])
+        lines.removeSubrange(start..<end)
+        if bullet.count > 1 || bullet[0].wholeMatch(of: /- Migration: [Nn][Oo][Nn][Ee]\.?[ \t]*/) == nil {
+          let text = bullet[0].dropFirst("- Migration:".count).drop { $0 == " " }
+          let first = "- " + text.prefix(1).uppercased() + text.dropFirst()
+          migrations.append(([first] + bullet.dropFirst()).joined(separator: "\n"))
+        }
+      }
+      let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+      if text.isEmpty == false {
+        kept.append(text)
+      }
+    }
+    return (kept, migrations)
   }
 
   /// The doc with the entries first in its History: newest first, a later merge first on the same date, then in
@@ -303,8 +338,10 @@ public enum ChangesCommand {
 
       release   Gather the files into a version, on the release's branch with a clean worktree: name it from
                 the largest kind over the changelog's last version, write the entries under it in CHANGELOG.md
-                in the order their PRs merged into origin/main, fetched, put the History entries at the top of
-                Docs/development-process.md's History, newest first, and delete the files. It commits nothing:
+                in the order their PRs merged into origin/main, fetched, and their "- Migration:" bullets after
+                them under the version's "### Migration", leaving out a bare "Migration: none.", put the History
+                entries at the top of Docs/development-process.md's History, newest first, and delete the files.
+                It commits nothing:
                 write the version's intro under its heading, pin it in Templates/Tool/Package.swift, and commit.
 
     Only dev-flow's own checkout keeps these files, since a project keeps no changelog.

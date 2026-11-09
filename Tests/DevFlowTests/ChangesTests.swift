@@ -77,6 +77,58 @@ struct ChangesTests {
     )
   }
 
+  @Test func `a bare none is dropped, and its entry's other bullets stay`() {
+    let gathered = ChangesCommand.migrations([
+      "- First\n- Its detail\n- Migration: none.", "- Second\n- Migration: None",
+    ])
+    #expect(gathered.entries == ["- First\n- Its detail", "- Second"])
+    #expect(gathered.migrations.isEmpty)
+  }
+
+  @Test func `a migration that says more than none is listed, in merge order, without its prefix`() {
+    let gathered = ChangesCommand.migrations([
+      "- First\n- Migration: none. Run `./Scripts/dev install` after the bump.",
+      "- Second\n- Migration: rename `a` to `b`:\n  - in `.dev/config.json`\n  - in each note",
+    ])
+    #expect(gathered.entries == ["- First", "- Second"])
+    #expect(
+      gathered.migrations == [
+        "- None. Run `./Scripts/dev install` after the bump.",
+        "- Rename `a` to `b`:\n  - in `.dev/config.json`\n  - in each note",
+      ]
+    )
+  }
+
+  @Test func `a migration keeps a command block after a blank line, and the unindented prose after it stays`() {
+    let gathered = ChangesCommand.migrations([
+      "- First\n- Migration: before bumping:\n\n  ```sh\n  ./Scripts/dev install\n  ```\n\nThe entry's prose."
+    ])
+    #expect(gathered.entries == ["- First\n\nThe entry's prose."])
+    #expect(gathered.migrations == ["- Before bumping:\n\n  ```sh\n  ./Scripts/dev install\n  ```"])
+  }
+
+  @Test
+  func `a migration in the middle of an entry leaves the bullets after it, and an entry of a migration alone goes`() {
+    let gathered = ChangesCommand.migrations([
+      "- First\n- Migration: none. A project can drop its note.\n- Last", "- Migration: none.", "- Third",
+    ])
+    #expect(gathered.entries == ["- First\n- Last", "- Third"])
+    #expect(gathered.migrations == ["- None. A project can drop its note."])
+  }
+
+  @Test func `the version's migrations follow its entries under their heading, and a version of bare nones has none`() {
+    let changelog = "# Changelog\n\n## 3.1.0\n\n- Old\n"
+    #expect(
+      ChangesCommand.released(
+        changelog, version: "3.2.0", entries: ["- First\n- Migration: none.", "- Second\n- Migration: run `a`."],
+      ) == "# Changelog\n\n## 3.2.0\n\n- First\n- Second\n\n### Migration\n\n- Run `a`.\n\n## 3.1.0\n\n- Old\n"
+    )
+    #expect(
+      ChangesCommand.released(changelog, version: "3.2.0", entries: ["- First\n- Migration: none."])
+        == "# Changelog\n\n## 3.2.0\n\n- First\n\n## 3.1.0\n\n- Old\n"
+    )
+  }
+
   @Test
   func `History entries go first, newest first, a later merge first on the same date, then in their file's order`() {
     let blocks = [

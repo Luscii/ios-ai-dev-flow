@@ -116,18 +116,19 @@ expect "A project's checkout is refused, since it keeps no changelog" \
   test "$status" -eq 1 -a -n "$(grep -F "Only dev-flow's own checkout keeps changelog files" <<< "$output")"
 
 # Zeta merges first, as a fast-forward, and the release's branch takes it in. Then mid and alpha merge, as merge
-# commits, both from main after zeta, so their files are added side by side: an order other than their names'
+# commits, both from main after zeta, so their files are added side by side: an order other than their names'.
+# Mid's migration is a bare none, and alpha's a step with a command block, which the release lists after the entries
 zeta='Kind: minor\n\n- Zeta'"'"'s entry\n\n## History\n\n- **2026-11-07**: zeta'"'"'s decision\n'
 pr feat/zeta ff "$zeta"
 g "$REPO" pull --quiet --ff-only origin main
 g "$GH" checkout --quiet -b feat/mid main
 mkdir -p "$GH/Changes"
-printf 'Kind: minor\n\n- Mid'"'"'s entry\n\n## History\n\n- **2026-11-06**: mid'"'"'s decision\n  - Its part\n' > "$GH/Changes/feat-mid.md"
+printf 'Kind: minor\n\n- Mid'"'"'s entry\n- Migration: none.\n\n## History\n\n- **2026-11-06**: mid'"'"'s decision\n  - Its part\n' > "$GH/Changes/feat-mid.md"
 g "$GH" add -A
 g "$GH" commit --quiet -m "Add mid"
 g "$GH" checkout --quiet -b fix/alpha main
 mkdir -p "$GH/Changes"
-printf 'Kind: patch\n\n- Alpha'"'"'s fix\n  - Its detail\n\n## History\n\n- **2026-11-07**: alpha'"'"'s decision\n' > "$GH/Changes/fix-alpha.md"
+printf 'Kind: patch\n\n- Alpha'"'"'s fix\n  - Its detail\n- Migration: run x after the bump:\n\n  ```sh\n  x\n  ```\n\n## History\n\n- **2026-11-07**: alpha'"'"'s decision\n' > "$GH/Changes/fix-alpha.md"
 g "$GH" add -A
 g "$GH" commit --quiet -m "Add alpha"
 g "$GH" checkout --quiet main
@@ -198,11 +199,11 @@ g "$REPO" checkout --quiet -- CHANGELOG.md Docs/development-process.md
 
 output="$(release)"
 status=$?
-expected_changelog="$(printf '# Changelog\n\nThe intro.\n\n## 1.3.0\n\n- Zeta'"'"'s entry\n- Mid'"'"'s entry\n- Alpha'"'"'s fix\n  - Its detail\n\n## 1.2.0\n\n- First')"
+expected_changelog="$(printf '# Changelog\n\nThe intro.\n\n## 1.3.0\n\n- Zeta'"'"'s entry\n- Mid'"'"'s entry\n- Alpha'"'"'s fix\n  - Its detail\n\n### Migration\n\n- Run x after the bump:\n\n  ```sh\n  x\n  ```\n\n## 1.2.0\n\n- First')"
 expected_doc="$(printf '# The process\n\n## History\n\nThe intro.\n\n- **2026-11-07**: alpha'"'"'s decision\n- **2026-11-07**: zeta'"'"'s decision\n- **2026-11-06**: mid'"'"'s decision\n  - Its part\n\n- **2026-11-01**: an old decision')"
 expect "The release names the version from the largest kind, and prints it" \
   test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "1.3.0"
-expect "Its entries go under the version in the order their PRs merged into origin/main, not their names'" \
+expect "Its entries go under the version in the order their PRs merged into origin/main, not their names', with their migrations after them, but a bare none" \
   test "$(cat "$REPO/CHANGELOG.md")" = "$expected_changelog"
 expect "Its History entries go first in the doc's, by date, newest first, then the later merge first" \
   test "$(cat "$REPO/Docs/development-process.md")" = "$expected_doc"
@@ -230,7 +231,7 @@ expect "After the revert and the merge, one run gathers every file into one vers
   -a "$(grep -c '^## ' "$REPO/CHANGELOG.md")" = "2" -a "$(grep -c "^## 1.3.0" "$REPO/CHANGELOG.md")" = "0" \
   -a "$(grep -cF -- "- Zeta's entry" "$REPO/CHANGELOG.md")" = "1" \
   -a "$(sed -n '/^## 2.0.0/,/^## 1.2.0/p' "$REPO/CHANGELOG.md" | grep '^- ' | tr '\n' '|')" \
-  = "- Zeta's entry|- Mid's entry|- Alpha's fix|- Late's entry|" \
+  = "- Zeta's entry|- Mid's entry|- Alpha's fix|- Late's entry|- Run x after the bump:|" \
   -a "$(grep -c "^- \*\*2026-11-0[67]\*\*" "$REPO/Docs/development-process.md")" = "3"
 
 echo ""

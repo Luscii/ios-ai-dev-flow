@@ -96,7 +96,7 @@ Append one line per ticket to `## Tasks` in `<folder>-tasks.md`, inside its rele
 
 - `🆔` and `⛔` are the Tasks plugin's dependency fields. Ids are short kebab-case slugs, unique within the file. A line with no `⛔` can start immediately.
 - The plugin only reads its signifiers (priority, `🆔`, `⛔`, `✅`) from the end of the line, so the wikilink goes before them.
-- The note's link is the line's first: `merged.sh` ticks the first task line whose first link is the ticket's note, so another line that links the note later, such as a developer's answer, stays as it is.
+- The note's link is the line's first: `merged.sh` ticks the first task line whose first link is the ticket's note and that carries its title, so another line that links the note later, such as a developer's answer, stays as it is, and so does another task's line that links it first.
 - Keep the title identical in the task line and the note. The task line is the index; the note is the ticket.
 
 ## Combining written tickets
