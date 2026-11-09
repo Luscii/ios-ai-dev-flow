@@ -136,8 +136,9 @@ check "a start in a denied command" 2 "Only the developer merges a PR" \
 claude "./Scripts/flow.sh start --model claude-opus-5-5" "$TMP/elsewhere" > /dev/null
 check "leaves no stamp, nor does a folder with no .dev" 0 - find "$REPO/.dev" "$TMP/elsewhere" -name hook-stamp.json
 
-# A variable or a substitution that holds the start's script's path, as in Tepuy's call, leaves the hook unable to
-# tell which worktree to stamp, so it denies the start with the fix; one that holds an option is the stamp's to take
+# A variable or a substitution that holds the start's script's path, set earlier in the same command, leaves the hook
+# unable to tell which worktree to stamp, so it denies the start with the fix; one that holds an option is the
+# stamp's to take
 check "a start whose script's path a variable holds is denied" 2 "The hook can't read which worktree this start runs in" \
   claude "W=$REPO && \"\$W/Scripts/flow.sh\" start --model claude-opus-5-5 2>&1 | tail -50"
 check "and leaves no stamp" 0 - find "$REPO/.dev" -name hook-stamp.json
