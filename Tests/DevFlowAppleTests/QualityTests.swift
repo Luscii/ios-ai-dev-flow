@@ -24,6 +24,24 @@ struct QualityTests {
     }
   }
 
+  /// A repository whose origin/main has a source, SwiftLint's config and the pinned tools, on a branch with no change
+  static func repository() -> Fixture {
+    let fixture = Fixture()
+    fixture.write("App/Sources/Store.swift", "struct Store {}\n")
+    fixture.write("App/Sources/Gone.swift", "struct Gone {}\n")
+    fixture.write(".swiftlint.yml", "analyzer_rules: [unused_import]\n")
+    fixture.write("mise.toml", "[tools]\n")
+    fixture.repository()
+    return fixture
+  }
+
+  /// changedFiles, with what it logs kept off the test's output
+  static func changedFiles(_ fixture: Fixture) -> [String]? {
+    Log.$capture.withValue(Log.Capture()) {
+      AnalyzeCommand.changedFiles(fixture.context)
+    }
+  }
+
   @Test func `lint without configs runs once on defaults, over format's files`() throws {
     let fixture = Self.fixture()
     try Self.run(LintCommand.run, in: fixture)
@@ -47,24 +65,6 @@ struct QualityTests {
     let fixture = Self.fixture()
     try Self.run(AnalyzeCommand.run, in: fixture)
     #expect(fixture.calls.isEmpty)
-  }
-
-  /// A repository whose origin/main has a source, SwiftLint's config and the pinned tools, on a branch with no change
-  static func repository() -> Fixture {
-    let fixture = Fixture()
-    fixture.write("App/Sources/Store.swift", "struct Store {}\n")
-    fixture.write("App/Sources/Gone.swift", "struct Gone {}\n")
-    fixture.write(".swiftlint.yml", "analyzer_rules: [unused_import]\n")
-    fixture.write("mise.toml", "[tools]\n")
-    fixture.repository()
-    return fixture
-  }
-
-  /// changedFiles, with what it logs kept off the test's output
-  static func changedFiles(_ fixture: Fixture) -> [String]? {
-    Log.$capture.withValue(Log.Capture()) {
-      AnalyzeCommand.changedFiles(fixture.context)
-    }
   }
 
   @Test func `analyze --changed has nothing to analyze when no Swift file changed`() {
