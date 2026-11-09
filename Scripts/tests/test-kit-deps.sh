@@ -191,6 +191,37 @@ new_tree
 echo "exception AKit BKit some-ticket" >> .dev/kit-dependencies.txt
 check "an exception that is no longer needed fails" 1 "the exception for AKit -> BKit is no longer needed"
 
+# A forbid line keeps one Kit off another whatever the layers allow, on every target of the Kit, and no exception
+# lifts it; a line the rules file can't read as a rule fails, naming its line
+forbids=".dev/kit-dependencies.txt forbids"
+new_tree
+echo "forbid SharedKit CoreKit" >> .dev/kit-dependencies.txt
+check "a dependency a forbid line forbids fails, though the layers allow it" 1 \
+  "SharedKit depends on CoreKit: $forbids SharedKit from depending on CoreKit"
+
+new_tree
+echo "forbid AKit TestSupportKit" >> .dev/kit-dependencies.txt
+check "a forbid line covers the Kit's test targets" 1 \
+  "AKitTests depends on TestSupportKit: $forbids AKit from depending on TestSupportKit"
+
+new_tree
+printf 'forbid SharedKit CoreKit\nexception SharedKit CoreKit some-ticket\n' >> .dev/kit-dependencies.txt
+check "an exception doesn't lift a forbid line" 1 "SharedKit depends on CoreKit: $forbids SharedKit"
+
+new_tree
+echo "forbid SharedKit GoneKit" >> .dev/kit-dependencies.txt
+check "a forbid line naming a Kit with no Package.swift fails" 1 \
+  "$forbids SharedKit -> GoneKit, but GoneKit has no Package.swift"
+
+new_tree
+echo "forbids SharedKit CoreKit" >> .dev/kit-dependencies.txt
+check "a line of a kind the rules don't have fails, naming its line" 1 \
+  ".dev/kit-dependencies.txt:11: \"forbids SharedKit CoreKit\" isn't a rule"
+
+new_tree
+echo "layer DKit" >> .dev/kit-dependencies.txt
+check "a rule missing a word fails" 1 ".dev/kit-dependencies.txt:11: \"layer DKit\" isn't a rule"
+
 # A test target a helper names, as "\(kit)Tests" in a loop: Tuist's evaluated manifest names it, and its rules are
 # checked; without Tuist, the check fails naming it, since its rules can't be checked
 new_tree
