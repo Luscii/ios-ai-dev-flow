@@ -369,6 +369,10 @@ status=$?
 expect "A later candidate updates the saved PR instead of opening another" test "$status" -eq 0 \
   -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(grep -c "^pr edit 151 --body-file body.md" "$TMP/calls.log")" = "1" \
   -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$NEXT"
+expect "The checklist counts the PR's result for the earlier candidate, and not the developer's review it found active" \
+  test -n "$(task status | grep -E '\] PR .*earlier results invalidated: 1')" \
+  -a -z "$(task status | grep -E '\] S9 .*earlier results invalidated')" \
+  -a "$(state '.stages[] | select(.id == "S9") | .history | length')" = "1"
 expect "The updated body keeps the template's sections" has "The developer reviews a finished candidate." "$TMP/fake/body.md"
 expect "The report is replaced, not added to" test "$(grep -c "## Local review" "$TMP/fake/body.md")" = "1" \
   -a -z "$(grep -F "${COMMIT:0:7}" "$TMP/fake/body.md")"
@@ -516,6 +520,9 @@ expect "And the rewritten sections" has "The body, rewritten." "$TMP/fake/body.m
 expect "The developer's review is returned to the PR stage, which completes again" \
   test "$(state '[.stages[] | select(.id == "PR" or .id == "S9") | .status] | join(" ")')" = "completed pending" \
   -a "$(state '.stages[] | select(.id == "S9") | .history | length')" = "1"
+expect "The checklist says nothing was invalidated, since nothing was, and both stages' history keeps its entry" \
+  test -z "$(task status | grep -E '\] (PR|S9) ' | grep -F "earlier results invalidated")" \
+  -a "$(state '.stages[] | select(.id == "PR") | .history | length')" = "1"
 output="$(publish --screenshot "$CAPTURE#The race screen, again")"
 status=$?
 expect "A new --screenshot replaces them" test "$status" -eq 0 \
