@@ -486,6 +486,9 @@ expect "Old results stay as history, marked invalidated, and never current" \
   -a "$(state '.stages[3].tree // "none"')" = "none" \
   -a "$(state '.stages[4].history[0].status + " " + (.stages[5].history[0].status)')" = "completed active" \
   -a "$(state '[.stages[0:3][] | .history | length] | add')" = "0"
+expect "The checklist counts a result the return invalidated, and not a stage it found active" \
+  test -n "$(grep -E '\] S5 .*earlier results invalidated: 1' <<< "$output")" \
+  -a -z "$(grep -E '\] S6 .*earlier results invalidated' <<< "$output")"
 # Changing an earlier stage's result in any way, not only reopening it, needs back
 for change in "S1 blocked --reason Requirements_changed" "S1 completed" "S2 skipped --reason Again"; do
   before="$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
@@ -1303,6 +1306,15 @@ status=$?
 expect "A PR recorded by hand is refused" test "$status" -eq 1 -a "$(state '.pr')" = "null" \
   -a -n "$(grep -F "Unknown command: published" <<< "$output")"
 
+# A stage a return found blocked, with no review, held no result
+reset
+at_s6
+task stage S6 blocked --reason "Waiting for the captures" > /dev/null
+output="$(task back S4 --reason "A change first")"
+expect "The checklist doesn't count a stage the return found blocked" \
+  test "$(state '.stages[5].history[0].status')" = "blocked" \
+  -a -z "$(grep -E '\] S6 .*earlier results invalidated' <<< "$output")"
+
 # A recheck that also names a finding it remembers from an earlier run, no longer open, passes: it accounts for
 # every open one
 reset
@@ -1310,7 +1322,10 @@ at_s6
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 task stage S7 active > /dev/null
 answer "[$(finding High)]" > /dev/null
-task back S4 --reason "Fix F1" > /dev/null
+output="$(task back S4 --reason "Fix F1")"
+expect "The checklist counts a review the return invalidated, though its stage was still active" \
+  test "$(state '.stages[6].history[0].status')" = "active" \
+  -a -n "$(grep -E '\] S7 .*earlier results invalidated: 1' <<< "$output")"
 next_candidate
 output="$(answer '[]' '[]' "[$(earlier F7 fixed)]")"
 status=$?

@@ -79,7 +79,12 @@ extension TaskState {
         line +=
           " · candidate \(stage["directed"]["candidate"].int ?? 0): the change the developer asked for, not independently reviewed"
       }
-      let history = stage["history"].elements.count
+      // Only what a return really invalidated: a stage it found active or blocked held a result only if it has a
+      // review, and the PR stage's result for the candidate it shows again still stands
+      let history = stage["history"].elements.count { entry in
+        (entry["status"].isIn("active", "blocked") == false || entry["review"] != .null)
+          && (stage["id"] != "PR" || entry["candidate"] != stage["candidate"])
+      }
       if history > 0 {
         line += " · earlier results invalidated: \(history)"
       }
