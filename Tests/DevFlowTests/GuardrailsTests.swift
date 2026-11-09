@@ -350,12 +350,18 @@ struct GuardrailsTests {
         == ["/y/.worktrees/a flow start --ticket /v/a b.md"]
     )
     #expect(starts("./Scripts/flow.sh; ./Scripts/task.sh status; ./Scripts/flow.sh --model m").isEmpty)
-    // A cd a substitution runs is in its subshell, so the start stays in the folder the command starts in
+    // A substitution is a subshell: a cd there moves its own starts, and none outside it, while it begins where the
+    // command around it is when it runs
     #expect(
       starts("./Scripts/flow.sh start --ticket \"$(cd /x && pwd)/t.md\"") == [
         "/w flow start --ticket $(cd /x && pwd)/t.md"
       ]
     )
+    #expect(starts("echo \"$(cd /x && ./Scripts/flow.sh start)\"") == ["/x flow start"])
+    #expect(starts("echo `cd /x && ./Scripts/flow.sh start`") == ["/x flow start"])
+    #expect(starts("echo \"$(cd /x && pwd)\" \"$(./Scripts/flow.sh start)\"") == ["/w flow start"])
+    #expect(starts("cd /x && echo \"$(./Scripts/flow.sh start)\"") == ["/x flow start"])
+    #expect(starts("echo \"$(cd /x && echo \"$(./Scripts/flow.sh start)\")\"") == ["/x flow start"])
   }
 
   /// The hook can't tell which worktree a start's script is in when a variable or a substitution holds its path, or a
@@ -369,6 +375,13 @@ struct GuardrailsTests {
     "echo \"$(\"$W/Scripts/flow.sh\" start)\"",
     "cd \"$W\" && ./Scripts/flow.sh start",
     "cd \"$W\" && cd Scripts && ./flow.sh start",
+    // Through a wrapper that runs the script it's given
+    "env \"$W/Scripts/flow.sh\" start --model m",
+    "env -u X Y=1 \"$W/Scripts/flow.sh\" start",
+    "bash \"$W/Scripts/flow.sh\" start --model m",
+    "nohup \"$W/Scripts/task.sh\" start",
+    // A cd inside the substitution that runs the start
+    "echo \"$(cd \"$W\" && ./Scripts/flow.sh start --model m)\"",
   ])
   func `a start whose worktree a variable holds is denied with the fix`(command: String) throws {
     let reason = try #require(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h"))
