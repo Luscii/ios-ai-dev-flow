@@ -126,4 +126,29 @@ struct PrivateLayerTests {
     )
     #expect(Setup.tracked([], fixture.context) == [])
   }
+
+  @Test func `outside a repository, where git can't say, every path counts as tracked`() {
+    #expect(
+      Setup.tracked(["Scripts/dev", "AGENTS.local.md"], Fixture().context) == ["Scripts/dev", "AGENTS.local.md"]
+    )
+  }
+
+  @Test func `a write lands where the links among its folders lead, inside the checkout`() throws {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    fixture.write("config/codex/config.toml", "# The team's\n")
+    fixture.write("config/settings.json", "{}\n")
+    let files = FileManager.default
+    try files.createSymbolicLink(atPath: "\(fixture.root)/.codex", withDestinationPath: "config/codex")
+    try files.createSymbolicLink(atPath: "\(fixture.root)/.mcp.json", withDestinationPath: "config/settings.json")
+    try files.createSymbolicLink(atPath: "\(fixture.root)/.claude", withDestinationPath: NSTemporaryDirectory())
+    #expect(Setup.landing(".codex/config.toml", leaf: true, ctx) == "config/codex/config.toml")
+    #expect(Setup.landing(".codex/prompts/own.md", leaf: false, ctx) == "config/codex/prompts/own.md")
+    // A file written through its own link lands on its target, and a link replaced as a link on itself
+    #expect(Setup.landing(".mcp.json", leaf: true, ctx) == "config/settings.json")
+    #expect(Setup.landing(".mcp.json", leaf: false, ctx) == nil)
+    #expect(Setup.landing("config/codex/config.toml", leaf: true, ctx) == nil)
+    #expect(Setup.landing("Scripts/hooks/pre-commit", leaf: true, ctx) == nil)
+    #expect(Setup.landing(".claude/settings.json", leaf: true, ctx) == nil)
+  }
 }

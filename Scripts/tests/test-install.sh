@@ -834,6 +834,39 @@ expect "and a tracked, outdated Package.resolved, before any resolve" '[ "$statu
   && [ "$(cat "$TEAM/Scripts/Tool/Package.resolved")" = "{\"pins\": [], \"version\": 3}" ]'
 git -C "$TEAM" rm --quiet -f Scripts/Tool/Package.resolved
 team_commit "Untrack it"
+# A tracked link among a destination's folders: .codex links to the team's config/codex, so the flow's block would
+# land in the team's tracked config.toml, which git lists under that name alone
+mkdir -p "$TEAM/config/codex"
+echo "# The team's Codex config" > "$TEAM/config/codex/config.toml"
+ln -s config/codex "$TEAM/.codex"
+git -C "$TEAM" add config .codex
+team_commit "The team's Codex config"
+output="$(team install)"
+status=$?
+expect "and a tracked file a destination reaches through a link among its folders" '[ "$status" -eq 1 ] && unwritten \
+  && grep -qF "config/codex/config.toml" <<< "$output" && grep -qF "never writes or removes a tracked file" <<< "$output" \
+  && [ "$(cat "$TEAM/config/codex/config.toml")" = "# The team'"'"'s Codex config" ]'
+git -C "$TEAM" rm --quiet -r config .codex
+team_commit "Drop it"
+# A rule of the team's .gitignore that brings the shims back outranks .git/info/exclude: install stops before it
+# writes any of the layer's files, naming the rule, and a second run adds no line twice
+cp "$TEAM/.gitignore" "$TMP/team-gitignore"
+echo '!Scripts/*.sh' >> "$TEAM/.gitignore"
+git -C "$TEAM" add .gitignore
+team_commit "Never ignore a script"
+output="$(team install)"
+status=$?
+expect "A path the team's ignore rules keep visible stops install before it writes the layer, naming the rule" \
+  '[ "$status" -eq 1 ] && [ ! -e "$TEAM/.dev/framework" ] && [ ! -e "$TEAM/AGENTS.local.md" ] && [ ! -e "$TEAM/Scripts/flow.sh" ] \
+  && grep -qF "Scripts/task.sh" <<< "$output" && grep -qF "would still show in git status" <<< "$output" \
+  && grep -qF ".gitignore:4:!Scripts/*.sh" <<< "$output"'
+output="$(team install)"
+status=$?
+expect "and a second run adds no line to .git/info/exclude twice" \
+  '[ "$status" -eq 1 ] && [ "$(grep -cxF "/Scripts/task.sh" "$TEAM/.git/info/exclude")" = 1 ]'
+cp "$TMP/team-gitignore" "$TEAM/.gitignore"
+git -C "$TEAM" add .gitignore
+team_commit "Ignore as before"
 
 # Install: the team's tracked files stay as they are, the rules go in AGENTS.local.md, and git status stays clean
 output="$(team install)"

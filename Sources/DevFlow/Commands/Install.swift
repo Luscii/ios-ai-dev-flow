@@ -410,16 +410,44 @@ struct Setup {
   }
 
   /// The paths among these that git tracks, as a file or as a folder with tracked files, whatever their case, since
-  /// a disk that ignores case would write over Scripts/Build.sh as Scripts/build.sh
+  /// a disk that ignores case would write over Scripts/Build.sh as Scripts/build.sh. When git can't say, each one
+  /// counts as tracked, so nothing is written over it
   static func tracked(_ paths: [String], _ ctx: Context) -> [String] {
     guard paths.isEmpty == false else {
       return []
     }
 
-    let listed = ctx.paths(["--icase-pathspecs", "ls-files", "-z", "--"] + paths).map { $0.lowercased() }
+    let output = ctx.gitOutput(["--icase-pathspecs", "ls-files", "-z", "--"] + paths)
+    guard output.succeeded else {
+      return paths
+    }
+
+    let listed = output.stdout.split(separator: "\0").map { $0.lowercased() }
     return paths.filter { path in
       listed.contains { $0 == path.lowercased() || $0.hasPrefix(path.lowercased() + "/") }
     }
+  }
+
+  /// Where a write to a path lands once the links among its folders are followed, and the path's own for a file
+  /// written through it (leaf): a tracked .codex that links to config/codex puts .codex/config.toml in
+  /// config/codex, which git lists under that name alone. Nil when it lands on the path itself, or outside the
+  /// checkout, where no file is this repository's
+  static func landing(_ path: String, leaf: Bool, _ ctx: Context) -> String? {
+    var folder = leaf ? path : (path as NSString).deletingLastPathComponent
+    var rest = leaf ? [] : [(path as NSString).lastPathComponent]
+    // What isn't there yet is made under the deepest folder that is
+    while folder.isEmpty == false, FileManager.default.fileExists(atPath: "\(ctx.root)/\(folder)") == false {
+      rest.insert((folder as NSString).lastPathComponent, at: 0)
+      folder = (folder as NSString).deletingLastPathComponent
+    }
+    let root = WorktreeCommand.physical(ctx.root)
+    let whole = ([WorktreeCommand.physical("\(ctx.root)/\(folder)")] + rest).joined(separator: "/")
+    guard whole.hasPrefix(root + "/") else {
+      return nil
+    }
+
+    let landing = String(whole.dropFirst(root.count + 1))
+    return landing.lowercased() == path.lowercased() ? nil : landing
   }
 
   /// install.hooks' hooks: dev-flow's, each chained with the project's own of its name, and a pass-through for each
@@ -527,11 +555,23 @@ struct Setup {
   /// a chain hook it would remove, and the thin package's folder, which resolving the pin writes in. None outside
   /// the private layer
   func tracked() -> [String] {
-    if isPrivate {
-      Self.tracked(items.map(\.path) + merges + staleSkills() + staleHooks() + ["Scripts/Tool"], ctx)
-    } else {
-      []
+    guard isPrivate else {
+      return []
     }
+
+    let paths = items.map(\.path) + merges + staleSkills() + staleHooks() + ["Scripts/Tool"]
+    // Where a link among a path's folders takes a write to it, and the path's own link for a file written through
+    let written = Set(
+      merges + ["Scripts/Tool"]
+        + items.compactMap { item in
+          if case .file = item {
+            item.path
+          } else {
+            nil
+          }
+        }
+    )
+    return Self.tracked(paths + paths.compactMap { Self.landing($0, leaf: written.contains($0), ctx) }, ctx)
   }
 
   /// The private layer's paths that git doesn't ignore yet: the config's and the worktrees' folders and the thin
@@ -559,14 +599,26 @@ struct Setup {
     }
 
     let existing = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
-    try FileManager.default.createDirectory(
-      atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
-    )
-    let separator = existing.isEmpty || existing.hasSuffix("\n") ? "" : "\n"
-    try (existing + separator + paths.map { "/\($0)\n" }.joined()).write(
-      toFile: file, atomically: true, encoding: .utf8,
-    )
-    return ".git/info/exclude (\(paths.count) of the private layer's paths)"
+    let listed = Set(existing.split(separator: "\n").map(String.init))
+    let added = paths.map { "/\($0)" }.filter { listed.contains($0) == false }
+    if added.isEmpty == false {
+      try FileManager.default.createDirectory(
+        atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+      )
+      let separator = existing.isEmpty || existing.hasSuffix("\n") ? "" : "\n"
+      try (existing + separator + added.joined(separator: "\n") + "\n").write(
+        toFile: file, atomically: true, encoding: .utf8,
+      )
+    }
+    // A rule of the repository's ignore files that brings a path back, as !Scripts/*.sh, outranks the exclude file
+    let visible = unignored()
+    if visible.isEmpty == false {
+      let rules = ctx.gitOutput(["check-ignore", "-v"] + visible).lines.filter { $0.isEmpty == false }
+      throw Failure(
+        "\(visible.joined(separator: ", ")) would still show in git status with .git/info/exclude naming each: a rule of the repository's ignore files outranks it\(rules.isEmpty ? "" : " (\(rules.joined(separator: "; ")))"). Nothing else was written"
+      )
+    }
+    return ".git/info/exclude (\(added.count) of the private layer's paths)"
   }
 
   /// The chain hooks an earlier install generated that the config no longer asks for, by their marker: install.hooks
@@ -838,7 +890,8 @@ public enum InstallCommand {
       throw Usage.show(usage)
     }
     // The private layer's thin package is untracked: resolving the pin writes in its folder
-    if Setup.isPrivate(ctx), Setup.tracked(["Scripts/Tool"], ctx).isEmpty == false {
+    let package = ["Scripts/Tool"] + [Setup.landing("Scripts/Tool", leaf: true, ctx)].compactMap(\.self)
+    if Setup.isPrivate(ctx), Setup.tracked(package, ctx).isEmpty == false {
       throw Failure(
         "git tracks files under Scripts/Tool, where the private layer resolves its pin, and it never writes a tracked file: untrack them. Nothing was resolved or written"
       )
