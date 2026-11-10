@@ -35,6 +35,33 @@ struct ProjectTests {
     #expect(project.prNoTrace)
   }
 
+  @Test func `a config without the private layer's options installs as upstream does`() {
+    let project = Project(json: ["project": ["name": "Lantern"]])
+    #expect(project.installPrivate == false)
+    #expect(project.installHooks == nil)
+    #expect(project.installSkipSkills == [])
+    #expect(project.worktreeGenerate == nil)
+  }
+
+  @Test func `the private layer's options are read from install and worktree`() {
+    let project = Project(
+      json: [
+        "install": ["private": true, "hooks": "hooks", "skipSkills": ["writing-spec", "roadmap"]],
+        "worktree": ["generate": "./Scripts/generate.sh"],
+      ]
+    )
+    #expect(project.installPrivate)
+    #expect(project.installHooks == "hooks")
+    #expect(project.installSkipSkills == ["writing-spec", "roadmap"])
+    #expect(project.worktreeGenerate == "./Scripts/generate.sh")
+  }
+
+  @Test func `an empty hooks folder or generate command is none`() {
+    let project = Project(json: ["install": ["hooks": ""], "worktree": ["generate": ""]])
+    #expect(project.installHooks == nil)
+    #expect(project.worktreeGenerate == nil)
+  }
+
   @Test func `an empty command or title is none, and a report other than local goes on the PR`() {
     let project = Project(json: ["size": ["command": ""], "pr": ["title": "", "report": "pr"]])
     #expect(project.sizeCommand == nil)

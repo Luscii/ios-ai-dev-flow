@@ -106,3 +106,74 @@ The agents' hook, for both families, also denies:
 - Any `gh api` call but a plain read: one with a method, a field or an input option, and every GraphQL call, reads included.
 
 An agent reads a PR with `gh pr view` and plain `gh api` GETs. The option is the main checkout's: a worktree whose own config leaves it out or turns it off doesn't loosen it.
+
+## Running as a private layer
+
+A project can run the flow over a team's repository with nothing of it tracked: the config, the thin package, the bootstrap, the shims, the skills and the rules are files git doesn't track, and colleagues' checkouts and the history stay as they are. Install, `doctor.sh`, S5's comparison of the setup and `wt.sh new` read these on every run.
+
+| Key | Value | Left out |
+|---|---|---|
+| `install.private` | `true` | Install as upstream's |
+| `install.hooks` | The folder of the project's own git hooks, from the root | dev-flow's three hooks alone |
+| `install.skipSkills` | A list of skill names | Every skill of the configured sets is linked |
+| `worktree.generate` | A shell command | `wt.sh new` runs `Scripts/generate.sh --auto` when it's there |
+
+```json
+"install": { "private": true, "hooks": "hooks", "skipSkills": ["writing-spec", "writing-tickets", "roadmap"] },
+"worktree": { "generate": "./Scripts/generate.sh" },
+"sync": ["Scripts/Tool/Package.swift", "Scripts/Tool/Package.resolved", "Scripts/Tool/Sources", "AGENTS.local.md"]
+```
+
+### Pinning the fork
+
+A project's `Scripts/Tool/Package.swift` pins this fork by commit, under the name `dev-flow-work`. The fork has no versions of its own.
+
+```swift
+let devFlow: Package.Dependency =
+  if let path = ProcessInfo.processInfo.environment["DEV_FLOW_PATH"], path.isEmpty == false {
+    .package(name: "dev-flow-work", path: path)
+  } else {
+    .package(url: "https://github.com/<owner>/dev-flow-work.git", revision: "<the commit's 40 characters>")
+  }
+```
+
+The target's products name the same package: `.product(name: "DevFlow", package: "dev-flow-work")`. Both names are accepted, `dev-flow` and `dev-flow-work`, with no option. `doctor.sh` and S5's comparison check that the last resolve was of the manifest's commit, and that the checkout is at it. A bump is an edit of the commit, then `./Scripts/dev install`.
+
+### `install.private`
+
+Install writes and removes no file git tracks, and keeps what it writes out of `git status`. The option is the main checkout's: every worktree of the clone is private when its config says so, even one whose own copy of the config is missing or edited.
+
+- **No PR template** is written. `publish.sh` checks the body against the team's, or the framework's when the team has none.
+- **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, and the command is `./Scripts/dev build`. The commands table in the flow's rules names it that way.
+- **`flow.sh` and `task.sh` are never left out**, since the agents' hook reads a task's start by those names. A tracked file at either path stops install.
+- **Any other tracked file where install writes or removes stops it** before anything is written, naming each: the bootstrap, a hook, a link, a file it merges the flow's entries into, a link or a chain hook it would remove, and anything under `Scripts/Tool`.
+- **A link among a destination's folders is followed.** When a tracked `.codex` links to `config/codex`, install's block would land in `config/codex/config.toml`, so a tracked file there stops install too. A link that leads out of the checkout isn't checked, since no file there is the repository's.
+- **The flow's rules go in `AGENTS.local.md`**, not `AGENTS.md`. The team's `AGENTS.md` points at it, or the project's agents read it some other way.
+- **`.git/info/exclude`** gets each path the layer holds that git doesn't already ignore, before install writes any of them: `.dev`, `.worktrees` and `Scripts/Tool` whole, the bootstrap, the shims, the hooks, the links, and the files it merges into. The file is the clone's, shared by its worktrees. Turning the option off leaves its lines there. A rule of the team's `.gitignore` that brings a path back, such as `!Scripts/*.sh`, outranks that file: install then stops before it writes any of the layer's files, naming the path and the rule.
+- `doctor.sh` and S5's comparison report a tracked path, and a path of the layer that git no longer ignores.
+
+**Nothing under `Scripts/Tool` is tracked in a private layer.** The bootstrap builds the tool before any command runs, and that build resolves the thin package, so it can rewrite a tracked `Package.resolved` before install gets to refuse it. The developer accepted this on 2026-11-10, rather than change the bootstrap.
+
+### `install.hooks`
+
+Install sets `core.hooksPath` to `Scripts/hooks`, which stops a team's own hooks. With this option, install writes a chain hook there for each of dev-flow's three and for each executable hook in the project's folder:
+
+- dev-flow's hook runs first. When it refuses, the project's doesn't run.
+- The project's hook runs next, with the same arguments, and `pre-push` with the same input. Its exit status is the hook's.
+- A hook only the project has, such as `post-checkout` or `post-merge`, is passed through.
+- The folder is a plain path from the root, such as `hooks`, of letters, digits, `.`, `_`, `-` and `/`, and not `Scripts/hooks`.
+- A hook the project adds later is reported by `doctor.sh` until install runs. A chain hook the config no longer asks for, after the folder changes or the option goes, is removed by install.
+
+The option works with or without `install.private`.
+
+### `install.skipSkills`
+
+Install doesn't link the named skills, so the project's own folder of that name isn't refused, and a link an earlier install made is removed. `project.skills` still chooses the sets.
+
+### `worktree.generate` and a config git doesn't track
+
+`wt.sh new` sets a worktree up although nothing of the layer is in it:
+
+- **The sync list** is the main checkout's when the worktree has no config of its own, with `.dev/config.json` itself copied first. `sync` lists the rest of the layer's own files, the thin package's among them: its `Package.swift`, `Package.resolved` and `Sources`, never its `.build`.
+- **Install**, in a private layer, runs by the main checkout's bootstrap, copied in as `Scripts/dev`: `./Scripts/dev install`. A worktree the sync gave no `Scripts/Tool/Package.swift` stops there, with the fix.
+- **Generate** is the command this key gives, run with `bash -c` in the worktree, in place of `Scripts/generate.sh --auto`.

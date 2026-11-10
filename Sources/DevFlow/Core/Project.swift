@@ -39,6 +39,11 @@ public struct Project: Sendable {
     prLocalReport = pr["report"].string == "local"
     prAttribution = pr["attribution"].elements.compactMap(\.string)
     prNoTrace = pr["noTrace"].bool ?? false
+    let install = json["install"]
+    installPrivate = install["private"].bool ?? false
+    installHooks = install["hooks"].string.flatMap { $0.isEmpty ? nil : $0 }
+    installSkipSkills = install["skipSkills"].elements.compactMap(\.string)
+    worktreeGenerate = json["worktree"]["generate"].string.flatMap { $0.isEmpty ? nil : $0 }
     flagType = json["flags"]["type"].string.flatMap { $0.isEmpty ? nil : $0 }
     flagGate = json["flags"]["gate"].string.flatMap { $0.isEmpty ? nil : $0 }
     syncPaths = json["sync"].elements.compactMap(\.string)
@@ -102,6 +107,15 @@ public struct Project: Sendable {
   /// pr.noTrace: the agents' hook denies marking a PR ready, commenting, reviewing, and any gh api call but a
   /// plain read. False unless the config says
   public let prNoTrace: Bool
+  /// install.private: install writes no file git tracks and keeps what it writes out of git status, read from
+  /// the main checkout's config. False unless the config says (Docs/fork-options.md, as for the next three)
+  public let installPrivate: Bool
+  /// install.hooks, the folder of the project's own git hooks, from the root, which install chains after dev-flow's
+  public let installHooks: String?
+  /// install.skipSkills, the skills of the configured sets install doesn't link, which the project's own replace
+  public let installSkipSkills: [String]
+  /// worktree.generate, the command wt.sh new runs in a new worktree in place of Scripts/generate.sh --auto
+  public let worktreeGenerate: String?
   /// flags.type, the enum whose cases are the development flags: without it there are none
   public let flagType: String?
   /// flags.gate, the call a gate reads a development flag with, as a changed line writes it

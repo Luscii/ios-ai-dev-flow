@@ -135,12 +135,39 @@ public enum WorktreeCommand {
         "The worktree is at \(path), but its files didn't sync. Once fixed: ./Scripts/sync-worktrees.sh \(name.slug)"
       )
     }
-    // The framework's own repository has no thin package to install
-    let steps = (worktree.isFramework ? [] : [("install", [String]())]) + [("generate", ["--auto"])]
-    for (step, options) in steps where FileManager.default.isExecutableFile(atPath: "\(path)/Scripts/\(step).sh") {
-      guard worktree.run(["\(path)/Scripts/\(step).sh"] + options, in: path) == 0 else {
+    // A private layer's worktree has no bootstrap or shim, which git doesn't track: it gets the main checkout's
+    // bootstrap, which installs it on its own pin, the thin package its sync brought
+    let layer = Setup.isPrivate(worktree)
+    if layer {
+      guard worktree.fileExists("\(path)/Scripts/Tool/Package.swift") else {
         throw Failure(
-          "The worktree is at \(path), but its \(step) failed. Once fixed, run it there: ./Scripts/\(step).sh"
+          "The worktree is at \(path), but it has no Scripts/Tool/Package.swift, the private layer's thin package. List its files in the main checkout's sync, then: ./Scripts/sync-worktrees.sh \(name.slug), and ./Scripts/dev install there"
+        )
+      }
+
+      if FileManager.default.fileExists(atPath: "\(path)/Scripts/dev") == false {
+        try? FileManager.default.createDirectory(atPath: "\(path)/Scripts", withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(atPath: "\(main)/Scripts/dev", toPath: "\(path)/Scripts/dev")
+      }
+    }
+    let shim = { (step: String) in FileManager.default.isExecutableFile(atPath: "\(path)/Scripts/\(step).sh") }
+    // Each step with the command that runs it again. The framework's own repository has no thin package to install
+    var steps: [(name: String, command: [String], again: String)] = []
+    if layer {
+      steps.append(("install", ["\(path)/Scripts/dev", "install"], "./Scripts/dev install"))
+    } else if worktree.isFramework == false, shim("install") {
+      steps.append(("install", ["\(path)/Scripts/install.sh"], "./Scripts/install.sh"))
+    }
+    // worktree.generate, the project's own command, in place of generate.sh --auto
+    if let generate = worktree.project.worktreeGenerate {
+      steps.append(("generate", ["bash", "-c", generate], generate))
+    } else if shim("generate") {
+      steps.append(("generate", ["\(path)/Scripts/generate.sh", "--auto"], "./Scripts/generate.sh"))
+    }
+    for step in steps {
+      guard worktree.run(step.command, in: path) == 0 else {
+        throw Failure(
+          "The worktree is at \(path), but its \(step.name) failed. Once fixed, run it there: \(step.again)"
         )
       }
     }
@@ -201,7 +228,7 @@ public enum SyncWorktreesCommand {
 
     // The paths, expanded against the main checkout, dropping any that don't exist there
     var existing: [String] = []
-    for pattern in paths(ctx) {
+    for pattern in paths(ctx, main: main) {
       let matched = glob(pattern, in: main)
       if matched.isEmpty {
         Log.write("  skip (not present in main): \(pattern)")
@@ -241,9 +268,13 @@ public enum SyncWorktreesCommand {
 
   /// The paths to sync, relative to the main checkout, globs allowed, from the project's config. Build and
   /// generated artifacts (.build, .swiftpm, Derived, the workspace, DerivedData) are deliberately left out: each
-  /// worktree generates its own.
-  static func paths(_ ctx: Context) -> [String] {
-    ctx.project.syncPaths
+  /// worktree generates its own. A checkout with no config, as a worktree of a project whose config git doesn't
+  /// track, takes the main checkout's list, and the config itself first
+  static func paths(_ ctx: Context, main: String) -> [String] {
+    if ctx.fileExists("\(ctx.root)/\(Project.configFile)") || ctx.fileExists("\(main)/\(Project.configFile)") == false {
+      return ctx.project.syncPaths
+    }
+    return [Project.configFile] + Project.load(root: main).syncPaths
   }
 
   /// The paths a pattern names in a folder, files and symlinks that exist, as the shell expands it

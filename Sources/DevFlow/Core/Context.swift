@@ -67,9 +67,10 @@ public struct Context: Sendable {
     "\(root)/\(Project.folder)/framework"
   }
 
-  /// The pinned framework's checkout, which resolving the thin package makes
+  /// The pinned framework's checkout, which resolving the thin package makes, under the name its pin gives the
+  /// package: dev-flow, or the fork's
   public var frameworkCheckout: String {
-    "\(root)/Scripts/Tool/.build/checkouts/dev-flow"
+    "\(root)/Scripts/Tool/.build/checkouts/\(Framework.name(self))"
   }
 
   /// Whether this checkout is the framework's own repository, whose merges tag versions
