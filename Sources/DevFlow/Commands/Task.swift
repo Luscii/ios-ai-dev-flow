@@ -550,6 +550,7 @@ public enum TaskCommand {
     var by = ""
     var noUIReason = ""
     var noChangelogReason = ""
+    var noPagesReason = ""
     var sharedPR = ""
     var noUI = false
     var noPreview = false
@@ -572,6 +573,7 @@ public enum TaskCommand {
         "--logic-unchanged",
         "--model",
         "--no-changelog-reason",
+        "--no-pages-reason",
         "--no-ui-reason",
         "--reason",
         "--release",
@@ -602,6 +604,8 @@ public enum TaskCommand {
           noUIReason = value
         case "--no-changelog-reason":
           noChangelogReason = value
+        case "--no-pages-reason":
+          noPagesReason = value
         case "--shared-pr":
           sharedPR = value
         default:
@@ -802,11 +806,15 @@ public enum TaskCommand {
       }
 
       // In the framework's own checkout, the branch adds its changelog entry, which waits in Changes/ for the
-      // release, or says why it needs none
+      // release, or says why it needs none. A branch that adds it changes the pages that describe the flow too, or
+      // says why neither describes what it changed
       if ctx.isFramework {
         try ChangesCommand.requireEntry(branch: task.branch ?? "", base: base, reason: noChangelogReason, ctx: ctx)
+        try ChangesCommand.requirePages(branch: task.branch ?? "", base: base, reason: noPagesReason, ctx: ctx)
       } else if noChangelogReason.isEmpty == false {
         throw Failure("--no-changelog-reason is for a branch of dev-flow's own checkout, which keeps changelog files")
+      } else if noPagesReason.isEmpty == false {
+        throw Failure("--no-pages-reason is for a branch of dev-flow's own checkout, whose pages describe the flow")
       }
 
       let commit = ctx.headCommit ?? ""
@@ -872,6 +880,7 @@ public enum TaskCommand {
         detected: noUI ? task.detectedUI(state) : [], override: noUIReason, previewed: noUI ? [] : previewed,
         noPreview: noPreview ? reason : "", dropped: dropped, changelog: noChangelogReason,
       )
+      state.recordPagesReason(noPagesReason)
       try task.save(state)
       task.show(state)
 
@@ -1017,7 +1026,7 @@ public enum TaskCommand {
       check [<name>]...                        Run the checks on this commit, each or the ones named, and record
                                                whether they passed, for S5
       candidate [--no-ui --reason <why>] [--no-ui-reason <what>] [--no-preview --reason <why>]
-                [--no-changelog-reason <why>]
+                [--no-changelog-reason <why>] [--no-pages-reason <why>]
                                                Complete S6: record this commit as the review candidate, with its
                                                diff, its checks, and the UI captures that show it, once the branch
                                                merges cleanly into origin/main, fetched. --no-ui-reason says what
@@ -1026,7 +1035,9 @@ public enum TaskCommand {
                                                file with a line starting with #Preview as a source, or --no-preview
                                                says why it can't. In dev-flow's own checkout, the branch adds its
                                                changelog entry, Changes/<branch>.md, or --no-changelog-reason says
-                                               why it needs none
+                                               why it needs none. A branch that adds it changes README.md or
+                                               Docs/development-flow.html, or --no-pages-reason says why neither
+                                               describes what it changed
       decide <id> <accept|reject|extend> --reason <what the developer decided>
                                                Record the developer's decision on a finding: accept a Medium one's risk,
                                                reject it as wrong, or extend the ticket to fix it. Only they decide.

@@ -1080,6 +1080,15 @@ grep -qxF -- "- S4 completed with no test added or changed, though the changes t
   && grep -qxF -- "- The branch adds no changelog entry in Changes/. The session says why it needs none: Only a suite changed. Check that it holds, and report a finding for a change a project sees that needs one." "$HANDOFF"
 expect "The handoff shows the no-tests reason, the UI override, the start without the hook and no changelog entry, for the reviewer to check" \
   test $? -eq 0
+# A branch that adds its changelog entry and changes neither page that describes the flow: the handoff shows why
+reset claude-opus-5-5 high
+at_s7
+jq '.candidates[-1].pages = {reason: "The README says nothing of the splits"}' \
+  "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+code_result "[]"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+expect "The handoff shows why the branch changes neither page that describes the flow, for the reviewer to check" \
+  grep -qxF -- "- The branch adds its changelog entry and changes neither README.md nor Docs/development-flow.html, which describe the flow. The session says why neither describes what it changed: The README says nothing of the splits. Check that it holds, and report a finding for what either page says that the change makes wrong." "$HANDOFF"
 reset claude-opus-5-5 high
 printf "shot" > "$TMP/splits.png"
 at_s7 "$TMP/splits.png"

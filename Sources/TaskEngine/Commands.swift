@@ -562,6 +562,14 @@ extension TaskState {
     }
   }
 
+  /// Records on the latest candidate why its branch, which adds its changelog entry, changes neither page that
+  /// describes the flow (`pages`), the reason a framework checkout's gate passed it with, for the reviewer
+  public mutating func recordPagesReason(_ reason: String) {
+    if reason.isEmpty == false, json["candidates"].elements.isEmpty == false {
+      json["candidates"][json["candidates"].elements.count - 1]["pages"] = ["reason": .string(reason)]
+    }
+  }
+
   /// A capture's source as a path from the worktree's root, its . and .. resolved and with no trailing slash, as git
   /// names a changed file: empty for the root itself
   internal static func fromRoot(_ source: String) -> String {
