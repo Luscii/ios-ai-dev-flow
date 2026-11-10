@@ -282,6 +282,8 @@ When the project has datasets, a simulator check's test data comes from them: `.
 
 The dated decisions behind the rules above, newest first, kept here so the rules read as rules. A decision not yet released waits in its PR's file in dev-flow's `Changes/`, which the release gathers here. Those before 2026-11-03 were made in the app the flow grew in, and are told without its names, PRs, Kits or screens.
 
+- **2026-11-10**: in dev-flow, a branch that adds its changelog entry also changes the README or the flow page, or says why neither describes its change (`--no-pages-reason`), at the developer's triage ("Gate with a reason"). Every PR from #48 to #55 changed what the pages describe and updated neither, until the 3.5.0 release refreshed them at the developer's request. A rule for the agents alone, or a refresh at each release, would have left the pages to drift between releases.
+
 - **2026-11-09**: a design review's Medium finding is fixed first, as the candidate's is, unless the developer accepts its risk ("Fix first, like S8"), since `flow.sh` at S3 said to ask the developer first and counted a session's own revision as a wait on them, while AGENTS.md said to fix it without waiting.
 - **2026-11-09**: the eight findings of 3.2.0's release and rollout, which the developer triaged into one fix ("One ticket, all eight"):
   - a release lists its files' migrations together under the version's `### Migration`, leaving out a bare "none" ("One Migration list"), since in 3.2.0's changelog each file's closing "Migration: none." read as a change of its own;
