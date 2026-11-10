@@ -33,9 +33,9 @@ Three roles share the work: the **session** (the agent working the ticket), the 
 | S8 | Final gate: nothing changed since the review, and no finding is left to fix | session |
 | PR | `publish.sh` opens the PR, with a report of everything above | session |
 | S9 | The developer reviews the PR | developer |
-| S10 | The developer merges, and `merged.sh` records it, closes the ticket and cleans up | developer |
+| S10 | The developer merges. The session reviews the run for the flow's own problems, then `merged.sh` records the merge, closes the ticket and cleans up | developer |
 
-A release has a checklist of its own, S11 (release validation) and S12 (deploy and monitor).
+A release has a checklist of its own, S11 (release validation) and S12 (deploy and monitor). dev-flow's own release runs none: its version is its tag, which `merged.sh` makes on the merge.
 
 In a session, a ticket looks like this:
 
@@ -55,14 +55,14 @@ cd .worktrees/keep-event-names                               # every later comma
 Two kinds of hooks refuse the moves that would damage `main` or skip the flow:
 
 - **The git hooks** refuse a commit on `main`, any push to it, a branch push that `publish.sh` didn't make, and a push past the size limit. `--no-verify` is the developer's way around them, for a commit or push of their own.
-- **The agents' hook** runs inside Claude Code and Codex before each shell command and file edit. It denies merging or approving a PR, opening or editing one outside `publish.sh`, the size override, skipping or moving the git hooks, and writing a task's records by hand. It reads a command the way the shell would, without running it, and denies a command it can't read when it names `gh` or `git`.
+- **The agents' hook** runs inside Claude Code and Codex before each shell command and file edit. It denies merging or approving a PR, opening or editing one outside `publish.sh`, the size override, skipping or moving the git hooks, writing a task's records by hand, and a task's start whose script's path a variable or a command substitution holds, since it can't tell which worktree the start is in. It reads a command the way the shell would, without running it, and denies one it can't read, or one that names `gh`, `git` or `sqlite3` beside grammar it doesn't read, such as `eval`.
 
 The hooks catch an agent's mistake, not an agent set on getting around them. The full list, with what they don't catch, is under "Guardrails" in [`Docs/development-process.md`](Docs/development-process.md).
 
 ## What's in this repository
 
 - `Sources/TaskEngine`: the task's state, stages, gates, findings and timings. It is the only writer of a task's state.
-- `Sources/DevFlow`: the flow's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `mark-viewed`, `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `suites`, `deploy`, `setup-hooks`, `wt`, `sync-worktrees`, `install`, `doctor`, `config`.
+- `Sources/DevFlow`: the flow's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `changes` (dev-flow's own releases), `mark-viewed`, `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `suites`, `deploy`, `setup-hooks`, `wt`, `sync-worktrees`, `install`, `doctor`, `config`.
 - `Sources/DevFlowApple`: the commands for Apple projects: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-packages`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources; the shims, where `./Scripts/<command>.sh` runs `dev <command>`; the git hooks; and the bash suites in `tests/`.
