@@ -61,7 +61,9 @@ public enum PreToolUseCommand {
       )
     }
 
-    if let reason = denial(of: command, cwd: cwd, home: ctx.home) {
+    // The no-trace option is the main checkout's, which a worktree's own config, absent or edited, can't loosen
+    let policy = Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root)
+    if let reason = denial(of: command, cwd: cwd, home: ctx.home, noTrace: policy.prNoTrace) {
       throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
     }
     for start in starts(in: command, cwd: cwd, home: ctx.home) {
@@ -81,8 +83,9 @@ public enum PreToolUseCommand {
   /// Why the flow denies an agent the command, or nil: from the simple commands it runs and the files its
   /// redirections write, then from a guarded word anywhere in it beside grammar the reader doesn't read, where those
   /// commands may not be what the shell runs. A relative path is read from the folder the command starts in, and
-  /// from each one a cd or pushd moves it to
-  static func denial(of command: String, cwd: String = "/", home: String = "") -> String? {
+  /// from each one a cd or pushd moves it to. With noTrace, the project's pr.noTrace, marking a PR ready, commenting,
+  /// reviewing and any gh api call but a plain read are denied too
+  static func denial(of command: String, cwd: String = "/", home: String = "", noTrace: Bool = false) -> String? {
     let shell = ShellCommands(command)
     // The folders the command moves through: the one it starts in, then each one a cd or pushd moves to, past its
     // options and --, from the one before
@@ -92,7 +95,8 @@ public enum PreToolUseCommand {
         folders.append(resolve(target, from: folders[folders.count - 1], home: home))
       }
     }
-    if let reason = shell.commands.lazy.compactMap({ denial(of: $0, folders: folders, home: home) }).first {
+    let denials = shell.commands.lazy.compactMap { denial(of: $0, folders: folders, home: home, noTrace: noTrace) }
+    if let reason = denials.first {
       return reason
     }
     if starts(in: command, cwd: cwd, home: home).contains(where: \.held) {
@@ -290,7 +294,7 @@ public enum PreToolUseCommand {
   /// Why the flow denies a simple command, from its words: a tool is any word naming it, so a wrapper such as
   /// env or xargs doesn't hide it, while a quoted mention is a word of its own, spaces and all. An option's value
   /// that spells an option counts as that option.
-  private static func denial(of words: [String], folders: [String], home: String) -> String? {
+  private static func denial(of words: [String], folders: [String], home: String, noTrace: Bool) -> String? {
     let names = assigned(in: words)
     if names.contains("PR_SIZE_OVERRIDE") {
       return
@@ -311,7 +315,16 @@ public enum PreToolUseCommand {
           return
             "Only the developer merges or approves a PR, through gh api too: stop at S9 and tell them it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>."
         }
-        guard words[pr] == "pr", let action = subcommand(after: pr, in: words, valued: ["-R", "--repo"]) else {
+        let action = subcommand(after: pr, in: words, valued: ["-R", "--repo"])
+        let traces = [["pr", "ready"], ["pr", "comment"], ["pr", "review"], ["issue", "comment"]]
+        let trace =
+          words[pr] == "api"
+          ? writes(Array(words[(pr + 1)...])) : traces.contains([words[pr], action.map { words[$0] } ?? ""])
+        if noTrace, trace {
+          return
+            "This project's agents leave no trace on GitHub (pr.noTrace): only the developer marks a PR ready, comments on one or reviews it, and gh api runs only as a plain read. Tell the developer what you'd have written, and read a PR with gh pr view <number> --json <fields>."
+        }
+        guard words[pr] == "pr", let action else {
           continue
         }
 
@@ -503,12 +516,12 @@ public enum PreToolUseCommand {
   /// reads and writes share one form. Failing closed this way reads none of gh's options or GraphQL, so no
   /// spelling of a write gets past it, as the developer chose on 2026-11-07 ("Fail closed, simpler")
   private static func mergesOrApproves(_ arguments: [String]) -> Bool {
-    let lowered = arguments.map { $0.lowercased() }
-    guard lowered.contains(where: { $0.contains(/merge|approve/) }) else {
-      return false
-    }
+    arguments.contains { $0.lowercased().contains(/merge|approve/) } && writes(arguments)
+  }
 
-    return lowered.contains { word in
+  /// Whether a gh api call is any but a plain read, as mergesOrApproves reads one
+  private static func writes(_ arguments: [String]) -> Bool {
+    arguments.lazy.map { $0.lowercased() }.contains { word in
       word == "graphql" || word.hasSuffix("/graphql") || word.hasPrefix("--method") || word.hasPrefix("--field")
         || word.hasPrefix("--raw-field") || word.hasPrefix("--input")
         || word.hasPrefix("-") && word.hasPrefix("--") == false && word.dropFirst().contains { "xf".contains($0) }

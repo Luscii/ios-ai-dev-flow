@@ -97,7 +97,9 @@ public enum PRSizeCommand {
     let project = try sizeProject(ctx)
     let target = project.sizeTarget
     let limit = project.sizeLimit
-    let summary = "\(total) / \(target) added lines of logic and infrastructure"
+    let counts =
+      project.sizeCommand == nil ? "added lines of logic and infrastructure" : "lines counted by size.command"
+    let summary = "\(total) / \(target) \(counts)"
     // The worktree's task, which keeps the developer's approval: one that can't be read has none, which fails closed
     let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
     let approval = task.flatMap { try? $0.load() }.map(\.sizeApproval)
@@ -144,9 +146,27 @@ public enum PRSizeCommand {
 
   /// The added lines of logic and infrastructure since the branch left origin/main, or the base given: of the
   /// commit, or of the whole working tree when it's empty. publish checks the body's Size against it, and merged
-  /// counts a merged PR from its merge's first parent.
-  public static func count(_ ctx: Context, commit: String, base: String = "origin/main") throws -> Int {
-    try counted(ctx, commit: commit, base: base).reduce(0) { $0 + $1.added }
+  /// counts a merged PR from its merge's first parent. A project whose config gives size.command is counted by it:
+  /// the command, run from the root with the commit in DEV_FLOW_SIZE_COMMIT, empty for the working tree, and the
+  /// base in DEV_FLOW_SIZE_BASE, prints the count alone. One that fails or prints anything else counts nothing
+  public static func count(
+    _ ctx: Context, commit: String, base: String = "origin/main", project: Project? = nil,
+  ) throws -> Int {
+    let project = try project ?? sizeProject(ctx)
+    guard let command = project.sizeCommand else {
+      return try counted(ctx, commit: commit, base: base, project: project).reduce(0) { $0 + $1.added }
+    }
+
+    let output = ctx.with(["DEV_FLOW_SIZE_COMMIT": commit, "DEV_FLOW_SIZE_BASE": base])
+      .capture(["bash", "-c", command], in: ctx.root, errorOutput: .terminal)
+    let text = output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard output.succeeded, text.allSatisfy({ ("0"..."9").contains($0) }), let total = Int(text) else {
+      throw Failure(
+        "size.command (\(command)) \(output.succeeded ? "printed \"\(text)\", not the count alone" : "exited with \(output.status)"), so the PR size can't be counted."
+      )
+    }
+
+    return total
   }
 
   /// Each counted file the branch changed since it left the base, with its added lines, which count sums: of the
@@ -241,19 +261,19 @@ public enum PRSizeCommand {
       return
         "The checkout's .dev/config.json can't be read (\(error.localizedDescription)), so what its own size rules count isn't shown"
     }
-    guard sizeRulesDiffer(checkout, project), let files = try? counted(ctx, commit: commit, project: checkout) else {
+    guard sizeRulesDiffer(checkout, project), let total = try? count(ctx, commit: commit, project: checkout) else {
       return nil
     }
 
     return
-      "Counted by the size rules this task started with. The checkout's .dev/config.json has others, which apply from its next task on: by them, \(files.reduce(0) { $0 + $1.added }) / \(checkout.sizeTarget) added lines of logic and infrastructure"
+      "Counted by the size rules this task started with. The checkout's .dev/config.json has others, which apply from its next task on: by them, \(total) / \(checkout.sizeTarget) added lines of logic and infrastructure"
   }
 
   /// Whether two projects count a PR's size by different rules
   static func sizeRulesDiffer(_ one: Project, _ other: Project) -> Bool {
     one.uncounted != other.uncounted || one.uncountedPatterns != other.uncountedPatterns || one.tests != other.tests
       || one.counted != other.counted || one.snapshots != other.snapshots || one.sizeTarget != other.sizeTarget
-      || one.sizeLimit != other.sizeLimit
+      || one.sizeLimit != other.sizeLimit || one.sizeCommand != other.sizeCommand
   }
 
   /// Added lines per changed file, from git's -z numstat: a rename is "added<TAB>deleted<TAB>" followed by the

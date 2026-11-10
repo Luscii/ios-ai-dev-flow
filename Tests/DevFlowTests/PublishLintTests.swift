@@ -67,6 +67,9 @@ private let facts = PublishLint.Facts(
 // MARK: - PublishLintTitleTests
 
 struct PublishLintTitleTests {
+  /// A team's own title format, as a project's pr.title gives it
+  static let format = #"^(feat|fix|chore)\([a-z-]+\): .+ \([A-Z]+-[0-9]+\)$"#
+
   @Test(arguments: [
     "feat: Add the lint", "fix(publish): Refuse a body", "Chore!: Bump", "docs: Say so", "test: Cover it",
     "perf: Count faster", "build: Pin the tool", "ci: Run the suites", "style: Format", "revert: Undo the lint",
@@ -76,7 +79,44 @@ struct PublishLintTitleTests {
     #expect(PublishLint.title(title).count == 1)
   }
 
+  @Test func `a project's title pattern takes the place of the rule against a type prefix`() {
+    #expect(PublishLint.title("feat(push): Keep the splits (ABC-12)", pattern: Self.format) == [])
+    #expect(
+      PublishLint.title("Keep the splits", pattern: Self.format)
+        == ["The title doesn't match the project's pr.title, \(Self.format)"]
+    )
+    // An update that gives no title has none to check
+    #expect(PublishLint.title("", pattern: Self.format) == [])
+  }
+
+  @Test func `an attribution pattern is refused where it matches, ignoring case, naming what matched`() {
+    let patterns = ["co-authored-by:", "generated with .*"]
+    #expect(PublishLint.attribution("Keep the splits\n\nFixes the list.", patterns: patterns, what: "The body") == [])
+    #expect(
+      PublishLint.attribution(
+        "Keep the splits\n\nCo-Authored-By: An Agent <a@example.com>", patterns: patterns,
+        what: "Commit abc1234's message",
+      )
+        == [#"Commit abc1234's message matches the attribution pattern "co-authored-by:": "Co-Authored-By:""#]
+    )
+    #expect(
+      PublishLint.attribution("## Why\n\nGenerated with a tool\n", patterns: patterns, what: "The body")
+        == [#"The body matches the attribution pattern "generated with .*": "Generated with a tool""#]
+    )
+  }
+
+  @Test func `an attribution pattern that isn't a regular expression is a problem, since it checks nothing`() {
+    #expect(
+      PublishLint.attribution("Fine", patterns: ["(unclosed"], what: "The body")
+        == [#"pr.attribution's "(unclosed" isn't a regular expression, so it checks nothing"#]
+    )
+  }
+
   @Test func `a trailing period is refused`() {
+    #expect(
+      PublishLint.title("feat(push): Keep the splits (ABC-12).", pattern: "^feat")
+        == PublishLint.title("Keep the splits.")
+    )
     #expect(PublishLint.title("Check the PR's title and body before publishing.").count == 1)
   }
 

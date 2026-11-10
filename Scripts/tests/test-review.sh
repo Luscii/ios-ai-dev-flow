@@ -658,6 +658,16 @@ status=$?
 expect "A variable DEV_FLOW_REVIEWER_ENV names reaches the reviewer's listing, which disables its server" \
   test "$status" -eq 0 -a "$(head -1 "$TMP/calls.log")" = "codex | dir=$REPO | CLAUDECODE=unset" \
   && called 'mcp_servers.owner.enabled=false'
+# As NAME=value, the line gives the reviewer the value itself, whatever the owning session has, so a review signs in
+# with the same account from any session
+reset claude-opus-5-5 high
+at_s7
+echo "DEV_FLOW_REVIEWER_ENV=\"CODEX_HOME=$TMP/owner OTHER\"" > "$REPO/.dev/.env"
+output="$(CODEX_HOME="$TMP/session" review_from claude code --context "$TMP/ticket.md")"
+status=$?
+expect "A value DEV_FLOW_REVIEWER_ENV gives reaches the reviewer's listing, whatever the session has" \
+  test "$status" -eq 0 && called 'mcp_servers.owner.enabled=false'
+echo "DEV_FLOW_REVIEWER_ENV=CODEX_HOME" > "$REPO/.dev/.env"
 reset claude-opus-5-5 high
 at_s7
 fake listing warn

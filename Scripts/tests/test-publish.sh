@@ -807,6 +807,132 @@ expect "An approval a check records under task.sh check survives the check's own
   -a "$(state '[.checks[] | select(.name == "check") | .status] | last')" = "passed"
 git -C "$REPO" reset --quiet --hard "$BEFORE"
 
+# The fork's options, from the config a task starts with (Docs/fork-options.md): every case above runs without
+# them, as upstream does. A PR as a team that doesn't use the flow sees it: a draft, in the team's title format, with
+# no viewed ticks, no report, and no attribution
+cp "$REPO/.dev/config.json" "$TMP/config.upstream"
+jq '.pr = {draft: true, title: "^(feat|fix)\\([a-z-]+\\): .+ \\([A-Z]+-[0-9]+\\)$", viewed: false, report: "local",
+  attribution: ["co-authored-by:", "generated with"]}' "$TMP/config.upstream" > "$REPO/.dev/config.json"
+OPTIONS="$(git -C "$REPO" rev-parse HEAD)"
+TITLE="feat(race): Show the splits (ABC-12)"
+reset
+to_s8 "[$(finding Low)]"
+CAPTURE="$(state '.candidates[0].ui.captures[0].id')"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE")"
+status=$?
+expect "With pr.title, a title outside the project's format is refused before anything is pushed" test "$status" -eq 1 \
+  -a ! -e "$TMP/calls.log" -a -n "$(grep -F "The title doesn't match the project's pr.title, ^(feat|fix)" <<< "$output")"
+output="$(publish --title "$TITLE" --body "$TMP/template.md" --screenshot "$CAPTURE")"
+status=$?
+expect "and one in the format passes, type prefix and all" test "$status" -eq 0 \
+  -a "$(grep -c "^pr create --base main --head chore/race-screen --title $TITLE" "$TMP/calls.log")" = "1"
+expect "With pr.draft, the PR opens as a draft" test "$(grep -c "^pr create .* --draft" "$TMP/calls.log")" = "1"
+expect "With pr.viewed false, no file is ticked as viewed" test ! -e "$TMP/viewed.log"
+expect "With a local report, the body carries no report and neither of its markers" \
+  test -z "$(grep -F -e "local-review" -e "## Local review" -e "Independent review" -e "Local checks" "$TMP/fake/body.md")"
+expect "The screenshots go under a heading of publish's own" has "## Screenshots" "$TMP/fake/body.md" \
+  && has "![The race screen after, in dark mode](screenshot-$CAPTURE.png)" "$TMP/fake/body.md"
+expect "A finding left open is a follow-up in plain words" has "## Follow-ups" "$TMP/fake/body.md" \
+  && has "- \`RaceScreen.swift:1\`: The splits re-sort on every render. Sort them on load." "$TMP/fake/body.md"
+expect "which names no finding number, severity, reviewer or model" \
+  test -z "$(grep -E "F1|Low|gpt-|claude-|Deferred" "$TMP/fake/body.md")"
+REPORT="$REPO/.dev/review/151/report.md"
+expect "The full report is kept for the developer's review, without image lines" has "## Local review" "$REPORT" \
+  && has "- F1 Low, code, \`RaceScreen.swift:1\`: The splits re-sort on every render. Deferred: Sort them on load." "$REPORT" \
+  && has "**Independent review** by" "$REPORT" && test -z "$(grep '^!\[' "$REPORT")"
+expect "The publication is complete" \
+  test "$(state '"\(.publications | last | .complete) \(.stages[] | select(.id == "PR") | .status)"')" = "true completed"
+# An update checks the PR's own title against the format, as GitHub has it
+output="$(publish --body "$TMP/rewritten.md")"
+status=$?
+expect "An update of a PR whose own title is outside the format is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "The title doesn't match the project's pr.title" <<< "$output")"
+echo "$TITLE" > "$TMP/fake/title"
+# An update keeps the screenshots the PR shows, read from publish's heading, and writes its sections once
+output="$(publish --body "$TMP/rewritten.md")"
+status=$?
+expect "An update without --screenshot keeps the screenshots under publish's heading" test "$status" -eq 0 \
+  -a "$(wc -l < "$TMP/attached.log" | tr -d ' ')" = "1" -a -n "$(grep -F "keeps the screenshots it shows of candidate 1" <<< "$output")" \
+  && has "![The race screen after, in dark mode](screenshot-$CAPTURE.png)" "$TMP/fake/body.md" \
+  && has "The body, rewritten." "$TMP/fake/body.md"
+output="$(publish)"
+status=$?
+expect "An update that keeps the PR's body writes publish's sections once, not again under the old ones" \
+  test "$status" -eq 0 -a "$(grep -c '^## Screenshots$' "$TMP/fake/body.md")" = "1" \
+  -a "$(grep -c '^## Follow-ups$' "$TMP/fake/body.md")" = "1" -a "$(grep -c '^!\[' "$TMP/fake/body.md")" = "1" \
+  -a "$(grep -c '^- `RaceScreen.swift:1`' "$TMP/fake/body.md")" = "1"
+# A report file that can't be written leaves the publication incomplete, with the PR recorded, as a failed upload does
+rm "$REPORT" && mkdir "$REPORT"
+output="$(publish)"
+status=$?
+expect "An update whose report can't be written says so, and its publication stays incomplete" test "$status" -eq 1 \
+  -a -n "$(grep -F "PR #151 is published, but its report couldn't be written to $REPORT" <<< "$output")" \
+  -a "$(state '"\(.publications | last | .complete) \(.stages[] | select(.id == "PR") | .status)"')" = "false active"
+rmdir "$REPORT"
+output="$(publish --screenshot "$CAPTURE")"
+status=$?
+expect "The next run, with its screenshots as after a failed upload, writes the report and completes it" test "$status" -eq 0 \
+  -a "$(state '"\(.publications | last | .complete) \(.stages[] | select(.id == "PR") | .status)"')" = "true completed" \
+  && has "## Local review" "$REPORT"
+reset
+to_s8 "[]" "[]" --no-ui
+mkdir -p "$REPORT"
+output="$(publish --title "$TITLE" --body "$TMP/template.md")"
+status=$?
+expect "A first publication whose report can't be written still records its PR, incomplete" test "$status" -eq 1 \
+  -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(state '.pr.number')" = "151" \
+  -a "$(state '"\(.publications | last | .complete) \(.stages[] | select(.id == "PR") | .status)"')" = "false active"
+expect "With no finding left open and no screenshot, the body gets no section of publish's" \
+  test -z "$(grep -E '^## (Screenshots|Follow-ups)$' "$TMP/fake/body.md")"
+rmdir "$REPORT"
+echo "$TITLE" > "$TMP/fake/title"
+output="$(publish)"
+status=$?
+expect "and the next run updates that PR rather than opening another, and completes it" test "$status" -eq 0 \
+  -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(grep -c "^pr edit 151" "$TMP/calls.log")" = "1" \
+  -a "$(state '.publications | last | .complete')" = "true" && has "## Local review" "$REPORT"
+# pr.attribution: a pattern that matches a commit's message or the body refuses the publication, naming what matched
+reset
+echo "// attributed" >> "$REPO/RaceScreen.swift"
+git -C "$REPO" add -A
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Change" \
+  -m "Co-Authored-By: An Agent <agent@example.com>"
+ATTRIBUTED="$(git -C "$REPO" rev-parse --short=7 HEAD)"
+to_s8 "[]" "[]" --no-ui
+PUSHED="$(git -C "$TMP/origin.git" rev-parse --verify --quiet chore/race-screen || echo none)"
+output="$(publish --title "$TITLE" --body "$TMP/template.md")"
+status=$?
+expect "A commit whose message matches an attribution pattern is neither pushed nor published, naming it" \
+  test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a "$(git -C "$TMP/origin.git" rev-parse --verify --quiet chore/race-screen || echo none)" = "$PUSHED" \
+  -a -n "$(grep -F "Commit $ATTRIBUTED's message matches the attribution pattern \"co-authored-by:\": \"Co-Authored-By:\"" <<< "$output")"
+git -C "$REPO" reset --quiet --hard "$OPTIONS"
+reset
+to_s8 "[]" "[]" --no-ui
+body "$TMP/attributed.md" "The developer reviews a finished candidate."
+printf '\n🤖 Generated with a tool\n' >> "$TMP/attributed.md"
+output="$(publish --title "$TITLE" --body "$TMP/attributed.md")"
+status=$?
+expect "A body that matches an attribution pattern is refused too" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "The body matches the attribution pattern \"generated with\": \"Generated with\"" <<< "$output")"
+# size.command: the count publish checks the body's Size against, and the limit it refuses past
+jq '.size.command = "echo 7"' "$TMP/config.upstream" > "$REPO/.dev/config.json"
+reset
+to_s8 "[]" "[]" --no-ui
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "With size.command, the body's Size is the command's count" test "$status" -eq 0 \
+  -a -n "$(grep -F "PR size: 7 / 300 lines counted by size.command" <<< "$output")" && has "7 / 300" "$TMP/fake/body.md"
+jq '.size.command = "echo 501"' "$TMP/config.upstream" > "$REPO/.dev/config.json"
+reset
+to_s8 "[]" "[]" --no-ui
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "and a count of its past the limit is neither pushed nor published" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "PR size: 501 / 300 lines counted by size.command, over the 500-line limit" <<< "$output")"
+cp "$TMP/config.upstream" "$REPO/.dev/config.json"
+git -C "$REPO" reset --quiet --hard "$OPTIONS"
+
 # A branch that conflicts with origin/main, as publish fetches it, is neither pushed nor published
 reset
 to_s8 "[]" "[]" --no-ui

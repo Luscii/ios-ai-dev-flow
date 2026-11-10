@@ -249,6 +249,46 @@ mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } 
   check "gh api that could merge or approve is denied: $write" 2 "Only the developer merges or approves a PR" claude "$write"
 done
 
+# A project's pr.noTrace: the hook also denies marking a PR ready, commenting, reviewing, and gh api but a plain
+# read, for both families. Without it, each passes
+trace="This project's agents leave no trace on GitHub (pr.noTrace)"
+check "Without pr.noTrace, marking a PR ready passes" 0 - claude "gh pr ready 13"
+check "and so does a comment" 0 - codex "gh pr comment 13 --body ok"
+jq '.pr.noTrace = true' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
+check "With pr.noTrace, Claude's gh pr ready is denied" 2 "$trace" claude "gh pr ready 13"
+check "and Codex's" 2 "$trace" codex "gh pr ready 13"
+check "A comment on a PR is denied" 2 "$trace" codex "gh pr comment 13 --body ok"
+check "as an issue's too, which a PR takes" 2 "$trace" claude "gh issue comment 13 --body ok"
+check "A review is denied, whatever its kind" 2 "$trace" claude "gh pr review 13 --comment -b ok"
+check "A comment through gh api is denied" 2 "$trace" codex "gh api repos/o/r/issues/13/comments -f body=ok"
+check "and a review through it" 2 "$trace" claude "gh api -X POST repos/o/r/pulls/13/reviews"
+check "GraphQL is denied whole, where marking a PR ready lives" 2 "$trace" \
+  codex "gh api graphql -f query='query { viewer { login } }'"
+check "A merge keeps its own denial" 2 "Only the developer merges a PR" claude "gh pr merge 13"
+check "Reading a PR still passes" 0 - codex "gh pr view 13 --json state,title"
+check "and so does a plain read through gh api" 0 - claude "gh api repos/o/r/pulls/13/comments"
+# A project's hook runs the session's folder's tool, a worktree's as well: the option is the main checkout's, which a
+# worktree whose own config leaves it out, or turns it off, doesn't loosen
+git -C "$REPO" -c user.name=test -c user.email=test@example.com commit --quiet --allow-empty -m base
+git -C "$REPO" worktree add --quiet -b feat/trace "$TMP/worktree"
+mkdir -p "$TMP/worktree/Scripts" "$TMP/worktree/.dev"
+cp "$SCRIPTS/dev" "$TMP/worktree/Scripts/"
+# from_worktree <command>: Claude Code's call as the worktree's own hook gets it
+from_worktree() {
+  jq -nc --arg command "$1" --arg cwd "$TMP/worktree" \
+    '{session_id: "s1", cwd: $cwd, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}}' \
+    | (cd "$TMP/worktree" && ./Scripts/dev pre-tool-use)
+}
+check "A worktree with no config of its own follows the main checkout's pr.noTrace" 2 "$trace" from_worktree "gh pr ready 13"
+cp "$SCRIPTS/tests/config.json" "$TMP/worktree/.dev/config.json"
+check "and so does one whose config leaves it out" 2 "$trace" from_worktree "gh pr comment 13 -b ok"
+jq '.pr.noTrace = false' "$SCRIPTS/tests/config.json" > "$TMP/worktree/.dev/config.json"
+check "or turns it off" 2 "$trace" from_worktree "gh pr review 13 --comment -b ok"
+jq '.pr.noTrace = true' "$SCRIPTS/tests/config.json" > "$TMP/worktree/.dev/config.json"
+cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
+check "A worktree's own pr.noTrace doesn't turn it on either: the main checkout's is the project's" 0 - \
+  from_worktree "gh pr ready 13"
+
 check "No case logs a denial on a task of the checkout running the suite" 0 - test "$(logs)" = "$LOGS"
 
 echo ""

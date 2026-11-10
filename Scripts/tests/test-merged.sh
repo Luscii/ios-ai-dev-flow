@@ -258,8 +258,14 @@ ready() {
   # The PR GitHub opens, open at the branch's head, which mark-viewed waits for
   answer OPEN "" "$(git -C "$WT" rev-parse HEAD)"
   echo "https://github.com/summit/summit-ios/pull/$NUMBER" > "$TMP/fake/created"
-  run publish.sh --title "Race splits" --body "$TMP/body.md"
-  t stage S9 active
+  # REPORT_BLOCKED: a local report's file can't be written, so the first publication stays incomplete, short of S9
+  if [ -n "${REPORT_BLOCKED:-}" ]; then
+    mkdir -p "$WT/.dev/review/$NUMBER/report.md"
+    (cd "$WT" && ./Scripts/publish.sh --title "Race splits" --body "$TMP/body.md" > "$TMP/setup.out" 2>&1)
+  else
+    run publish.sh --title "Race splits" --body "$TMP/body.md"
+    t stage S9 active
+  fi
   SIZE="${size%% *}"
 }
 
@@ -936,6 +942,46 @@ output="$(merged)"
 status=$?
 expect "A branch whose own merge holds an edit the rebased head lacks keeps its worktree" '[ "$status" -eq 1 ] \
   && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
+# A project whose report stays off the PR, pr.report "local": the note keeps the full report, quoted under the merge's
+# comment, built from the task's record, so it's there with no report file in the worktree
+clean
+jq '.pr.report = "local"' "$TMP/config.json" > "$TMP/local-report.json"
+CONFIG_FILE="$TMP/local-report.json" ready race-local race-splits-01-screen 161
+NOTE="$TMP/vault/summit/issues/race-splits-01-screen.md"
+expect "With a local report, publish keeps it in the worktree" 'grep -qxF "## Local review" "$WT/.dev/review/161/report.md"'
+rm -rf "$WT/.dev/review"
+merge
+output="$(merged)"
+status=$?
+expect "The note keeps the full report, quoted under the merge's comment, though the worktree's file is gone" \
+  '[ "$status" -eq 0 ] && gone && done_with race-splits-01-screen "PR #161, merged as \`${MERGE:0:7}\`: $SIZE counted lines against the estimate of 250." \
+    && grep -qxF "The local review'"'"'s report, kept off the PR:" "$NOTE" && grep -qE "^> Candidate 1, \`[0-9a-f]{7}\`" "$NOTE" \
+    && grep -qF "> **Independent review** by" "$NOTE" && grep -qxF "> **Findings**, after 0 rounds of fixes:" "$NOTE"'
+expect "Its heading isn't the note's, and the run's review still follows it" \
+  '! grep -qF "## Local review" "$NOTE" && [ "$(grep -c "^The run'"'"'s review:" "$NOTE")" = "1" ] \
+    && [ "$(tail -n 1 "$NOTE" | cut -c1-17)" != "> **Findings**, a" ]'
+# A first publication whose report couldn't be written, merged before any retry: the PR is recorded, so the merge is
+# too, and the note still gets the report
+clean
+REPORT_BLOCKED=1 CONFIG_FILE="$TMP/local-report.json" ready race-blocked race-splits-01-screen 162
+expect "A first publication whose report can't be written records its PR, incomplete" \
+  '[ "$(jq -r "\"\\(.pr.number) \\(.publications | last | .complete)\"" "$(state_file)")" = "162 false" ] \
+    && [ "$(stage PR)" = "active" ] && grep -qF "its report couldn'"'"'t be written" "$TMP/setup.out"'
+merge
+output="$(merged)"
+status=$?
+expect "Merged before a retry, it's recorded all the same, with the report in the note" \
+  '[ "$status" -eq 0 ] && gone && ticked race-splits-01-screen && grep -qE "^> Candidate 1, " "$NOTE" \
+    && grep -qxF "The local review'"'"'s report, kept off the PR:" "$NOTE"'
+# Without the option, the note gets no report, as upstream
+clean
+ready race-plain race-splits-01-screen 163
+merge
+output="$(merged)"
+status=$?
+expect "Without pr.report, the note gets no report" \
+  '[ "$status" -eq 0 ] && ! grep -qF "kept off the PR" "$NOTE" && ! grep -q "^> " "$NOTE"'
 
 echo
 if [ "$failures" -eq 0 ]; then

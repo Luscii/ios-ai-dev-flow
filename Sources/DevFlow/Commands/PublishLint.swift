@@ -89,11 +89,16 @@ public enum PublishLint {
     var gating: Bool
   }
 
-  /// A title with a type prefix or a trailing period: it becomes the squash commit's subject
-  static func title(_ title: String) -> [String] {
+  /// A title with a type prefix or a trailing period: it becomes the squash commit's subject. A project's pr.title
+  /// is the pattern a title matches instead of the rule against a prefix, as a team's own format
+  static func title(_ title: String, pattern format: String? = nil) -> [String] {
     var problems: [String] = []
     let pattern = #"^\s*(feat|fix|chore|refactor|docs|tests?|perf|build|ci|style|revert)(\([^)]*\))?!?\s*:"#
-    if title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil {
+    if let format {
+      if title.isEmpty == false, title.range(of: format, options: .regularExpression) == nil {
+        problems.append("The title doesn't match the project's pr.title, \(format)")
+      }
+    } else if title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil {
       problems.append("The title starts with a type prefix, such as feat:. Write a plain imperative sentence instead")
     }
     if title.trimmingCharacters(in: .whitespaces).hasSuffix(".") {
@@ -179,6 +184,20 @@ public enum PublishLint {
       problems.append("The body mentions \(mention), which starts a cloud agent. Agents only run locally")
     }
     return problems
+  }
+
+  /// A problem for each of the project's pr.attribution patterns the text matches, ignoring case, with what
+  /// matched, and for each that isn't a regular expression, which would check nothing
+  static func attribution(_ text: String, patterns: [String], what: String) -> [String] {
+    patterns.compactMap { pattern in
+      guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else {
+        return "pr.attribution's \"\(pattern)\" isn't a regular expression, so it checks nothing"
+      }
+
+      return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+        .flatMap { Range($0.range, in: text) }
+        .map { "\(what) matches the attribution pattern \"\(pattern)\": \"\(text[$0])\"" }
+    }
   }
 
   /// Text publish quotes in its report, such as a finding's evidence, made unable to break forbidden's rules

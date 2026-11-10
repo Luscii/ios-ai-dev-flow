@@ -2,6 +2,8 @@
 
 How changes reach `main` in a project on dev-flow, for the developer and for coding agents alike. [AGENTS.md](../AGENTS.md) carries the hard rules; this document explains them. Both come from dev-flow, the framework every project pins by version, so a rule here is the same in every project.
 
+This fork of dev-flow adds options a project can set, each off when left out: `Docs/fork-options.md` in the framework's files, `.dev/framework/Docs/fork-options.md` from a project.
+
 ## Vision and design
 
 The project's vision is the developer's: what the project should be, and the principles its choices are judged by. It's the Vision section of the project's AGENTS.md, or `Docs/vision.md` in full when the project has one. A choice that departs from it states its reason in the plan and in the spec's Implementation Decisions, or in the PR body when there's no spec.

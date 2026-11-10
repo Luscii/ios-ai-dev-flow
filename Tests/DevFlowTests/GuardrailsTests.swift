@@ -6,6 +6,54 @@ import Testing
 /// What the agents' hook denies, read from what a command runs rather than what it says. The hook itself, given
 /// each family's input, runs in Scripts/tests/test-guardrails.sh.
 struct GuardrailsTests {
+  /// What a project's pr.noTrace also denies: marking ready, commenting, reviewing, and gh api but a plain read
+  static let traces = [
+    "gh pr ready 13",
+    "gh pr ready",
+    "gh -R owner/repo pr ready 13 --undo",
+    "gh pr comment 13 --body ok",
+    "gh pr comment 13 -F notes.md",
+    "gh pr review 13 --comment -b ok",
+    "gh pr review 13 --request-changes",
+    "gh issue comment 13 --body ok",
+    "cd /tmp && gh pr ready 13",
+    "gh api repos/owner/repo/issues/13/comments -f body=ok",
+    "gh api -X POST repos/owner/repo/pulls/13/reviews",
+    "gh api --method PATCH repos/owner/repo/pulls/13",
+    "gh api repos/owner/repo/pulls/13/comments --input comment.json",
+    "gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api graphql -f query='query { viewer { login } }'",
+  ]
+
+  @Test(arguments: traces)
+  func `with no-trace, a trace on GitHub is denied, and without it the command passes`(command: String) {
+    #expect(PreToolUseCommand.denial(of: command, noTrace: true)?.contains("pr.noTrace") == true)
+    #expect(PreToolUseCommand.denial(of: command) == nil)
+  }
+
+  @Test(arguments: [
+    "gh pr view 13 --json state,title",
+    "gh pr list --head feat/test",
+    "gh pr diff 13",
+    "gh pr checks 13",
+    "gh api repos/owner/repo/pulls/13/comments",
+    "gh api repos/owner/repo/pulls/13/reviews --jq '.[].state'",
+    "gh issue view 13",
+  ])
+  func `with no-trace, reading a PR still passes`(command: String) {
+    #expect(PreToolUseCommand.denial(of: command, noTrace: true) == nil)
+  }
+
+  @Test func `with no-trace, a merge or an approval keeps its own denial`() {
+    #expect(
+      PreToolUseCommand.denial(of: "gh pr merge 13", noTrace: true)?.contains("Only the developer merges") == true
+    )
+    #expect(
+      PreToolUseCommand.denial(of: "gh api -X PUT repos/owner/repo/pulls/13/merge", noTrace: true)?
+        .contains("merges or approves") == true
+    )
+  }
+
   @Test(arguments: [
     "gh pr merge 13 --squash",
     "/opt/homebrew/bin/gh pr merge 13",

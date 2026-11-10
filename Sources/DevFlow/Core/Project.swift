@@ -31,6 +31,14 @@ public struct Project: Sendable {
     tests = size["tests"].string
     counted = size["counted"].string
     snapshots = size["snapshots"].string
+    sizeCommand = size["command"].string.flatMap { $0.isEmpty ? nil : $0 }
+    let pr = json["pr"]
+    prDraft = pr["draft"].bool ?? false
+    prTitle = pr["title"].string.flatMap { $0.isEmpty ? nil : $0 }
+    prViewed = pr["viewed"].bool ?? true
+    prLocalReport = pr["report"].string == "local"
+    prAttribution = pr["attribution"].elements.compactMap(\.string)
+    prNoTrace = pr["noTrace"].bool ?? false
     flagType = json["flags"]["type"].string.flatMap { $0.isEmpty ? nil : $0 }
     flagGate = json["flags"]["gate"].string.flatMap { $0.isEmpty ? nil : $0 }
     syncPaths = json["sync"].elements.compactMap(\.string)
@@ -78,6 +86,22 @@ public struct Project: Sendable {
   public let counted: String?
   /// A pattern over the frozen model snapshots a schema migration keeps, which the size count leaves out
   public let snapshots: String?
+  /// size.command, a command run from the root that prints the size's count, in place of the rules above: none
+  /// unless the config gives one (Docs/fork-options.md, as for the pr keys below)
+  public let sizeCommand: String?
+  /// pr.draft: publish opens a PR as a draft. False unless the config says
+  public let prDraft: Bool
+  /// pr.title, a pattern a PR's title matches, in place of the rule against a type prefix
+  public let prTitle: String?
+  /// pr.viewed: publish ticks the files the size leaves out as viewed. True unless the config says false
+  public let prViewed: Bool
+  /// pr.report is "local": the local review's report stays off the PR, in .dev/review/<PR>/ and the ticket's note
+  public let prLocalReport: Bool
+  /// pr.attribution, the patterns publish refuses in a branch's commit messages and a PR's body, ignoring case
+  public let prAttribution: [String]
+  /// pr.noTrace: the agents' hook denies marking a PR ready, commenting, reviewing, and any gh api call but a
+  /// plain read. False unless the config says
+  public let prNoTrace: Bool
   /// flags.type, the enum whose cases are the development flags: without it there are none
   public let flagType: String?
   /// flags.gate, the call a gate reads a development flag with, as a changed line writes it
