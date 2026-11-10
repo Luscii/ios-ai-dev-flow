@@ -341,15 +341,26 @@ public enum SwiftGenCommand {
 /// build. The analyzer needs the compiler invocations of a full build. Xcode passes each target's sources to
 /// swiftc through an @<target>.SwiftFileList argument, which SwiftLint doesn't read, so the lists are expanded in
 /// the build log first. Without that, the analyzer checks 0 files. An import the analyzer attributes elsewhere
-/// goes in `.swiftlint.yml`'s `always_keep_imports`, with the reason.
+/// goes in `.swiftlint.yml`'s `always_keep_imports`, with the reason. --changed analyzes only the branch's changed
+/// files, which is short enough for a project's checks, where a full run takes minutes on a large app. It misses an
+/// import orphaned in a file the branch doesn't touch, which the full run in local-pipeline.sh still finds.
 public enum AnalyzeCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    let target = try Simulators.Target.parse(arguments, script: "analyze.sh", usage: usage, ctx)
+    let changedOnly = arguments.contains("--changed")
+    let target = try Simulators.Target.parse(
+      arguments.filter { $0 != "--changed" }, script: "analyze.sh", usage: usage, ctx,
+    )
     // Without its config SwiftLint turns on no analyzer rule, so a clean build would check nothing
     guard ctx.fileExists("\(ctx.root)/.swiftlint.yml") else {
       Log.info("No .swiftlint.yml, which turns on the analyzer rules, so analyze is skipped")
+      return
+    }
+
+    let changed = changedOnly ? changedFiles(ctx) : nil
+    if changed?.isEmpty == true {
+      Log.info("No Swift file changed, so analyze is skipped")
       return
     }
 
@@ -419,11 +430,16 @@ public enum AnalyzeCommand {
 
     Log.step("Running SwiftLint analyzer rules...")
     start = Date()
-    let analyzeArguments = [
-      "analyze", "--config", ".swiftlint.yml", "--strict", "--quiet", "--compiler-log-path",
-      "\(workDir)/build-expanded.log",
-    ]
-    guard ctx.runTool("swiftlint", analyzeArguments) == 0 else {
+    let analyze = ["analyze", "--config", ".swiftlint.yml", "--strict"]
+    let compilerLog = ["--compiler-log-path", expandedLog]
+    let passed =
+      if let changed {
+        try analyzeNamed(analyze + ["--force-exclude"] + compilerLog + changed, workDir: workDir, ctx)
+      } else {
+        // The full pass --changed falls back to says how many files it analyzed too
+        ctx.runTool("swiftlint", analyze + (changedOnly ? [] : ["--quiet"]) + compilerLog) == 0
+      }
+    guard passed else {
       Log.duration("Analysis", since: start)
       Log.error(
         "Analyzer found violations: delete the unused import, or add its module to always_keep_imports in .swiftlint.yml with the reason"
@@ -447,10 +463,56 @@ public enum AnalyzeCommand {
       -d, --device [UUID]      Build for a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Build for a specific simulator
       -m, --mac                Build for the Mac, the default for a Mac-only app
+      --changed                Analyze only the Swift files changed since origin/main
 
     Environment:
       DEBUG=1                  Enable verbose output and keep the build log
     """
+
+  /// The files --changed analyzes, each by its absolute path, or nil for a full pass: with no origin/main to compare
+  /// with, or when the pinned SwiftLint or its config changed, which can reach files the branch doesn't touch
+  static func changedFiles(_ ctx: Context) -> [String]? {
+    guard let changes = ChangedFiles(ctx) else {
+      Log.warning("origin/main not found, so this is a full pass")
+      return nil
+    }
+
+    // From the project's own folder, which can be a subfolder of its repository
+    let paths = changes.changedPaths()
+    if paths.contains(where: { ["mise.toml", ".swiftlint.yml"].contains($0) }) {
+      Log.info("mise.toml or .swiftlint.yml changed, so this is a full pass")
+      return nil
+    }
+
+    // The folder as git resolves it, since the build log's paths have no symlink left in them to match
+    let top = ctx.git(["rev-parse", "--show-toplevel"]) ?? ctx.root
+    let prefix = ctx.git(["rev-parse", "--show-prefix"]) ?? ""
+    return paths.filter { $0.hasSuffix(".swift") && ctx.fileExists("\(ctx.root)/\($0)") }
+      .map { "\(top)/\(prefix)\($0)" }
+  }
+
+  /// SwiftLint on files it's given by name, whether it passed. SwiftLint finds a file's compiler arguments by its
+  /// absolute path and skips any other without a word, passing, so this run isn't quiet: its last line says how many
+  /// files it analyzed. --force-exclude keeps out what the config excludes, as a full run does. When that leaves no
+  /// file, SwiftLint exits 1 with an error of its own, which is no failure here.
+  static func analyzeNamed(_ arguments: [String], workDir: String, _ ctx: Context) throws -> Bool {
+    let path = "\(workDir)/swiftlint-errors.log"
+    FileManager.default.createFile(atPath: path, contents: nil)
+    guard let errors = FileHandle(forWritingAtPath: path) else {
+      throw Failure("Couldn't write \(path)")
+    }
+
+    defer { try? errors.close() }
+    let status = ctx.runTool("swiftlint", arguments, errorOutput: errors)
+    let output = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+    if status != 0, output.contains("No lintable files found") {
+      Log.info("The config excludes every changed Swift file, so there's nothing to analyze")
+      return true
+    }
+
+    Log.write(output)
+    return status == 0
+  }
 
   /// A swiftc line with its @....SwiftFileList arguments replaced by the files they list, escaped for the shell
   /// Reads a text file a line at a time, each without its newline

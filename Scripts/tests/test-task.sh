@@ -952,6 +952,10 @@ output="$(task candidate --no-ui --reason "Only the store changed" --no-changelo
 status=$?
 expect "In a project, --no-changelog-reason is refused" test "$status" -eq 1 \
   -a -n "$(grep -F -- "--no-changelog-reason is for a branch of dev-flow's own checkout" <<< "$output")"
+output="$(task candidate --no-ui --reason "Only the store changed" --no-pages-reason "Only a suite changed")"
+status=$?
+expect "In a project, --no-pages-reason is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F -- "--no-pages-reason is for a branch of dev-flow's own checkout" <<< "$output")"
 
 # In a project, the checks run on a commit that holds what install writes from its config and framework, here this
 # repository's files: a config that changes it, as a check added without install, fails before any check runs,
@@ -1046,10 +1050,16 @@ expect "A framework branch without its changelog entry is refused, naming the fi
   test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
   -a -n "$(grep -F "This branch adds no changelog entry. Write it in Changes/chore-race-screen.md" <<< "$output")" \
   -a -n "$(grep -F -- "--no-changelog-reason <why>" <<< "$output")"
+output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed" \
+  --no-pages-reason "Nothing they describe")"
+status=$?
+expect "--no-pages-reason on a branch that adds no entry is refused, since it needs no page changed" \
+  test "$status" -eq 1 -a -n "$(grep -F "and this one adds no entry" <<< "$output")"
 output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed")"
 status=$?
-expect "--no-changelog-reason passes it, and the candidate records why" \
-  test "$status" -eq 0 -a "$(state '.candidates[0].changelog.reason')" = "Only a suite changed"
+expect "--no-changelog-reason passes it, changing no page, and the candidate records why" \
+  test "$status" -eq 0 -a "$(state '.candidates[0].changelog.reason')" = "Only a suite changed" \
+  -a "$(state '.candidates[0].pages')" = "null"
 reset
 entry '- No kind\n'
 at_s6
@@ -1067,8 +1077,27 @@ expect "--no-changelog-reason on a branch that adds its entry is refused" \
   test "$status" -eq 1 -a -n "$(grep -F "and this one adds Changes/chore-race-screen.md" <<< "$output")"
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
-expect "A branch that adds its entry passes, with no reason recorded" \
-  test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null"
+expect "A branch that adds its entry and changes neither page that describes the flow is refused, naming both and the flag" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "changes neither README.md nor Docs/development-flow.html, which describe the flow" <<< "$output")" \
+  -a -n "$(grep -F -- "--no-pages-reason <why>" <<< "$output")"
+output="$(task candidate --no-ui --reason "Only the store changed" --no-pages-reason "Only a suite changed")"
+status=$?
+expect "--no-pages-reason passes it, and the candidate records why" \
+  test "$status" -eq 0 -a "$(state '.candidates[0].pages.reason')" = "Only a suite changed" \
+  -a "$(state '.candidates[0].changelog')" = "null"
+mkdir -p "$REPO/Docs" && echo "<p>The race screen</p>" >> "$REPO/Docs/development-flow.html"
+git_commit "The flow page"
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed" --no-pages-reason "Only a suite changed")"
+status=$?
+expect "--no-pages-reason on a branch that changes a page is refused, naming it" \
+  test "$status" -eq 1 -a -n "$(grep -F "and this one changes Docs/development-flow.html" <<< "$output")"
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A branch that adds its entry and changes a page passes, with no reason recorded" \
+  test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null" -a "$(state '.candidates[0].pages')" = "null"
 # Two other PRs' files reach origin/main, and the branch takes them in. Deleting one of them, with its own file, is
 # no release; deleting both is
 on_main feat-other.md 'Kind: patch\n\n- Other\n' fix-more.md 'Kind: patch\n\n- More\n'
@@ -1273,8 +1302,9 @@ expect "A Critical or High finding keeps S7 open" test "$status" -eq 1 -a -n "$(
 answer '[]' '["Should the splits show the stations?"]' "[$(earlier F1 fixed)]" > /dev/null
 output="$(task stage S7 completed)"
 status=$?
-expect "Questions for the developer keep S7 open" test "$status" -eq 1 -a -n "$(grep -F "asks the developer questions" <<< "$output")"
-task stage S7 active > /dev/null
+expect "Questions for the developer keep S7 open" test "$status" -eq 1 -a -n "$(grep -F "asks the developer questions" <<< "$output")" \
+  -a -n "$(grep -F "answer 1 --reason <what the developer answered>" <<< "$output")"
+task answer 1 --reason "No, the splits show no stations" > /dev/null
 answer > /dev/null
 echo "// later" >> "$REPO/RaceScreen.swift"
 output="$(task stage S7 completed)"

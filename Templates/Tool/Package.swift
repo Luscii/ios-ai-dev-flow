@@ -11,7 +11,7 @@ let devFlow: Package.Dependency =
   if let path = ProcessInfo.processInfo.environment["DEV_FLOW_PATH"], path.isEmpty == false {
     .package(name: "dev-flow", path: path)
   } else {
-    .package(url: "https://github.com/javierjosefernandes/dev-flow.git", exact: "3.3.1")
+    .package(url: "https://github.com/javierjosefernandes/dev-flow.git", exact: "3.6.0")
   }
 
 let package: Package = .init(

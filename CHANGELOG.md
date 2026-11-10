@@ -2,6 +2,36 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 3.6.0
+
+A gate that keeps dev-flow's own pages current. In dev-flow's checkout, `task.sh candidate` refuses a branch that adds its changelog entry and changes neither the README nor the flow page, unless `--no-pages-reason` says why neither describes it. No project migrates: the gate runs only in dev-flow's own checkout, and a project's checkout refuses the option.
+
+- In dev-flow's own checkout, `task.sh candidate` refuses a branch that adds its changelog entry, a change every project sees, and changes neither `README.md` nor the flow page, `Docs/development-flow.html`. `--no-pages-reason <why>` says why neither page describes what the branch changed. The candidate records the reason, the reviewer's handoff shows it so the reviewer can check it, and the run's review lists it as an anomaly. A branch that adds no entry, a release's among them, needs no page changed, and a project's checkout refuses the option, as it refuses `--no-changelog-reason`.
+
+### Migration
+
+- None. The gate runs only in dev-flow's own checkout.
+
+## 3.5.0
+
+A Kit rule that forbids a dependency, two fixes to the flow's commands, and the developer's answer to a review's questions. `kit-deps.sh` reads a `forbid` line between two Kits. The agents' hook denies a start whose worktree it can't read, rather than letting the start refuse as if no hook ran. A project in a subfolder of its repository reads git's paths from its own folder. `task.sh answer` records the developer's answer for every later review. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes.
+
+- `kit-deps.sh` reads a `forbid <Kit> <Kit>` line in the Kit rules. It fails when any target of the first Kit depends on the second, whatever their layers allow, and no `exception` lifts it. A `forbid` line that names a Kit with no `Package.swift` fails. A line of a kind the rules don't have, or one missing a word, now fails and names its line number, where before it was ignored and guarded nothing.
+- The agents' hook denies a `flow.sh start` or `task.sh start` when a variable or a command substitution holds its script's path, or the folder a `cd` before it moves to, as in `"$W/Scripts/flow.sh" start`. That holds through a wrapper that runs it (`env`, `sudo`, `nohup`, `exec` or a shell) and inside a command substitution, whose `cd` moves only its own subshell. A start that a command only mentions, such as an `echo` argument, passes. Its reason says to run the start by its script's path written out. The hook couldn't tell which worktree to stamp, so the start used to refuse with exit 2, as if no hook ran. An option holding a variable still passes. The start's own refusal, the AGENTS.md block and the process doc now agree on the next step: run the start again by its script's path, and ask the developer when that's refused too.
+- In a project kept in a subfolder of its repository, every path the engine reads from git is now from the project's folder, as its config's patterns are, and changes outside that folder are left out. Before, `git diff` and `git log` named their paths from the repository's top, so `check.sh` formatted nothing and passed. The same mismatch affected S4's test check, the risk scan, the size count, publish's lint, the preview sources, targeted coverage, `changes.sh` and the start's check that the config is committed. A project at its repository's root sees no change.
+- `task.sh answer <review id> --reason <what the developer answered>` records the developer's answer to a review's questions as theirs, with the questions it answers, ends the wait on them, and sets the stage the questions blocked (S2, S3 or S7) active again. Every later review's handoff, the recheck's and those of the task's later reviews, lists each answer with its questions, so a code review at S7 reads what the developer settled at S3. Before, no command recorded the answer, and it reached the reviewer only through a file the session happened to write. `flow.sh`'s stop at such a block names the command, and `task.sh stage <id> active` no longer lifts a block a review's questions caused: it refuses, naming `task.sh answer`, as `task.sh back` past that stage does, and blocking it again keeps the questions. A block for another cause, such as S7's after two rounds of fixes, lifts as before.
+
+### Migration
+
+- None. `kit-deps.sh` now fails on a Kit rules line of a kind it doesn't have, and every project's rules file uses only known kinds today.
+- None. A task blocked on a review's questions before this version has no record of them, so `stage <id> active` still lifts its block.
+
+## 3.4.0
+
+The analyzer on a branch's changed files. `analyze.sh --changed` runs SwiftLint's analyzer rules only on the Swift files a branch changed, so a project can make it one of its checks. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes. A project that wants the check adds it to its `steps.check`.
+
+- `analyze.sh --changed` runs SwiftLint's analyzer rules on the Swift files the branch changed since `origin/main`, after the same clean build, so a project can make the analyzer one of its checks in `steps.check`. A branch that changed no Swift file passes before any build. With no `origin/main`, or when `mise.toml` or `.swiftlint.yml` changed, it runs the full pass and says why. It misses an import orphaned in a file the branch doesn't touch, which `analyze.sh` with no option and `local-pipeline.sh` still find.
+
 ## 3.3.1
 
 Two fixes that runs' reviews logged. A review run that fails says why, and the checklist's "earlier results invalidated" counts only what a return really invalidated. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes.

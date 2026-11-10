@@ -188,6 +188,9 @@ extension TaskState {
       if let why = candidate["changelog"]["reason"].string {
         add(candidate["at"], "Candidate \(id) passed with --no-changelog-reason: \(why)")
       }
+      if let why = candidate["pages"]["reason"].string {
+        add(candidate["at"], "Candidate \(id) passed with --no-pages-reason: \(why)")
+      }
     }
     return found
   }

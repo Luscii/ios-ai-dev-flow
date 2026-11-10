@@ -240,6 +240,19 @@ struct GateTests {
     }
   }
 
+  @Test func `a candidate records why its branch changes neither page, and an empty reason records none`() throws {
+    for (reason, recorded) in [("The README says nothing of the splits", true), ("", false)] {
+      var state = try Self.atS6()
+      try state.recordCandidate(
+        id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+        noUI: true, reason: "Only the store changed",
+      )
+      state.recordPagesReason(reason)
+      #expect(state.json["candidates"][0]["pages"] == (recorded ? ["reason": .string(reason)] : .null))
+      #expect(state.json["candidates"][0]["changelog"] == .null)
+    }
+  }
+
   @Test func `a routine task skips the design`() throws {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "A fix on an established pattern", detected: [])
@@ -875,6 +888,106 @@ struct WaitTests {
   }
 }
 
+// MARK: - AnswerTests
+
+struct AnswerTests {
+  /// A routine task at S4, which review 1's question blocks, waiting on the developer's answer
+  static func asked() throws -> TaskState {
+    var state = try WaitTests.waiting()
+    try state.setStage(
+      "S4", "blocked", reason: "Review 1 asks the developer: Should the splits show the stations?",
+      designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+    try state.ask(stage: "S4", review: 1, questions: "Should the splits show the stations?")
+    return state
+  }
+
+  static func active(_ state: inout TaskState) throws {
+    try state.setStage(
+      "S4", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+  }
+
+  @Test func `a review's questions keep their stage blocked until the developer's answer is recorded`() throws {
+    var state = try Self.asked()
+    #expect(
+      throws: TaskError(
+        "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Record the developer's answer, which sets S4 active again: answer 1 --reason <what the developer answered>"
+      )
+    ) {
+      try Self.active(&state)
+    }
+    #expect(try state.answer(review: 1, reason: "Yes, under each split") == "S4")
+    #expect(
+      state.json["answers"]
+        == [
+          [
+            "review": 1, "stage": "S4", "questions": "Should the splits show the stations?",
+            "answer": "Yes, under each split", "by": "developer", "at": "2026-10-26T10:00:00Z",
+          ]
+        ]
+    )
+    #expect(WaitTests.ended(state))
+    try Self.active(&state)
+    #expect(state.stageStatus("S4") == "active")
+  }
+
+  @Test func `only a stage a review's questions block takes an answer`() throws {
+    var state = try WaitTests.waiting()
+    #expect(throws: TaskError("No stage is blocked on review 1's questions, so it has none to answer")) {
+      try state.answer(review: 1, reason: "Yes")
+    }
+    state = try Self.asked()
+    #expect(throws: TaskError("No stage is blocked on review 2's questions, so it has none to answer")) {
+      try state.answer(review: 2, reason: "Yes")
+    }
+  }
+
+  @Test func `a block for another cause lifts as before, and takes no answer`() throws {
+    var state = try Self.asked()
+    _ = try state.answer(review: 1, reason: "Yes")
+    try Self.active(&state)
+    try state.setStage(
+      "S4", "blocked", reason: "Waiting on the store's owner", designSha: "missing", detected: [], head: "abc1234def",
+      material: [],
+    )
+    #expect(try state.stage("S4")["asks"] == .null)
+    try Self.active(&state)
+    #expect(state.stageStatus("S4") == "active")
+  }
+
+  @Test func `another block, or a return, keeps a review's questions until they're answered`() throws {
+    var state = try Self.asked()
+    try state.setStage(
+      "S4", "blocked", reason: "Still waiting", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+    #expect(try state.stage("S4")["asks"]["review"] == 1)
+    #expect(
+      throws: TaskError(
+        "S4 is blocked: Still waiting. Record the developer's answer before returning: answer 1 --reason <what the developer answered>"
+      )
+    ) {
+      try state.back(to: "S1", reason: "Classify it again", fixes: [], by: "")
+    }
+    _ = try state.answer(review: 1, reason: "Yes")
+    try Self.active(&state)
+    try state.back(to: "S1", reason: "Classify it again", fixes: [], by: "")
+    #expect(state.stageStatus("S1") == "active")
+  }
+
+  @Test func `flow's stop at a stage a review's questions block names the answer`() throws {
+    let state = try Self.asked()
+    let next = try state.next(
+      designSha: "missing", head: "abc1234def", tree: "tree", coverageGiven: false, changed: [],
+    )
+    #expect(next["actor"] == "developer")
+    #expect(
+      next["say"]
+        == "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Once the developer answers, record their answer, which sets S4 active again: task.sh answer 1 --reason <what the developer answered>. Then run flow.sh"
+    )
+  }
+}
+
 // MARK: - OwnPRTests
 
 struct OwnPRTests {
@@ -1327,7 +1440,7 @@ struct RunReviewTests {
         ],
       ],
       [
-        "id": 2, "at": at(19),
+        "id": 2, "at": at(19), "pages": ["reason": "The README says nothing of the splits"],
         "ui": [
           "applies": true, "captures": [],
           "previews": ["files": ["Summit/Race.swift"], "uncovered": ["Summit/Race.swift"], "reason": "It has none"],
@@ -1398,6 +1511,7 @@ struct RunReviewTests {
         "2026-10-26T10:18:00Z · Candidate 1 passed ui.detect with --no-ui-reason: The label's text is the same",
         "2026-10-26T10:18:00Z · Candidate 1 passed with --no-changelog-reason: Only a suite changed",
         "2026-10-26T10:19:00Z · Candidate 2 passed with --no-preview for Summit/Race.swift: It has none",
+        "2026-10-26T10:19:00Z · Candidate 2 passed with --no-pages-reason: The README says nothing of the splits",
         "2026-10-26T10:21:00Z · PR_SIZE_OVERRIDE approved 620 counted lines past the 500-line limit: One ticket, the developer's choice",
         "2026-10-26T10:22:00Z · The agents' hook denied git push at S8: A push goes through publish.sh",
         "2026-10-26T10:30:00Z · Back to S4, as the developer asked: Rename the screen",

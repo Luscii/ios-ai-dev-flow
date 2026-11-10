@@ -596,12 +596,13 @@ code_answer "[]" '["Should the splits show in miles?"]'
 output="$(flow_from claude)"
 status=$?
 expect "A reviewer's question blocks S7 and waits on the developer" test "$status" -eq 2 -a "$(state '.stages[6].status')" = "blocked"
-says "Should the splits show in miles?"
-expect "The question reaches the session to ask the developer" test $? -eq 0
+says "Should the splits show in miles?" && says "task.sh answer 1 --reason <what the developer answered>"
+expect "The question reaches the session to ask the developer, with the command that records their answer" test $? -eq 0
 expect "A blocked stage records no wait, since its time counts as waiting on them already" test "$(state '.waiting')" = "null"
 task wait start --reason "Should the splits show in miles?" > /dev/null
-task stage S7 active > /dev/null
-expect "Setting the blocked stage active, once they answer, ends a wait started by hand" test "$(state '.waiting')" = "null" \
+task answer 1 --reason "Yes, in miles" > /dev/null
+expect "Recording their answer, which sets the blocked stage active, ends a wait started by hand" test "$(state '.waiting')" = "null" \
+  -a "$(state '.stages[6].status')" = "active" \
   -a "$(state '[.events[] | select(.event == "wait") | .status] | join(",")')" = "start,end"
 
 reset

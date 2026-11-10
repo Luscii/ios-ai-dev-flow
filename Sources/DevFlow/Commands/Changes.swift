@@ -186,6 +186,9 @@ public enum ChangesCommand {
   /// The folder of the files waiting for a release
   static let folder = "Changes"
 
+  /// The pages that describe the flow to its readers, which a change every project sees updates with it
+  static let pages = ["README.md", "Docs/development-flow.html"]
+
   /// The file a branch adds: its name with "-" for "/"
   static func file(of branch: String) -> String {
     "\(folder)/\(branch.replacing("/", with: "-")).md"
@@ -314,7 +317,7 @@ public enum ChangesCommand {
       return
     }
     // A change to the waiting file of an earlier PR whose branch had this name would lose its entry
-    if ctx.git(["cat-file", "-e", "\(base):\(file)"]) != nil {
+    if ctx.git(["cat-file", "-e", "\(base):./\(file)"]) != nil {
       throw Failure(
         "\(file) holds an earlier PR's entry, waiting for its release, so this branch can't add its own. Do this work on a branch of another name: wt.sh new <type>/<slug>"
       )
@@ -322,6 +325,30 @@ public enum ChangesCommand {
     guard reason.isEmpty == false else {
       throw Failure(
         "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: --no-changelog-reason <why>"
+      )
+    }
+  }
+
+  /// Refuses a candidate of the framework's own checkout whose branch adds its changelog entry and changes neither
+  /// page that describes the flow, unless the reason says why neither describes what it changed
+  static func requirePages(branch: String, base: String, reason: String, ctx: Context) throws {
+    let added = ctx.paths([
+      "diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, "HEAD", "--", file(of: branch),
+    ])
+    let changed = ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--"] + pages)
+    let names = pages.joined(separator: " nor ")
+    guard added.isEmpty == false, changed.isEmpty else {
+      guard reason.isEmpty else {
+        throw Failure(
+          "--no-pages-reason is for a branch that adds its changelog entry and changes neither \(names), and this one \(changed.isEmpty ? "adds no entry" : "changes \(changed.joined(separator: " and "))")"
+        )
+      }
+
+      return
+    }
+    guard reason.isEmpty == false else {
+      throw Failure(
+        "This branch adds its changelog entry, a change every project sees, and changes neither \(names), which describe the flow. Update what they say of what it changed, or say why neither describes it: --no-pages-reason <why>"
       )
     }
   }

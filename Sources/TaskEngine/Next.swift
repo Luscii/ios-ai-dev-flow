@@ -98,6 +98,12 @@ extension TaskState {
 
     if let blocked {
       let id = blocked["id"].string ?? ""
+      if let review = blocked["asks"]["review"].int {
+        return turn(
+          "developer", id,
+          "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record their answer, which sets \(id) active again: task.sh answer \(review) --reason <what the developer answered>. Then run flow.sh",
+        )
+      }
       return turn(
         "developer", id,
         "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record it, set \(id) active again (task.sh stage \(id) active), and run flow.sh",

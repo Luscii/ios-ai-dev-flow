@@ -427,7 +427,7 @@ public struct Task {
     // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
     if hooked == false, noHook.isEmpty {
       gates.problems.append(
-        "No agents' hook saw this call of the start in this session, so nothing shows this session's CLI runs the guardrails (dev pre-tool-use) before its commands. If it does, run the start again by its script's path, with its options as plain words. Otherwise ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or a start they run themselves, starts with --no-hook --reason <what the developer said>"
+        "No agents' hook saw this call of the start in this session: either this session's CLI runs no hook (dev pre-tool-use), or the hook didn't read the call, as with a start a script or bash -c runs. Run the start again by its script's path, with its options as plain words. If that's refused too, ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or a start they run themselves, starts with --no-hook --reason <what the developer said>"
       )
       gates.developer = true
     }
@@ -550,6 +550,7 @@ public enum TaskCommand {
     var by = ""
     var noUIReason = ""
     var noChangelogReason = ""
+    var noPagesReason = ""
     var sharedPR = ""
     var noUI = false
     var noPreview = false
@@ -572,6 +573,7 @@ public enum TaskCommand {
         "--logic-unchanged",
         "--model",
         "--no-changelog-reason",
+        "--no-pages-reason",
         "--no-ui-reason",
         "--reason",
         "--release",
@@ -602,6 +604,8 @@ public enum TaskCommand {
           noUIReason = value
         case "--no-changelog-reason":
           noChangelogReason = value
+        case "--no-pages-reason":
+          noPagesReason = value
         case "--shared-pr":
           sharedPR = value
         default:
@@ -802,11 +806,15 @@ public enum TaskCommand {
       }
 
       // In the framework's own checkout, the branch adds its changelog entry, which waits in Changes/ for the
-      // release, or says why it needs none
+      // release, or says why it needs none. A branch that adds it changes the pages that describe the flow too, or
+      // says why neither describes what it changed
       if ctx.isFramework {
         try ChangesCommand.requireEntry(branch: task.branch ?? "", base: base, reason: noChangelogReason, ctx: ctx)
+        try ChangesCommand.requirePages(branch: task.branch ?? "", base: base, reason: noPagesReason, ctx: ctx)
       } else if noChangelogReason.isEmpty == false {
         throw Failure("--no-changelog-reason is for a branch of dev-flow's own checkout, which keeps changelog files")
+      } else if noPagesReason.isEmpty == false {
+        throw Failure("--no-pages-reason is for a branch of dev-flow's own checkout, whose pages describe the flow")
       }
 
       let commit = ctx.headCommit ?? ""
@@ -872,6 +880,7 @@ public enum TaskCommand {
         detected: noUI ? task.detectedUI(state) : [], override: noUIReason, previewed: noUI ? [] : previewed,
         noPreview: noPreview ? reason : "", dropped: dropped, changelog: noChangelogReason,
       )
+      state.recordPagesReason(noPagesReason)
       try task.save(state)
       task.show(state)
 
@@ -891,6 +900,19 @@ public enum TaskCommand {
       try state.decide(id, kind: decision, reason: reason)
       try task.save(state)
       task.show(state)
+
+    case "answer":
+      var state = try task.load()
+      guard positional.count == 1, let review = Int(positional[0]), reason.isEmpty == false else {
+        throw Failure(
+          "Record the developer's answer to a review's questions: answer <review id> --reason <what the developer answered>"
+        )
+      }
+
+      let id = try state.answer(review: review, reason: reason)
+      try task.save(state)
+      try task.stage(id, "active", reason: "")
+      try task.show(task.load())
 
     case "rootcause":
       var state = try task.load()
@@ -1004,7 +1026,7 @@ public enum TaskCommand {
       check [<name>]...                        Run the checks on this commit, each or the ones named, and record
                                                whether they passed, for S5
       candidate [--no-ui --reason <why>] [--no-ui-reason <what>] [--no-preview --reason <why>]
-                [--no-changelog-reason <why>]
+                [--no-changelog-reason <why>] [--no-pages-reason <why>]
                                                Complete S6: record this commit as the review candidate, with its
                                                diff, its checks, and the UI captures that show it, once the branch
                                                merges cleanly into origin/main, fetched. --no-ui-reason says what
@@ -1013,12 +1035,17 @@ public enum TaskCommand {
                                                file with a line starting with #Preview as a source, or --no-preview
                                                says why it can't. In dev-flow's own checkout, the branch adds its
                                                changelog entry, Changes/<branch>.md, or --no-changelog-reason says
-                                               why it needs none
+                                               why it needs none. A branch that adds it changes README.md or
+                                               Docs/development-flow.html, or --no-pages-reason says why neither
+                                               describes what it changed
       decide <id> <accept|reject|extend> --reason <what the developer decided>
                                                Record the developer's decision on a finding: accept a Medium one's risk,
                                                reject it as wrong, or extend the ticket to fix it. Only they decide.
       decide round --reason <what the developer decided>
                                                Record the developer granting a round of fixes past the two allowed
+      answer <review id> --reason <what the developer answered>
+                                               Record the developer's answer to a review's questions, which every
+                                               later review reads, and set the stage they blocked active again
       rootcause <id> --reason <what you found> Record the root cause of a finding that survived two fixes
       wait start --reason <what's asked>       Record asking the developer in the chat, until they answer: wait end. The
       wait end                                 timings count it as waiting on them. flow.sh records its own stops

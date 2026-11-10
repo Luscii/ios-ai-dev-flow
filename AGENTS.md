@@ -68,8 +68,9 @@ hard rules:
   its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given. A chore with no
   ticket passes `--no-ticket` and a short note of its why and what done looks like,
   in a file outside the worktree that every review reads, as `--context` instead.
-  A start no agents' hook saw is refused with exit 2: ask
-  the developer, and pass `--no-hook --reason <what they said>` only on their word. Show
+  A start no agents' hook saw is refused with exit 2: run it again by its script's path,
+  with its options as plain words, and if that's refused too, ask the developer, and
+  pass `--no-hook --reason <what they said>` only on their word. Show
   the developer the checklist it prints at the start and whenever a stage changes, and
   run `flow.sh` again once the step it stopped at is done.
 - Ask the developer each decision that's theirs as a question with two to four
@@ -162,7 +163,9 @@ hard rules:
   and a dated decision for the process doc's History goes under a `## History`
   line, as `- **YYYY-MM-DD**: <the decision>`. `task.sh candidate` refuses a
   branch that doesn't add its file, unless `--no-changelog-reason <why>` says why
-  it needs none.
+  it needs none. A branch that adds it updates what `README.md` and the flow page
+  say of its change: the candidate refuses one that changes neither, unless
+  `--no-pages-reason <why>` says why neither describes what it changed.
 - A release's PR gathers the files with `./Scripts/changes.sh release` on its
   branch: it names the version from the largest kind, writes the entries under it
   in `CHANGELOG.md` in the order their PRs merged, with their migrations after them,
