@@ -151,6 +151,39 @@ expect "A fetch that fails is refused, and makes no worktree" test "$status" -eq
   -a -n "$(grep -F "Couldn't fetch origin/main" <<< "$output")"
 git -C "$MAIN" remote set-url origin "$TMP/origin.git"
 
+# worktree.generate (Docs/fork-options.md): the project's own command runs in place of generate.sh --auto
+git -C "$TMP/elsewhere" pull --quiet origin main
+jq --arg log "$TMP/calls.log" '.worktree = {generate: "echo \"own generate in $(pwd -P)\" >> \"\($log)\""}' \
+  "$TMP/elsewhere/.dev/config.json" > "$TMP/config.json" && cp "$TMP/config.json" "$TMP/elsewhere/.dev/config.json"
+git -C "$TMP/elsewhere" -c user.name=Test -c user.email=test@example.com commit --quiet -a -m "The project's generate"
+git -C "$TMP/elsewhere" push --quiet origin main
+: > "$TMP/calls.log"
+output="$(wt new feat/race-map)"
+status=$?
+expect "With worktree.generate, it runs the project's command, and no generate.sh --auto" test "$status" -eq 0 \
+  -a "$(cat "$TMP/calls.log")" = "install in $MAIN/.worktrees/race-map
+own generate in $MAIN/.worktrees/race-map"
+# A config git doesn't track, as a private layer's: the worktree has none of its own, so the sync list is the main
+# checkout's, and the config itself comes first
+git -C "$MAIN" pull --quiet origin main
+git -C "$TMP/elsewhere" rm --quiet --cached .dev/config.json
+git -C "$TMP/elsewhere" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Untrack the config"
+git -C "$TMP/elsewhere" push --quiet origin main
+cp "$MAIN/.dev/config.json" "$TMP/config.json"
+git -C "$MAIN" pull --quiet origin main
+cp "$TMP/config.json" "$MAIN/.dev/config.json"
+: > "$TMP/calls.log"
+output="$(wt new feat/race-pin)"
+status=$?
+PIN="$MAIN/.worktrees/race-pin"
+expect "A worktree with no config of its own syncs from the main checkout's list, the config first" \
+  test "$status" -eq 0 -a "$(cat "$PIN/.env.dev" 2> /dev/null)" = "SUMMIT_API=dev" \
+  -a "$(cat "$PIN/.dev/config.json" 2> /dev/null)" = "$(cat "$MAIN/.dev/config.json")" \
+  -a -n "$(grep -F "own generate in $PIN" "$TMP/calls.log")"
+# The two go, so the cases below pick among the worktrees they did before
+git -C "$MAIN" worktree remove --force "$MAIN/.worktrees/race-map"
+git -C "$MAIN" worktree remove --force "$PIN"
+
 # A stand-in of the framework's own repository, which has no thin package to install, and a config that syncs
 # nothing, where rsync given only a destination would list it
 FW="$TMP/dev-flow"
