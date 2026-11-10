@@ -2,6 +2,16 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 3.6.0
+
+A gate that keeps dev-flow's own pages current. In dev-flow's checkout, `task.sh candidate` refuses a branch that adds its changelog entry and changes neither the README nor the flow page, unless `--no-pages-reason` says why neither describes it. No project migrates: the gate runs only in dev-flow's own checkout, and a project's checkout refuses the option.
+
+- In dev-flow's own checkout, `task.sh candidate` refuses a branch that adds its changelog entry, a change every project sees, and changes neither `README.md` nor the flow page, `Docs/development-flow.html`. `--no-pages-reason <why>` says why neither page describes what the branch changed. The candidate records the reason, the reviewer's handoff shows it so the reviewer can check it, and the run's review lists it as an anomaly. A branch that adds no entry, a release's among them, needs no page changed, and a project's checkout refuses the option, as it refuses `--no-changelog-reason`.
+
+### Migration
+
+- None. The gate runs only in dev-flow's own checkout.
+
 ## 3.5.0
 
 A Kit rule that forbids a dependency, two fixes to the flow's commands, and the developer's answer to a review's questions. `kit-deps.sh` reads a `forbid` line between two Kits. The agents' hook denies a start whose worktree it can't read, rather than letting the start refuse as if no hook ran. A project in a subfolder of its repository reads git's paths from its own folder. `task.sh answer` records the developer's answer for every later review. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes.
