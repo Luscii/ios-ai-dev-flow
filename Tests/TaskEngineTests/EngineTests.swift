@@ -943,6 +943,25 @@ struct AnswerTests {
     #expect(state.stageStatus("S4") == "active")
   }
 
+  @Test func `another block, or a return, keeps a review's questions until they're answered`() throws {
+    var state = try Self.asked()
+    try state.setStage(
+      "S4", "blocked", reason: "Still waiting", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+    #expect(try state.stage("S4")["asks"]["review"] == 1)
+    #expect(
+      throws: TaskError(
+        "S4 is blocked: Still waiting. Record the developer's answer before returning: answer 1 --reason <what the developer answered>"
+      )
+    ) {
+      try state.back(to: "S1", reason: "Classify it again", fixes: [], by: "")
+    }
+    _ = try state.answer(review: 1, reason: "Yes")
+    try Self.active(&state)
+    try state.back(to: "S1", reason: "Classify it again", fixes: [], by: "")
+    #expect(state.stageStatus("S1") == "active")
+  }
+
   @Test func `flow's stop at a stage a review's questions block names the answer`() throws {
     let state = try Self.asked()
     let next = try state.next(

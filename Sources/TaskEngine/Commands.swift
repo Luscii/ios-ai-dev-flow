@@ -182,8 +182,9 @@ extension TaskState {
     let last = lastCandidate
     update(stage: i) { stage in
       stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
-      // The questions a block waited on go with it: a review's block records its own after this
-      if stage["asks"] != .null {
+      // The questions a block waited on go with it, and stay through another block: a review's block records its
+      // own after this
+      if status != "blocked", stage["asks"] != .null {
         stage["asks"] = .null
       }
       // The tree S4's rules read, which S5 and the candidate hold every later commit to
@@ -404,6 +405,13 @@ extension TaskState {
     }
     if let active = stages[..<i].first(where: { $0["status"].string == "active" })?["id"].string {
       throw TaskError("\(active) is active, before \(id)")
+    }
+    // A return would drop a review's questions with the stage they block, so their answer comes first
+    if let asked = stages[i...].first(where: { $0["asks"]["review"].int != nil }) {
+      let review = asked["asks"]["review"].int ?? 0
+      throw TaskError(
+        "\(asked["id"].string ?? "") is blocked: \(asked["reason"].string ?? ""). Record the developer's answer before returning: answer \(review) --reason <what the developer answered>"
+      )
     }
     // A ticket's fix records the findings it addresses, so a recheck counts an unsuccessful fix only for those
     if isTicket {
