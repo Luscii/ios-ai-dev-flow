@@ -156,7 +156,7 @@ extension TaskState {
         )
       } else if (review["questions"].int ?? 0) > 0 {
         throw TaskError(
-          "Review \(review["id"].int ?? 0) asks the developer questions. Once answered, have it rechecked: review.sh resume \(review["id"].int ?? 0)"
+          "Review \(review["id"].int ?? 0) asks the developer questions. Once answered, record their answer, and flow.sh has it rechecked: answer \(review["id"].int ?? 0) --reason <what the developer answered>"
         )
       } else if blocking.isEmpty == false {
         throw TaskError(

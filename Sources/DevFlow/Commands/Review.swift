@@ -525,7 +525,7 @@ struct Review {
       let version = "design v\(design["version"].int ?? 0)"
       switch outcome {
       case "needs-input":
-        try task.stage("S3", "blocked", reason: "Review \(reviewID) asks the developer: \(questions)")
+        try ask(at: "S3", questions)
         return finish(
           "needs-input", "It has questions only the developer can answer, so S3 is blocked until they're answered.", 2,
         )
@@ -533,7 +533,7 @@ struct Review {
       case "changes-required":
         try task.back(to: "S2", reason: "Architecture review \(reviewID) sent \(version) back")
         if questions.isEmpty == false {
-          try task.stage("S2", "blocked", reason: "Review \(reviewID) asks the developer: \(questions)")
+          try ask(at: "S2", questions)
           return finish(
             "needs-input",
             "It sent \(version) back with blocking findings, and asks the developer questions, so S2 is blocked until they're answered: then revise the design.",
@@ -570,7 +570,7 @@ struct Review {
       "code \(s7["review"]["code"]["outcome"].string ?? ""), UI/UX \(s7["review"]["ui"]["outcome"].string ?? "")"
     let candidateID = candidateRecord["id"].int ?? 0
     if questions.isEmpty == false {
-      try task.stage("S7", "blocked", reason: "Review \(reviewID) asks the developer: \(questions)")
+      try ask(at: "S7", questions)
       return finish(
         "needs-input",
         "Candidate \(candidateID): \(outcomes). It asks the developer: \(questions) S7 is blocked until they're answered.",
@@ -589,6 +589,12 @@ struct Review {
       "Candidate \(candidateID): \(outcomes). Read its findings: Critical and High send the candidate back to S4.\(refused)",
       0,
     )
+  }
+
+  /// Blocks the stage on the review's questions, until the developer's answer is recorded: task.sh answer
+  func ask(at stage: String, _ questions: String) throws {
+    try task.stage(stage, "blocked", reason: "Review \(reviewID) asks the developer: \(questions)")
+    try task.update { try $0.ask(stage: stage, review: reviewID, questions: questions) }
   }
 
   /// The handoff is everything the reviewer knows about the task: it shares no memory with the session
@@ -744,6 +750,12 @@ struct Review {
         }
         lines.append(line)
       }
+    }
+    // What the developer answered a review's questions, which no other review asked, and its recheck may not recall
+    for answer in state.json["answers"].elements {
+      lines.append(
+        "- Review \(answer["review"].int ?? 0) asked the developer: \(answer["questions"].string ?? "") The developer answered: \(answer["answer"].string ?? "")"
+      )
     }
     lines.append("")
     lines.append("## Context")

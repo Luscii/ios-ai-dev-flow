@@ -875,6 +875,87 @@ struct WaitTests {
   }
 }
 
+// MARK: - AnswerTests
+
+struct AnswerTests {
+  /// A routine task at S4, which review 1's question blocks, waiting on the developer's answer
+  static func asked() throws -> TaskState {
+    var state = try WaitTests.waiting()
+    try state.setStage(
+      "S4", "blocked", reason: "Review 1 asks the developer: Should the splits show the stations?",
+      designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+    try state.ask(stage: "S4", review: 1, questions: "Should the splits show the stations?")
+    return state
+  }
+
+  static func active(_ state: inout TaskState) throws {
+    try state.setStage(
+      "S4", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
+  }
+
+  @Test func `a review's questions keep their stage blocked until the developer's answer is recorded`() throws {
+    var state = try Self.asked()
+    #expect(
+      throws: TaskError(
+        "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Record the developer's answer, which sets S4 active again: answer 1 --reason <what the developer answered>"
+      )
+    ) {
+      try Self.active(&state)
+    }
+    #expect(try state.answer(review: 1, reason: "Yes, under each split") == "S4")
+    #expect(
+      state.json["answers"]
+        == [
+          [
+            "review": 1, "stage": "S4", "questions": "Should the splits show the stations?",
+            "answer": "Yes, under each split", "by": "developer", "at": "2026-10-26T10:00:00Z",
+          ]
+        ]
+    )
+    #expect(WaitTests.ended(state))
+    try Self.active(&state)
+    #expect(state.stageStatus("S4") == "active")
+  }
+
+  @Test func `only a stage a review's questions block takes an answer`() throws {
+    var state = try WaitTests.waiting()
+    #expect(throws: TaskError("No stage is blocked on review 1's questions, so it has none to answer")) {
+      try state.answer(review: 1, reason: "Yes")
+    }
+    state = try Self.asked()
+    #expect(throws: TaskError("No stage is blocked on review 2's questions, so it has none to answer")) {
+      try state.answer(review: 2, reason: "Yes")
+    }
+  }
+
+  @Test func `a block for another cause lifts as before, and takes no answer`() throws {
+    var state = try Self.asked()
+    _ = try state.answer(review: 1, reason: "Yes")
+    try Self.active(&state)
+    try state.setStage(
+      "S4", "blocked", reason: "Waiting on the store's owner", designSha: "missing", detected: [], head: "abc1234def",
+      material: [],
+    )
+    #expect(try state.stage("S4")["asks"] == .null)
+    try Self.active(&state)
+    #expect(state.stageStatus("S4") == "active")
+  }
+
+  @Test func `flow's stop at a stage a review's questions block names the answer`() throws {
+    let state = try Self.asked()
+    let next = try state.next(
+      designSha: "missing", head: "abc1234def", tree: "tree", coverageGiven: false, changed: [],
+    )
+    #expect(next["actor"] == "developer")
+    #expect(
+      next["say"]
+        == "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Once the developer answers, record their answer, which sets S4 active again: task.sh answer 1 --reason <what the developer answered>. Then run flow.sh"
+    )
+  }
+}
+
 // MARK: - OwnPRTests
 
 struct OwnPRTests {

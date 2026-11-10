@@ -157,6 +157,12 @@ extension TaskState {
     if status == "active", let other {
       throw TaskError("\(other) is still active. Complete, skip, or block it first")
     }
+    // A review's questions keep their stage blocked until the developer's answer is recorded, which lifts it
+    if unblocked, let review = stages[i]["asks"]["review"].int {
+      throw TaskError(
+        "\(id) is blocked: \(stages[i]["reason"].string ?? ""). Record the developer's answer, which sets \(id) active again: answer \(review) --reason <what the developer answered>"
+      )
+    }
     try gate(
       id, status, reason: reason, designSha: designSha, detected: detected, head: head, material: material,
       tree: tree, untested: untested, noTests: noTests, changed: changed, sharedPR: sharedPR,
@@ -176,6 +182,10 @@ extension TaskState {
     let last = lastCandidate
     update(stage: i) { stage in
       stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
+      // The questions a block waited on go with it: a review's block records its own after this
+      if stage["asks"] != .null {
+        stage["asks"] = .null
+      }
       // The tree S4's rules read, which S5 and the candidate hold every later commit to
       if id == "S4", status == "completed" {
         stage["tree"] = .string(tree)
@@ -782,6 +792,33 @@ extension TaskState {
     }
     record(event: ["event": "decide", "finding": .string(id), "kind": .string(kind), "reason": .string(reason)])
     answered()
+  }
+
+  // MARK: answer
+
+  /// Marks the stage a review's questions blocked as waiting on the developer's answer to them, which only
+  /// `answer` lifts
+  public mutating func ask(stage id: String, review reviewID: Int, questions: String) throws {
+    let i = try position(id)
+    update(stage: i) { $0["asks"] = ["review": .int(reviewID), "questions": .string(questions)] }
+  }
+
+  /// Records the developer's answer to a review's questions as theirs, which every later review's handoff lists,
+  /// and ends the wait on them. Returns the stage the questions blocked, for the answer to set active again
+  public mutating func answer(review reviewID: Int, reason: String) throws -> String {
+    guard let i = stages.firstIndex(where: { $0["status"] == "blocked" && $0["asks"]["review"].int == reviewID }) else {
+      throw TaskError("No stage is blocked on review \(reviewID)'s questions, so it has none to answer")
+    }
+
+    let id = stages[i]["id"].string ?? ""
+    json["answers"].append([
+      "review": .int(reviewID), "stage": .string(id), "questions": stages[i]["asks"]["questions"],
+      "answer": .string(reason), "by": "developer", "at": .string(now),
+    ])
+    update(stage: i) { $0["asks"] = .null }
+    record(event: ["event": "answer", "review": .int(reviewID), "stage": .string(id), "reason": .string(reason)])
+    answered()
+    return id
   }
 
   // MARK: rootcause
