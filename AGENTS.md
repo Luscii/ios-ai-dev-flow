@@ -163,7 +163,9 @@ hard rules:
   and a dated decision for the process doc's History goes under a `## History`
   line, as `- **YYYY-MM-DD**: <the decision>`. `task.sh candidate` refuses a
   branch that doesn't add its file, unless `--no-changelog-reason <why>` says why
-  it needs none.
+  it needs none. A branch that adds it updates what `README.md` and the flow page
+  say of its change: the candidate refuses one that changes neither, unless
+  `--no-pages-reason <why>` says why neither describes what it changed.
 - A release's PR gathers the files with `./Scripts/changes.sh release` on its
   branch: it names the version from the largest kind, writes the entries under it
   in `CHANGELOG.md` in the order their PRs merged, with their migrations after them,

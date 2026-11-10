@@ -240,6 +240,19 @@ struct GateTests {
     }
   }
 
+  @Test func `a candidate records why its branch changes neither page, and an empty reason records none`() throws {
+    for (reason, recorded) in [("The README says nothing of the splits", true), ("", false)] {
+      var state = try Self.atS6()
+      try state.recordCandidate(
+        id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+        noUI: true, reason: "Only the store changed",
+      )
+      state.recordPagesReason(reason)
+      #expect(state.json["candidates"][0]["pages"] == (recorded ? ["reason": .string(reason)] : .null))
+      #expect(state.json["candidates"][0]["changelog"] == .null)
+    }
+  }
+
   @Test func `a routine task skips the design`() throws {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "A fix on an established pattern", detected: [])
@@ -1427,7 +1440,7 @@ struct RunReviewTests {
         ],
       ],
       [
-        "id": 2, "at": at(19),
+        "id": 2, "at": at(19), "pages": ["reason": "The README says nothing of the splits"],
         "ui": [
           "applies": true, "captures": [],
           "previews": ["files": ["Summit/Race.swift"], "uncovered": ["Summit/Race.swift"], "reason": "It has none"],
@@ -1498,6 +1511,7 @@ struct RunReviewTests {
         "2026-10-26T10:18:00Z · Candidate 1 passed ui.detect with --no-ui-reason: The label's text is the same",
         "2026-10-26T10:18:00Z · Candidate 1 passed with --no-changelog-reason: Only a suite changed",
         "2026-10-26T10:19:00Z · Candidate 2 passed with --no-preview for Summit/Race.swift: It has none",
+        "2026-10-26T10:19:00Z · Candidate 2 passed with --no-pages-reason: The README says nothing of the splits",
         "2026-10-26T10:21:00Z · PR_SIZE_OVERRIDE approved 620 counted lines past the 500-line limit: One ticket, the developer's choice",
         "2026-10-26T10:22:00Z · The agents' hook denied git push at S8: A push goes through publish.sh",
         "2026-10-26T10:30:00Z · Back to S4, as the developer asked: Rename the screen",

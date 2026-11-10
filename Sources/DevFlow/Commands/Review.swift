@@ -732,6 +732,11 @@ struct Review {
           "- The branch adds no changelog entry in Changes/. The session says why it needs none: \(changelog). Check that it holds, and report a finding for a change a project sees that needs one."
         )
       }
+      if let pages = candidateRecord["pages"]["reason"].string {
+        lines.append(
+          "- The branch adds its changelog entry and changes neither \(ChangesCommand.pages.joined(separator: " nor ")), which describe the flow. The session says why neither describes what it changed: \(pages). Check that it holds, and report a finding for what either page says that the change makes wrong."
+        )
+      }
     }
     if coverage.isEmpty == false {
       lines.append("- The review's coverage, as the session decided: \(coverage), since \(why)")
