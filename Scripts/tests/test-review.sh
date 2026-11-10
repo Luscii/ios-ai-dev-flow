@@ -517,6 +517,9 @@ output="$(review_from claude architecture --context "$TMP/ticket.md")"
 status=$?
 expect "Questions for the developer block S3" test "$status" -eq 2 -a "$(state '.reviews[0].runs[0].status')" = "needs-input" \
   -a "$(state '.stages[2] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Does a race goal replace the time goal?"
+task answer 1 --reason "Yes, it replaces it" > /dev/null
+expect "The developer's answer sets S3 active again, for the recheck" test "$(state '.stages[2].status')" = "active" \
+  -a "$(state '.answers[0] | "\(.stage): \(.answer)"')" = "S3: Yes, it replaces it"
 reset claude-opus-5-5 high
 at_s3
 fake answer "Looks good to me."
@@ -544,11 +547,20 @@ status=$?
 expect "A blocking finding with questions sends the design back, and blocks S2 for the developer" test "$status" -eq 2 \
   -a "$(state '.stages[1] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should old goals convert to race goals?" \
   -a "$(state '.stages[2].history[-1].review.outcome')" = "changes-required"
-task stage S2 active > /dev/null
+task answer 1 --reason "No, old goals stay time goals" > /dev/null
 task design "$TMP/design.md" > /dev/null
 output="$(task stage S2 completed)"
 status=$?
 expect "The design it sent back still needs a revision" test "$status" -eq 1 -a -n "$(grep -F "Review sent design v2 back" <<< "$output")"
+printf '# Design\nA RaceGoal model, with Schema_1_4_0 and its migration stage.\n' > "$TMP/design.md"
+task design "$TMP/design.md" > /dev/null
+task stage S2 completed > /dev/null
+task stage S3 active > /dev/null
+verdict '[]'
+review_from claude resume 1 > /dev/null
+expect "The revised design's review lists the developer's answer, with the question it answers" grep -qxF -- \
+  "- Review 1 asked the developer: Should old goals convert to race goals? The developer answered: No, old goals stay time goals" \
+  "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 
 # A Claude shell can't review a GPT-owned task: Claude would be reviewing as its own family
 reset gpt-6.1-sol high
@@ -708,6 +720,20 @@ expect "A reviewer with questions stops with exit 2, and blocks S7" test "$statu
   -a "$(state '.reviews[0].runs[0].status')" = "needs-input" \
   -a "$(state '.stages[6] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should the splits show the station names?" \
   -a "$(grep -c "station names" <<< "$output")" = "2"
+output="$(task stage S7 active)"
+status=$?
+expect "The question keeps S7 blocked until the developer's answer is recorded" test "$status" -eq 1 \
+  -a "$(state '.stages[6].status')" = "blocked" -a -n "$(grep -F "answer 1 --reason <what the developer answered>" <<< "$output")"
+output="$(task answer 1 --reason "Yes, under each split")"
+status=$?
+expect "The developer's answer is recorded as theirs, and sets S7 active again" test "$status" -eq 0 \
+  -a "$(state '.stages[6].status')" = "active" -a -n "$(grep -F "[>] S7" <<< "$output")" \
+  -a "$(state '.answers[0] | "\(.review) \(.stage) \(.by): \(.answer)"')" = "1 S7 developer: Yes, under each split"
+code_result '[]'
+review_from claude resume 1 > /dev/null
+expect "The recheck's handoff lists the developer's answer, with the question it answers" grep -qxF -- \
+  "- Review 1 asked the developer: Should the splits show the station names? The developer answered: Yes, under each split" \
+  "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 
 # A blank question asks nothing: the answer is malformed, so S7 is neither blocked nor completed on it, and the
 # flow doesn't run the review again and again

@@ -892,6 +892,19 @@ public enum TaskCommand {
       try task.save(state)
       task.show(state)
 
+    case "answer":
+      var state = try task.load()
+      guard positional.count == 1, let review = Int(positional[0]), reason.isEmpty == false else {
+        throw Failure(
+          "Record the developer's answer to a review's questions: answer <review id> --reason <what the developer answered>"
+        )
+      }
+
+      let id = try state.answer(review: review, reason: reason)
+      try task.save(state)
+      try task.stage(id, "active", reason: "")
+      try task.show(task.load())
+
     case "rootcause":
       var state = try task.load()
       guard let id = positional.first, id.range(of: #"^F[0-9]+$"#, options: .regularExpression) != nil,
@@ -1019,6 +1032,9 @@ public enum TaskCommand {
                                                reject it as wrong, or extend the ticket to fix it. Only they decide.
       decide round --reason <what the developer decided>
                                                Record the developer granting a round of fixes past the two allowed
+      answer <review id> --reason <what the developer answered>
+                                               Record the developer's answer to a review's questions, which every
+                                               later review reads, and set the stage they blocked active again
       rootcause <id> --reason <what you found> Record the root cause of a finding that survived two fixes
       wait start --reason <what's asked>       Record asking the developer in the chat, until they answer: wait end. The
       wait end                                 timings count it as waiting on them. flow.sh records its own stops

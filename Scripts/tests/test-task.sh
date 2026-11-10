@@ -1273,8 +1273,9 @@ expect "A Critical or High finding keeps S7 open" test "$status" -eq 1 -a -n "$(
 answer '[]' '["Should the splits show the stations?"]' "[$(earlier F1 fixed)]" > /dev/null
 output="$(task stage S7 completed)"
 status=$?
-expect "Questions for the developer keep S7 open" test "$status" -eq 1 -a -n "$(grep -F "asks the developer questions" <<< "$output")"
-task stage S7 active > /dev/null
+expect "Questions for the developer keep S7 open" test "$status" -eq 1 -a -n "$(grep -F "asks the developer questions" <<< "$output")" \
+  -a -n "$(grep -F "answer 1 --reason <what the developer answered>" <<< "$output")"
+task answer 1 --reason "No, the splits show no stations" > /dev/null
 answer > /dev/null
 echo "// later" >> "$REPO/RaceScreen.swift"
 output="$(task stage S7 completed)"
