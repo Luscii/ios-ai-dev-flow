@@ -5,6 +5,43 @@ import Testing
 /// The build names a project's config gives the Apple commands, and Xcode's defaults for a new app when it gives
 /// none. Scripts/tests/test-xcode-project.sh runs the commands on them, and test-install.sh prints them with config
 struct ProjectTests {
+  @Test func `a config without the fork's options keeps upstream's behavior`() {
+    let project = Project(json: ["project": ["name": "Lantern"], "size": ["target": 200]])
+    #expect(project.sizeCommand == nil)
+    #expect(project.prDraft == false)
+    #expect(project.prTitle == nil)
+    #expect(project.prViewed)
+    #expect(project.prLocalReport == false)
+    #expect(project.prAttribution == [])
+    #expect(project.prNoTrace == false)
+  }
+
+  @Test func `the fork's options are read from size.command and pr`() {
+    let project = Project(
+      json: [
+        "size": ["command": "./Scripts/ci-size.sh"],
+        "pr": [
+          "draft": true, "title": "^feat", "viewed": false, "report": "local", "attribution": ["generated with"],
+          "noTrace": true,
+        ],
+      ]
+    )
+    #expect(project.sizeCommand == "./Scripts/ci-size.sh")
+    #expect(project.prDraft)
+    #expect(project.prTitle == "^feat")
+    #expect(project.prViewed == false)
+    #expect(project.prLocalReport)
+    #expect(project.prAttribution == ["generated with"])
+    #expect(project.prNoTrace)
+  }
+
+  @Test func `an empty command or title is none, and a report other than local goes on the PR`() {
+    let project = Project(json: ["size": ["command": ""], "pr": ["title": "", "report": "pr"]])
+    #expect(project.sizeCommand == nil)
+    #expect(project.prTitle == nil)
+    #expect(project.prLocalReport == false)
+  }
+
   @Test func `a config with only a name and a bundle id takes Xcode's defaults`() {
     let project = Project(json: ["project": ["name": "Lantern", "bundleID": "com.example.lantern"]])
     #expect(project.appScheme == "Lantern")

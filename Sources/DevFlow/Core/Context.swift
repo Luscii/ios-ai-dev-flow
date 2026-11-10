@@ -148,9 +148,11 @@ public struct Context: Sendable {
 
   /// dev-flow's own vault folder on this computer, where a run's review logs the framework's findings from any
   /// project: DEV_FLOW_FRAMEWORK_VAULT in the settings file, a whole path from / or ~/, ~/ read from HOME. Nil when it
-  /// names none
+  /// names none. The same line in the clone's .dev/.env wins whatever its value, an empty one included, so a clone
+  /// that names its own folder never logs in the computer's
   var frameworkVault: String? {
-    Self.setting("DEV_FLOW_FRAMEWORK_VAULT", in: settingsFile).flatMap { folder in
+    let name = "DEV_FLOW_FRAMEWORK_VAULT"
+    return (Self.setting(name, in: vaultFile) ?? Self.setting(name, in: settingsFile)).flatMap { folder in
       folder.hasPrefix("~/") ? "\(home)\(folder.dropFirst())" : folder.hasPrefix("/") ? folder : nil
     }
   }

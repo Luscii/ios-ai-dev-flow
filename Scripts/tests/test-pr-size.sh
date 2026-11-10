@@ -175,6 +175,58 @@ check "failed diff fails in working-tree mode" 1 - ./Scripts/pr-size.sh
 check "pre-push rejects when the diff fails" 1 - push "$(git rev-parse HEAD)"
 unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 
+# A project's size.command gives the count in place of the built-in rules, to pr-size and pre-push alike: run from
+# the root with the commit and the base in its environment, it prints the count alone. Here it counts tests too
+# size_command <script's body>: the config's size.command, a script outside what git tracks
+size_command() {
+  printf '#!/bin/bash\n%s\n' "$1" > .git/size.sh
+  jq '.size.command = "bash .git/size.sh"' "$SCRIPTS/tests/config.json" > .dev/config.json
+}
+# expect_text <name> <expected exit> <expected text> <command...>
+expect_text() {
+  local name="$1" expected_exit="$2" expected_text="$3"
+  shift 3
+  local output status
+  output="$("$@" 2>&1)"
+  status=$?
+  if [ "$status" -ne "$expected_exit" ] || ! grep -qF -- "$expected_text" <<< "$output"; then
+    echo "FAIL: $name (exit $status; expected exit $expected_exit and \"$expected_text\")"
+    echo "$output" | sed 's/^/    /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $name"
+  fi
+}
+new_repo
+mkdir -p Kit/Tests/KitTests
+lines 40 > Kit/Sources/Kit/New.swift
+lines 60 > Kit/Tests/KitTests/NewTests.swift
+commit_all "logic and tests"
+check "without a size command, tests don't count" 0 40 ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+size_command 'echo "commit=$DEV_FLOW_SIZE_COMMIT base=$DEV_FLOW_SIZE_BASE in=$PWD" >> .git/size.log
+git diff --numstat "$DEV_FLOW_SIZE_BASE" "${DEV_FLOW_SIZE_COMMIT:-HEAD}" -- "*.swift" | awk "{ total += \$1 } END { print total + 0 }"'
+check "a size command's count is the size, tests included when it counts them" 0 100 ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+expect_text "and the size says the command counted it" 0 "100 / 300 lines counted by size.command" \
+  ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+expect_text "It runs from the root, with the commit and the base in its environment" 0 \
+  "commit=$(git rev-parse HEAD) base=origin/main in=$PWD" cat .git/size.log
+: > .git/size.log
+check "With no commit, it's asked for the working tree" 0 100 ./Scripts/pr-size.sh
+expect_text "with an empty commit" 0 "commit= base=origin/main" cat .git/size.log
+check "pre-push takes the command's count" 0 100 push "$(git rev-parse HEAD)"
+size_command 'echo 501'
+check "A count past the limit fails, as the built-in one does" 1 501 ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+check "and pre-push refuses it" 1 501 push "$(git rev-parse HEAD)"
+size_command 'echo "counting failed" >&2; exit 3'
+expect_text "A size command that fails counts nothing" 1 "size.command (bash .git/size.sh) exited with 3" \
+  ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+expect_text "and pre-push refuses the push" 1 "so the PR size can't be counted" push "$(git rev-parse HEAD)"
+size_command 'echo "about 100 lines"'
+expect_text "One that prints anything but the count counts nothing either" 1 \
+  'printed "about 100 lines", not the count alone' ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+size_command 'true'
+expect_text "nor does one that prints nothing" 1 'printed "", not the count alone' ./Scripts/pr-size.sh
+
 echo ""
 if [ "$failures" -eq 0 ]; then
   echo "All pr-size tests passed"

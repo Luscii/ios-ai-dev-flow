@@ -45,6 +45,9 @@ public enum PublishCommand {
     try ctx.requireCommand("gh")
     let task = try Task.current(ctx)
     var state = try task.load()
+    // The project's PR options, from the config the task started with, as every gate reads it (Docs/fork-options.md)
+    let options = Project(json: state.config)
+    let local = options.prLocalReport
     let candidate = state.lastCandidate
     let candidateID = candidate["id"].int ?? 0
     let commit = candidate["commit"].string ?? ""
@@ -82,14 +85,16 @@ public enum PublishCommand {
     if ticket.isEmpty, let recorded {
       ticket = recorded
     }
-    var problems = PublishLint.title(title)
+    var problems = PublishLint.title(title, pattern: options.prTitle)
     if title.isEmpty, pr.isEmpty == false {
       let current = ctx.capture(["gh", "pr", "view", pr, "--json", "title", "--jq", ".title"], errorOutput: .terminal)
       guard current.succeeded else {
         throw Failure("Couldn't read PR #\(pr)'s title from GitHub, so nothing was pushed or changed. Run this again.")
       }
 
-      problems += PublishLint.title(current.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
+      problems += PublishLint.title(
+        current.stdout.trimmingCharacters(in: .whitespacesAndNewlines), pattern: options.prTitle,
+      )
     }
     try refuse(problems)
     // A branch that doesn't merge cleanly into origin/main is neither pushed nor published
@@ -187,16 +192,7 @@ public enum PublishCommand {
     }
     if keeps {
       // The report's image lines, as gh rewrote them to the uploaded files
-      var report = false
-      for line in current.split(separator: "\n").map(String.init) {
-        if line == reportStart {
-          report = true
-        } else if line == reportEnd {
-          report = false
-        } else if report, line.hasPrefix("![") {
-          images += line + "\n\n"
-        }
-      }
+      images += split(current, local: local).owned.filter { $0.hasPrefix("![") }.map { $0 + "\n\n" }.joined()
       if images.isEmpty {
         throw Failure(
           "PR #\(pr) shows no screenshots of candidate \(candidateID). Choose them: --screenshot <capture id>. See: evidence.sh list --candidate \(commit)"
@@ -205,21 +201,9 @@ public enum PublishCommand {
       Log.info("PR #\(pr) keeps the screenshots it shows of candidate \(candidateID)")
     }
 
-    var kept: [String] = []
-    var skipping = false
-    for line in base.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-      if line == reportStart {
-        skipping = true
-      }
-      if skipping == false {
-        kept.append(line)
-      }
-      if line == reportEnd {
-        skipping = false
-      }
-    }
-    // The report quotes the review's words, which mustn't break the body's rules either
-    let report = try report(state, images: images, size: size).map(PublishLint.neutralize)
+    let kept = split(base, local: local).kept
+    // The report quotes the review's words, which mustn't break the body's rules either. A local one holds no images
+    let report = try report(state, images: local ? "" : images, size: size).map(PublishLint.neutralize)
     // The body's closing attribution stays its last line, after the report
     var sections = trim(kept)
     var attribution: [String] = []
@@ -227,8 +211,8 @@ public enum PublishCommand {
       attribution = ["", last]
       sections = trim(sections.dropLast())
     }
-    let text =
-      (sections + [""] + [reportStart] + trim(report) + [reportEnd] + attribution).joined(separator: "\n") + "\n"
+    let block = local ? localSections(state, images: images) : [reportStart] + trim(report) + [reportEnd]
+    let text = (sections + (block.isEmpty ? [] : [""] + block) + attribution).joined(separator: "\n") + "\n"
     // The body as GitHub will get it: its sections against the template and the candidate, and all of it against
     // what never goes on a PR. The Flags rule reads the flags the task's config names, as the gates read theirs
     let flags = try flagChanges(ctx, config: state.config, commit: commit)
@@ -236,9 +220,19 @@ public enum PublishCommand {
       size: size, ticket: state.ticket.map { $0.isEmpty ? "" : noteName($0) },
       schema: state.classifiedRisks.contains("schema"), flags: flags,
     )
+    // The project's attribution patterns, over the body and each commit's message since origin/main
+    let commits = options.prAttribution.isEmpty ? [] : ctx.gitOutput(["rev-list", "origin/main..\(commit)"]).lines
+    let attributed =
+      PublishLint.attribution(text, patterns: options.prAttribution, what: "The body")
+      + commits.filter { $0.isEmpty == false }.flatMap { sha in
+        PublishLint.attribution(
+          ctx.git(["show", "-s", "--format=%B", sha]) ?? "", patterns: options.prAttribution,
+          what: "Commit \(sha.prefix(7))'s message",
+        )
+      }
     try refuse(
       PublishLint.body(sections.joined(separator: "\n"), template: template(ctx), facts: facts)
-        + PublishLint.forbidden(text)
+        + PublishLint.forbidden(text) + (NSOrderedSet(array: attributed).array as? [String] ?? attributed)
     )
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
     // The PR stage's start, saved right before the push, the first thing that changes
@@ -263,6 +257,7 @@ public enum PublishCommand {
       arguments = [
         "gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body-file", "body.md",
       ]
+      arguments += options.prDraft ? ["--draft"] : []
     } else {
       arguments = ["gh", "pr", "edit", pr]
       if title.isEmpty == false {
@@ -277,21 +272,29 @@ public enum PublishCommand {
     }
 
     pr = String(url.split(separator: "/").last ?? "")
+    let review = "\(ctx.root)/\(Project.folder)/review/\(pr)"
+    // A local report is kept for the developer's review. One that can't be written leaves the publication
+    // incomplete, as a failed attachment does
+    var reported = true
+    if local {
+      try? FileManager.default.createDirectory(atPath: review, withIntermediateDirectories: true)
+      let file = trim(report).joined(separator: "\n") + "\n"
+      reported = (try? file.write(toFile: "\(review)/report.md", atomically: true, encoding: .utf8)) != nil
+    }
     // A PR whose attachments partly failed is still saved, so the next run updates it rather than opening
     // another, and gets the same housekeeping, since the candidate is pushed either way
-    try task.update { try $0.published(number: Int(pr) ?? 0, url: url, complete: published.succeeded) }
+    try task.update { try $0.published(number: Int(pr) ?? 0, url: url, complete: published.succeeded && reported) }
 
     // GitHub can be slow to show the push, which mark-viewed waits for: its failure is reported once the review
-    // material is written, since the PR is published either way
+    // material is written, since the PR is published either way. A project can turn the ticks off
     var unviewed: Error?
     do {
-      try MarkViewedCommand.run([pr], ctx: ctx)
+      try options.prViewed ? MarkViewedCommand.run([pr], ctx: ctx) : ()
     } catch {
       unviewed = error
     }
     // The captures' page is the candidate's: an earlier candidate's goes, and only one that changes a screen gets
     // its own, for the developer and the PR's reviewer
-    let review = "\(ctx.root)/\(Project.folder)/review/\(pr)"
     try? FileManager.default.removeItem(atPath: "\(review)/index.html")
     try? FileManager.default.removeItem(atPath: "\(review)/captures")
     let visual = candidate["ui"]["applies"].bool == true
@@ -313,6 +316,11 @@ public enum PublishCommand {
     }
     if published.succeeded == false {
       throw Failure("PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it.")
+    }
+    if reported == false {
+      throw Failure(
+        "PR #\(pr) is published, but its report couldn't be written to \(review)/report.md. Run this again to update it."
+      )
     }
     if let unviewed {
       FlowCommand.report(unviewed)
@@ -336,6 +344,8 @@ public enum PublishCommand {
   /// The report's place in the PR's body, so an update replaces it and keeps the rest
   static let reportStart = "<!-- local-review:start -->"
   static let reportEnd = "<!-- local-review:end -->"
+  /// With a local report, the sections publish writes after the body's own, which a template mustn't use
+  static let localHeadings = (screenshots: "## Screenshots", followUps: "## Follow-ups")
 
   static let usage = """
     Usage: publish.sh [--title <title>] [--body <file>] [--screenshot <capture id>[#<alt text>]]...
@@ -492,6 +502,49 @@ public enum PublishCommand {
     if images.isEmpty == false {
       lines += ["", "**Screenshots** of candidate \(candidate["id"].int ?? 0):", ""]
       lines += images.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+    return lines
+  }
+
+  /// A body's own lines, and publish's: the report between its markers, and with a local report the sections under
+  /// publish's two headings, each up to the next heading or the body's closing attribution
+  static func split(_ body: String, local: Bool) -> (kept: [String], owned: [String]) {
+    var kept: [String] = []
+    var owned: [String] = []
+    var report = false
+    var section = false
+    for line in body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+      if line.hasPrefix("## ") || line.hasPrefix("🤖 Generated with") {
+        section = local && [localHeadings.screenshots, localHeadings.followUps].contains(line)
+      }
+      report = report || line == reportStart
+      if report || section {
+        owned.append(line)
+      } else {
+        kept.append(line)
+      }
+      report = report && line != reportEnd
+    }
+    return (kept, owned)
+  }
+
+  /// With a local report, what publish writes after the body's sections: the chosen screenshots, and each finding
+  /// neither fixed nor decided as a follow-up, in plain words that name no reviewer or model
+  static func localSections(_ state: TaskState, images: String) -> [String] {
+    var lines: [String] = []
+    if images.isEmpty == false {
+      lines += [localHeadings.screenshots, ""]
+      lines += trim(images.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
+    }
+    let deferred = state.json["findings"].elements.filter {
+      $0["status"].string != "fixed" && ["accept", "reject"].contains($0["decision"]["kind"].string ?? "") == false
+    }
+    if deferred.isEmpty == false {
+      lines += (lines.isEmpty ? [] : [""]) + [localHeadings.followUps, ""]
+      lines += deferred.map {
+        let line = "- `\($0["location"].string ?? "")`: \($0["evidence"].string ?? "") \($0["remedy"].string ?? "")"
+        return PublishLint.neutralize(line.replacing("\n", with: " "))
+      }
     }
     return lines
   }

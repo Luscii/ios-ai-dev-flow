@@ -5,6 +5,16 @@ import Testing
 /// configs named it before 1.6.0. Scripts/tests/test-install.sh and test-merged.sh run it through config, doctor
 /// and merged, from a worktree too
 struct VaultTests {
+  /// A checkout whose computer names dev-flow's folder in its settings file, with the clone's .dev/.env given
+  static func frameworkVault(file: String?) -> String? {
+    let fixture = Fixture()
+    fixture.write("home/.config/dev-flow/settings", "DEV_FLOW_FRAMEWORK_VAULT=/Volumes/Notes/dev-flow\n")
+    if let file {
+      fixture.write(".dev/.env", file)
+    }
+    return fixture.context.frameworkVault
+  }
+
   /// A checkout outside any repository, with the vault file and the config's project.vault given
   static func context(file: String?, vault: String? = nil, environment: [String: String] = [:]) -> Context {
     let fixture = Fixture()
@@ -13,6 +23,19 @@ struct VaultTests {
       fixture.write(".dev/.env", file)
     }
     return fixture.context.with(environment.merging(["HOME": "/Users/someone"]) { $1 })
+  }
+
+  @Test func `the clone's DEV_FLOW_FRAMEWORK_VAULT wins over the computer's, which a clone without the line uses`() {
+    #expect(Self.frameworkVault(file: "DEV_FLOW_FRAMEWORK_VAULT=/Volumes/Work/fork\n") == "/Volumes/Work/fork")
+    #expect(Self.frameworkVault(file: nil) == "/Volumes/Notes/dev-flow")
+    #expect(Self.frameworkVault(file: "DEV_FLOW_VAULT=/Volumes/Work/app\n") == "/Volumes/Notes/dev-flow")
+  }
+
+  @Test(arguments: [
+    "DEV_FLOW_FRAMEWORK_VAULT=", #"DEV_FLOW_FRAMEWORK_VAULT="""#, "DEV_FLOW_FRAMEWORK_VAULT=Notes/fork",
+  ])
+  func `a clone's line that names no whole path names no folder, and never falls back to the computer's`(line: String) {
+    #expect(Self.frameworkVault(file: line + "\n") == nil)
   }
 
   @Test func `the file's DEV_FLOW_VAULT is the vault, with a leading ~ from HOME`() {

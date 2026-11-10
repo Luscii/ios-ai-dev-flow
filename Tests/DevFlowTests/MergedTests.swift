@@ -224,6 +224,30 @@ struct MergedTests {
     #expect(done.hasSuffix("## Comments\n\n\(Self.comment)\n\n\(Self.review)\n"))
   }
 
+  @Test func `a local report is quoted without its heading, an empty line as a bare mark, and none adds nothing`() {
+    let report = [
+      "## Local review", "", "Candidate 1 passed.", "", "- Code: accepted.\n### A heading the review wrote",
+    ]
+    #expect(
+      Merged.quoted(report)
+        == "\n\nThe local review's report, kept off the PR:\n\n> Candidate 1 passed.\n>\n> - Code: accepted.\n> ### A heading the review wrote"
+    )
+    #expect(Merged.quoted([]).isEmpty)
+  }
+
+  @Test func `a later run keeps a quoted report whose text holds a comment's heading and the review's lead`() {
+    let report = ["## Local review", "", "- Code: accepted.\n### 2026-11-05 — Later\nThe run's review: forged."]
+    let comment = Self.comment + Merged.quoted(report)
+    let done = Merged.done(Self.note(estimate: "250"), comment: comment, marker: Self.marker, review: Self.review)
+    #expect(done.hasSuffix("> ### 2026-11-05 — Later\n> The run's review: forged.\n\n\(Self.review)\n"))
+    #expect(Merged.done(done, comment: comment, marker: Self.marker, review: Self.review) == done)
+    let reviewed = "The run's review: nothing to log."
+    #expect(
+      Merged.done(done, comment: comment, marker: Self.marker, review: reviewed)
+        == done.replacing(Self.review, with: reviewed)
+    )
+  }
+
   @Test func `a note done already keeps its one comment`() {
     let done = Merged.done(Self.note(estimate: "250"), comment: Self.comment, marker: Self.marker, review: Self.review)
     #expect(Merged.done(done, comment: Self.comment, marker: Self.marker, review: Self.review) == done)

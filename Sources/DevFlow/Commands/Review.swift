@@ -289,8 +289,9 @@ struct Review {
 
   /// A fresh environment, as in a new terminal, so the reviewer never inherits the owning session's: HOME, PATH,
   /// USER, LOGNAME, SHELL, TMPDIR and LANG, and each variable DEV_FLOW_REVIEWER_ENV in the main checkout's .dev/.env
-  /// names, by spaces or commas, with its value in this shell. The listing of Codex's MCP servers and doctor's
-  /// sign-in checks run in it too, so they see the configuration the reviewer will
+  /// names, by spaces or commas, with its value in this shell, or as NAME=value the value given, a leading ~/ read
+  /// from HOME, whatever this shell has. The listing of Codex's MCP servers and doctor's sign-in checks run in it
+  /// too, so they see the configuration the reviewer will
   static func environment(_ ctx: Context) -> [String: String] {
     let user = ctx.environment["USER"] ?? ctx.capture(["id", "-un"]).text
     var environment = [
@@ -300,8 +301,13 @@ struct Review {
       "LANG": ctx.environment["LANG"] ?? "en_US.UTF-8",
     ]
     // A name this shell doesn't set adds nothing, and keeps a default
-    for name in (ctx.setting("DEV_FLOW_REVIEWER_ENV") ?? "").split(whereSeparator: { $0 == " " || $0 == "," }) {
-      environment[String(name)] = ctx.environment[String(name)] ?? environment[String(name)]
+    for entry in (ctx.setting("DEV_FLOW_REVIEWER_ENV") ?? "").split(whereSeparator: { $0 == " " || $0 == "," }) {
+      let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+      if parts.count == 2 {
+        environment[parts[0]] = parts[1].hasPrefix("~/") ? "\(ctx.home)\(parts[1].dropFirst())" : parts[1]
+      } else {
+        environment[parts[0]] = ctx.environment[parts[0]] ?? environment[parts[0]]
+      }
     }
     return environment
   }
