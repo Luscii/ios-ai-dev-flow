@@ -63,10 +63,14 @@ jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name
 # A fake gh, so nothing reaches GitHub. It records each call's arguments, and for a create or an edit, its
 # body and whether each attachment is there for it to upload. For the mark-viewed step it answers the PR's
 # head and an empty file list, recording the PR asked about in viewed.log. $TMP/fake holds its switches:
-# no-attach for a gh too old to attach images, attach-fails for an upload that fails, behind for a PR whose head
+# no-attach for a gh too old to attach images, attach-fails for an upload that fails, create-fails for a gh that
+# publishes nothing, behind for a PR whose head
 # GitHub doesn't show the push in yet, and open-pr, the number of the branch's open PR, and title, the PR's title.
+# repos.log keeps the repository each call was told to run on, GH_REPO, or none.
+unset GH_REPO
 cat > "$TMP/bin/gh" <<EOF
 #!/bin/bash
+echo "\${GH_REPO:-none} \$1 \$2" >> "$TMP/repos.log"
 case "\$*" in
   --version) echo "gh version 2.86.0 (2026-01-21)" ;;
   *--help)
@@ -84,6 +88,7 @@ case "\$*" in
     for arg in "\$@"; do case "\$arg" in number=*) echo "\${arg#number=}" >> "$TMP/viewed.log" ;; esac; done
     ;;
   "pr create"* | "pr edit"*)
+    if [ -e "$TMP/fake/create-fails" ]; then echo "pull request create failed: Head ref must be a branch" >&2; exit 1; fi
     echo "\$*" >> "$TMP/calls.log"
     while [ "\$#" -gt 0 ]; do
       case "\$1" in
@@ -806,6 +811,44 @@ expect "An approval a check records under task.sh check survives the check's own
   -a "$(state '.sizeApprovals // [] | length')" = "1" \
   -a "$(state '[.checks[] | select(.name == "check") | .status] | last')" = "passed"
 git -C "$REPO" reset --quiet --hard "$BEFORE"
+
+# In a clone with another remote beside origin, as a fork's has its upstream, gh would take that remote's
+# repository, so every gh call is told origin's. The stand-in's origin takes a GitHub URL, which a stand-in ssh
+# serves from the bare repository. Until then, with only origin, no call was told a repository
+expect "A clone with only origin leaves gh to find its repository" test -z "$(grep -v "^none " "$TMP/repos.log")"
+mkdir -p "$TMP/github/example" && ln -s "$TMP/origin.git" "$TMP/github/example/summit-ios.git"
+printf '#!/bin/bash\ncommand="${@: -1}"\ncd "%s" && eval "git ${command#git-}"\n' "$TMP/github" > "$TMP/bin/ssh"
+chmod +x "$TMP/bin/ssh"
+git -C "$REPO" config core.sshCommand "$TMP/bin/ssh"
+reset
+to_s8 "[]" "[]" --no-ui
+git -C "$REPO" remote set-url origin git@github.com:example/summit-ios.git
+git -C "$REPO" remote add upstream git@github.com:example/upstream-ios.git
+rm "$TMP/repos.log"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "With an upstream remote, the PR opens in origin's repository, where the branch was pushed" test "$status" -eq 0 \
+  -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$(git -C "$REPO" rev-parse HEAD)" \
+  -a "$(grep -c "^github.com/example/summit-ios pr create$" "$TMP/repos.log")" = "1" \
+  -a -z "$(grep -v "^github.com/example/summit-ios " "$TMP/repos.log")"
+output="$(publish)"
+status=$?
+expect "And a second run updates that PR there, as its files are ticked there" test "$status" -eq 0 \
+  -a "$(grep -c "^github.com/example/summit-ios pr edit$" "$TMP/repos.log")" = "1" \
+  -a "$(grep -c "^github.com/example/summit-ios api graphql$" "$TMP/repos.log")" = "2" \
+  -a -z "$(grep -v "^github.com/example/summit-ios " "$TMP/repos.log")"
+git -C "$REPO" remote remove upstream
+git -C "$REPO" remote set-url origin "$TMP/origin.git"
+
+# A gh that publishes nothing is refused with gh's own words as the cause
+reset
+to_s8 "[]" "[]" --no-ui
+touch "$TMP/fake/create-fails"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A gh that opens no PR is refused, with gh's own error as the cause" test "$status" -eq 1 \
+  -a -n "$(grep -F "gh didn't publish the candidate: pull request create failed: Head ref must be a branch" <<< "$output")" \
+  -a "$(state '(.stages[] | select(.id == "PR")) | .status')" != "completed"
 
 # A branch that conflicts with origin/main, as publish fetches it, is neither pushed nor published
 reset

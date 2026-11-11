@@ -35,6 +35,30 @@ extension Context {
     (git(arguments) ?? "").split(separator: "\0").map(String.init)
   }
 
+  /// The environment gh runs with. In a clone with another remote beside origin, gh may take that one's repository
+  /// as the one its calls are about, as it does a fork's `upstream`, so GH_REPO names origin's, the one publish
+  /// pushes to. A clone with only origin, or an origin whose URL names no repository, leaves gh to find it as it does
+  internal var githubEnvironment: [String: String] {
+    guard (git(["remote"]) ?? "").contains("\n"), let url = git(["remote", "get-url", "origin"]),
+      let repository = Self.githubRepository(url)
+    else {
+      return environment
+    }
+
+    var environment = environment
+    environment["GH_REPO"] = repository
+    return environment
+  }
+
+  /// HOST/OWNER/REPO, as gh's GH_REPO takes it, from a remote's URL with a scheme (https://github.com/owner/repo,
+  /// ssh://git@github.com/owner/repo.git) or in ssh's short form (git@github.com:owner/repo.git). Nil for a path
+  internal static func githubRepository(_ url: String) -> String? {
+    let match =
+      url.wholeMatch(of: #/[a-z+]+://(?:[^@/]+@)?([^:/]+)(?::[0-9]+)?/([^/]+)/([^/]+?)(?:\.git)?/?/#)
+      ?? url.wholeMatch(of: #/(?:[^@/]+@)?([^:/]+):([^/]+)/([^/]+?)(?:\.git)?/?/#)
+    return match.map { "\($0.1)/\($0.2)/\($0.3)" }
+  }
+
   /// The branch the worktree is on, or nil on a detached HEAD
   public var currentBranch: String? {
     guard let branch = git(["branch", "--show-current"]), branch.isEmpty == false else {

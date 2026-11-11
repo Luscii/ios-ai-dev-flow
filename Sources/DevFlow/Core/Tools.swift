@@ -86,11 +86,14 @@ extension Context {
     Shell.stream(arguments, in: directory, environment: environment, output: output, errorOutput: errorOutput)
   }
 
-  /// A tool's output, read whole
+  /// A tool's output, read whole. gh runs on origin's repository (githubEnvironment)
   public func capture(
     _ arguments: [String], in directory: String? = nil, errorOutput: Shell.ErrorOutput = .capture,
   ) -> Output {
-    Shell.capture(arguments, in: directory, environment: environment, errorOutput: errorOutput)
+    Shell.capture(
+      arguments, in: directory, environment: arguments.first == "gh" ? githubEnvironment : environment,
+      errorOutput: errorOutput,
+    )
   }
 
   /// A text file's lines
