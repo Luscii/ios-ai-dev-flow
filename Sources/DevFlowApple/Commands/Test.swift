@@ -139,6 +139,12 @@ public enum TestCommand {
     }
     Log.duration("\(kitList ?? "All") tests", since: start)
     guard code == 0 else {
+      // xcodebuild's log names each failed test, and with parallel testing never why: the run's result bundle does
+      let failures = Xcode.testResults(since: start, ctx).map { Xcode.testFailures(inResults: $0, ctx) } ?? []
+      if failures.isEmpty == false {
+        Log.write("Why the tests failed:")
+        failures.forEach { Log.write("  \($0)") }
+      }
       Log.error("Tests failed (exit code: \(code))")
       throw Exit(code)
     }

@@ -363,4 +363,41 @@ public enum Xcode {
       return "\(file)\(line): \(message)"
     }
   }
+
+  /// The result bundle of the test run that started at the date given: the newest one made since in this
+  /// checkout's DerivedData, where xcodebuild keeps it and its log names it. By when it was made, since reading
+  /// a bundle with xcresulttool modifies it. Nil when the run left none
+  static func testResults(since start: Date, _ ctx: Context) -> String? {
+    guard let folder = derivedDataDirectory(ctx, quiet: true).map({ "\($0)/Logs/Test" }) else {
+      return nil
+    }
+
+    let made = { (path: String) in
+      (try? FileManager.default.attributesOfItem(atPath: path))?[.creationDate] as? Date ?? .distantPast
+    }
+    return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
+      .filter { $0.hasSuffix(".xcresult") }
+      .map { "\(folder)/\($0)" }
+      .filter { made($0) >= start }
+      .max { made($0) < made($1) }
+  }
+
+  /// Why each failed test of a result bundle failed, as Xcode's Report navigator says it: the test, then the
+  /// expectation that failed or the issue recorded, its further lines indented. Empty when the bundle can't be read
+  static func testFailures(inResults path: String, _ ctx: Context) -> [String] {
+    let output = ctx.capture(
+      ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", path], errorOutput: .discard,
+    )
+    guard output.succeeded, let data = output.stdout.data(using: .utf8),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let failures = root["testFailures"] as? [[String: Any]]
+    else {
+      return []
+    }
+
+    return failures.map { failure in
+      let test = failure["testIdentifierString"] as? String ?? failure["testName"] as? String ?? ""
+      return "\(test): \(failure["failureText"] as? String ?? "")".replacing("\n", with: "\n    ")
+    }
+  }
 }
