@@ -819,10 +819,12 @@ status=$?
 expect "A chore's start needs the context the reviewers read" test "$status" -eq 1 \
   -a -n "$(grep -F -- "--context" <<< "$output")"
 
-# The ticket the task works is named at start, ready for an agent, or a chore says it has none
+# The ticket the task works is named at start, ready for an agent and estimated, or a chore says it has none. Its
+# estimate is over the size target, as one the developer approved as one PR is
 reset
-printf -- '---\ndate: 2026-11-03\nstatus: ready-for-agent\n---\n\n# Race splits\n' > "$TMP/race-splits-01.md"
-printf -- '---\nstatus: done\n---\n\n# Race form\n' > "$TMP/race-form-01.md"
+printf -- '---\ndate: 2026-11-03\nstatus: ready-for-agent\nestimate: 380\n---\n\n# Race splits\n' > "$TMP/race-splits-01.md"
+printf -- '---\nstatus: done\nestimate: 250\n---\n\n# Race form\n' > "$TMP/race-form-01.md"
+printf -- '---\nstatus: ready-for-agent\n---\n\n# Race export\n\nestimate: 250\n' > "$TMP/race-export-01.md"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md")"
 status=$?
 expect "A start that names no ticket is refused, and saves nothing" test "$status" -eq 1 \
@@ -834,6 +836,12 @@ output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket 
 status=$?
 expect "A ticket that isn't ready for an agent is refused, naming its status" test "$status" -eq 1 \
   -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "status is done, not ready-for-agent" <<< "$output")"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-export-01.md")"
+status=$?
+expect "A ticket whose frontmatter gives no estimate is refused, naming the line to write" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -F "The ticket has no estimate, so it isn't sized yet" <<< "$output")" \
+  -a -n "$(grep -F "write estimate: <counted lines> in its frontmatter: $TMP/race-export-01.md" <<< "$output")"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/missing-01.md")"
 status=$?
 expect "A ticket that isn't a note is refused, saying it needs a note's path" test "$status" -eq 1 \
@@ -852,7 +860,7 @@ expect "A context given by its note's name is refused, naming the path it was re
   -a -n "$(grep -E -- "--context needs a file's path: no file is at /.+/race-splits-spec$" <<< "$output")"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-splits-01.md")"
 status=$?
-expect "A ticket ready for an agent is recorded, and every review gets it" test "$status" -eq 0 \
+expect "A ticket ready for an agent, with its estimate, is recorded, and every review gets it" test "$status" -eq 0 \
   -a "$(state '.ticket')" = "$TMP/race-splits-01.md" -a "$(state '.context | join(" ")')" = "$TMP/race-splits-01.md"
 output="$(flow_from claude --ticket "$TMP/race-form-01.md")"
 status=$?

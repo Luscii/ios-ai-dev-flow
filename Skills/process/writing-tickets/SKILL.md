@@ -70,7 +70,7 @@ Spec: [[<spec-note-name>]]
 ## Comments
 ```
 
-`estimate:` is the ticket's estimate in counted lines, a whole number, from the breakdown the developer approved in step 1. `merged.sh` sets the PR's counted size against it when the PR merges.
+`estimate:` is the ticket's estimate in counted lines, a whole number, from the breakdown the developer approved in step 1. `flow.sh start` refuses a ticket without it, so a ticket is sized, and split when it's too big, before its task starts. `merged.sh` sets the PR's counted size against it when the PR merges.
 
 `status:` is `ready-for-agent`, the only one `flow.sh start` takes. A run's review writes `needs-triage` instead, for a ticket the developer triages first (see [Triaging](#triaging)).
 
