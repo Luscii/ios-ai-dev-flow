@@ -152,7 +152,7 @@ public enum PublishLint {
         )
       } else if none == false, flags.cases == false, flags.gating == false {
         problems.append(
-          "Flags names a flag, but the diff neither adds or removes a \(flags.type) case nor changes a line calling \(flags.gate): write None"
+          "Flags names a flag, but the diff neither adds or removes a \(flags.type) case nor changes a line calling \(flags.gate): write None, and name a flag the work sits behind in How to verify"
         )
       }
     }

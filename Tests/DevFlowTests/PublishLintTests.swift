@@ -170,7 +170,7 @@ struct PublishLintBodyTests {
     toggles.flags?.cases = false
     #expect(
       PublishLint.body(body(flags: "Gates the race form behind `raceForm`"), template: template, facts: toggles) == [
-        "Flags names a flag, but the diff neither adds or removes a Toggle case nor changes a line calling isOn(: write None"
+        "Flags names a flag, but the diff neither adds or removes a Toggle case nor changes a line calling isOn(: write None, and name a flag the work sits behind in How to verify"
       ]
     )
   }
