@@ -40,7 +40,7 @@ extension Context {
   /// pushes to. A clone with only origin, or an origin whose URL names no repository, leaves gh to find it as it does
   internal var githubEnvironment: [String: String] {
     guard (git(["remote"]) ?? "").contains("\n"), let url = git(["remote", "get-url", "origin"]),
-      let repository = Self.githubRepository(url)
+      let repository = Self.githubRepository(url, sshHost: sshHost)
     else {
       return environment
     }
@@ -50,13 +50,27 @@ extension Context {
     return environment
   }
 
+  /// The host ssh connects to for the name a URL gives, which its config may make an alias (Host work, HostName
+  /// github.com), as gh reads a remote's: the hostname `ssh -G` prints, GitHub's own for its ssh.github.com, which
+  /// serves ssh on port 443. The name itself when ssh gives none
+  internal func sshHost(_ name: String) -> String {
+    let host = capture(["ssh", "-G", name], errorOutput: .discard)
+      .lines
+      .first { $0.hasPrefix("hostname ") }
+      .map { String($0.dropFirst("hostname ".count)) }
+    return host == "ssh.github.com" ? "github.com" : host ?? name
+  }
+
   /// HOST/OWNER/REPO, as gh's GH_REPO takes it, from a remote's URL with a scheme (https://github.com/owner/repo,
-  /// ssh://git@github.com/owner/repo.git) or in ssh's short form (git@github.com:owner/repo.git). Nil for a path
-  internal static func githubRepository(_ url: String) -> String? {
-    let match =
-      url.wholeMatch(of: #/[a-z+]+://(?:[^@/]+@)?([^:/]+)(?::[0-9]+)?/([^/]+)/([^/]+?)(?:\.git)?/?/#)
-      ?? url.wholeMatch(of: #/(?:[^@/]+@)?([^:/]+):([^/]+)/([^/]+?)(?:\.git)?/?/#)
-    return match.map { "\($0.1)/\($0.2)/\($0.3)" }
+  /// ssh://git@github.com/owner/repo.git) or in ssh's short form (git@github.com:owner/repo.git), an ssh URL's host
+  /// as sshHost gives it. Nil for a path
+  internal static func githubRepository(_ url: String, sshHost: (String) -> String = { $0 }) -> String? {
+    if let match = url.wholeMatch(of: #/([a-z+]+)://(?:[^@/]+@)?([^:/]+)(?::[0-9]+)?/([^/]+)/([^/]+?)(?:\.git)?/?/#) {
+      let host = String(match.2)
+      return "\(match.1.contains("ssh") ? sshHost(host) : host)/\(match.3)/\(match.4)"
+    }
+    return url.wholeMatch(of: #/(?:[^@/]+@)?([^:/]+):([^/]+)/([^/]+?)(?:\.git)?/?/#)
+      .map { "\(sshHost(String($0.1)))/\($0.2)/\($0.3)" }
   }
 
   /// The branch the worktree is on, or nil on a detached HEAD

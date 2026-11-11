@@ -813,16 +813,17 @@ expect "An approval a check records under task.sh check survives the check's own
 git -C "$REPO" reset --quiet --hard "$BEFORE"
 
 # In a clone with another remote beside origin, as a fork's has its upstream, gh would take that remote's
-# repository, so every gh call is told origin's. The stand-in's origin takes a GitHub URL, which a stand-in ssh
-# serves from the bare repository. Until then, with only origin, no call was told a repository
+# repository, so every gh call is told origin's. The stand-in's origin takes an ssh URL whose host, summit, is an
+# alias of github.com in the config of a stand-in ssh, which serves it from the bare repository. Until then, with
+# only origin, no call was told a repository
 expect "A clone with only origin leaves gh to find its repository" test -z "$(grep -v "^none " "$TMP/repos.log")"
 mkdir -p "$TMP/github/example" && ln -s "$TMP/origin.git" "$TMP/github/example/summit-ios.git"
-printf '#!/bin/bash\ncommand="${@: -1}"\ncd "%s" && eval "git ${command#git-}"\n' "$TMP/github" > "$TMP/bin/ssh"
+printf '#!/bin/bash\n[ "$1" = "-G" ] && { echo "hostname github.com"; exit; }\ncommand="${@: -1}"\ncd "%s" && eval "git ${command#git-}"\n' "$TMP/github" > "$TMP/bin/ssh"
 chmod +x "$TMP/bin/ssh"
 git -C "$REPO" config core.sshCommand "$TMP/bin/ssh"
 reset
 to_s8 "[]" "[]" --no-ui
-git -C "$REPO" remote set-url origin git@github.com:example/summit-ios.git
+git -C "$REPO" remote set-url origin git@summit:example/summit-ios.git
 git -C "$REPO" remote add upstream git@github.com:example/upstream-ios.git
 rm "$TMP/repos.log"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
