@@ -55,7 +55,8 @@ git -C "$REPO" update-ref refs/remotes/origin/main HEAD
 git -C "$REPO" checkout -q -b feat/plain
 
 # The stand-ins, first on the PATH, each recording its call in calls.log. xcodebuild lists a project as Xcode
-# 27.2 does, with its targets and configurations before the schemes in $TMP/schemes, and builds nothing
+# 27.2 does, with its targets and configurations before the schemes in $TMP/schemes, and builds nothing. With
+# $TMP/test-fails, its test run fails as one with a failed test does, leaving the result bundle the file names, if any
 cat > "$TMP/listing" <<'EOF'
 Information about project "Lantern":
     Targets:
@@ -77,6 +78,10 @@ if [ "\${!#}" = "-list" ]; then
   cat "$TMP/listing"
   sed 's/^/        /' "$TMP/schemes"
 fi
+if [ "\$1" = test ] && [ -e "$TMP/test-fails" ]; then
+  [ -s "$TMP/test-fails" ] && rm -rf "\$(cat "$TMP/test-fails")" && mkdir -p "\$(cat "$TMP/test-fails")"
+  exit 65
+fi
 EOF
 # xcrun finds every tool, lists the app's simulator and its test simulator, reads a build with no warning, and its
 # swift-format marks each file it's given once, so a formatted file shows
@@ -89,7 +94,13 @@ case "\$1" in
     [ "\$2 \$3" = "list devices" ] || { echo "unexpected xcrun \$*" >&2; exit 1; }
     cat "$TMP/devices"
     ;;
-  xcresulttool) cat "$TMP/warnings.json" 2> /dev/null || echo '{"warnings": []}' ;;
+  xcresulttool)
+    if [ "\$3" = test-results ]; then
+      cat "$TMP/failures.json"
+    else
+      cat "$TMP/warnings.json" 2> /dev/null || echo '{"warnings": []}'
+    fi
+    ;;
   swift-format)
     for file in "\$@"; do
       case "\$file" in *.swift) grep -qx '// formatted' "\$file" || echo '// formatted' >> "\$file" ;; esac
@@ -233,7 +244,48 @@ expect "A gate build waits for another one in the same checkout" \
 run test.sh
 expect "test.sh runs the app's scheme in Debug on its test simulator, in the scheme's language and region" \
   '[ "$status" -eq 0 ] \
-  && called "xcodebuild test -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=iOS Simulator,id=22222222-2222-4222-8222-222222222222 -parallel-testing-enabled YES"'
+  && called "xcodebuild test -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=iOS Simulator,id=22222222-2222-4222-8222-222222222222 -parallel-testing-enabled YES" \
+  && ! grep -q "^xcrun xcresulttool" "$TMP/calls.log" && ! grep -qF "Why the tests failed" "$TMP/output"'
+
+# A failing run says why each test failed, from the result bundle xcodebuild left in the checkout's DerivedData,
+# which stays where its log names it. An earlier run's bundle is never read
+LOGS="$TMP/home/Library/Developer/Xcode/DerivedData/Lantern-tests/Logs/Test"
+mkdir -p "$LOGS/Test-earlier.xcresult"
+touch -t 202601010000 "$LOGS/Test-earlier.xcresult"
+/usr/libexec/PlistBuddy -c "Add :WorkspacePath string $REPO/Lantern.xcodeproj" "$(dirname "$(dirname "$LOGS")")/info.plist" \
+  > /dev/null
+cat > "$TMP/failures.json" <<'EOF'
+{"failedTests": 2, "testFailures": [
+  {"testName": "The lamp lights", "testIdentifierString": "LampTests/`The lamp lights`()",
+   "failureText": "Expectation failed: problems.isEmpty\nproblems → [\"The wick is wet\"]"},
+  {"testName": "testOld()", "testIdentifierString": "OldTests/testOld()", "failureText": "Issue recorded: No oil"}]}
+EOF
+why_failed() {
+  grep -A4 -xF "Why the tests failed:" "$TMP/output"
+}
+WHY='Why the tests failed:
+  LampTests/`The lamp lights`(): Expectation failed: problems.isEmpty
+    problems → ["The wick is wet"]
+  OldTests/testOld(): Issue recorded: No oil'
+echo "$LOGS/Test-this-run.xcresult" > "$TMP/test-fails"
+run test.sh
+expect "A failing test.sh prints each failed test with its failure text, before its last line" \
+  '[ "$status" -eq 65 ] && [ "$(why_failed | head -n 4)" = "$WHY" ] \
+  && why_failed | tail -n 1 | grep -qF "Tests failed (exit code: 65)" \
+  && called "xcrun xcresulttool get test-results summary --path $LOGS/Test-this-run\.xcresult" \
+  && [ "$(grep -c "^xcrun xcresulttool" "$TMP/calls.log")" -eq 1 ] && [ -d "$LOGS/Test-this-run.xcresult" ]'
+mv "$TMP/bin/xcbeautify" "$TMP/xcbeautify"
+PATH="/usr/bin:/bin:/usr/sbin:/sbin" run test.sh
+mv "$TMP/xcbeautify" "$TMP/bin/xcbeautify"
+expect "It prints them without xcbeautify too" \
+  '[ "$status" -eq 65 ] && grep -qF "xcbeautify not found" "$TMP/output" && [ "$(why_failed | head -n 4)" = "$WHY" ]'
+rm -rf "$LOGS/Test-this-run.xcresult"
+: > "$TMP/test-fails"
+run test.sh
+expect "A failing run that left no result bundle, as one that didn't compile, lists no failure and exits as xcodebuild did" \
+  '[ "$status" -eq 65 ] && ! grep -q "^xcrun xcresulttool" "$TMP/calls.log" \
+  && ! grep -qF "Why the tests failed" "$TMP/output" && grep -qF "Tests failed (exit code: 65)" "$TMP/output"'
+rm -rf "$TMP/test-fails" "$TMP/home/Library/Developer/Xcode/DerivedData/Lantern-tests"
 
 # --kit reads the Kits with tests from a Tuist manifest, which this project doesn't have
 run test.sh --kit Lantern
