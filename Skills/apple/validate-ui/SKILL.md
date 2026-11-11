@@ -128,7 +128,20 @@ screencapture -o -l "$W" <screenshots>/mac-<what>.png    # Screen Recording
 osascript -e "tell application \"System Events\" to tell (first process whose unix id is $P) to set size of window 1 to {700, 600}"
 ```
 
-Check the default window size, a narrow one, the sidebar collapsed where the screen has one, and the menus and keyboard shortcuts the change touches, which System Events clicks and presses in that process (`click menu item …`, `keystroke …`). Keep the screenshots as the simulator's, with `./Scripts/evidence.sh add simulator <image>... --caption "<what it shows, on the Mac>" --sources <path>...`. The app shows the Mac's own appearance, and no step switches the developer's whole Mac. On a Mac in dark, a launch argument gives the running app in light, which shows what a preview can't, such as the app's accent color: quit the instance `run.sh` opened (`kill "$P"`), open the bundle again with the argument after the app's others, `open -n "$A" --args -NSRequiresAquaSystemAppearance YES`, and find `P` and `W` again. No argument gives dark on a Mac in light, where `-AppleInterfaceStyle Dark` leaves the app in light (macOS 27.2), so that direction is checked in previews rendered on the Mac (see Previews first).
+Check the default window size, a narrow one, the sidebar collapsed where the screen has one, and the menus and keyboard shortcuts the change touches. System Events clicks a menu in that process (`click menu item …`), but a `keystroke` or `key code` goes to the frontmost app, whichever process the `tell` names, and with other sessions on the Mac another app can take the front between two steps. So each key goes in one `osascript` call that sets the app frontmost, checks that it is, and only then sends the key, and answers the frontmost app's name when another app is:
+
+```bash
+osascript -e "tell application \"System Events\"
+  set frontmost of (first process whose unix id is $P) to true
+  delay 0.6
+  set f to first process whose frontmost is true
+  if unix id of f is not $P then return \"NOT FRONT: \" & name of f
+  key code 123 using command down   -- ⌘←
+  return \"sent\"
+end tell"
+```
+
+Check each key's result, such as the window's title, before the next, and send again a key that answered `NOT FRONT`. Keep the screenshots as the simulator's, with `./Scripts/evidence.sh add simulator <image>... --caption "<what it shows, on the Mac>" --sources <path>...`. The app shows the Mac's own appearance, and no step switches the developer's whole Mac. On a Mac in dark, a launch argument gives the running app in light, which shows what a preview can't, such as the app's accent color: quit the instance `run.sh` opened (`kill "$P"`), open the bundle again with the argument after the app's others, `open -n "$A" --args -NSRequiresAquaSystemAppearance YES`, and find `P` and `W` again. No argument gives dark on a Mac in light, where `-AppleInterfaceStyle Dark` leaves the app in light (macOS 27.2), so that direction is checked in previews rendered on the Mac (see Previews first).
 
 ## Checklist for a UI validation pass
 
