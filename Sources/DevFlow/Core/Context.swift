@@ -40,7 +40,7 @@ public struct Context: Sendable {
   /// the vault file and the config's project.vault, as configs named it before 1.6.0. A leading ~/ reads from
   /// HOME. Nil when neither gives one
   public var vault: String? {
-    let folder = [Self.setting("DEV_FLOW_VAULT", in: vaultFile), project.vault]
+    let folder = [Self.setting("DEV_FLOW_VAULT", in: vaultFile)?.value, project.vault]
       .compactMap(\.self)
       .first { $0.hasPrefix("/") || $0.hasPrefix("~/") }
     return folder.map { $0.hasPrefix("~/") ? "\(home)\($0.dropFirst())" : $0 }
@@ -88,6 +88,11 @@ public struct Context: Sendable {
       return root
     }
     return try? FileManager.default.destinationOfSymbolicLink(atPath: frameworkLink)
+  }
+
+  /// The file this computer keeps dev-flow's own settings in, outside any project, as git keeps its global config
+  public var settingsFile: String {
+    "\(home)/.config/dev-flow/settings"
   }
 
   /// The Scripts folder the bootstrap named in DEV_FLOW_SCRIPTS, or Scripts under the current folder, and the root
@@ -140,12 +145,13 @@ public struct Context: Sendable {
     return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
   }
 
-  // MARK: Internal
-
-  /// The file this computer keeps dev-flow's own settings in, outside any project, as git keeps its global config
-  var settingsFile: String {
-    "\(home)/.config/dev-flow/settings"
+  /// The last value this computer's settings file gives the name, with the number of the line that gives it, for
+  /// a refusal to name. Nil when the file is missing or never names it
+  public func computerSetting(_ name: String) -> (value: String, line: Int)? {
+    Self.setting(name, in: settingsFile)
   }
+
+  // MARK: Internal
 
   /// dev-flow's own vault folder on this computer, where a run's review logs the framework's findings from any
   /// project: DEV_FLOW_FRAMEWORK_VAULT in the settings file, a whole path from / or ~/, ~/ read from HOME. Nil when it
@@ -153,7 +159,7 @@ public struct Context: Sendable {
   /// that names its own folder never logs in the computer's
   var frameworkVault: String? {
     let name = "DEV_FLOW_FRAMEWORK_VAULT"
-    return (Self.setting(name, in: vaultFile) ?? Self.setting(name, in: settingsFile)).flatMap { folder in
+    return (Self.setting(name, in: vaultFile) ?? Self.setting(name, in: settingsFile)).map(\.value).flatMap { folder in
       folder.hasPrefix("~/") ? "\(home)\(folder.dropFirst())" : folder.hasPrefix("/") ? folder : nil
     }
   }
@@ -166,18 +172,19 @@ public struct Context: Sendable {
   /// A line of this clone's .dev/.env, the vault's file, or nil when it's missing or empty: how this computer
   /// runs a family's models, for one (Agents)
   func setting(_ name: String) -> String? {
-    Self.setting(name, in: vaultFile).flatMap { $0.isEmpty ? nil : $0 }
+    Self.setting(name, in: vaultFile).flatMap { $0.value.isEmpty ? nil : $0.value }
   }
 
   // MARK: Private
 
   /// The last value a file of NAME=value lines gives the name, with the spaces around it and one matching pair of
-  /// outer quotes dropped, so a command keeps its own quoting. Other lines, comments among them, don't name it. Nil
-  /// when the file is missing or never names it
-  private static func setting(_ name: String, in file: String) -> String? {
+  /// outer quotes dropped, so a command keeps its own quoting, and that line's number. Other lines, comments among
+  /// them, don't name it. Nil when the file is missing or never names it
+  private static func setting(_ name: String, in file: String) -> (value: String, line: Int)? {
     let text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
     return text.components(separatedBy: .newlines)
-      .compactMap { line in
+      .enumerated()
+      .compactMap { index, line in
         let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == name else {
           return nil
@@ -185,9 +192,9 @@ public struct Context: Sendable {
 
         let value = parts[1].trimmingCharacters(in: .whitespaces)
         if value.count > 1, let quote = value.first, "\"'".contains(quote), value.last == quote {
-          return String(value.dropFirst().dropLast())
+          return (String(value.dropFirst().dropLast()), index + 1)
         }
-        return value
+        return (value, index + 1)
       }
       .last
   }

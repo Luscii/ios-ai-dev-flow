@@ -514,6 +514,26 @@ expect "and accepts Scripts/verify-ui.sh by convention, saying so" \
   '[ "$status" -eq 0 ] && grep -q "verify-ui: ./Scripts/verify-ui.sh (convention)" <<< "$output"'
 rm "$PROJECT/Scripts/verify-ui.sh"
 git -C "$PROJECT" checkout --quiet .
+# The idle step is optional: doctor warns an app without it, whose simulators would stay booted, and no other
+output="$(dev doctor)"
+status=$?
+expect "doctor warns an app with no idle step, with the line to give, and still passes" '[ "$status" -eq 0 ] \
+  && grep -q "No idle step, so a task.s simulators stay booted once its check ends: give steps.idle in .dev/config.json, \"./Scripts/simulators.sh shutdown\"" <<< "$output" \
+  && grep -q "idle: none; Scripts/idle.sh by convention when it exists" <<< "$output"'
+jq '.steps.idle = "./Scripts/simulators.sh shutdown"' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "With the step, doctor checks its command and warns of nothing" '[ "$status" -eq 0 ] \
+  && ! grep -q "No idle step" <<< "$output" && grep -q "idle: ./Scripts/simulators.sh shutdown (config)" <<< "$output"'
+jq '.steps.idle = {skip: "This app holds no simulator"}' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "A skip with its reason silences the warning too" '[ "$status" -eq 0 ] && ! grep -q "No idle step" <<< "$output"'
+jq 'del(.steps.idle) | .project.skills = ["process"]' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "A project without the Apple set gets no warning" '! grep -q "No idle step" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .
 # No shim over Scripts/deploy.sh: it's the project's own step
 printf '#!/bin/bash\necho shipped\n' > "$PROJECT/Scripts/deploy.sh" && chmod +x "$PROJECT/Scripts/deploy.sh"
 dev install > /dev/null

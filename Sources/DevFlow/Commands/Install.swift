@@ -1055,6 +1055,15 @@ public enum DoctorCommand {
       Log.info(
         "Steps: \(Steps.names.lazy.map { Steps.describe($0, config: config, ctx: ctx) }.joined(separator: "; "))"
       )
+      // An app's simulators stay booted after a task's check, holding the Mac's memory, unless its idle step
+      // shuts them down. The step is optional, so this warns
+      if ctx.isFramework == false, ctx.project.skills.contains("apple"),
+        Steps.resolve("idle", config: config, ctx: ctx) == .missing
+      {
+        Log.warning(
+          "No idle step, so a task's simulators stay booted once its check ends: give steps.idle in \(Project.configFile), \"./Scripts/simulators.sh shutdown\" or {\"skip\": \"<why>\"}"
+        )
+      }
     }
     if let latest = Framework.latestTag(of: framework, ctx) {
       let note = latest == setup.version ? "the latest" : "the latest tag is \(latest)"

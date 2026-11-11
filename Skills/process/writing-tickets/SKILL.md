@@ -28,13 +28,14 @@ Wait for the developer to approve the breakdown before writing anything.
 
 Size and shape rules (from `Docs/development-process.md`):
 
-- **One ticket is one PR, at 150 lines up to the size target**: estimate from 150 added lines of logic and infrastructure up to the target, which `./Scripts/config.sh size.target` prints: hand-written Swift, scripts, build and tool config, and the development process's files (AGENTS.md, `Docs/development-process.md`, the skills, and the PR template). Tests, demo fixtures (what the config's `size.uncounted` leaves out, such as datasets and the previews' sample data), generated files, localizations, other docs, and assets don't count. Split anything estimated over the target. Code moved into a new type or file counts every moved line as added, so estimate a refactor at the size of what it moves. Estimate from a measured draft rather than a guess: sketch the change, or measure what it touches, and count every added line, comments and blank lines included, as `pr-size.sh` does. A line that changes a word counts whole.
+- **One ticket is one PR, at 150 lines up to the size target**: estimate from 150 added lines of logic and infrastructure up to the target, which `./Scripts/config.sh size.target` prints: hand-written Swift, scripts, build and tool config, and the development process's files (AGENTS.md, `Docs/development-process.md`, the skills, and the PR template). Tests, demo fixtures (what the config's `size.uncounted` leaves out, such as datasets and the previews' sample data), generated files, localizations, other docs, and assets don't count. Split anything estimated over the target. Code moved out of a file that stays, into a new type or file, counts every moved line as added, so estimate a refactor at the size of what it moves. A whole file that moves or is renamed counts only its changed lines, since git reads it as a rename. Estimate from a measured draft rather than a guess: sketch the change, or measure what it touches, and count every added line, comments and blank lines included, as `pr-size.sh` does. A line that changes a word counts whole.
  A PR may still come out bigger than its estimate, up to the limit, `./Scripts/config.sh size.limit`. Below 150, combine the ticket with work in the same area (the same screens or Kits), since every PR carries about an hour of fixed cost whatever its size. A ticket under 150 is fine only when it must land alone: a schema change, an urgent fix, or nothing else nearby.
 - **Bugs**: bugs on the same screen or Kit share one ticket. When you write a bug ticket and an open one covers the same screen or Kit, add the new bug to it instead. An unrelated bug, or an urgent one, gets its own ticket.
 - **Slices are independently mergeable**: each one builds, passes tests, and leaves `main` releasable.
 - **Flags**: if the feature's user-facing work spans more than one ticket, the first ticket that needs it adds the feature's development flag, and its user-facing tickets work behind that flag. The last ticket is "Launch \<feature\>", which deletes the flag.
 - **Schema changes**: each change to the schema of the app's stored data, such as a SwiftData model's, gets its own ticket, which lands early and is final on merge.
 - **Test data**: when the project has datasets (`.dev/datasets.md` lists them), a simulator check's rows come from one. A ticket whose check needs rows no recipe has names the recipe it adds or extends. Recipes are demo fixtures, so they don't count toward its estimate.
+- **A new fixtures folder**: a ticket that adds a folder of demo fixtures the config's `size.uncounted` doesn't name yet is blocked by the PR that adds the folder's line there, an earlier ticket of the breakdown or a chore. The count reads the size rules of the config the task started with, so a line the ticket's own PR adds leaves its folder counted in that PR, and applies from the next task on.
 
 ## 2. Write the ticket notes
 
@@ -70,7 +71,7 @@ Spec: [[<spec-note-name>]]
 ## Comments
 ```
 
-`estimate:` is the ticket's estimate in counted lines, a whole number, from the breakdown the developer approved in step 1. `merged.sh` sets the PR's counted size against it when the PR merges.
+`estimate:` is the ticket's estimate in counted lines, a whole number, from the breakdown the developer approved in step 1. `flow.sh start` refuses a ticket without it, so a ticket is sized, and split when it's too big, before its task starts. `merged.sh` sets the PR's counted size against it when the PR merges.
 
 `status:` is `ready-for-agent`, the only one `flow.sh start` takes. A run's review writes `needs-triage` instead, for a ticket the developer triages first (see [Triaging](#triaging)).
 

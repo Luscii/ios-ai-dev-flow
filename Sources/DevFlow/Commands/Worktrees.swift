@@ -137,8 +137,7 @@ public enum WorktreeCommand {
     }
     // A private layer's worktree has no bootstrap or shim, which git doesn't track: it gets the main checkout's
     // bootstrap, which installs it on its own pin, the thin package its sync brought
-    let layer = Setup.isPrivate(worktree)
-    if layer {
+    if Setup.isPrivate(worktree) {
       guard worktree.fileExists("\(path)/Scripts/Tool/Package.swift") else {
         throw Failure(
           "The worktree is at \(path), but it has no Scripts/Tool/Package.swift, the private layer's thin package. List its files in the main checkout's sync, then: ./Scripts/sync-worktrees.sh \(name.slug), and ./Scripts/dev install there"
@@ -150,22 +149,8 @@ public enum WorktreeCommand {
         try? FileManager.default.copyItem(atPath: "\(main)/Scripts/dev", toPath: "\(path)/Scripts/dev")
       }
     }
-    let shim = { (step: String) in FileManager.default.isExecutableFile(atPath: "\(path)/Scripts/\(step).sh") }
-    // Each step with the command that runs it again. The framework's own repository has no thin package to install
-    var steps: [(name: String, command: [String], again: String)] = []
-    if layer {
-      steps.append(("install", ["\(path)/Scripts/dev", "install"], "./Scripts/dev install"))
-    } else if worktree.isFramework == false, shim("install") {
-      steps.append(("install", ["\(path)/Scripts/install.sh"], "./Scripts/install.sh"))
-    }
-    // worktree.generate, the project's own command, in place of generate.sh --auto
-    if let generate = worktree.project.worktreeGenerate {
-      steps.append(("generate", ["bash", "-c", generate], generate))
-    } else if shim("generate") {
-      steps.append(("generate", ["\(path)/Scripts/generate.sh", "--auto"], "./Scripts/generate.sh"))
-    }
-    for step in steps {
-      guard worktree.run(step.command, in: path) == 0 else {
+    for step in setupSteps(worktree) {
+      guard worktree.run(["bash", "-c", step.command], in: path) == 0 else {
         throw Failure(
           "The worktree is at \(path), but its \(step.name) failed. Once fixed, run it there: \(step.again)"
         )
@@ -175,6 +160,26 @@ public enum WorktreeCommand {
       "Worktree \(path) on \(branch), from origin/main at \(worktree.git(["rev-parse", "--short", "HEAD"]) ?? "")"
     )
     Log.write(path)
+  }
+
+  /// The scripts that finish a worktree's setup once its files are synced, of those it has, each with the command
+  /// that runs it in the worktree and the one that runs it again by hand. The framework's own repository has no thin
+  /// package to install, and a private layer installs with the bootstrap, as it has no shim
+  static func setupSteps(_ ctx: Context) -> [(name: String, command: String, again: String)] {
+    let shim = { (step: String) in FileManager.default.isExecutableFile(atPath: "\(ctx.root)/Scripts/\(step).sh") }
+    var steps: [(name: String, command: String, again: String)] = []
+    if Setup.isPrivate(ctx) {
+      steps.append(("install", "./Scripts/dev install", "./Scripts/dev install"))
+    } else if ctx.isFramework == false, shim("install") {
+      steps.append(("install", "./Scripts/install.sh", "./Scripts/install.sh"))
+    }
+    // worktree.generate, the project's own command, in place of generate.sh --auto
+    if let generate = ctx.project.worktreeGenerate {
+      steps.append(("generate", generate, generate))
+    } else if shim("generate") {
+      steps.append(("generate", "./Scripts/generate.sh --auto", "./Scripts/generate.sh"))
+    }
+    return steps
   }
 
   /// The main checkout, the primary worktree, from the shared git directory, whichever worktree this runs in

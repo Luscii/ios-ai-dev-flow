@@ -29,7 +29,8 @@ The hard rules:
   session's exact model and, when you can read it, its effort: Claude Code gives
   its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given,
   Codex reads both from its config, and neither comes from a settings file. With no way to read the effort, start without it
-  and pass `--effort` to a later run once you know it. A chore with no ticket passes
+  and pass `--effort` to a later run once you know it. The start refuses a ticket whose
+  note isn't `status: ready-for-agent` or gives no `estimate:`. A chore with no ticket passes
   `--no-ticket` and a short note of its why and what done looks like, in a file outside the
   worktree that every review reads, as `--context`. A start
   no agents' hook saw is refused with exit 2: run it again by its script's path, with its
@@ -137,6 +138,7 @@ checkout's setup against the framework version it pins.
 - The flow is the same in every project; this project's own scripts are its steps
   under `steps` in `.dev/config.json`, or `Scripts/<step>.sh` by convention: `check`
   (S5, whose results S8 reads), `verify-ui` (S6, run by `task.sh candidate` for a visual candidate, with
-  its captures taken in), `after-merge` (S10), `validate-release` (S11) and `deploy`
+  its captures taken in), `idle` (in a worktree, once a candidate is recorded and at each stop for the
+  developer, when the project has it), `after-merge` (S10), `validate-release` (S11) and `deploy`
   (S12). A step this project skips says why, and the reviewer sees it. `./Scripts/dev
   deploy` runs the deploy step only when the developer asks for a deploy, never on its own.

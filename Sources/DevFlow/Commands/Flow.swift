@@ -116,6 +116,13 @@ public enum FlowCommand {
             "The ticket's status is \(status ?? "missing"), not ready-for-agent, so no agent starts it: \(ticket)"
           )
         }
+
+        // A ticket is sized before its task starts, so a split is made on its notes, not on a started task
+        guard Merged.estimate(text.replacing("\r\n", with: "\n")) != nil else {
+          throw Failure(
+            "The ticket has no estimate, so it isn't sized yet: estimate it as the writing-tickets skill says, and write estimate: <counted lines> in its frontmatter: \(ticket)"
+          )
+        }
       } else if context.isEmpty {
         throw Failure(
           "Give the reviewers a chore's short note with its why and what done looks like: --context <file>"
@@ -222,6 +229,7 @@ public enum FlowCommand {
             waiting += " The wait on them is recorded, and the command that records their answer ends it."
           }
           Log.warning(waiting)
+          task.idle()
           throw Exit(2)
         }
         Log.write("\(next["say"].string ?? ""). Then run flow.sh again.")
@@ -345,8 +353,8 @@ public enum FlowCommand {
                          [--no-hook --reason <why>]
            flow.sh [--model <id>] [--effort <level>] [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
-    start saves the task with task.sh start, records its ticket, a note whose status is ready-for-agent, or
-    --no-ticket for a chore with none, with its why and what done looks like in a --context file outside the worktree,
+    start saves the task with task.sh start, records its ticket, a note whose status is ready-for-agent and
+    whose estimate: gives its counted lines, or --no-ticket for a chore with none, with its why and what done looks like in a --context file outside the worktree,
     keeps the ticket and the --context files (the spec, decisions) for every review, and checks the tools the
     stages need. It needs the agents' hook of this session's CLI to have stamped its call, or --no-hook to say
     why none did: a CLI without hooks, or the developer's own start. Then, and on every later run, it takes each step

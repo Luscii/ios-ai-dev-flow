@@ -94,7 +94,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - Xcode, for an Apple project, with its MCP server permitted to serve the main checkout: `sudo xcrun mcp-server allow-folder <main checkout> --always`.
 - For an Apple app that ships on the Mac, the permissions the `validate-ui` skill's checks there need, which macOS gives the terminal, the app the agent's shell runs in: Screen Recording, Accessibility, and Automation of System Events, in System Settings › Privacy & Security, where Accessibility's list is Device Control and Data Access, called Accessibility on earlier macOS.
 - `mise` (`brew install mise`), which installs the tools a project pins.
-- `gh`, signed in: `gh auth login`.
+- `gh`, signed in: `gh auth login`. A clone with another remote beside `origin`, such as a fork's `upstream`, needs no `gh repo set-default`: the flow names `origin`'s repository to `gh`.
 - The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's by default. A family another CLI runs needs two lines in the main checkout's `.dev/.env`, `DEV_FLOW_SHELL_<FAMILY>` and `DEV_FLOW_REVIEW_<FAMILY>` (see "Reviews" in `Docs/development-process.md`).
 - Anything a reviewer's CLI needs beyond the clean environment a review runs it in, such as a proxy or its config folder: the variables' names in the main checkout's `.dev/.env`, separated by spaces or commas, such as `DEV_FLOW_REVIEWER_ENV="HTTPS_PROXY NO_PROXY CODEX_HOME"`. `dev doctor` checks the reviewers' sign-in with them.
 - The CLI `wt.sh` starts a picked worktree's session in, when it isn't Claude Code: `DEV_FLOW_SESSION=<command>` in the main checkout's `.dev/.env`, such as `DEV_FLOW_SESSION=codex`. It runs with `bash -c` in the worktree, with the session's name in `DEV_FLOW_SESSION_NAME`.
@@ -102,6 +102,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.
 - Optionally, dev-flow's own vault folder, where a run's review logs dev-flow's findings from any project, once per computer in `~/.config/dev-flow/settings`: `DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow`, a whole path from `/` or `~/`. Without it, those findings go in the project's backlog. `dev config frameworkVault` prints it, and `dev doctor` notes when it's missing.
+- Optionally, how many booted simulators this Mac takes across every project's sessions, once per computer in the same file: `DEV_FLOW_SIMULATORS=4`, a whole number from 1 up. Without it, the limit is the Mac's memory in GB over 8, rounded down, and at least 1, so 4 on a 36 GB Mac. An app's `run.sh` and `test.sh` wait for a free slot before they boot a simulator (see "Parallel agents" in `Docs/development-process.md`).
 
 ## Tests
 

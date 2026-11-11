@@ -281,7 +281,7 @@
           <div class="top"><span class="num">Before S1</span><span class="chip o-developer">developer</span><span class="chip o-session">session</span><h3>An idea becomes a ticket</h3></div>
           <p>A new feature doesn't start with code. The agent interviews the developer about the idea, one question at a time (the <code>grilling</code> skill), presents a plan in the chat, and once the developer approves it, writes it up as a spec and proposes tickets small enough for one PR each. Bug fixes and chores skip this and go straight to one ticket, or to a short note for a trivial chore.</p>
           <p>The ticket then gets a worktree: a separate folder of the repository on a new branch cut from the latest <code>origin/main</code>, so tickets worked in parallel never touch each other's files. Starting the task saves its settings for good: the session's model and effort, the reviewer's, and the project's config as committed.</p>
-          <div class="gate"><b>The start refuses</b><span>A branch not named <code>&lt;type&gt;/&lt;kebab-slug&gt;</code>, a starting point other than <code>origin/main</code>, a file the config syncs missing from the worktree, an uncommitted edit to <code>.dev/config.json</code> or one the gates can't read, a ticket not marked <code>status: ready-for-agent</code>, a model of another family than the shell's, for a ticket, a reviewer this computer can't run, a main checkout Xcode doesn't permit (in an Apple project), and a start the agents' hook didn't see, unless the developer says why none could (<code>--no-hook --reason</code>, only on their word).</span></div>
+          <div class="gate"><b>The start refuses</b><span>A branch not named <code>&lt;type&gt;/&lt;kebab-slug&gt;</code>, a starting point other than <code>origin/main</code>, naming the way to start a branch that already has commits, a file the config syncs missing from the worktree, an uncommitted edit to <code>.dev/config.json</code> or one the gates can't read, a ticket not marked <code>status: ready-for-agent</code> or with no <code>estimate:</code>, a model of another family than the shell's, for a ticket, a reviewer this computer can't run, a main checkout Xcode doesn't permit (in an Apple project), and a start the agents' hook didn't see, unless the developer says why none could (<code>--no-hook --reason</code>, only on their word).</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/wt.sh new fix/keep-event-names    # prints the worktree's path
 cd .worktrees/keep-event-names              # the rest runs in the worktree
 ./Scripts/flow.sh start --model claude-opus-5-5 --ticket &lt;ticket note's path&gt;</code></pre></div>
@@ -476,6 +476,7 @@ cd .worktrees/keep-event-names              # the rest runs in the worktree
         <tbody>
           <tr><td class="step"><code>check</code></td><td>S5, and S8 reads its results</td><td>A list of named commands, run on the exact commit; the first failure stops the stage, and S8 passes only when every one passed on that commit. Build, tests, formatting, lint and any other pass/fail check go here. Always a list, never skipped.</td></tr>
           <tr><td class="step"><code>verify-ui</code></td><td>S6, for a visual candidate</td><td>Runs with the commit and a folder for its captures. The images it leaves there, each captioned in <code>captions.json</code>, become the candidate's captures once the worktree still holds exactly the commit. A step that fails, moves HEAD, changes the worktree, or leaves an image without a caption or in a format a browser doesn't show (only PNG, JPEG, GIF and WebP pass) refuses the candidate.</td></tr>
+          <tr><td class="step"><code>idle</code></td><td>In a ticket's worktree, once a candidate is recorded and at each stop for the developer</td><td>Optional: frees what a task holds while it isn't working. An app shuts its checkout's simulators down. It never runs in the main checkout, and nothing waits on it: a failure, or two minutes without an end, warns and is recorded for the run's review.</td></tr>
           <tr><td class="step"><code>after-merge</code></td><td>S10, once the merge is recorded</td><td>Cleanup. An app deletes the worktree's build products and simulators. A failure is reported; the merge stays recorded.</td></tr>
           <tr><td class="step"><code>validate-release</code></td><td>S11</td><td>Runs before S11 completes, like a check.</td></tr>
           <tr><td class="step"><code>deploy</code></td><td>S12, only when the developer asks</td><td>Run by <code>dev deploy</code>. Neither <code>flow.sh</code> nor <code>task.sh</code> ever runs it.</td></tr>
@@ -490,6 +491,7 @@ cd .worktrees/keep-event-names              # the rest runs in the worktree
     {"name": "test",  "command": "./Scripts/test.sh"}
   ],
   "verify-ui":        "./Scripts/verify-ui.sh",
+  "idle":             "./Scripts/simulators.sh shutdown",
   "after-merge":      "./Scripts/clean-derived.sh",
   "validate-release": {"skip": "A version is its tag, made on the merge"}
 }</code></pre>
@@ -513,7 +515,7 @@ cd .worktrees/keep-event-names              # the rest runs in the worktree
       <div><dt>Finding</dt><dd>One problem the reviewer reports, with an id (F1, F2…) and a severity: Critical, High, Medium or Low.</dd></div>
       <div><dt>Round</dt><dd>One fix and its recheck. Two run without the developer; a third needs them.</dd></div>
       <div><dt>Size</dt><dd>The PR's added lines of logic and infrastructure, the process rules and skills included. Tests, other docs, generated files and deleted lines don't count.</dd></div>
-      <div><dt>Step</dt><dd>A script the project supplies that the flow calls at a fixed stage: <code>check</code>, <code>verify-ui</code>, <code>after-merge</code>, <code>validate-release</code> or <code>deploy</code>.</dd></div>
+      <div><dt>Step</dt><dd>A script the project supplies that the flow calls at a fixed stage: <code>check</code>, <code>verify-ui</code>, <code>idle</code>, <code>after-merge</code>, <code>validate-release</code> or <code>deploy</code>.</dd></div>
       <div><dt>Vault</dt><dd>The folder of the project's notes: tickets, specs and the backlog. Each computer sets it in the main checkout's <code>.dev/.env</code>.</dd></div>
     </dl>
   </section>
