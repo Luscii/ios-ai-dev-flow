@@ -146,7 +146,7 @@ public enum TestCommand {
         // One simulator a run, and so one booted: xcodebuild's clones are off
         "-parallel-testing-enabled", "NO",
       ] + options.onlyTesting
-    let code = leavingShutDown(udid, ctx) {
+    let code = try leavingShutDown(udid, ctx) {
       if ctx.which("xcbeautify") != nil {
         return Shell.pipeline(testArguments, ["xcbeautify"], environment: ctx.environment)
       }
@@ -180,7 +180,9 @@ public enum TestCommand {
     project.configuration, by default on this checkout's test simulator: "<name> Tests" in the main
     checkout, and "<name> <worktree> Tests" in a worktree. It's created on first use with the device
     type and runtime of the simulator the other scripts default to. A run takes one simulator, with none
-    of xcodebuild's clones, waits for another run on it to end, and shuts down the one it booted.
+    of xcodebuild's clones, waits for another run on it to end, and shuts down the one it booted. It
+    boots it itself, once the Mac has a free slot of its limit on booted simulators, which it waits for,
+    up to 30 minutes.
 
     Options:
       -h, --help               Show this help message
@@ -202,27 +204,36 @@ public enum TestCommand {
       test.sh --mac                        # on the Mac
     """
 
-  /// Runs the tests, and leaves their simulator as the run found it: one that was shut down is shut down again
-  /// once xcodebuild ends, however it ends, an interruption included, so a test run leaves nothing booted. One
-  /// booted before the run stays. A device or the Mac, given as nil, just runs.
-  static func leavingShutDown(_ udid: String?, _ ctx: Context, _ tests: () -> Int32) -> Int32 {
-    guard let udid, Simulators.isRunning(udid: udid, ctx) == false else {
+  /// Runs the tests, and leaves their simulator as the run found it. The run boots one that isn't booted itself,
+  /// in a free slot of the Mac's limit, waiting for one, so xcodebuild never boots one outside the Mac's lock. The
+  /// simulator is the run's own from the moment that boot starts, and from then on it's shut down however the run
+  /// ends: after xcodebuild, after a boot that fails, which may leave it booting, or from an interruption. One
+  /// booted before the run stays, as does one the run only waited for. A device or the Mac, given as nil, just runs.
+  static func leavingShutDown(_ udid: String?, _ ctx: Context, _ tests: () -> Int32) throws -> Int32 {
+    guard let udid else {
       return tests()
     }
 
+    var owned = false
     // An interruption's cleanup can't run a tool as the commands do, which hold for the exit under way
     let cleanup = Interrupts.shared.push {
+      guard owned else {
+        return
+      }
+
       Shell.duringInterruption(
         ["xcrun", "simctl", "shutdown", udid], environment: ctx.environment,
         limit: Simulators.shutdownLimit(ctx, interrupted: true),
       )
     }
-    let code = tests()
-    // The cleanup stays through the shutdown, so a run interrupted during it still shuts its simulator down
-    if Simulators.shutDown(udid: udid, ctx) == false {
-      Log.warning("Couldn't shut down the simulator this run booted, \(udid)")
+    defer {
+      // The cleanup stays through the shutdown, so a run interrupted during it still shuts its simulator down
+      if owned, Simulators.shutDown(udid: udid, ctx) == false {
+        Log.warning("Couldn't shut down the simulator this run booted, \(udid)")
+      }
+      Interrupts.shared.pop(cleanup)
     }
-    Interrupts.shared.pop(cleanup)
-    return code
+    try SimulatorSlots.boot(udid: udid, ctx) { owned = true }
+    return tests()
   }
 }

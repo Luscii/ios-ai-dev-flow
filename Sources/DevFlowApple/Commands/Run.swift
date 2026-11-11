@@ -195,7 +195,8 @@ public enum RunCommand {
   static let usage = """
     Usage: run.sh [OPTIONS]
 
-    Run the app on the iOS Simulator, a real device, or the Mac
+    Run the app on the iOS Simulator, a real device, or the Mac. A simulator that isn't booted boots once
+    the Mac has a free slot of its limit on booted simulators, which run.sh waits for, up to 30 minutes.
 
     Options:
       -h, --help               Show this help message
@@ -217,7 +218,8 @@ public enum RunCommand {
       run.sh --mac                        # the Mac build
     """
 
-  /// Finds the app, boots the simulator, and installs the app there, giving its bundle identifier
+  /// Finds the app, boots the simulator once the Mac has a slot for it, and installs the app there, giving its
+  /// bundle identifier
   static func install(
     _ appName: String, configuration: String, bundleID: String, on simulator: String, _ ctx: Context,
   ) throws -> String {
@@ -231,8 +233,13 @@ public enum RunCommand {
 
     // The simulator's helpers keep their output on the terminal, or in /dev/null, as bash left it: none of
     // them is read through a pipe, which a helper that outlives the command would keep open
+    // In a free slot of the Mac's limit on booted simulators, waiting for one, unless it's booted already
     Log.step("Booting simulator...")
-    if ctx.run(["xcrun", "simctl", "boot", simulator], errorOutput: FileHandle.nullDevice) == 0 {
+    guard let udid = Simulators.udid(of: simulator, ctx) else {
+      throw Exit(1)
+    }
+
+    if try SimulatorSlots.boot(udid: udid, ctx) {
       Log.info("Simulator booted")
     } else {
       Log.debug("Simulator already booted")
