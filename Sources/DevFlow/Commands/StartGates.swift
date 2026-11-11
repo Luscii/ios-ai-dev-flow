@@ -133,7 +133,9 @@ enum StartGates {
       "\(Project.configFile) isn't the one HEAD commits, and a task keeps the config it starts with: start on HEAD's (git checkout HEAD -- \(Project.configFile)), and commit the edit as the ticket's work, which reaches the tasks started after it merges"
   }
 
-  /// HEAD isn't origin/main's head, fetched now, or the fetch failed
+  /// HEAD isn't origin/main's head, fetched now, or the fetch failed. A HEAD only behind it gets the fast-forward, and
+  /// one with commits of its own the way to start its branch, as the developer chose on 2026-11-11 over a command
+  /// that adopts one
   private static func baseProblem(_ ctx: Context) -> String? {
     let fetch = ctx.gitOutput(["fetch", "--quiet", "origin", "main"])
     guard fetch.succeeded else {
@@ -147,8 +149,18 @@ enum StartGates {
       return nil
     }
 
-    return
-      "HEAD is \(head.prefix(7)), not origin/main's head \(main.prefix(7)): a task starts on a worktree fresh from origin/main, before any commit of its own (./Scripts/wt.sh new <type>/<slug>). A worktree only behind it catches up with git merge --ff-only origin/main"
+    let fresh =
+      "HEAD is \(head.prefix(7)), not origin/main's head \(main.prefix(7)): a task starts on a worktree fresh from origin/main, before any commit of its own (./Scripts/wt.sh new <type>/<slug>). "
+    guard ctx.gitOutput(["merge-base", "--is-ancestor", "HEAD", "origin/main"]).succeeded == false else {
+      return fresh + "A worktree only behind it catches up with git merge --ff-only origin/main"
+    }
+
+    // The setup wt new gives a new worktree, as the commands to run in this one
+    let sync = ctx.isLinkedWorktree ? ["sync-worktrees.sh \((ctx.root as NSString).lastPathComponent)"] : []
+    let steps = WorktreeCommand.setupSteps(ctx).map { (["\($0.step).sh"] + $0.options).joined(separator: " ") }
+    let setup = (sync + steps).map { "./Scripts/\($0), " }.joined()
+    return fresh
+      + "A branch with commits of its own starts this way: git rebase origin/main, \(setup)git reset origin/main, which keeps the work uncommitted, the start again, and the work committed again at S4"
   }
 
   /// The files the config syncs that the main checkout has and this worktree doesn't

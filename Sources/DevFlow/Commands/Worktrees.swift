@@ -135,9 +135,7 @@ public enum WorktreeCommand {
         "The worktree is at \(path), but its files didn't sync. Once fixed: ./Scripts/sync-worktrees.sh \(name.slug)"
       )
     }
-    // The framework's own repository has no thin package to install
-    let steps = (worktree.isFramework ? [] : [("install", [String]())]) + [("generate", ["--auto"])]
-    for (step, options) in steps where FileManager.default.isExecutableFile(atPath: "\(path)/Scripts/\(step).sh") {
+    for (step, options) in setupSteps(worktree) {
       guard worktree.run(["\(path)/Scripts/\(step).sh"] + options, in: path) == 0 else {
         throw Failure(
           "The worktree is at \(path), but its \(step) failed. Once fixed, run it there: ./Scripts/\(step).sh"
@@ -148,6 +146,14 @@ public enum WorktreeCommand {
       "Worktree \(path) on \(branch), from origin/main at \(worktree.git(["rev-parse", "--short", "HEAD"]) ?? "")"
     )
     Log.write(path)
+  }
+
+  /// The scripts that finish a worktree's setup once its files are synced, of those it has. The framework's own
+  /// repository has no thin package to install
+  static func setupSteps(_ ctx: Context) -> [(step: String, options: [String])] {
+    let steps: [(step: String, options: [String])] =
+      (ctx.isFramework ? [] : [("install", [])]) + [("generate", ["--auto"])]
+    return steps.filter { FileManager.default.isExecutableFile(atPath: "\(ctx.root)/Scripts/\($0.step).sh") }
   }
 
   /// The main checkout, the primary worktree, from the shared git directory, whichever worktree this runs in
