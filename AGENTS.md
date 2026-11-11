@@ -65,7 +65,8 @@ hard rules:
   `./Scripts/flow.sh`. Start it once the worktree is ready: `flow.sh start --model
   <id> [--effort <level>] --ticket <note's path> [--context <spec's path>]`, with your
   session's exact model and, when you can read it, its effort. Claude Code gives
-  its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given. A chore with no
+  its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given. The
+  start refuses a ticket whose note isn't `status: ready-for-agent` or gives no `estimate:`. A chore with no
   ticket passes `--no-ticket` and a short note of its why and what done looks like,
   in a file outside the worktree that every review reads, as `--context` instead.
   A start no agents' hook saw is refused with exit 2: run it again by its script's path,
