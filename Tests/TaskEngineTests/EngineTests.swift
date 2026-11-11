@@ -1211,6 +1211,25 @@ struct DetectConfigTests {
       #expect(reason.contains("replace this skip"))
     }
   }
+
+  @Test func `idle is a step, optional, which the template gives an app as its simulators' shutdown`() throws {
+    let template = try JSON.read(
+      file: URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Templates/config.json")
+    )
+    #expect(Steps.names.contains("idle"))
+    #expect(Steps.entry("idle", in: template) == .command("./Scripts/simulators.sh shutdown"))
+    #expect(Steps.entry("idle", in: ["steps": [:]]) == .absent)
+    // A config without it starts a task, where one that names it wrongly doesn't
+    var config = template
+    config["steps"]["idle"] = .null
+    try Self.start(config)
+    config["steps"]["idle"] = ["skip": ""]
+    #expect(throws: TaskError.self) { try Self.start(config) }
+  }
 }
 
 // MARK: - RoleTests

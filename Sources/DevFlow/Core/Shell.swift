@@ -328,17 +328,50 @@ public enum Shell {
   public static func logged(_ arguments: [String], in directory: String, environment: [String: String], to log: String)
     -> Int32
   {
+    logged(arguments, in: directory, environment: environment, to: log, timeout: nil).status
+  }
+
+  /// logged, stopped once it runs past the time limit given, with whether it did
+  public static func logged(
+    _ arguments: [String], in directory: String, environment: [String: String], to log: String, timeout: TimeInterval?,
+  ) -> (status: Int32, timedOut: Bool) {
     FileManager.default.createFile(atPath: log, contents: nil)
     guard let handle = FileHandle(forWritingAtPath: log) else {
-      return 1
+      return (1, false)
     }
 
     defer { try? handle.close() }
     let awake = which("caffeinate", environment: environment) == nil ? [] : ["caffeinate", "-i"]
     return stream(
       awake + arguments, in: directory, environment: environment, output: handle, errorOutput: handle,
-      input: FileHandle.nullDevice, timeout: nil, group: true,
-    ).status
+      input: FileHandle.nullDevice, timeout: timeout, group: true,
+    )
+  }
+
+  /// Runs a tool from a cleanup an interruption runs (Interrupts.push), where every other function here would hold
+  /// its caller for the exit under way, and the cleanup would never return. The tool starts apart from them, with
+  /// nothing read, in a group of its own, which is killed once it runs past the limit. Returns either way.
+  public static func duringInterruption(_ arguments: [String], environment: [String: String], limit: TimeInterval) {
+    guard
+      let child = try? Child(
+        arguments, in: nil, environment: environment, input: FileHandle.nullDevice, output: FileHandle.nullDevice,
+        errorOutput: FileHandle.nullDevice, group: true,
+      )
+    else {
+      return
+    }
+
+    let end = Date().addingTimeInterval(limit)
+    var status: Int32 = 0
+    while waitpid(child.pid, &status, WNOHANG) == 0 {
+      if Date() >= end {
+        kill(-child.pid, SIGKILL)
+        _ = child.wait()
+        return
+      }
+      usleep(100_000)
+    }
+    Interrupts.shared.untrack(child.pid)
   }
 
   /// Replaces this process with the command, as a script's exec does, so the command owns the terminal. It only

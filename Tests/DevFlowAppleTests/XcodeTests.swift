@@ -583,4 +583,14 @@ struct AuditSimulatorTests {
     #expect(worktree.isLinkedWorktree)
     #expect(Simulators.checkoutName(worktree) == "Summit race")
   }
+
+  @Test func `a worktree's tests run on a simulator of its own, and the main checkout's on the project's`() {
+    let fixture = Fixture()
+    fixture.write(".dev/config.json", #"{"project": {"name": "Summit"}}"#)
+    fixture.repository()
+    #expect(Simulators.testName(fixture.context) == "Summit Tests")
+
+    fixture.git(["worktree", "add", "-q", "\(fixture.root)/.worktrees/race", "-b", "feat/race"])
+    #expect(Simulators.testName(Self.context(fixture, at: "\(fixture.root)/.worktrees/race")) == "Summit race Tests")
+  }
 }

@@ -223,24 +223,25 @@ public enum Xcode {
   /// The gate's lock, a file beside its folder, never in it: exclusive for a gate build and the cleanup, shared for
   /// run.sh while it takes an app. The system releases a flock however its process ends
   static func withGateLock<T>(_ ctx: Context, shared: Bool, _ body: () throws -> T) throws -> T {
-    let path = "\(gateFolder(ctx)).lock"
-    try FileManager.default.createDirectory(
-      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    let lock = try hold(
+      "\(gateFolder(ctx)).lock", shared: shared, named: "the build gate's lock",
+      waiting: "this checkout's other build gate run, build or launch",
     )
-    let lock = open(path, O_CREAT | O_RDWR, 0o644)
-    guard lock >= 0 else {
-      throw Failure("Couldn't open the build gate's lock, \(path)")
-    }
-
     defer { close(lock) }
-    let mode = shared ? LOCK_SH : LOCK_EX
-    if flock(lock, mode | LOCK_NB) != 0 {
-      Log.info("Waiting for this checkout's other build gate run, build or launch, to finish...")
-      guard flock(lock, mode) == 0 else {
-        throw Failure("Couldn't take the build gate's lock, \(path)")
-      }
-    }
     return try body()
+  }
+
+  /// A test run's lock on its simulator, by the simulator's name, beside the gates' locks: exclusive, and held
+  /// until its descriptor is closed or the process ends. A run takes it before it finds its simulator, or makes it
+  /// on first use, and keeps it until the simulator is shut down again: two runs started together would each make
+  /// one, no clone keeps two runs on one simulator apart, and the first to end would shut it down under the other
+  static func holdTestLock(_ simulator: String, _ ctx: Context) throws -> Int32 {
+    let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
+    let digest = SHA256.hash(data: Data(simulator.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
+    return try hold(
+      "\(folder)/simulator-\(digest).lock", shared: false, named: "the test simulator's lock",
+      waiting: "another test run on this simulator",
+    )
   }
 
   /// build.sh's build, the zero-warnings gate: into the gate's folder, under its lock. A folder a build left
@@ -399,5 +400,29 @@ public enum Xcode {
       let test = failure["testIdentifierString"] as? String ?? failure["testName"] as? String ?? ""
       return "\(test): \(failure["failureText"] as? String ?? "")".replacing("\n", with: "\n    ")
     }
+  }
+
+  // MARK: Private
+
+  /// Takes a flock on the file, made on first use, saying what it waits for when it's taken, and gives its
+  /// descriptor, which holds the lock until it's closed
+  private static func hold(_ path: String, shared: Bool, named name: String, waiting: String) throws -> Int32 {
+    try FileManager.default.createDirectory(
+      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    let lock = open(path, O_CREAT | O_RDWR, 0o644)
+    guard lock >= 0 else {
+      throw Failure("Couldn't open \(name), \(path)")
+    }
+
+    let mode = shared ? LOCK_SH : LOCK_EX
+    if flock(lock, mode | LOCK_NB) != 0 {
+      Log.info("Waiting for \(waiting) to finish...")
+      guard flock(lock, mode) == 0 else {
+        close(lock)
+        throw Failure("Couldn't take \(name), \(path)")
+      }
+    }
+    return lock
   }
 }

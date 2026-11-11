@@ -62,6 +62,8 @@ It returns each screenshot's path with a caption and alt text, and says what it 
 ./Scripts/run.sh --flag <name>   # with a development flag on
 ```
 
+The flow shuts this checkout's simulators down once a task's candidate is recorded and whenever the task stops for the developer, when the project's `idle` step is `./Scripts/simulators.sh shutdown`: a check that resumes after either boots its simulator again with `run.sh`, never with `simctl boot`.
+
 `run.sh` uninstalls the app first, which erases its data. To keep it, as a dataset load or a check across launches needs, install with `simctl` instead, from the folder `./Scripts/build.sh` builds the app into, which `./Scripts/build.sh --products` prints. A project's own steps reuse `$PRODUCTS`, such as a Watch app's:
 
 ```bash

@@ -62,10 +62,17 @@ extension Steps {
 
   /// Runs a step's command from the worktree's root with both outputs in the log, and returns its exit code
   public static func run(_ command: String, environment: [String: String], log: String, ctx: Context) -> Int32 {
+    run(command, environment: environment, log: log, limit: nil, ctx: ctx).status
+  }
+
+  /// run, stopped once it runs past the limit given, in seconds, with whether it did
+  public static func run(
+    _ command: String, environment: [String: String], log: String, limit: TimeInterval?, ctx: Context,
+  ) -> (status: Int32, timedOut: Bool) {
     try? FileManager.default.createDirectory(
       atPath: (log as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
     )
-    return Shell.logged(command, in: ctx.root, environment: environment, to: log)
+    return Shell.logged(["bash", "-c", command], in: ctx.root, environment: environment, to: log, timeout: limit)
   }
 
   /// The last lines of a step's log, for the failure

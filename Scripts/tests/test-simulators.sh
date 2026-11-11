@@ -26,14 +26,16 @@ git -C "$MAIN" -c user.name=test -c user.email=test@example.com commit -q -m "ba
 git -C "$MAIN" worktree add --quiet -b feat/race "$MAIN/.worktrees/race"
 WORKTREE="$MAIN/.worktrees/race"
 
-# A simctl stand-in. Its devices are name|udid|type|runtime lines in $TMP/devices, its pairs watch|phone
-# lines in $TMP/pairs, and its runtimes the JSON in $TMP/runtimes. It records every call.
+# A simctl stand-in. Its devices are name|udid|type|runtime lines in $TMP/devices, the booted ones' UDIDs the
+# lines of $TMP/booted, its pairs watch|phone lines in $TMP/pairs, and its runtimes the JSON in $TMP/runtimes. It
+# records every call.
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
 echo "xcrun \$*" >> "$TMP/calls.log"
 D="$TMP/devices"
 P="$TMP/pairs"
+B="$TMP/booted"
 case "\$2 \$3" in
   "list devices")
     if [[ " \$* " == *" --json "* ]]; then
@@ -43,7 +45,8 @@ case "\$2 \$3" in
     else
       echo "== Devices =="
       echo "-- iOS 27.0 --"
-      awk -F'|' '{ print "    " \$1 " (" \$2 ") (Shutdown)" }' "\$D"
+      awk -F'|' -v booted="\$B" 'BEGIN { while ((getline udid < booted) > 0) on[udid] = 1 }
+        { print "    " \$1 " (" \$2 ") (" ((\$2 in on) ? "Booted" : "Shutdown") ")" }' "\$D"
     fi
     ;;
   "list runtimes") cat "$TMP/runtimes" ;;
@@ -64,7 +67,13 @@ case "\$2 \$3" in
     grep -v "|\$3|" "\$D" > "\$D.next"; mv "\$D.next" "\$D"
     grep -v "\$3" "\$P" > "\$P.next"; mv "\$P.next" "\$P"
     ;;
-  "shutdown "*) ;;
+  "shutdown "*)
+    # stuck leaves it booted and fails; raced fails too, as simctl does for one another run just shut down
+    mode="\$(cat "$TMP/shutdown-mode" 2> /dev/null)"
+    [ "\$mode" != "stuck" ] || exit 1
+    grep -v "^\$3\$" "\$B" > "\$B.next"; mv "\$B.next" "\$B"
+    [ "\$mode" != "raced" ] || exit 149
+    ;;
   "spawn "*) ;;
   *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
 esac
@@ -92,6 +101,8 @@ WATCH_TYPE="com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm"
 reset() {
   echo "Summit|$SUMMIT_UDID|$PHONE_TYPE|$IOS" > "$TMP/devices"
   : > "$TMP/pairs"
+  : > "$TMP/booted"
+  rm -f "$TMP/shutdown-mode"
   : > "$TMP/calls.log"
   cat > "$TMP/runtimes" <<EOF
 {"runtimes": [
@@ -329,6 +340,53 @@ status=$?
 expect "Without its own simulator, delete deletes nothing, however alike the others' names are" test "$status" -eq 0 \
   -a "$(calls delete)" = "1" -a -n "$(grep -F "no simulators to delete" <<< "$output")" \
   -a "$(cut -d '|' -f 1 "$TMP/devices" | paste -sd ',' -)" = "Summit,WildSummit race,Summit race (archive)"
+
+# shutdown: this checkout's simulators that are booted, its tests' too, none created, and no other checkout's
+reset
+RACE="AAAAAAAA-0000-4000-8000-000000000001"
+RACE_IPAD="AAAAAAAA-0000-4000-8000-000000000002"
+RACE_TESTS="AAAAAAAA-0000-4000-8000-000000000003"
+TESTS="AAAAAAAA-0000-4000-8000-000000000004"
+CLIMB="AAAAAAAA-0000-4000-8000-000000000005"
+printf '%s\n' "Summit race|$RACE|$PHONE_TYPE|$IOS" "Summit race iPad|$RACE_IPAD|$IPAD_TYPE|$NEW_IOS" \
+  "Summit race Tests|$RACE_TESTS|$PHONE_TYPE|$IOS" "Summit Tests|$TESTS|$PHONE_TYPE|$IOS" \
+  "Summit climb|$CLIMB|$PHONE_TYPE|$IOS" >> "$TMP/devices"
+# booted <udid>...: the stand-in's booted simulators
+booted() {
+  printf '%s\n' "$@" > "$TMP/booted"
+}
+booted "$SUMMIT_UDID" "$RACE" "$RACE_TESTS" "$TESTS" "$CLIMB"
+output="$(simulators "$WORKTREE" shutdown)"
+status=$?
+expect "shutdown shuts down the worktree's booted simulators, its tests' too, and leaves the others' booted" \
+  test "$status" -eq 0 -a "$(calls shutdown)" = "2" -a "$(calls create)" = "0" \
+  -a "$(paste -sd ',' - < "$TMP/booted")" = "$SUMMIT_UDID,$TESTS,$CLIMB" \
+  -a "$(grep -c -F "Shut down the" <<< "$output")" = "2" -a -n "$(grep -F "Shut down the Summit race Tests simulator" <<< "$output")"
+output="$(simulators "$WORKTREE" shutdown)"
+status=$?
+expect "With none booted, shutdown says so and calls nothing" test "$status" -eq 0 -a "$(calls shutdown)" = "2" \
+  -a -n "$(grep -F "None of this checkout's simulators is booted" <<< "$output")"
+output="$(simulators "$MAIN" shutdown)"
+status=$?
+expect "By hand in the main checkout, it shuts down the main checkout's, with Summit Tests" test "$status" -eq 0 \
+  -a "$(paste -sd ',' - < "$TMP/booted")" = "$CLIMB"
+booted "$RACE" "$RACE_IPAD"
+echo stuck > "$TMP/shutdown-mode"
+output="$(simulators "$WORKTREE" shutdown)"
+status=$?
+expect "A simulator that stays booted fails the command, after the others are tried, and is named" test "$status" -eq 1 \
+  -a "$(calls shutdown)" = "6" \
+  -a -n "$(grep -F "Couldn't shut down Summit race iPad, Summit race: still booted" <<< "$output")"
+echo raced > "$TMP/shutdown-mode"
+output="$(simulators "$WORKTREE" shutdown)"
+status=$?
+expect "A shutdown that fails for a simulator another run just shut down counts as done" test "$status" -eq 0 \
+  -a ! -s "$TMP/booted" -a "$(grep -c -F "Shut down the" <<< "$output")" = "2"
+rm "$TMP/shutdown-mode"
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+expect "delete deletes the worktree's test simulator with its others, and never the main checkout's" test "$status" -eq 0 \
+  -a "$(cut -d '|' -f 1 "$TMP/devices" | paste -sd ',' -)" = "Summit,Summit Tests,Summit climb"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

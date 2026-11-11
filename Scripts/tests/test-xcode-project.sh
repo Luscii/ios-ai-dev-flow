@@ -55,8 +55,9 @@ git -C "$REPO" update-ref refs/remotes/origin/main HEAD
 git -C "$REPO" checkout -q -b feat/plain
 
 # The stand-ins, first on the PATH, each recording its call in calls.log. xcodebuild lists a project as Xcode
-# 27.2 does, with its targets and configurations before the schemes in $TMP/schemes, and builds nothing. With
-# $TMP/test-fails, its test run fails as one with a failed test does, leaving the result bundle the file names, if any
+# 27.2 does, with its targets and configurations before the schemes in $TMP/schemes, and builds nothing. A test
+# run boots its simulator, and with $TMP/test-waits sleeps through this suite's own sleep. With $TMP/test-fails,
+# it fails as one with a failed test does, leaving the result bundle the file names, if any
 cat > "$TMP/listing" <<'EOF'
 Information about project "Lantern":
     Targets:
@@ -78,12 +79,19 @@ if [ "\${!#}" = "-list" ]; then
   cat "$TMP/listing"
   sed 's/^/        /' "$TMP/schemes"
 fi
+if [ "\$1" = test ]; then
+  udid="\$(sed -n 's/.*id=\\([0-9A-F-]*\\).*/\\1/p' <<< "\$*")"
+  [ -z "\$udid" ] || sed -i '' "s/(\$udid) (Shutdown)/(\$udid) (Booted)/" "$TMP/devices"
+  [ ! -e "$TMP/test-waits" ] || exec "$TMP/test-sleep" 60
+fi
 if [ "\$1" = test ] && [ -e "$TMP/test-fails" ]; then
   [ -s "$TMP/test-fails" ] && rm -rf "\$(cat "$TMP/test-fails")" && mkdir -p "\$(cat "$TMP/test-fails")"
   exit 65
 fi
 EOF
-# xcrun finds every tool, lists the app's simulator and its test simulator, reads a build with no warning, and its
+# xcrun finds every tool, lists the app's simulator and its test simulator, creates one, shuts one down, or with
+# $TMP/shutdown-hangs never does, and with $TMP/shutdown-hangs-once not the first time, reads a build with no
+# warning, and its
 # swift-format marks each file it's given once, so a formatted file shows
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
@@ -91,8 +99,35 @@ echo "xcrun \$*" >> "$TMP/calls.log"
 case "\$1" in
   --find) echo "/usr/bin/\$2" ;;
   simctl)
-    [ "\$2 \$3" = "list devices" ] || { echo "unexpected xcrun \$*" >&2; exit 1; }
-    cat "$TMP/devices"
+    case "\$2 \$3" in
+      "list devices")
+        if [[ " \$* " == *" --json "* ]]; then
+          awk 'BEGIN { printf "{\"devices\": {\"com.apple.CoreSimulator.SimRuntime.iOS-27-0\": [" }
+            match(\$0, /\([0-9A-F-]+\) \(/) {
+              printf "%s{\"name\": \"%s\", \"udid\": \"%s\", \"isAvailable\": true, ", sep, substr(\$0, 5, RSTART - 6), substr(\$0, RSTART + 1, 36)
+              printf "\"deviceTypeIdentifier\": \"com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro\"}"; sep = ", " }
+            END { print "]}}" }' "$TMP/devices"
+        else
+          cat "$TMP/devices"
+        fi
+        ;;
+      "create "*)
+        # Slow enough for two runs started together to both find no simulator, were nothing to keep them apart
+        sleep 0.5
+        udid="\$(printf '77777777-7777-4777-8777-%012d' "\$(wc -l < "$TMP/devices")")"
+        echo "    \$3 (\$udid) (Shutdown)" >> "$TMP/devices"
+        echo "\$udid"
+        ;;
+      "shutdown "*)
+        [ ! -e "$TMP/shutdown-hangs" ] || exec "$TMP/test-sleep" 60
+        if [ -e "$TMP/shutdown-hangs-once" ]; then
+          rm "$TMP/shutdown-hangs-once"
+          exec "$TMP/test-sleep" 60
+        fi
+        sed -i '' "s/(\$3) (Booted)/(\$3) (Shutdown)/" "$TMP/devices"
+        ;;
+      *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
+    esac
     ;;
   xcresulttool)
     if [ "\$3" = test-results ]; then
@@ -244,7 +279,7 @@ expect "A gate build waits for another one in the same checkout" \
 run test.sh
 expect "test.sh runs the app's scheme in Debug on its test simulator, in the scheme's language and region" \
   '[ "$status" -eq 0 ] \
-  && called "xcodebuild test -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=iOS Simulator,id=22222222-2222-4222-8222-222222222222 -parallel-testing-enabled YES" \
+  && called "xcodebuild test -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=iOS Simulator,id=22222222-2222-4222-8222-222222222222 -parallel-testing-enabled NO" \
   && ! grep -q "^xcrun xcresulttool" "$TMP/calls.log" && ! grep -qF "Why the tests failed" "$TMP/output"'
 
 # A failing run says why each test failed, from the result bundle xcodebuild left in the checkout's DerivedData,
@@ -307,7 +342,7 @@ expect "build.sh builds a Mac-only app for the Mac, with no simulator" '[ "$stat
   && ! grep -q "^xcrun simctl" "$TMP/calls.log"'
 run test.sh
 expect "test.sh tests a Mac-only app on the Mac, with no simulator" '[ "$status" -eq 0 ] \
-  && called "xcodebuild test -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=macOS -parallel-testing-enabled YES" \
+  && called "xcodebuild test -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=macOS -parallel-testing-enabled NO" \
   && ! grep -q "^xcrun simctl" "$TMP/calls.log"'
 run analyze.sh
 expect "analyze.sh analyzes a Mac-only app on the Mac, with no simulator" '[ "$status" -eq 0 ] \
@@ -385,7 +420,7 @@ expect "build.sh builds the workspace in the scheme and configuration the config
 run test.sh
 expect "test.sh runs the test scheme the config sets, in its configuration, with no language or region" \
   '[ "$status" -eq 0 ] \
-  && called "xcodebuild test -workspace Lantern\.xcworkspace -scheme AllTests -configuration Dev-Debug -destination platform=iOS Simulator,id=22222222-2222-4222-8222-222222222222 -parallel-testing-enabled YES"'
+  && called "xcodebuild test -workspace Lantern\.xcworkspace -scheme AllTests -configuration Dev-Debug -destination platform=iOS Simulator,id=22222222-2222-4222-8222-222222222222 -parallel-testing-enabled NO"'
 rmdir "$REPO/Lantern.xcworkspace"
 configure ''
 schemes Lantern
@@ -483,6 +518,129 @@ git -C "$REPO" branch --quiet -D feat/other
 git -C "$REPO" reset --quiet --hard HEAD~1
 rm -rf "$REPO/Vendor" "$REPO/Lantern.xcodeproj/project.xcworkspace" "$REPO/.worktrees" "$DERIVED"
 expect "clean.sh deletes the main checkout's build gate folder too" '[ -n "$GATE" ] && [ ! -e "$GATE" ]'
+
+# A test run takes one simulator, its checkout's own, and leaves it as it found it: one it booted is shut down
+# again, however the run ends
+TESTS="22222222-2222-4222-8222-222222222222"
+# state_of <udid>: the stand-in's state of that simulator
+state_of() {
+  sed -n "s/.*($1) (\(.*\))\$/\1/p" "$TMP/devices"
+}
+run test.sh
+expect "test.sh shuts down the test simulator its run booted" '[ "$status" -eq 0 ] \
+  && called "xcrun simctl shutdown $TESTS" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
+touch "$TMP/test-fails"
+run test.sh
+expect "A failing run shuts it down too, and exits as xcodebuild did" '[ "$status" -eq 65 ] \
+  && called "xcrun simctl shutdown $TESTS" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
+rm "$TMP/test-fails"
+sed -i '' "s/($TESTS) (Shutdown)/($TESTS) (Booted)/" "$TMP/devices"
+run test.sh
+expect "A simulator booted before the run stays booted" '[ "$status" -eq 0 ] \
+  && ! grep -q "^xcrun simctl shutdown" "$TMP/calls.log" && [ "$(state_of "$TESTS")" = "Booted" ]'
+sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
+run test.sh --simulator Lantern
+expect "A simulator named with --simulator follows the same rule" '[ "$status" -eq 0 ] \
+  && called "xcrun simctl shutdown 11111111-1111-4111-8111-111111111111"'
+run test.sh --mac
+expect "A run on the Mac shuts nothing down" '[ "$status" -eq 0 ] && ! grep -q "^xcrun simctl shutdown" "$TMP/calls.log"'
+
+# A worktree's tests run on its own test simulator, so two worktrees' runs never share one
+OTHER_TESTS="66666666-6666-4666-8666-666666666666"
+git -C "$REPO" worktree add --quiet -b feat/other "$OTHER" origin/main
+printf '%s\n' '    Lantern other (55555555-5555-4555-8555-555555555555) (Shutdown)' \
+  "    Lantern other Tests ($OTHER_TESTS) (Shutdown)" >> "$TMP/devices"
+CHECKOUT="$OTHER" run test.sh
+expect "In a worktree, test.sh runs on the worktree's own test simulator, and shuts it down" '[ "$status" -eq 0 ] \
+  && grep -q "^xcodebuild test .*id=$OTHER_TESTS -parallel-testing-enabled NO\$" "$TMP/calls.log" \
+  && called "xcrun simctl shutdown $OTHER_TESTS" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
+git -C "$REPO" worktree remove --force "$OTHER"
+git -C "$REPO" branch --quiet -D feat/other
+
+# One run at a time on a simulator, and an interrupted one still shuts it down, exits, and frees the lock
+ln -s /bin/sleep "$TMP/test-sleep"
+# interrupted <signal>: a test.sh interrupted with that signal once its xcodebuild runs, then how it left things
+interrupted() {
+  : > "$TMP/calls.log"
+  touch "$TMP/test-waits"
+  (cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SHUTDOWN_TIMEOUT=2 \
+    ./Scripts/test.sh > "$TMP/output" 2>&1) &
+  local runner=$!
+  for _ in $(seq 300); do
+    grep -q "^xcodebuild test" "$TMP/calls.log" && [ "$(state_of "$TESTS")" = "Booted" ] && break
+    sleep 0.1
+  done
+  kill "-$1" "$runner"
+  wait "$runner"
+  status=$?
+  rm "$TMP/test-waits"
+}
+for signal in INT TERM; do
+  started=$SECONDS
+  interrupted "$signal"
+  expect "A run interrupted by SIG$signal stops xcodebuild, shuts its simulator down and exits with 130" \
+    '[ "$status" -eq 130 ] && called "xcrun simctl shutdown $TESTS" && [ "$(state_of "$TESTS")" = "Shutdown" ] \
+    && ! /usr/bin/pgrep -f "$TMP/test-sleep" > /dev/null && [ "$((SECONDS - started))" -lt 40 ]'
+  run test.sh
+  expect "After SIG$signal the next run takes the simulator's lock without waiting" '[ "$status" -eq 0 ] \
+    && ! grep -qF "Waiting for another test run" "$TMP/output"'
+done
+touch "$TMP/shutdown-hangs"
+started=$SECONDS
+interrupted INT
+expect "A shutdown that never returns doesn't keep an interrupted run from exiting" '[ "$status" -eq 130 ] \
+  && [ "$((SECONDS - started))" -lt 40 ] && ! /usr/bin/pgrep -f "$TMP/test-sleep" > /dev/null'
+rm "$TMP/shutdown-hangs"
+sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
+run test.sh
+expect "Nor does it hold the lock" '[ "$status" -eq 0 ] && ! grep -qF "Waiting for another test run" "$TMP/output"'
+touch "$TMP/test-waits"
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > /dev/null 2>&1) &
+FIRST=$!
+for _ in $(seq 300); do
+  [ "$(state_of "$TESTS")" = "Booted" ] && break
+  sleep 0.1
+done
+(sleep 2; rm "$TMP/test-waits"; /usr/bin/pkill -f "$TMP/test-sleep") &
+: > "$TMP/calls.log"
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
+status=$?
+wait "$FIRST"
+expect "A second run on the simulator waits for the first, then runs and shuts it down" '[ "$status" -eq 0 ] \
+  && grep -qF "Waiting for another test run on this simulator to finish" "$TMP/output" \
+  && called "xcrun simctl shutdown $TESTS" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
+
+# A run interrupted while it shuts its simulator down, after xcodebuild, still shuts it down
+touch "$TMP/shutdown-hangs-once"
+: > "$TMP/calls.log"
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > "$TMP/output" 2>&1) &
+RUNNER=$!
+for _ in $(seq 300); do
+  grep -q "^xcrun simctl shutdown" "$TMP/calls.log" && break
+  sleep 0.1
+done
+kill -INT "$RUNNER"
+wait "$RUNNER"
+status=$?
+expect "A run interrupted during its own shutdown of the simulator shuts it down from the interruption" \
+  '[ "$status" -eq 130 ] && [ "$(grep -c "^xcrun simctl shutdown $TESTS" "$TMP/calls.log")" = "2" ] \
+  && [ "$(state_of "$TESTS")" = "Shutdown" ] && ! /usr/bin/pgrep -f "$TMP/test-sleep" > /dev/null'
+
+# Two runs started together in a checkout with no test simulator yet make one between them, and run on it in turn
+sed -i '' '/^    Lantern Tests (/d' "$TMP/devices"
+: > "$TMP/calls.log"
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > "$TMP/first" 2>&1) &
+FIRST=$!
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
+status=$?
+wait "$FIRST"
+first=$?
+cat "$TMP/first" >> "$TMP/output"
+expect "Two first runs started together create one test simulator, and both run on it" \
+  '[ "$status" -eq 0 ] && [ "$first" -eq 0 ] && [ "$(grep -c "^xcrun simctl create Lantern Tests " "$TMP/calls.log")" = "1" ] \
+  && [ "$(grep -c "^    Lantern Tests (" "$TMP/devices")" = "1" ] \
+  && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = "2" ] \
+  && [ "$(grep "^xcodebuild test " "$TMP/calls.log" | sort -u | wc -l | tr -d " ")" = "1" ]'
 
 echo ""
 if [ "$failures" -eq 0 ]; then
