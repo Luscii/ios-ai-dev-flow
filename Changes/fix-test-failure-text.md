@@ -5,4 +5,4 @@ Kind: patch
 
 ## History
 
-- **2026-11-11**: a failing `test.sh` prints why each test failed, at the developer's triage ("Print the failures"), over a note in the `run-tests` skill alone. In tepuy-ios, a session read each failure's message from the result bundle by hand five times in one run. `test.sh` reads the bundle xcodebuild keeps in the checkout's DerivedData, where `build.sh` gives its build a temporary bundle it deletes: xcodebuild writes a run's bundle only where `-resultBundlePath` says, so a deleted one would leave the log's "Test session results" naming nothing.
+- **2026-11-11**: a failing `test.sh` prints why each test failed, at the developer's triage ("Print the failures"), over a note in the `run-tests` skill alone. In a project's run, a session read each failure's message from the result bundle by hand five times in one run. `test.sh` reads the bundle xcodebuild keeps in the checkout's DerivedData, where `build.sh` gives its build a temporary bundle it deletes: xcodebuild writes a run's bundle only where `-resultBundlePath` says, so a deleted one would leave the log's "Test session results" naming nothing.
