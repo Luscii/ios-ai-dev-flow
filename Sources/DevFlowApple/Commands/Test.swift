@@ -103,17 +103,32 @@ public enum TestCommand {
   public static func run(_ arguments: [String], ctx: Context) throws {
     let options = try TestOptions.parse(arguments, ctx)
     var target = try Simulators.Target.parse(options.rest, script: "test.sh", usage: usage, ctx)
+    // One run at a time on a simulator, by its name, from before it's found, or made on first use, until it's
+    // shut down again
+    let onSimulator = target.useDevice == false && target.useMac == false
+    let lock = onSimulator ? try Xcode.holdTestLock(target.simulator ?? TestOptions.simulator(ctx), ctx) : nil
+    defer {
+      if let lock {
+        close(lock)
+      }
+    }
     // Tests run on their own simulator unless another destination is given
-    if target.useDevice == false, target.useMac == false, target.simulator == nil {
+    if onSimulator, target.simulator == nil {
       guard let simulator = TestOptions.resolveTestSimulator(ctx) else {
         throw Exit(1)
       }
 
       target.simulator = simulator
     }
-    let destination = try Simulators.destination(
-      useDevice: target.useDevice, deviceID: target.deviceID, simulator: target.simulator, useMac: target.useMac, ctx,
-    )
+    // The UDID the destination names is the one whose state the run reads and that it shuts down, whichever
+    // simulator has the name by then
+    let udid = onSimulator ? try Simulators.simulatorUDID(target.simulator, ctx) : nil
+    let destination =
+      try udid.map { "platform=iOS Simulator,id=\($0)" }
+      ?? Simulators.destination(
+        useDevice: target.useDevice, deviceID: target.deviceID, simulator: target.simulator, useMac: target.useMac,
+        ctx,
+      )
     Log.info("Destination: \(destination)")
     try GenerateCommand.run(["--auto"], ctx: ctx)
     try ctx.requireXcodeTool("xcodebuild")
@@ -131,7 +146,7 @@ public enum TestCommand {
         // One simulator a run, and so one booted: xcodebuild's clones are off
         "-parallel-testing-enabled", "NO",
       ] + options.onlyTesting
-    let code = try onSimulator(target.useDevice || target.useMac ? nil : target.simulator, ctx) {
+    let code = leavingShutDown(udid, ctx) {
       if ctx.which("xcbeautify") != nil {
         return Shell.pipeline(testArguments, ["xcbeautify"], environment: ctx.environment)
       }
@@ -187,32 +202,27 @@ public enum TestCommand {
       test.sh --mac                        # on the Mac
     """
 
-  /// Runs the tests on a simulator, one run at a time on it, under its lock. A simulator the run found shut down
-  /// is shut down again once xcodebuild ends, however it ends, an interruption included, so a test run leaves
-  /// nothing booted. One booted before the run stays. A device or the Mac, given as nil, just runs.
-  static func onSimulator(_ simulator: String?, _ ctx: Context, _ tests: () -> Int32) throws -> Int32 {
-    guard let simulator, let udid = Simulators.udid(of: simulator, ctx) else {
+  /// Runs the tests, and leaves their simulator as the run found it: one that was shut down is shut down again
+  /// once xcodebuild ends, however it ends, an interruption included, so a test run leaves nothing booted. One
+  /// booted before the run stays. A device or the Mac, given as nil, just runs.
+  static func leavingShutDown(_ udid: String?, _ ctx: Context, _ tests: () -> Int32) -> Int32 {
+    guard let udid, Simulators.isRunning(udid: udid, ctx) == false else {
       return tests()
     }
 
-    return try Xcode.withTestLock(udid, ctx) {
-      guard Simulators.running(simulator, ctx) == nil else {
-        return tests()
-      }
-
-      // An interruption's cleanup can't run a tool as the commands do, which hold for the exit under way
-      let cleanup = Interrupts.shared.push {
-        Shell.duringInterruption(
-          ["xcrun", "simctl", "shutdown", udid], environment: ctx.environment,
-          limit: Simulators.shutdownLimit(ctx, interrupted: true),
-        )
-      }
-      let code = tests()
-      Interrupts.shared.pop(cleanup)
-      if Simulators.shutDown(simulator, ctx) == false {
-        Log.warning("Couldn't shut down the \(simulator) simulator, which this run booted")
-      }
-      return code
+    // An interruption's cleanup can't run a tool as the commands do, which hold for the exit under way
+    let cleanup = Interrupts.shared.push {
+      Shell.duringInterruption(
+        ["xcrun", "simctl", "shutdown", udid], environment: ctx.environment,
+        limit: Simulators.shutdownLimit(ctx, interrupted: true),
+      )
     }
+    let code = tests()
+    // The cleanup stays through the shutdown, so a run interrupted during it still shuts its simulator down
+    if Simulators.shutDown(udid: udid, ctx) == false {
+      Log.warning("Couldn't shut down the simulator this run booted, \(udid)")
+    }
+    Interrupts.shared.pop(cleanup)
+    return code
   }
 }

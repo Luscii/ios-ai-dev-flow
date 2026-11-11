@@ -114,16 +114,15 @@ public enum SimulatorsCommand {
       var left: [String] = []
       var stopped = 0
       for simulator in checkoutSimulators(ctx) {
-        switch Simulators.shutDown(simulator, ctx) {
-        case true?:
+        guard let udid = Simulators.running(simulator, ctx) else {
+          continue
+        }
+
+        if Simulators.shutDown(udid: udid, ctx) {
           Log.success("Shut down the \(simulator) simulator")
           stopped += 1
-
-        case false?:
+        } else {
           left.append(simulator)
-
-        case nil:
-          break
         }
       }
       if left.isEmpty == false {

@@ -187,6 +187,18 @@ status=$?
 expect "A step that runs past its limit is stopped and recorded failed, and the wait still starts" test "$status" -eq 0 \
   -a "$((SECONDS - started))" -lt 30 -a "$(idles failed)" = "1" -a "$(state '.waiting.reason')" = "Which splits to show" \
   -a -n "$(grep -F "idle ran past its limit of 1 seconds" <<< "$output")" -a -z "$(pgrep -f "$TMP/idle-sleep")"
+# One that handles the TERM its limit sends and exits with 0 failed all the same. Without caffeinate, which exits
+# as the signal has it, the command leads the step's group itself
+mkdir -p "$TMP/plain"
+printf '#!/bin/bash\nshift\nexec "$@"\n' > "$TMP/plain/caffeinate"
+chmod +x "$TMP/plain/caffeinate"
+echo "trap 'exit 0' TERM; \"$TMP/idle-sleep\" 60 & wait" > "$TMP/idle"
+begin
+output="$(cd "$LINKED" && env PATH="$TMP/plain:$PATH" DEV_FLOW_IDLE_TIMEOUT=1 CLAUDECODE=1 ./Scripts/task.sh wait start --reason "Which splits to show" 2>&1)"
+status=$?
+expect "A step stopped at its limit that exits with 0 is recorded failed too, with the warning" test "$status" -eq 0 \
+  -a "$(idles failed)" = "1" -a "$(idles passed)" = "0" -a "$(state '.steps[-1].exit')" = "0" \
+  -a -n "$(grep -F "idle ran past its limit of 1 seconds" <<< "$output")"
 echo "echo ran >> \"$TMP/idle.log\"" > "$TMP/idle"
 
 # The main checkout is the developer's own: a release task waits there, and the step never runs

@@ -89,8 +89,9 @@ if [ "\$1" = test ] && [ -e "$TMP/test-fails" ]; then
   exit 65
 fi
 EOF
-# xcrun finds every tool, lists the app's simulator and its test simulator, shuts one down, or with
-# $TMP/shutdown-hangs never does, reads a build with no warning, and its
+# xcrun finds every tool, lists the app's simulator and its test simulator, creates one, shuts one down, or with
+# $TMP/shutdown-hangs never does, and with $TMP/shutdown-hangs-once not the first time, reads a build with no
+# warning, and its
 # swift-format marks each file it's given once, so a formatted file shows
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
@@ -99,9 +100,30 @@ case "\$1" in
   --find) echo "/usr/bin/\$2" ;;
   simctl)
     case "\$2 \$3" in
-      "list devices") cat "$TMP/devices" ;;
+      "list devices")
+        if [[ " \$* " == *" --json "* ]]; then
+          awk 'BEGIN { printf "{\"devices\": {\"com.apple.CoreSimulator.SimRuntime.iOS-27-0\": [" }
+            match(\$0, /\([0-9A-F-]+\) \(/) {
+              printf "%s{\"name\": \"%s\", \"udid\": \"%s\", \"isAvailable\": true, ", sep, substr(\$0, 5, RSTART - 6), substr(\$0, RSTART + 1, 36)
+              printf "\"deviceTypeIdentifier\": \"com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro\"}"; sep = ", " }
+            END { print "]}}" }' "$TMP/devices"
+        else
+          cat "$TMP/devices"
+        fi
+        ;;
+      "create "*)
+        # Slow enough for two runs started together to both find no simulator, were nothing to keep them apart
+        sleep 0.5
+        udid="\$(printf '77777777-7777-4777-8777-%012d' "\$(wc -l < "$TMP/devices")")"
+        echo "    \$3 (\$udid) (Shutdown)" >> "$TMP/devices"
+        echo "\$udid"
+        ;;
       "shutdown "*)
         [ ! -e "$TMP/shutdown-hangs" ] || exec "$TMP/test-sleep" 60
+        if [ -e "$TMP/shutdown-hangs-once" ]; then
+          rm "$TMP/shutdown-hangs-once"
+          exec "$TMP/test-sleep" 60
+        fi
         sed -i '' "s/(\$3) (Booted)/(\$3) (Shutdown)/" "$TMP/devices"
         ;;
       *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
@@ -587,6 +609,38 @@ wait "$FIRST"
 expect "A second run on the simulator waits for the first, then runs and shuts it down" '[ "$status" -eq 0 ] \
   && grep -qF "Waiting for another test run on this simulator to finish" "$TMP/output" \
   && called "xcrun simctl shutdown $TESTS" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
+
+# A run interrupted while it shuts its simulator down, after xcodebuild, still shuts it down
+touch "$TMP/shutdown-hangs-once"
+: > "$TMP/calls.log"
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > "$TMP/output" 2>&1) &
+RUNNER=$!
+for _ in $(seq 300); do
+  grep -q "^xcrun simctl shutdown" "$TMP/calls.log" && break
+  sleep 0.1
+done
+kill -INT "$RUNNER"
+wait "$RUNNER"
+status=$?
+expect "A run interrupted during its own shutdown of the simulator shuts it down from the interruption" \
+  '[ "$status" -eq 130 ] && [ "$(grep -c "^xcrun simctl shutdown $TESTS" "$TMP/calls.log")" = "2" ] \
+  && [ "$(state_of "$TESTS")" = "Shutdown" ] && ! /usr/bin/pgrep -f "$TMP/test-sleep" > /dev/null'
+
+# Two runs started together in a checkout with no test simulator yet make one between them, and run on it in turn
+sed -i '' '/^    Lantern Tests (/d' "$TMP/devices"
+: > "$TMP/calls.log"
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > "$TMP/first" 2>&1) &
+FIRST=$!
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
+status=$?
+wait "$FIRST"
+first=$?
+cat "$TMP/first" >> "$TMP/output"
+expect "Two first runs started together create one test simulator, and both run on it" \
+  '[ "$status" -eq 0 ] && [ "$first" -eq 0 ] && [ "$(grep -c "^xcrun simctl create Lantern Tests " "$TMP/calls.log")" = "1" ] \
+  && [ "$(grep -c "^    Lantern Tests (" "$TMP/devices")" = "1" ] \
+  && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = "2" ] \
+  && [ "$(grep "^xcodebuild test " "$TMP/calls.log" | sort -u | wc -l | tr -d " ")" = "1" ]'
 
 echo ""
 if [ "$failures" -eq 0 ]; then

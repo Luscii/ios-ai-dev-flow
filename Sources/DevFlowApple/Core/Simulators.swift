@@ -284,6 +284,11 @@ public enum Simulators {
 
       return "platform=iOS,id=\(udid)"
     }
+    return try "platform=iOS Simulator,id=\(simulatorUDID(simulator, ctx))"
+  }
+
+  /// The UDID of the simulator a command runs on: the one named, or the checkout's default. It has to exist
+  public static func simulatorUDID(_ simulator: String?, _ ctx: Context) throws -> String {
     let name: String
     if let simulator, simulator.isEmpty == false {
       name = simulator
@@ -299,7 +304,7 @@ public enum Simulators {
       throw Exit(1)
     }
 
-    return "platform=iOS Simulator,id=\(udid)"
+    return udid
   }
 
   // MARK: Internal
@@ -310,19 +315,19 @@ public enum Simulators {
     Double(ctx.environment["DEV_FLOW_SHUTDOWN_TIMEOUT"] ?? "") ?? (interrupted ? 20 : 120)
   }
 
-  /// Shuts the simulator down while it's booted or booting, and says whether it's shut down now. One another run
-  /// shut down meanwhile counts, since simctl fails the shutdown of a simulator already shut down. Nil when it
-  /// wasn't running
-  static func shutDown(_ name: String, _ ctx: Context) -> Bool? {
-    guard let udid = running(name, ctx) else {
-      return nil
-    }
+  /// Whether the simulator with that UDID is booted or booting
+  static func isRunning(udid: String, _ ctx: Context) -> Bool {
+    available(ctx).contains { $0.contains("(\(udid)) (Booted)") || $0.contains("(\(udid)) (Booting)") }
+  }
 
+  /// Shuts a running simulator down, and says whether it's shut down now. One another run shut down meanwhile
+  /// counts, since simctl fails the shutdown of a simulator already shut down
+  static func shutDown(udid: String, _ ctx: Context) -> Bool {
     let call = Shell.capture(
       ["xcrun", "simctl", "shutdown", udid], environment: ctx.environment, errorOutput: .discard,
       timeout: shutdownLimit(ctx),
     )
-    return call.output.succeeded || running(name, ctx) == nil
+    return call.output.succeeded || isRunning(udid: udid, ctx) == false
   }
 
   /// The listing's line of the simulator with exactly that name, and its UDID: past its indent, the whole name

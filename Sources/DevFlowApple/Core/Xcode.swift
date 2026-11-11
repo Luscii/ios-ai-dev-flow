@@ -223,19 +223,24 @@ public enum Xcode {
   /// The gate's lock, a file beside its folder, never in it: exclusive for a gate build and the cleanup, shared for
   /// run.sh while it takes an app. The system releases a flock however its process ends
   static func withGateLock<T>(_ ctx: Context, shared: Bool, _ body: () throws -> T) throws -> T {
-    try withLock(
+    let lock = try hold(
       "\(gateFolder(ctx)).lock", shared: shared, named: "the build gate's lock",
-      waiting: "this checkout's other build gate run, build or launch", body,
+      waiting: "this checkout's other build gate run, build or launch",
     )
+    defer { close(lock) }
+    return try body()
   }
 
-  /// A test run's lock on its simulator, beside the gates' locks, exclusive: no clone keeps two runs on one
-  /// simulator apart, and the first to end would shut it down under the other
-  static func withTestLock<T>(_ udid: String, _ ctx: Context, _ body: () throws -> T) throws -> T {
+  /// A test run's lock on its simulator, by the simulator's name, beside the gates' locks: exclusive, and held
+  /// until its descriptor is closed or the process ends. A run takes it before it finds its simulator, or makes it
+  /// on first use, and keeps it until the simulator is shut down again: two runs started together would each make
+  /// one, no clone keeps two runs on one simulator apart, and the first to end would shut it down under the other
+  static func holdTestLock(_ simulator: String, _ ctx: Context) throws -> Int32 {
     let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
-    return try withLock(
-      "\(folder)/simulator-\(udid).lock", shared: false, named: "the test simulator's lock",
-      waiting: "another test run on this simulator", body,
+    let digest = SHA256.hash(data: Data(simulator.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
+    return try hold(
+      "\(folder)/simulator-\(digest).lock", shared: false, named: "the test simulator's lock",
+      waiting: "another test run on this simulator",
     )
   }
 
@@ -399,10 +404,9 @@ public enum Xcode {
 
   // MARK: Private
 
-  /// Runs the body holding a flock on the file, made on first use, saying what it waits for when it's taken
-  private static func withLock<T>(
-    _ path: String, shared: Bool, named name: String, waiting: String, _ body: () throws -> T,
-  ) throws -> T {
+  /// Takes a flock on the file, made on first use, saying what it waits for when it's taken, and gives its
+  /// descriptor, which holds the lock until it's closed
+  private static func hold(_ path: String, shared: Bool, named name: String, waiting: String) throws -> Int32 {
     try FileManager.default.createDirectory(
       atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
     )
@@ -411,14 +415,14 @@ public enum Xcode {
       throw Failure("Couldn't open \(name), \(path)")
     }
 
-    defer { close(lock) }
     let mode = shared ? LOCK_SH : LOCK_EX
     if flock(lock, mode | LOCK_NB) != 0 {
       Log.info("Waiting for \(waiting) to finish...")
       guard flock(lock, mode) == 0 else {
+        close(lock)
         throw Failure("Couldn't take \(name), \(path)")
       }
     }
-    return try body()
+    return lock
   }
 }

@@ -369,13 +369,15 @@ public struct Task {
       let started = Shell.now()
       let limit = Double(ctx.environment["DEV_FLOW_IDLE_TIMEOUT"] ?? "") ?? 120
       let (code, timedOut) = Steps.run(command, environment: ctx.environment, log: log, limit: limit, ctx: ctx)
+      // One stopped at its limit failed, whatever it exited with: a command that handles the TERM can exit with 0
+      let failed = timedOut || code != 0
       let why = timedOut ? "ran past its limit of \(Int(limit)) seconds" : "exited with \(code)"
       state.recordStep(
-        name: "idle", stage: state.currentStage, source: source, command: command, reason: code == 0 ? nil : why,
-        status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
+        name: "idle", stage: state.currentStage, source: source, command: command, reason: failed ? why : nil,
+        status: failed ? "failed" : "passed", exit: code, log: log, started: started,
       )
       try? save(state)
-      if code != 0 {
+      if failed {
         Log.write(Steps.tail(log))
         Log.warning("idle \(why), and nothing waits on it. Its log: \(ctx.relative(log))")
       }
