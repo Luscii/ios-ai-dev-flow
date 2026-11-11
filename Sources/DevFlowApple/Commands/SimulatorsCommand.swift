@@ -2,7 +2,8 @@ import DevFlow
 import Foundation
 
 /// simulators.sh: this checkout's simulators, the iPhone it runs on and takes screenshots with, its Watch pair, and
-/// its iPad, each created on first use and deleted with the worktree. Tests: Scripts/tests/test-simulators.sh
+/// its iPad, each created on first use and deleted with the worktree, and the wait for a free slot of the Mac's
+/// limit on booted ones. Tests: Scripts/tests/test-simulators.sh
 public enum SimulatorsCommand {
   // MARK: Public
 
@@ -132,6 +133,11 @@ public enum SimulatorsCommand {
         Log.success("None of this checkout's simulators is booted")
       }
 
+    case "wait":
+      try SimulatorSlots.admit(nil, ctx) { running, limit in
+        Log.success("A simulator slot is free: \(running) of \(limit) booted")
+      }
+
     default:
       throw Failure("Unknown command: \(command). See: simulators.sh --help")
     }
@@ -145,6 +151,7 @@ public enum SimulatorsCommand {
            simulators.sh ipad [--udid]
            simulators.sh shutdown
            simulators.sh delete
+           simulators.sh wait
 
     phone prints this checkout's iPhone simulator, "<name>" in the main checkout and "<name> <worktree>"
     in a worktree, created on first use with the device type and runtime of "<name>". Without "<name>",
@@ -157,6 +164,13 @@ public enum SimulatorsCommand {
     this checkout's simulators that are booted, its tests' too, and creates none: a project's idle step, which
     the flow runs once a task's candidate is recorded and when it stops for the developer. delete removes this
     worktree's simulators, its tests' too, and refuses to run in the main checkout.
+
+    wait exits once the Mac has a free slot of its limit on booted simulators: its memory in GB over 8, or
+    DEV_FLOW_SIMULATORS=<n> in ~/.config/dev-flow/settings. Every booted or booting simulator counts,
+    whoever booted it, the parallel testing clones and the previews' too. While none is free it says once
+    a minute which simulators hold the slots, and after 30 minutes it fails. run.sh and test.sh wait this
+    way themselves before they boot one. wait is for a project whose checks are its own scripts, put before
+    them in a check step: it holds nothing, so a script that boots after it can meet a slot another took.
 
     Options:
       -h, --help    Show this help message

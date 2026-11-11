@@ -1,5 +1,5 @@
 #!/bin/bash
-# Regression tests for build.sh, test.sh, analyze.sh and check.sh on a project as Xcode makes it, unlike the sample
+# Regression tests for build.sh, test.sh, run.sh, analyze.sh and check.sh on a project as Xcode makes it, unlike the sample
 # app the other suites carry: an iPhone app with no Kits, no workspace, no Tuist manifest and no lint or format
 # config, on Xcode's default scheme and configuration. Then clean.sh, clean-packages.sh, format.sh and
 # local-pipeline.sh, which stay in their checkout
@@ -45,7 +45,7 @@ struct ContentView: View {
 EOF
 echo 'struct Project {}' > "$REPO/Lantern/Project.swift"
 echo '// swift-tools-version: 6.0' > "$REPO/Scripts/Tool/Package.swift"
-cp "$SCRIPTS/dev" "$SCRIPTS/build.sh" "$SCRIPTS/test.sh" "$SCRIPTS/analyze.sh" "$SCRIPTS/check.sh" "$SCRIPTS/clean.sh" \
+cp "$SCRIPTS/dev" "$SCRIPTS/build.sh" "$SCRIPTS/test.sh" "$SCRIPTS/run.sh" "$SCRIPTS/analyze.sh" "$SCRIPTS/check.sh" "$SCRIPTS/clean.sh" \
   "$SCRIPTS/clean-packages.sh" "$SCRIPTS/format.sh" "$SCRIPTS/local-pipeline.sh" "$REPO/Scripts/"
 configure ''
 git init --quiet -b main "$REPO"
@@ -92,13 +92,23 @@ EOF
 # xcrun finds every tool, lists the app's simulator and its test simulator, creates one, shuts one down, or with
 # $TMP/shutdown-hangs never does, and with $TMP/shutdown-hangs-once not the first time, reads a build with no
 # warning, and its
-# swift-format marks each file it's given once, so a formatted file shows
+# swift-format marks each file it's given once, so a formatted file shows. It boots a simulator, after half a
+# second with $TMP/boot-slow, or fails to with $TMP/boot-fails, leaving it booting when the file says so. The
+# testing and the previews set list the lines of $TMP/set-<name>, and fail without the file, as simctl does for a
+# set whose folder is missing, and with $TMP/list-hangs the listing the slots are counted from, the one without
+# "available", never answers. It installs and launches nothing
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
 echo "xcrun \$*" >> "$TMP/calls.log"
 case "\$1" in
   --find) echo "/usr/bin/\$2" ;;
   simctl)
+    if [ "\$2" = "--set" ]; then
+      [ -e "$TMP/set-\$3" ] || exit 1
+      cat "$TMP/set-\$3"
+      exit 0
+    fi
+    [ "\$*" != "simctl list devices" ] || [ ! -e "$TMP/list-hangs" ] || exec "$TMP/test-sleep" 60
     case "\$2 \$3" in
       "list devices")
         if [[ " \$* " == *" --json "* ]]; then
@@ -124,8 +134,17 @@ case "\$1" in
           rm "$TMP/shutdown-hangs-once"
           exec "$TMP/test-sleep" 60
         fi
-        sed -i '' "s/(\$3) (Booted)/(\$3) (Shutdown)/" "$TMP/devices"
+        sed -i '' "s/(\$3) (Boot[a-z]*)/(\$3) (Shutdown)/" "$TMP/devices"
         ;;
+      "boot "*)
+        [ ! -e "$TMP/boot-slow" ] || sleep 0.5
+        if [ -e "$TMP/boot-fails" ]; then
+          [ "\$(cat "$TMP/boot-fails")" != booting ] || sed -i '' "s/(\$3) (Shutdown)/(\$3) (Booting)/" "$TMP/devices"
+          exit 1
+        fi
+        sed -i '' "s/(\$3) (Shutdown)/(\$3) (Booted)/" "$TMP/devices"
+        ;;
+      "uninstall "* | "install "* | "launch "*) ;;
       *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
     esac
     ;;
@@ -181,10 +200,12 @@ printf '#!/bin/bash\necho "swiftlint $*" >> "%s/calls.log"\n[ -z "${SWIFTLINT_ER
   "$TMP" > "$TMP/bin/swiftlint"
 # The other tools record their calls and pass, and pgrep finds Xcode running, so a command that quit it would call
 # killall, which only records its call
-for tool in swiftformat swiftgen sourcery tuist killall; do
+for tool in swiftformat swiftgen sourcery tuist killall open; do
   printf '#!/bin/bash\necho "%s $*" >> "%s/calls.log"\n' "$tool" "$TMP" > "$TMP/bin/$tool"
 done
 printf '#!/bin/bash\nexit 0\n' > "$TMP/bin/pgrep"
+# A Mac with 32 GB, which takes 4 booted simulators
+printf '#!/bin/bash\necho %s\n' "$((32 * 1024 * 1024 * 1024))" > "$TMP/bin/sysctl"
 chmod +x "$TMP"/bin/*
 
 # run <script> [<argument>...]: that script of the stand-in, or of the checkout CHECKOUT names, from its root, with
@@ -641,6 +662,125 @@ expect "Two first runs started together create one test simulator, and both run 
   && [ "$(grep -c "^    Lantern Tests (" "$TMP/devices")" = "1" ] \
   && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = "2" ] \
   && [ "$(grep "^xcodebuild test " "$TMP/calls.log" | sort -u | wc -l | tr -d " ")" = "1" ]'
+
+# The Mac's limit on booted simulators: test.sh and run.sh boot a simulator that isn't booted themselves, once the
+# Mac has a free slot, which they wait for. These cases give the Mac one slot, a wait of a second and a report
+# every 0.3
+LANTERN="11111111-1111-4111-8111-111111111111"
+MINI="33333333-3333-4333-8333-333333333333"
+printf '%s\n' '== Devices ==' '-- iOS 27.0 --' "    Lantern ($LANTERN) (Shutdown)" "    Lantern Tests ($TESTS) (Shutdown)" \
+  "    MiniLantern ($MINI) (Shutdown)" > "$TMP/devices"
+mkdir -p "$TMP/home/.config/dev-flow"
+echo "DEV_FLOW_SIMULATORS=1" > "$TMP/home/.config/dev-flow/settings"
+export DEV_FLOW_SLOT_TIMEOUT=1 DEV_FLOW_SLOT_REPORT=0.3
+# mark <udid> <state>: the stand-in's state of that simulator
+mark() {
+  sed -i '' "s/($1) ([A-Za-z]*)/($1) ($2)/" "$TMP/devices"
+}
+run test.sh
+expect "test.sh boots its simulator itself, before xcodebuild, and shuts it down after" '[ "$status" -eq 0 ] \
+  && [ "$(grep -E "^xcrun simctl boot |^xcodebuild test " "$TMP/calls.log" | head -n 1)" = "xcrun simctl boot $TESTS" ] \
+  && called "xcrun simctl shutdown $TESTS" && ! grep -qF "Waiting for a free simulator slot" "$TMP/output"'
+mark "$LANTERN" Booted
+run test.sh
+expect "With the Mac full it waits, says which simulator holds the slot, and fails with no xcodebuild" '[ "$status" -eq 1 ] \
+  && grep -qF "Waiting for a free simulator slot: this Mac takes 1 booted simulator, and these hold them: Lantern" "$TMP/output" \
+  && grep -qF "No simulator slot freed in 1 seconds" "$TMP/output" && ! grep -q "^xcodebuild test" "$TMP/calls.log" \
+  && ! grep -qE "^xcrun simctl (boot|shutdown)" "$TMP/calls.log" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
+(sleep 0.5; mark "$LANTERN" Shutdown) &
+DEV_FLOW_SLOT_TIMEOUT=20 run test.sh
+wait
+expect "It runs once the slot frees, and says how long it waited" '[ "$status" -eq 0 ] \
+  && grep -qF "The wait for a simulator slot completed in" "$TMP/output" && called "xcrun simctl boot $TESTS" \
+  && grep -q "^xcodebuild test" "$TMP/calls.log"'
+mark "$LANTERN" Booted
+run test.sh --mac
+expect "A run on the Mac waits for no slot" '[ "$status" -eq 0 ] && ! grep -qF "simulator slot" "$TMP/output" \
+  && ! grep -q "^xcrun simctl" "$TMP/calls.log"'
+mark "$TESTS" Booted
+mkdir -p "$TMP/home/Library/Developer/XCTestDevices"
+run test.sh
+expect "Nor does one whose simulator is booted, even while a set can't be listed, and it leaves it booted" \
+  '[ "$status" -eq 0 ] && ! grep -qF "simulator slot" "$TMP/output" && grep -q "^xcodebuild test" "$TMP/calls.log" \
+  && ! grep -qE "^xcrun simctl (boot|shutdown)" "$TMP/calls.log" && [ "$(state_of "$TESTS")" = "Booted" ]'
+rm -r "$TMP/home/Library/Developer/XCTestDevices"
+mark "$TESTS" Shutdown
+mark "$LANTERN" Shutdown
+for left in shut booting; do
+  echo "$left" > "$TMP/boot-fails"
+  run test.sh
+  expect "A boot that fails, leaving the simulator $left, fails the run before xcodebuild and leaves it shut down" \
+    '[ "$status" -eq 1 ] && grep -qF "Couldn'"'"'t boot the simulator $TESTS" "$TMP/output" \
+    && ! grep -q "^xcodebuild test" "$TMP/calls.log" && called "xcrun simctl shutdown $TESTS" \
+    && [ "$(state_of "$TESTS")" = "Shutdown" ]'
+done
+rm "$TMP/boot-fails"
+touch "$TMP/list-hangs"
+started=$SECONDS
+run test.sh
+rm "$TMP/list-hangs"
+expect "A listing that never answers fails the run at the wait's limit, with nothing booted" '[ "$status" -eq 1 ] \
+  && grep -qF "simctl doesn'"'"'t list every booted one" "$TMP/output" && ! grep -q "^xcodebuild test" "$TMP/calls.log" \
+  && ! grep -qE "^xcrun simctl (boot|shutdown)" "$TMP/calls.log" && [ "$((SECONDS - started))" -lt 30 ] \
+  && ! /usr/bin/pgrep -f "$TMP/test-sleep" > /dev/null'
+
+# Two runs started together with one slot free: one boots its simulator, under the Mac's lock, and the other waits
+touch "$TMP/boot-slow" "$TMP/test-waits"
+: > "$TMP/calls.log"
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
+  ./Scripts/test.sh > "$TMP/first" 2>&1) &
+FIRST=$!
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
+  ./Scripts/test.sh --simulator MiniLantern > "$TMP/second" 2>&1) &
+SECOND=$!
+for _ in $(seq 300); do
+  grep -qF "No simulator slot freed" "$TMP/first" "$TMP/second" && break
+  sleep 0.1
+done
+rm "$TMP/test-waits" "$TMP/boot-slow"
+/usr/bin/pkill -f "$TMP/test-sleep"
+wait "$FIRST" "$SECOND"
+cat "$TMP/first" "$TMP/second" > "$TMP/output"
+status=0
+expect "Two runs started together with one slot free boot one simulator, and the other waits" \
+  '[ "$(grep -c "^xcrun simctl boot " "$TMP/calls.log")" = "1" ] && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = "1" ] \
+  && [ "$(grep -lF "No simulator slot freed in 2 seconds" "$TMP/first" "$TMP/second" | wc -l | tr -d " ")" = "1" ] \
+  && grep -qE "these hold them: (Lantern Tests|MiniLantern)\." "$TMP/output" \
+  && [ "$(state_of "$TESTS")" = "Shutdown" ] && [ "$(state_of "$MINI")" = "Shutdown" ]'
+
+# run.sh, on the app a gate build left: it boots the checkout's simulator in a slot, and one that's booted needs none
+APP="$GATE/Build/Products/Debug-iphonesimulator/Lantern.app"
+mkdir -p "$APP"
+printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+  '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.lantern</string></dict></plist>' \
+  > "$APP/Info.plist"
+run run.sh
+expect "run.sh boots its simulator in a free slot, then installs and launches the app" '[ "$status" -eq 0 ] \
+  && called "xcrun simctl boot $LANTERN" && called "xcrun simctl install Lantern .*/Lantern\.app" \
+  && grep -qF "App launched successfully" "$TMP/output" && [ "$(state_of "$LANTERN")" = "Booted" ]'
+run run.sh
+expect "With its simulator booted it waits for no slot and boots nothing, on a full Mac" '[ "$status" -eq 0 ] \
+  && ! grep -q "^xcrun simctl boot" "$TMP/calls.log" && ! grep -qF "simulator slot" "$TMP/output" \
+  && called "xcrun simctl install Lantern .*/Lantern\.app"'
+run run.sh --simulator MiniLantern
+expect "For another simulator it waits, says which holds the slot, and fails with nothing installed" '[ "$status" -eq 1 ] \
+  && grep -qF "Waiting for a free simulator slot: this Mac takes 1 booted simulator, and these hold them: Lantern" "$TMP/output" \
+  && grep -qF "No simulator slot freed in 1 seconds" "$TMP/output" && ! grep -qE "^xcrun simctl (boot|install)" "$TMP/calls.log"'
+mark "$LANTERN" Shutdown
+touch "$TMP/boot-slow"
+: > "$TMP/calls.log"
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/run.sh > "$TMP/first" 2>&1) &
+FIRST=$!
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/run.sh) > "$TMP/output" 2>&1
+status=$?
+wait "$FIRST"
+first=$?
+rm "$TMP/boot-slow"
+cat "$TMP/first" >> "$TMP/output"
+expect "Two run.sh started together on one simulator, with one slot, boot it once and both install" \
+  '[ "$status" -eq 0 ] && [ "$first" -eq 0 ] && [ "$(grep -c "^xcrun simctl boot " "$TMP/calls.log")" = "1" ] \
+  && [ "$(grep -c "^xcrun simctl install " "$TMP/calls.log")" = "2" ] && ! grep -qF "No simulator slot" "$TMP/output"'
+unset DEV_FLOW_SLOT_TIMEOUT DEV_FLOW_SLOT_REPORT
 
 echo ""
 if [ "$failures" -eq 0 ]; then

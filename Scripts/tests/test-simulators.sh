@@ -1,6 +1,7 @@
 #!/bin/bash
 # Regression tests for simulators.sh: each checkout's iPhone, Watch and iPad simulators, created on first use,
-# the Watch paired once, and deleted with the worktree
+# the Watch paired once, and deleted with the worktree, and the wait for a free slot of the Mac's limit on booted
+# simulators
 #
 # Usage: ./Scripts/tests/test-simulators.sh
 
@@ -28,7 +29,9 @@ WORKTREE="$MAIN/.worktrees/race"
 
 # A simctl stand-in. Its devices are name|udid|type|runtime lines in $TMP/devices, the booted ones' UDIDs the
 # lines of $TMP/booted, its pairs watch|phone lines in $TMP/pairs, and its runtimes the JSON in $TMP/runtimes. It
-# records every call.
+# records every call. The testing and the previews set list the lines of $TMP/set-<name>, and fail without the
+# file, as simctl does for a set whose folder is missing. With $TMP/list-hangs, the listing the slots are counted
+# from, the one without "available", never answers
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
@@ -36,6 +39,13 @@ echo "xcrun \$*" >> "$TMP/calls.log"
 D="$TMP/devices"
 P="$TMP/pairs"
 B="$TMP/booted"
+if [ "\$2" = "--set" ]; then
+  [ -e "$TMP/set-\$3" ] || exit 1
+  echo "Using the \$3 Device Set"
+  cat "$TMP/set-\$3"
+  exit 0
+fi
+[ "\$*" != "simctl list devices" ] || [ ! -e "$TMP/list-hangs" ] || exec "$TMP/list-sleep" 60
 case "\$2 \$3" in
   "list devices")
     if [[ " \$* " == *" --json "* ]]; then
@@ -79,6 +89,10 @@ case "\$2 \$3" in
 esac
 EOF
 chmod +x "$TMP/bin/xcrun"
+# The Mac's memory, in $TMP/memory, as sysctl prints it
+printf '#!/bin/bash\ncat "%s/memory"\n' "$TMP" > "$TMP/bin/sysctl"
+chmod +x "$TMP/bin/sysctl"
+ln -s /bin/sleep "$TMP/list-sleep"
 # A log stand-in, so logs.sh streams nothing real
 cat > "$TMP/bin/log" <<EOF
 #!/bin/bash
@@ -387,6 +401,135 @@ output="$(simulators "$WORKTREE" delete)"
 status=$?
 expect "delete deletes the worktree's test simulator with its others, and never the main checkout's" test "$status" -eq 0 \
   -a "$(cut -d '|' -f 1 "$TMP/devices" | paste -sd ',' -)" = "Summit,Summit Tests,Summit climb"
+
+# wait: a free slot of the Mac's limit on booted simulators, its memory in GB over 8 or the settings' number, with
+# every booted and booting simulator of simctl's three sets counted. Each case has a HOME of its own, for the
+# settings and the Mac's lock, a wait of 2 seconds, and a report every 0.6
+reset
+GB=$((1024 * 1024 * 1024))
+SETTINGS="$TMP/home/.config/dev-flow/settings"
+LOCK="$TMP/home/Library/Developer/Xcode/DerivedData/dev-flow-gate/simulators.lock"
+mkdir -p "$TMP/home/.config/dev-flow"
+echo $((32 * GB)) > "$TMP/memory"
+printf '%s\n' "Summit race|$RACE|$PHONE_TYPE|$IOS" "Summit climb|$CLIMB|$PHONE_TYPE|$IOS" \
+  "Summit Tests|$TESTS|$PHONE_TYPE|$IOS" >> "$TMP/devices"
+# waiting [<variable>=<value>...]: simulators.sh wait in the main checkout
+waiting() {
+  (cd "$MAIN" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
+    DEV_FLOW_SLOT_REPORT=0.6 "$@" ./Scripts/simulators.sh wait 2>&1)
+}
+booted "$SUMMIT_UDID" "$RACE" "$CLIMB"
+output="$(waiting)"
+status=$?
+expect "wait exits at once with a slot free: a Mac with 32 GB takes 4 booted simulators" test "$status" -eq 0 \
+  -a -n "$(grep -F "A simulator slot is free: 3 of 4 booted" <<< "$output")" \
+  -a -z "$(grep -F "Waiting for" <<< "$output")" -a "$(calls "--set testing list devices")" = "1" \
+  -a "$(calls "--set previews list devices")" = "1" -a "$(calls boot)" = "0"
+booted "$SUMMIT_UDID" "$RACE" "$CLIMB" "$TESTS"
+started=$SECONDS
+output="$(waiting)"
+status=$?
+HELD="this Mac takes 4 booted simulators, and these hold them: Summit, Summit race, Summit climb, Summit Tests"
+expect "With every slot taken it says at once, and again, which simulators hold them, and fails at its limit" \
+  test "$status" -eq 1 -a "$(grep -c -F "Waiting for a free simulator slot: $HELD" <<< "$output")" -ge 2 \
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD. Note it on the task (./Scripts/task.sh note) and ask the developer: never boot one with simctl boot around the limit." <<< "$output")" \
+  -a "$((SECONDS - started))" -lt 20
+(sleep 1; booted "$SUMMIT_UDID" "$RACE" "$TESTS") &
+output="$(waiting DEV_FLOW_SLOT_TIMEOUT=20)"
+status=$?
+wait
+expect "It goes on once a simulator shuts down, and says how long it waited" test "$status" -eq 0 \
+  -a -n "$(grep -F "Waiting for a free simulator slot: $HELD" <<< "$output")" \
+  -a -n "$(grep -F "The wait for a simulator slot completed in" <<< "$output")" \
+  -a -n "$(grep -F "A simulator slot is free: 3 of 4 booted" <<< "$output")"
+
+# The parallel testing clones and the previews' simulators count, booted or booting, with what each is
+booted "$SUMMIT_UDID" "$RACE"
+printf '%s\n' '== Devices ==' '-- iOS 27.0 --' \
+  '    Clone 1 of Summit Tests (CCCCCCCC-0000-4000-8000-000000000001) (Booted) ' \
+  '    Clone 2 of Summit Tests (CCCCCCCC-0000-4000-8000-000000000002) (Shutdown) ' > "$TMP/set-testing"
+printf '%s\n' '== Devices ==' '-- iOS 27.0 --' \
+  '    iPhone 18 Pro (DDDDDDDD-0000-4000-8000-000000000001) (Booting) ' > "$TMP/set-previews"
+output="$(waiting)"
+status=$?
+expect "A booted test clone and a booting preview each hold a slot" test "$status" -eq 1 \
+  -a -n "$(grep -F "these hold them: Summit, Summit race, Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview)" <<< "$output")"
+rm "$TMP/set-previews"
+output="$(waiting)"
+status=$?
+expect "A set simctl can't list counts none while its folder isn't there" test "$status" -eq 0 \
+  -a -n "$(grep -F "A simulator slot is free: 3 of 4 booted" <<< "$output")"
+mkdir -p "$TMP/home/Library/Developer/Xcode/UserData/Previews/Simulator Devices"
+output="$(waiting)"
+status=$?
+UNLISTED="simctl doesn't list every booted one, only Summit, Summit race, Clone 1 of Summit Tests (a test clone)"
+expect "With its folder there, the previews set it can't list leaves the count unknown, which is no free slot" \
+  test "$status" -eq 1 -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $UNLISTED" <<< "$output")" \
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds: this Mac takes 4 booted simulators, and $UNLISTED." <<< "$output")"
+rm -r "$TMP/home/Library/Developer/Xcode" "$TMP/set-testing"
+mkdir -p "$TMP/home/Library/Developer/XCTestDevices"
+output="$(waiting)"
+status=$?
+expect "and so does the testing set" test "$status" -eq 1 \
+  -a -n "$(grep -F "simctl doesn't list every booted one, only Summit, Summit race." <<< "$output")"
+rm -r "$TMP/home/Library/Developer/XCTestDevices"
+touch "$TMP/list-hangs"
+started=$SECONDS
+output="$(waiting DEV_FLOW_SLOT_TIMEOUT=1)"
+status=$?
+rm "$TMP/list-hangs"
+expect "A listing that never answers ends at the wait's limit, with no slot called free" test "$status" -eq 1 \
+  -a -n "$(grep -F "No simulator slot freed in 1 seconds: this Mac takes 4 booted simulators, and simctl doesn't list every booted one." <<< "$output")" \
+  -a "$((SECONDS - started))" -lt 20 -a -z "$(/usr/bin/pgrep -f "$TMP/list-sleep")"
+
+# The limit: the Mac's memory, or the number the computer's settings give in its place
+echo $((16 * GB)) > "$TMP/memory"
+output="$(waiting)"
+status=$?
+expect "A Mac with 16 GB takes 2" test "$status" -eq 1 \
+  -a -n "$(grep -F "this Mac takes 2 booted simulators, and these hold them: Summit, Summit race" <<< "$output")"
+echo "DEV_FLOW_SIMULATORS=3" > "$SETTINGS"
+output="$(waiting)"
+status=$?
+expect "The settings' DEV_FLOW_SIMULATORS replaces the number its memory gives" test "$status" -eq 0 \
+  -a -n "$(grep -F "A simulator slot is free: 2 of 3 booted" <<< "$output")"
+printf '%s\n' "# This Mac" "DEV_FLOW_SIMULATORS=1" > "$SETTINGS"
+output="$(waiting)"
+status=$?
+expect "also down to one" test "$status" -eq 1 \
+  -a -n "$(grep -F "this Mac takes 1 booted simulator, and these hold them: Summit, Summit race" <<< "$output")"
+for value in 0 2.5 many; do
+  printf '%s\n' "# This Mac" "DEV_FLOW_SIMULATORS=$value" > "$SETTINGS"
+  : > "$TMP/calls.log"
+  output="$(waiting)"
+  status=$?
+  expect "A value of $value is refused with the file and the line, before anything is listed" test "$status" -eq 1 \
+    -a -n "$(grep -F "$SETTINGS:2: DEV_FLOW_SIMULATORS=$value isn't a whole number from 1 up" <<< "$output")" \
+    -a ! -s "$TMP/calls.log"
+done
+rm "$SETTINGS"
+
+# The Mac's lock: while another script holds it to boot a simulator, nothing is counted
+echo $((32 * GB)) > "$TMP/memory"
+python3 -c 'import fcntl, sys, time; f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(4)' \
+  "$LOCK" "$TMP/held" &
+holder=$!
+while [ ! -e "$TMP/held" ]; do sleep 0.1; done
+: > "$TMP/calls.log"
+output="$(waiting DEV_FLOW_SLOT_TIMEOUT=1)"
+status=$?
+kill "$holder" 2> /dev/null
+wait "$holder" 2> /dev/null
+expect "While another script holds the Mac's lock, wait counts nothing, says so, and fails at its limit" \
+  test "$status" -eq 1 -a ! -s "$TMP/calls.log" \
+  -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 4 booted simulators, and another script is booting one" <<< "$output")"
+output="$(waiting)"
+status=$?
+expect "Once the holder ends, however it ends, the lock is free" test "$status" -eq 0
+output="$(simulators "$MAIN" --help)"
+status=$?
+expect "The help says wait is for a project's own scripts, put before them in a check step" test "$status" -eq 0 \
+  -a -n "$(grep -F "wait is for a project whose checks are its own scripts, put before" <<< "$output")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

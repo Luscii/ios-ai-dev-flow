@@ -15,7 +15,7 @@ When `.dev/skills/run-tests.md` exists, read it too: the project's own additions
 ./Scripts/test.sh
 ```
 
-Runs the test scheme, `./Scripts/config.sh testScheme`, on the checkout's own test simulator, "<name> Tests" in the main checkout and "<name> <worktree folder> Tests" in a worktree, which it creates on first use with the device type and runtime of the "<name>" simulator, `<name>` being the app's (`./Scripts/config.sh name`), or on the Mac for a Mac-only app. A run takes that one simulator, waits for another run on it to end, and shuts it down again when the run booted it. Tests never shut down "<name>", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
+Runs the test scheme, `./Scripts/config.sh testScheme`, on the checkout's own test simulator, "<name> Tests" in the main checkout and "<name> <worktree folder> Tests" in a worktree, which it creates on first use with the device type and runtime of the "<name>" simulator, `<name>` being the app's (`./Scripts/config.sh name`), or on the Mac for a Mac-only app. A run takes that one simulator, waits for another run on it to end, and shuts it down again when the run booted it. It boots it once the Mac has a free slot of its limit on booted simulators, which it waits for: when that wait fails, after 30 minutes, note it on the task (`./Scripts/task.sh note`) and ask the developer. Tests never shut down "<name>", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
 
 ```bash
 ./Scripts/test.sh --kit <Kit>                # only that Kit's tests, under Tuist; repeat --kit for more Kits

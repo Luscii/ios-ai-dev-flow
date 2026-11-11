@@ -39,6 +39,11 @@
   (`XcodeCloseWorkspace`): it refuses while Xcode has it open, and its after-merge
   step, `./Scripts/clean-derived.sh` in an app, deletes the worktree's DerivedData
   and simulators.
+- `run.sh` and `test.sh` may wait for a simulator: the Mac takes a set number of
+  booted ones across every project's sessions, and a script boots one only once a
+  slot is free, saying meanwhile which simulators hold them. Let it wait. When a
+  wait fails, after 30 minutes, note it on the task (`task.sh note`) and take it to
+  the developer: never work around it with `simctl boot`.
 - Never build for or deploy to a real device unless the developer explicitly asks.
 - A release archives a clean `main` commit and, after its App Store upload, tags that
   commit `v<version>` and pushes the tag; the `release-notes` skill starts from the

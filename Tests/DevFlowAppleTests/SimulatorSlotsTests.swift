@@ -1,0 +1,62 @@
+@testable import DevFlow
+@testable import DevFlowApple
+import Foundation
+import Testing
+
+/// The limit on booted simulators and what a listing counts toward it. Scripts/tests/test-simulators.sh and
+/// test-xcode-project.sh run the wait itself, through simulators.sh wait, run.sh and test.sh
+struct SimulatorSlotsTests {
+  static let gigabyte: UInt64 = 1 << 30
+
+  @Test func `a Mac takes a booted simulator for each 8 GB of its memory, rounded down, and at least one`() {
+    #expect(SimulatorSlots.limit(memory: 36 * Self.gigabyte) == 4)
+    #expect(SimulatorSlots.limit(memory: 64 * Self.gigabyte) == 8)
+    #expect(SimulatorSlots.limit(memory: 16 * Self.gigabyte) == 2)
+    #expect(SimulatorSlots.limit(memory: 16 * Self.gigabyte - 1) == 1)
+    #expect(SimulatorSlots.limit(memory: 8 * Self.gigabyte) == 1)
+    #expect(SimulatorSlots.limit(memory: 4 * Self.gigabyte) == 1)
+    #expect(SimulatorSlots.limit(memory: 0) == 1)
+  }
+
+  @Test func `the settings' value replaces the one the Mac's memory gives`() throws {
+    let fixture = Fixture()
+    fixture.fakeTool("sysctl", "echo \(32 * Self.gigabyte)")
+    #expect(try SimulatorSlots.limit(fixture.context) == 4)
+    fixture.write("home/.config/dev-flow/settings", "DEV_FLOW_SIMULATORS=7\n")
+    #expect(try SimulatorSlots.limit(fixture.context) == 7)
+  }
+
+  @Test(arguments: ["0", "-2", "2.5", "four", ""])
+  func `a value that isn't a whole number from 1 up is refused, with its file and line`(value: String) {
+    let fixture = Fixture()
+    fixture.write("home/.config/dev-flow/settings", "# This Mac\nDEV_FLOW_SIMULATORS=\(value)\n")
+    let refusal = #expect(throws: Failure.self) { try SimulatorSlots.limit(fixture.context) }
+    #expect(
+      refusal?.message
+        == "\(fixture.root)/home/.config/dev-flow/settings:2: DEV_FLOW_SIMULATORS=\(value) isn't a whole number from 1 up"
+    )
+  }
+
+  @Test func `a listing's booted and booting simulators count, by name and UDID, and no other`() {
+    let listing = [
+      "Using Previews Device Set: '/Users/someone/Library/Developer/Xcode/UserData/Previews/Simulator Devices'",
+      "== Devices ==",
+      "-- iOS 27.2 --",
+      "    Summit (B81C59EE-A8F0-44F0-B1CC-1023FEAC68C6) (Booted) ",
+      "    Summit race (AAAAAAAA-0000-4000-8000-000000000001) (Shutdown) ",
+      "    Summit race (archive) (AAAAAAAA-0000-4000-8000-000000000002) (Booting) ",
+      "    Summit climb (AAAAAAAA-0000-4000-8000-000000000003) (Shutting Down) ",
+      "    Summit Tests (aaaaaaaa-0000-4000-8000-000000000004) (Booted)",
+      "-- Unavailable: com.apple.CoreSimulator.SimRuntime.iOS-26-0 --",
+      "    Old (AAAAAAAA-0000-4000-8000-000000000005) (Shutdown) (unavailable, runtime profile not found)",
+    ]
+    let running = SimulatorSlots.running(in: listing)
+    #expect(running.map(\.name) == ["Summit", "Summit race (archive)", "Summit Tests"])
+    #expect(
+      running.map(\.udid) == [
+        "B81C59EE-A8F0-44F0-B1CC-1023FEAC68C6", "AAAAAAAA-0000-4000-8000-000000000002",
+        "aaaaaaaa-0000-4000-8000-000000000004",
+      ]
+    )
+  }
+}

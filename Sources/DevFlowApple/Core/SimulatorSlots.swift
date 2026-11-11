@@ -1,0 +1,163 @@
+import DevFlow
+import Foundation
+
+/// The limit on booted simulators across the Mac, and the wait for a free slot of it. A slot is a booted or
+/// booting simulator, read from simctl, whoever booted it: the flow keeps no record of its own that could go
+/// stale. See "Parallel agents" in Docs/development-process.md.
+enum SimulatorSlots {
+  /// A booted or booting simulator, as a listing names it
+  typealias Running = (name: String, udid: String)
+
+  /// The sets simctl keeps simulators in: the ordinary one, the parallel testing clones' and the previews'. Each
+  /// with its option, what a list calls its simulators, and its folder under the home folder, by which a listing
+  /// that fails is told from a set that isn't there. simctl resolves the set's name itself
+  static let sets: [(options: [String], label: String, folder: String?)] = [
+    ([], "", nil),
+    (["--set", "testing"], " (a test clone)", "Library/Developer/XCTestDevices"),
+    (["--set", "previews"], " (a preview)", "Library/Developer/Xcode/UserData/Previews/Simulator Devices"),
+  ]
+
+  /// How many booted simulators a Mac with that much memory takes: one for each 8 GB, and at least 1
+  static func limit(memory bytes: UInt64) -> Int {
+    max(1, Int(bytes / (8 << 30)))
+  }
+
+  /// This Mac's limit: DEV_FLOW_SIMULATORS in the computer's settings, a whole number from 1 up, or else the one
+  /// its memory gives
+  static func limit(_ ctx: Context) throws -> Int {
+    if let setting = ctx.computerSetting("DEV_FLOW_SIMULATORS") {
+      guard let limit = Int(setting.value), limit >= 1 else {
+        throw Failure(
+          "\(ctx.settingsFile):\(setting.line): DEV_FLOW_SIMULATORS=\(setting.value) isn't a whole number from 1 up"
+        )
+      }
+
+      return limit
+    }
+    let memory = ctx.capture(["sysctl", "-n", "hw.memsize"], errorOutput: .discard).text
+    return limit(memory: UInt64(memory) ?? 0)
+  }
+
+  /// The booted and booting simulators of a `simctl list devices` listing. simctl writes a space after the state,
+  /// and a name may have parentheses of its own
+  static func running(in listing: [String]) -> [Running] {
+    let regex = try? NSRegularExpression(pattern: #"^\s+(.+) \(([0-9A-Fa-f-]{36})\) \((Booted|Booting)\)"#)
+    return listing.compactMap { line in
+      guard let match = regex?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+        let name = Range(match.range(at: 1), in: line), let udid = Range(match.range(at: 2), in: line)
+      else {
+        return nil
+      }
+
+      return (String(line[name]), String(line[udid]))
+    }
+  }
+
+  /// The booted and booting simulators the three sets' listings confirm, each listing within the time limit, and
+  /// whether every one answered. A listing that fails or runs past the limit leaves the count incomplete, which
+  /// is never a free slot, unless it's of a set whose folder isn't there, as on a Mac that never ran a preview
+  static func state(_ ctx: Context, within limit: TimeInterval) -> (running: [Running], complete: Bool) {
+    var running: [Running] = []
+    var complete = true
+    for set in sets {
+      let listing = Shell.capture(
+        ["xcrun", "simctl"] + set.options + ["list", "devices"], environment: ctx.environment,
+        errorOutput: .discard, timeout: limit,
+      )
+      if listing.output.succeeded, listing.timedOut == false {
+        running += Self.running(in: listing.output.lines).map { ("\($0.name)\(set.label)", $0.udid) }
+      } else if set.folder.map({ ctx.directoryExists("\(ctx.home)/\($0)") }) ?? true {
+        complete = false
+      }
+    }
+    return (running, complete)
+  }
+
+  /// Runs the body once the Mac has a free slot, under the Mac's lock, so no two scripts count the same slot as
+  /// free, and gives true. With a target, a simulator's UDID, it gives false without a slot or the body once a
+  /// listing confirms the target booted or booting, read under the lock at every turn: another script may have
+  /// booted it meanwhile. It says at once, and then once a minute, what holds the slots, and fails after 30
+  /// minutes. DEV_FLOW_SLOT_TIMEOUT and DEV_FLOW_SLOT_REPORT give the two in seconds for the suites, and it asks
+  /// again every twelfth of the second. The body gets how many are booted and the limit
+  @discardableResult
+  static func admit(_ target: String?, _ ctx: Context, _ body: (Int, Int) throws -> Void) throws -> Bool {
+    let limit = try limit(ctx)
+    let timeout = Double(ctx.environment["DEV_FLOW_SLOT_TIMEOUT"] ?? "") ?? 30 * 60
+    let report = Double(ctx.environment["DEV_FLOW_SLOT_REPORT"] ?? "") ?? 60
+    let takes = "this Mac takes \(limit) booted simulator\(limit == 1 ? "" : "s")"
+    let start = Date()
+    var reported: Date?
+    while true {
+      var holding = "another script is booting one"
+      if let lock = try lock(ctx) {
+        // Released at the end of this turn, after the body when it runs
+        defer { close(lock) }
+        let state = state(ctx, within: min(30, timeout))
+        if let target, state.running.contains(where: { $0.udid == target }) {
+          return false
+        }
+        if state.complete, state.running.count < limit {
+          if reported != nil {
+            Log.duration("The wait for a simulator slot", since: start)
+          }
+          try body(state.running.count, limit)
+          return true
+        }
+        let names = state.running.map(\.name).joined(separator: ", ")
+        holding =
+          state.complete
+          ? "these hold them: \(names)"
+          : "simctl doesn't list every booted one" + (names.isEmpty ? "" : ", only \(names)")
+      }
+      guard Date().timeIntervalSince(start) < timeout else {
+        let waited = timeout < 60 ? "\(Int(timeout)) seconds" : "\(Int(timeout / 60)) minutes"
+        throw Failure(
+          "No simulator slot freed in \(waited): \(takes), and \(holding). Note it on the task (./Scripts/task.sh note) and ask the developer: never boot one with simctl boot around the limit."
+        )
+      }
+
+      if reported.map({ Date().timeIntervalSince($0) >= report }) ?? true {
+        Log.info("Waiting for a free simulator slot: \(takes), and \(holding)")
+        reported = Date()
+      }
+      Thread.sleep(forTimeInterval: report / 12)
+    }
+  }
+
+  /// Boots the simulator in a free slot, waiting for one, and says whether it booted it: false for one a listing
+  /// confirms booted or booting, which needs no slot. It calls `starting` just before simctl, from when the
+  /// simulator is the caller's to shut down, however the boot ends. simctl's output is never read through a pipe,
+  /// which a helper that outlives it would hold open, and it's stopped after two minutes, so nothing holds the
+  /// Mac's lock for longer
+  @discardableResult
+  static func boot(udid: String, _ ctx: Context, starting: () -> Void = {}) throws -> Bool {
+    try admit(udid, ctx) { _, _ in
+      starting()
+      let boot = Shell.stream(
+        ["xcrun", "simctl", "boot", udid], environment: ctx.environment, errorOutput: FileHandle.nullDevice,
+        timeout: 120,
+      )
+      guard boot.status == 0, boot.timedOut == false else {
+        throw Failure("Couldn't boot the simulator \(udid)")
+      }
+    }
+  }
+
+  /// The Mac's lock, exclusive, beside the build gates' and the test simulators', or nil while another script
+  /// holds it. It's never waited on in flock, so a waiter can always say why it waits and stop at its limit. The
+  /// system releases it however its holder ends. Its path is what makes two versions of the flow queue together
+  static func lock(_ ctx: Context) throws -> Int32? {
+    let folder = (Xcode.gateFolder(ctx) as NSString).deletingLastPathComponent
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    let lock = open("\(folder)/simulators.lock", O_CREAT | O_RDWR, 0o644)
+    guard lock >= 0 else {
+      throw Failure("Couldn't open the simulators' lock, \(folder)/simulators.lock")
+    }
+    guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+      close(lock)
+      return nil
+    }
+
+    return lock
+  }
+}
