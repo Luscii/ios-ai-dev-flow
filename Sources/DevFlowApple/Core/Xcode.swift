@@ -223,24 +223,20 @@ public enum Xcode {
   /// The gate's lock, a file beside its folder, never in it: exclusive for a gate build and the cleanup, shared for
   /// run.sh while it takes an app. The system releases a flock however its process ends
   static func withGateLock<T>(_ ctx: Context, shared: Bool, _ body: () throws -> T) throws -> T {
-    let path = "\(gateFolder(ctx)).lock"
-    try FileManager.default.createDirectory(
-      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    try withLock(
+      "\(gateFolder(ctx)).lock", shared: shared, named: "the build gate's lock",
+      waiting: "this checkout's other build gate run, build or launch", body,
     )
-    let lock = open(path, O_CREAT | O_RDWR, 0o644)
-    guard lock >= 0 else {
-      throw Failure("Couldn't open the build gate's lock, \(path)")
-    }
+  }
 
-    defer { close(lock) }
-    let mode = shared ? LOCK_SH : LOCK_EX
-    if flock(lock, mode | LOCK_NB) != 0 {
-      Log.info("Waiting for this checkout's other build gate run, build or launch, to finish...")
-      guard flock(lock, mode) == 0 else {
-        throw Failure("Couldn't take the build gate's lock, \(path)")
-      }
-    }
-    return try body()
+  /// A test run's lock on its simulator, beside the gates' locks, exclusive: no clone keeps two runs on one
+  /// simulator apart, and the first to end would shut it down under the other
+  static func withTestLock<T>(_ udid: String, _ ctx: Context, _ body: () throws -> T) throws -> T {
+    let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
+    return try withLock(
+      "\(folder)/simulator-\(udid).lock", shared: false, named: "the test simulator's lock",
+      waiting: "another test run on this simulator", body,
+    )
   }
 
   /// build.sh's build, the zero-warnings gate: into the gate's folder, under its lock. A folder a build left
@@ -399,5 +395,30 @@ public enum Xcode {
       let test = failure["testIdentifierString"] as? String ?? failure["testName"] as? String ?? ""
       return "\(test): \(failure["failureText"] as? String ?? "")".replacing("\n", with: "\n    ")
     }
+  }
+
+  // MARK: Private
+
+  /// Runs the body holding a flock on the file, made on first use, saying what it waits for when it's taken
+  private static func withLock<T>(
+    _ path: String, shared: Bool, named name: String, waiting: String, _ body: () throws -> T,
+  ) throws -> T {
+    try FileManager.default.createDirectory(
+      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    let lock = open(path, O_CREAT | O_RDWR, 0o644)
+    guard lock >= 0 else {
+      throw Failure("Couldn't open \(name), \(path)")
+    }
+
+    defer { close(lock) }
+    let mode = shared ? LOCK_SH : LOCK_EX
+    if flock(lock, mode | LOCK_NB) != 0 {
+      Log.info("Waiting for \(waiting) to finish...")
+      guard flock(lock, mode) == 0 else {
+        throw Failure("Couldn't take \(name), \(path)")
+      }
+    }
+    return try body()
   }
 }

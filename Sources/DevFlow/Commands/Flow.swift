@@ -229,6 +229,7 @@ public enum FlowCommand {
             waiting += " The wait on them is recorded, and the command that records their answer ends it."
           }
           Log.warning(waiting)
+          task.idle()
           throw Exit(2)
         }
         Log.write("\(next["say"].string ?? ""). Then run flow.sh again.")

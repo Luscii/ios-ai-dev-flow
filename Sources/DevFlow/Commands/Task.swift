@@ -351,6 +351,44 @@ public struct Task {
     }
   }
 
+  /// Runs the project's idle step, when it has one, as the task stops using what it holds: its candidate recorded,
+  /// or a stop for the developer. A project without the step, or that skips it, runs nothing. Never in the main
+  /// checkout, the developer's own, where a release task waits. Nothing waits on the step: one that fails, or runs
+  /// past its limit, warns and is recorded, for the run's review (the developer, 2026-11-11). The caller saves its
+  /// own change first, since this loads the state and saves it.
+  public func idle() {
+    guard ctx.isLinkedWorktree, var state = try? load() else {
+      return
+    }
+
+    let resolution = Steps.resolve("idle", config: state.config, ctx: ctx)
+    switch resolution {
+    case .command(let command, let source):
+      let log = "\(directory)/steps/\(state.json["steps"].elements.count + 1)-idle.log"
+      Log.step("idle: \(command) (\(source)). The log is in \(ctx.relative(log)).")
+      let started = Shell.now()
+      let limit = Double(ctx.environment["DEV_FLOW_IDLE_TIMEOUT"] ?? "") ?? 120
+      let (code, timedOut) = Steps.run(command, environment: ctx.environment, log: log, limit: limit, ctx: ctx)
+      let why = timedOut ? "ran past its limit of \(Int(limit)) seconds" : "exited with \(code)"
+      state.recordStep(
+        name: "idle", stage: state.currentStage, source: source, command: command, reason: code == 0 ? nil : why,
+        status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
+      )
+      try? save(state)
+      if code != 0 {
+        Log.write(Steps.tail(log))
+        Log.warning("idle \(why), and nothing waits on it. Its log: \(ctx.relative(log))")
+      }
+
+    case .malformed:
+      Log.warning(Steps.fix("idle", resolution, saved: true))
+
+    case .missing,
+      .skipped:
+      break
+    }
+  }
+
   // MARK: Internal
 
   /// The run's log beside the task's state, which task.sh and the agents' hook only append to, so no command saving
@@ -716,6 +754,9 @@ public enum TaskCommand {
       try state.wait(positional.first ?? "", reason: reason)
       try task.save(state)
       task.show(state)
+      if positional.first == "start" {
+        task.idle()
+      }
 
     case "classify":
       var state = try task.load()
@@ -883,6 +924,7 @@ public enum TaskCommand {
       state.recordPagesReason(noPagesReason)
       try task.save(state)
       task.show(state)
+      task.idle()
 
     case "decide":
       var state = try task.load()

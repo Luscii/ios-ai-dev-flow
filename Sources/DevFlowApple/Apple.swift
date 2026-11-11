@@ -8,7 +8,7 @@ public enum Apple {
     Tool.Command(name: "generate", summary: "Generate the Tuist Xcode workspace", run: GenerateCommand.run),
     Tool.Command(name: "build", summary: "Build the app", run: BuildCommand.run),
     Tool.Command(
-      name: "test", summary: "Run all tests (the config's test scheme) on the project's test simulator",
+      name: "test", summary: "Run all tests (the config's test scheme) on the checkout's test simulator",
       run: TestCommand.run,
     ),
     Tool.Command(name: "run", summary: "Run the app on a simulator or device", run: RunCommand.run),
@@ -40,7 +40,8 @@ public enum Apple {
     ),
     Tool.Command(
       name: "simulators",
-      summary: "This checkout's iPhone, Watch and iPad simulators: phone, watch, ipad (--udid for simctl), delete",
+      summary:
+        "This checkout's iPhone, Watch and iPad simulators: phone, watch, ipad (--udid for simctl), shutdown, delete",
       run: SimulatorsCommand.run,
     ),
     Tool.Command(

@@ -91,9 +91,8 @@ public enum SimulatorsCommand {
         )
       }
 
-      let name = Simulators.checkoutName(ctx)
       var deleted = 0
-      for simulator in ["\(name) Watch", "\(name) iPad", name] where Simulators.exists(simulator, ctx) {
+      for simulator in checkoutSimulators(ctx) where Simulators.exists(simulator, ctx) {
         guard let udid = Simulators.udid(of: simulator, ctx) else {
           throw Exit(1)
         }
@@ -110,6 +109,30 @@ public enum SimulatorsCommand {
         Log.success("This worktree has no simulators to delete")
       }
 
+    case "shutdown":
+      // Each is tried, so one that stays booted doesn't keep the others up
+      var left: [String] = []
+      var stopped = 0
+      for simulator in checkoutSimulators(ctx) {
+        switch Simulators.shutDown(simulator, ctx) {
+        case true?:
+          Log.success("Shut down the \(simulator) simulator")
+          stopped += 1
+
+        case false?:
+          left.append(simulator)
+
+        case nil:
+          break
+        }
+      }
+      if left.isEmpty == false {
+        throw Failure("Couldn't shut down \(left.joined(separator: ", ")): still booted")
+      }
+      if stopped == 0 {
+        Log.success("None of this checkout's simulators is booted")
+      }
+
     default:
       throw Failure("Unknown command: \(command). See: simulators.sh --help")
     }
@@ -121,6 +144,7 @@ public enum SimulatorsCommand {
     Usage: simulators.sh phone [--udid]
            simulators.sh watch [--udid]
            simulators.sh ipad [--udid]
+           simulators.sh shutdown
            simulators.sh delete
 
     phone prints this checkout's iPhone simulator, "<name>" in the main checkout and "<name> <worktree>"
@@ -130,12 +154,21 @@ public enum SimulatorsCommand {
     newest iPhone. watch prints its Watch simulator, "<phone> Watch", created on first use with the newest
     Apple Watch Series the newest watchOS runtime supports, and paired with the phone. ipad prints its
     iPad simulator, "<name> iPad" or "<name> <worktree> iPad", created on first use as the newest iOS
-    runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. delete removes this
-    worktree's simulators, and refuses to run in the main checkout.
+    runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. shutdown shuts down
+    this checkout's simulators that are booted, its tests' too, and creates none: a project's idle step, which
+    the flow runs once a task's candidate is recorded and when it stops for the developer. delete removes this
+    worktree's simulators, its tests' too, and refuses to run in the main checkout.
 
     Options:
       -h, --help    Show this help message
     """
+
+  /// This checkout's simulators by name, whether or not each exists: its Watch, its iPad, its iPhone and the one
+  /// its tests run on
+  static func checkoutSimulators(_ ctx: Context) -> [String] {
+    let name = Simulators.checkoutName(ctx)
+    return ["\(name) Watch", "\(name) iPad", name, Simulators.testName(ctx)]
+  }
 
   /// The newest Apple Watch Series the newest watchOS runtime supports, and that runtime
   static func watchDeviceType(_ ctx: Context) -> (type: String, runtime: String)? {
