@@ -2214,8 +2214,17 @@ git -C "$REPO" branch --quiet -D start-gates
 commit RaceScreen.swift "// started before its task"
 output="$(start_from claude --model claude-opus-5-5 --effort high)"
 status=$?
-expect "A branch with a commit before its task starts is refused" test "$status" -eq 1 -a ! -e "$START" \
-  -a -n "$(grep -F "not origin/main's head" <<< "$output")"
+expect "A branch with a commit before its task starts is refused, with the way to start it" test "$status" -eq 1 \
+  -a ! -e "$START" -a -n "$(grep -F "not origin/main's head" <<< "$output")" \
+  -a -n "$(grep -F "git rebase origin/main, ./Scripts/install.sh, ./Scripts/generate.sh --auto, git reset origin/main, which keeps the work uncommitted, the start again" <<< "$output")" \
+  -a -z "$(grep -F "git merge --ff-only" <<< "$output")"
+# The way it names: the branch back at origin/main's head, with its work uncommitted
+git -C "$REPO" reset --quiet origin/main
+output="$(start_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A worktree at origin/main's head with uncommitted changes starts" test "$status" -eq 0 -a -e "$START" \
+  -a -n "$(git -C "$REPO" status --porcelain RaceScreen.swift)"
+rm -rf "$START" "$REPO/.dev/tasks/chore-start-gates" "$REPO/RaceScreen.swift"
 # origin/main moves on after the worktree's last fetch, which the start's own fetch finds
 git -C "$REPO" checkout --quiet -B chore/start-gates origin/main
 commit RaceScreen.swift "// main moved on"
@@ -2225,7 +2234,8 @@ git -C "$REPO" update-ref refs/remotes/origin/main HEAD
 output="$(start_from claude --model claude-opus-5-5 --effort high)"
 status=$?
 expect "A worktree behind origin/main as the start fetches it is refused, with the fast-forward" test "$status" -eq 1 \
-  -a ! -e "$START" -a -n "$(grep -F "git merge --ff-only origin/main" <<< "$output")"
+  -a ! -e "$START" -a -n "$(grep -F "git merge --ff-only origin/main" <<< "$output")" \
+  -a -z "$(grep -F "git rebase" <<< "$output")"
 git -C "$REPO" merge --quiet --ff-only origin/main
 git -C "$REPO" remote set-url origin "$TMP/missing.git"
 output="$(start_from claude --model claude-opus-5-5 --effort high)"
@@ -2262,6 +2272,16 @@ output="$(cd "$LINKED" && env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION
 status=$?
 expect "A config without sync syncs nothing, so the start passes without the main checkout's .env.dev" \
   test "$status" -eq 0 -a -e "$LINKED/.dev/tasks/chore-linked.json"
+# A linked worktree's branch with a commit of its own is told its sync too, by its folder's name
+rm "$LINKED/.dev/tasks/chore-linked.json"
+git -C "$LINKED" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Parked work"
+hook_sees "$LINKED" ./Scripts/task.sh start --model claude-opus-5-5 --effort high
+output="$(cd "$LINKED" && env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" ./Scripts/task.sh start \
+  --model claude-opus-5-5 --effort high 2>&1)"
+status=$?
+expect "A linked worktree's branch with a commit is refused, with the setup wt new gives as its commands" \
+  test "$status" -eq 1 -a ! -e "$LINKED/.dev/tasks/chore-linked.json" \
+  -a -n "$(grep -F "git rebase origin/main, ./Scripts/sync-worktrees.sh linked, ./Scripts/install.sh, ./Scripts/generate.sh --auto, git reset origin/main" <<< "$output")"
 git -C "$REPO" worktree remove --force "$LINKED"
 git -C "$REPO" branch --quiet -D chore/linked
 rm -f "$REPO/.env.dev"

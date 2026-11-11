@@ -35,6 +35,7 @@ Size and shape rules (from `Docs/development-process.md`):
 - **Flags**: if the feature's user-facing work spans more than one ticket, the first ticket that needs it adds the feature's development flag, and its user-facing tickets work behind that flag. The last ticket is "Launch \<feature\>", which deletes the flag.
 - **Schema changes**: each change to the schema of the app's stored data, such as a SwiftData model's, gets its own ticket, which lands early and is final on merge.
 - **Test data**: when the project has datasets (`.dev/datasets.md` lists them), a simulator check's rows come from one. A ticket whose check needs rows no recipe has names the recipe it adds or extends. Recipes are demo fixtures, so they don't count toward its estimate.
+- **A new fixtures folder**: a ticket that adds a folder of demo fixtures the config's `size.uncounted` doesn't name yet is blocked by the PR that adds the folder's line there, an earlier ticket of the breakdown or a chore. The count reads the size rules of the config the task started with, so a line the ticket's own PR adds leaves its folder counted in that PR, and applies from the next task on.
 
 ## 2. Write the ticket notes
 
