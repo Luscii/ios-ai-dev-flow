@@ -331,9 +331,8 @@ public enum Simulators {
     if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
       Log.info("Simulator app not found; the simulator runs without a window")
     }
-    // The listing says Booted long before the system has started: an app installed before SpringBoard's first load
-    // of its notification sources is never registered for notifications (iOS 27.2). DEV_FLOW_BOOT_TIMEOUT gives the
-    // limit in seconds for the suites
+    // The listing says Booted long before the system has started, and an app installed then is never registered for
+    // notifications (iOS 27.2). DEV_FLOW_BOOT_TIMEOUT gives the limit in seconds for the suites
     let limit = Double(ctx.environment["DEV_FLOW_BOOT_TIMEOUT"] ?? "") ?? 180
     let wait = Shell.stream(["xcrun", "simctl", "bootstatus", udid], environment: ctx.environment, timeout: limit)
     guard wait.status == 0, wait.timedOut == false else {
@@ -344,12 +343,13 @@ public enum Simulators {
       )
     }
 
-    // bootstatus came back 0.4 s before SpringBoard's first load in a cold boot on iOS 27.2, so a boot made here
-    // waits 5 s more (the developer, 2026-11-12). DEV_FLOW_BOOT_MARGIN gives it in seconds for the suites
+    // bootstatus comes back about 2 s into a cold boot. On iOS 27.2 an app installed 5 s in got no notifications (2 of
+    // 2), and one installed 10 s in did (3 of 3), so a boot made here waits 5 s more (the developer, 2026-11-12).
+    // DEV_FLOW_BOOT_MARGIN gives it in seconds for the suites
     let margin = Double(ctx.environment["DEV_FLOW_BOOT_MARGIN"] ?? "") ?? 5
     if booted, margin > 0 {
       Log.info(
-        "Waiting \(Int(margin)) s more for the system to finish starting, past bootstatus: an app installed before SpringBoard's first load of notification sources gets no notifications"
+        "Waiting \(Int(margin)) s more for the system to finish starting, past bootstatus: an app installed in a boot's first seconds gets no notifications"
       )
       Thread.sleep(forTimeInterval: margin)
     }
