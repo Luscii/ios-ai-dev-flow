@@ -289,6 +289,22 @@ new_tree
 rm .dev/kit-dependencies.txt
 check "Kits without their rules fail, naming the file" 1 ".dev/kit-dependencies.txt is missing, so 6 Kit(s) have no layer rules, AKit among them"
 
+# The help names the rules' file by the config's key, since a project's config may name another, and gives each
+# rule's words, so no session reads them from the source
+new_tree
+help="$(./Scripts/kit-deps.sh --help 2>&1)"
+missing=""
+for words in "./Scripts/config.sh kitDependencies prints" "layer <Kit> <layer>" "wrapper <Module> <Kit>" \
+  "test-only <Kit>" "exception <Target> <Kit>" "forbid <Kit> <Kit>" "starts with #"; do
+  grep -qF -- "$words" <<< "$help" || missing="$missing \"$words\""
+done
+if [ -n "$missing" ]; then
+  echo "FAIL: the help says how to print the rules' file, and gives each rule's words (missing:$missing)"
+  failures=$((failures + 1))
+else
+  echo "ok:   the help says how to print the rules' file, and gives each rule's words"
+fi
+
 echo ""
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed"
