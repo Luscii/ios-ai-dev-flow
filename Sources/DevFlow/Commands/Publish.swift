@@ -265,10 +265,15 @@ public enum PublishCommand {
       }
       arguments += ["--body-file", "body.md"]
     }
-    let published = ctx.capture(arguments + attachments, in: directory, errorOutput: .terminal)
-    let output = published.text
-    guard let url = url(in: output) else {
-      throw Failure("gh didn't publish the candidate: \(output)")
+    // gh's errors are read, so a run that publishes nothing names its cause, and shown when it publishes all the same
+    let published = ctx.capture(arguments + attachments, in: directory)
+    let errors = published.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let url = url(in: published.text) else {
+      throw Failure("gh didn't publish the candidate: \(errors.isEmpty ? published.text : errors)")
+    }
+
+    if errors.isEmpty == false {
+      Log.write(errors, to: .stderr)
     }
 
     pr = String(url.split(separator: "/").last ?? "")

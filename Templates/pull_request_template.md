@@ -12,7 +12,7 @@
 
 ## Flags
 
-<!-- Development flags added, gated, or deleted, and how to turn them on. "None" if no flag is involved. -->
+<!-- The development flags this PR adds, deletes, or whose gate it changes, and how to turn them on. "None" otherwise: a flag the work only sits behind is named in How to verify. -->
 
 ## Schema change
 

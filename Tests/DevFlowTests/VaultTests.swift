@@ -98,4 +98,17 @@ struct VaultTests {
     #expect(worktree.vault == "/Volumes/Notes/summit")
     #expect(main.vault == "/Volumes/Notes/summit")
   }
+
+  @Test func `the computer's settings give a name's last value, with the number of its line`() {
+    let fixture = Fixture()
+    #expect(fixture.context.computerSetting("DEV_FLOW_SIMULATORS") == nil)
+    fixture.write(
+      "home/.config/dev-flow/settings", "DEV_FLOW_SIMULATORS=2\n# A comment\nOTHER=1\n DEV_FLOW_SIMULATORS = '6' \n",
+    )
+    let setting = fixture.context.computerSetting("DEV_FLOW_SIMULATORS")
+    #expect(setting?.value == "6")
+    #expect(setting?.line == 4)
+    #expect(fixture.context.settingsFile == "\(fixture.root)/home/.config/dev-flow/settings")
+    #expect(fixture.context.computerSetting("MISSING") == nil)
+  }
 }

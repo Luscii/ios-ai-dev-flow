@@ -430,6 +430,68 @@ struct BuildWarningsTests {
   }
 }
 
+// MARK: - TestFailuresTests
+
+/// test.sh says why each test failed, from the result bundle its run left in the checkout's DerivedData
+struct TestFailuresTests {
+  /// A result bundle in a DerivedData folder, the checkout's unless another is named, made at the date given
+  @discardableResult
+  static func bundle(_ fixture: Fixture, _ name: String, in folder: String = "Summit-mine", made: Date) -> String {
+    let path = "\(fixture.root)/home/Library/Developer/Xcode/DerivedData/\(folder)/Logs/Test/\(name)"
+    try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+    try? FileManager.default.setAttributes([.creationDate: made], ofItemAtPath: path)
+    return path
+  }
+
+  @Test func `each failed test reads with its failure text, its further lines indented`() {
+    let fixture = Fixture()
+    fixture.fakeTool(
+      "xcrun",
+      #"""
+      [ "$*" = "xcresulttool get test-results summary --path run.xcresult" ] || exit 1
+      echo '{"failedTests": 2, "testFailures": [{"testName": "The answer is right", "testIdentifierString": "ProbeTests/`The answer is right`()", "failureText": "Expectation failed: problems.isEmpty\nproblems → [\"first\"]"}, {"testName": "recorded()", "failureText": "Issue recorded: Its own text"}]}'
+      """#,
+    )
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        "ProbeTests/`The answer is right`(): Expectation failed: problems.isEmpty\n    problems → [\"first\"]",
+        "recorded(): Issue recorded: Its own text",
+      ]
+    )
+  }
+
+  @Test(arguments: [
+    "echo 'xcresulttool: no such bundle' >&2; exit 1", "echo 'not JSON'", #"echo '{"failedTests": 0}'"#,
+    #"echo '{"testFailures": []}'"#,
+  ])
+  func `a run that didn't compile, or a bundle that can't be read, has no failure to list`(xcrun: String) {
+    let fixture = Fixture()
+    fixture.fakeTool("xcrun", xcrun)
+    #expect(Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [])
+  }
+
+  @Test func `the run's bundle is the newest made since it started, in this checkout's DerivedData`() {
+    let fixture = Fixture()
+    try? FileManager.default.createDirectory(
+      atPath: "\(fixture.root)/Summit.xcworkspace", withIntermediateDirectories: true,
+    )
+    let start = Date(timeIntervalSinceNow: -60)
+    #expect(Xcode.testResults(since: start, fixture.context) == nil)
+
+    DerivedDataTests.derivedDataFolder(fixture, "Summit-mine", workspace: "\(fixture.root)/Summit.xcworkspace")
+    DerivedDataTests.derivedDataFolder(fixture, "Summit-other", workspace: "\(fixture.root)/other/Summit.xcworkspace")
+    Self.bundle(fixture, "Test-earlier.xcresult", made: start.addingTimeInterval(-600))
+    Self.bundle(fixture, "LogStoreManifest.plist", made: start.addingTimeInterval(50))
+    Self.bundle(fixture, "Test-another-checkout.xcresult", in: "Summit-other", made: start.addingTimeInterval(50))
+    #expect(Xcode.testResults(since: start, fixture.context) == nil)
+
+    let run = Self.bundle(fixture, "Test-this-run.xcresult", made: start.addingTimeInterval(20))
+    #expect(Xcode.testResults(since: start, fixture.context) == run)
+    let rerun = Self.bundle(fixture, "Test-a-rerun.xcresult", made: start.addingTimeInterval(40))
+    #expect(Xcode.testResults(since: start, fixture.context) == rerun)
+  }
+}
+
 // MARK: - AuditSimulatorTests
 
 /// The audit of 3.0.0's simulator, device and DerivedData fixes, each reproducing what it found
@@ -520,5 +582,15 @@ struct AuditSimulatorTests {
     let worktree = Self.context(fixture, at: "\(fixture.root)/.worktrees/race/ios")
     #expect(worktree.isLinkedWorktree)
     #expect(Simulators.checkoutName(worktree) == "Summit race")
+  }
+
+  @Test func `a worktree's tests run on a simulator of its own, and the main checkout's on the project's`() {
+    let fixture = Fixture()
+    fixture.write(".dev/config.json", #"{"project": {"name": "Summit"}}"#)
+    fixture.repository()
+    #expect(Simulators.testName(fixture.context) == "Summit Tests")
+
+    fixture.git(["worktree", "add", "-q", "\(fixture.root)/.worktrees/race", "-b", "feat/race"])
+    #expect(Simulators.testName(Self.context(fixture, at: "\(fixture.root)/.worktrees/race")) == "Summit race Tests")
   }
 }

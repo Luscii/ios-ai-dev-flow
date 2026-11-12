@@ -177,3 +177,4 @@ Install doesn't link the named skills, so the project's own folder of that name 
 - **The sync list** is the main checkout's when the worktree has no config of its own, with `.dev/config.json` itself copied first. `sync` lists the rest of the layer's own files, the thin package's among them: its `Package.swift`, `Package.resolved` and `Sources`, never its `.build`.
 - **Install**, in a private layer, runs by the main checkout's bootstrap, copied in as `Scripts/dev`: `./Scripts/dev install`. A worktree the sync gave no `Scripts/Tool/Package.swift` stops there, with the fix.
 - **Generate** is the command this key gives, run with `bash -c` in the worktree, in place of `Scripts/generate.sh --auto`.
+- **A branch with commits of its own**, which `flow.sh start` refuses, is told this same setup to run before its start: `./Scripts/dev install` in a private layer, and this command.

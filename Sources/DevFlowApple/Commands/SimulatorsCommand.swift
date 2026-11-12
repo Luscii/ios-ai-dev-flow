@@ -2,7 +2,8 @@ import DevFlow
 import Foundation
 
 /// simulators.sh: this checkout's simulators, the iPhone it runs on and takes screenshots with, its Watch pair, and
-/// its iPad, each created on first use and deleted with the worktree. Tests: Scripts/tests/test-simulators.sh
+/// its iPad, each created on first use and deleted with the worktree, and the wait for a free slot of the Mac's
+/// limit on booted ones. Tests: Scripts/tests/test-simulators.sh
 public enum SimulatorsCommand {
   // MARK: Public
 
@@ -91,9 +92,8 @@ public enum SimulatorsCommand {
         )
       }
 
-      let name = Simulators.checkoutName(ctx)
       var deleted = 0
-      for simulator in ["\(name) Watch", "\(name) iPad", name] where Simulators.exists(simulator, ctx) {
+      for simulator in checkoutSimulators(ctx) where Simulators.exists(simulator, ctx) {
         guard let udid = Simulators.udid(of: simulator, ctx) else {
           throw Exit(1)
         }
@@ -110,6 +110,34 @@ public enum SimulatorsCommand {
         Log.success("This worktree has no simulators to delete")
       }
 
+    case "shutdown":
+      // Each is tried, so one that stays booted doesn't keep the others up
+      var left: [String] = []
+      var stopped = 0
+      for simulator in checkoutSimulators(ctx) {
+        guard let udid = Simulators.running(simulator, ctx) else {
+          continue
+        }
+
+        if Simulators.shutDown(udid: udid, ctx) {
+          Log.success("Shut down the \(simulator) simulator")
+          stopped += 1
+        } else {
+          left.append(simulator)
+        }
+      }
+      if left.isEmpty == false {
+        throw Failure("Couldn't shut down \(left.joined(separator: ", ")): still booted")
+      }
+      if stopped == 0 {
+        Log.success("None of this checkout's simulators is booted")
+      }
+
+    case "wait":
+      try SimulatorSlots.admit(nil, ctx) { running, limit in
+        Log.success("A simulator slot is free: \(running) of \(limit) booted")
+      }
+
     default:
       throw Failure("Unknown command: \(command). See: simulators.sh --help")
     }
@@ -121,7 +149,9 @@ public enum SimulatorsCommand {
     Usage: simulators.sh phone [--udid]
            simulators.sh watch [--udid]
            simulators.sh ipad [--udid]
+           simulators.sh shutdown
            simulators.sh delete
+           simulators.sh wait
 
     phone prints this checkout's iPhone simulator, "<name>" in the main checkout and "<name> <worktree>"
     in a worktree, created on first use with the device type and runtime of "<name>". Without "<name>",
@@ -130,12 +160,28 @@ public enum SimulatorsCommand {
     newest iPhone. watch prints its Watch simulator, "<phone> Watch", created on first use with the newest
     Apple Watch Series the newest watchOS runtime supports, and paired with the phone. ipad prints its
     iPad simulator, "<name> iPad" or "<name> <worktree> iPad", created on first use as the newest iOS
-    runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. delete removes this
-    worktree's simulators, and refuses to run in the main checkout.
+    runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. shutdown shuts down
+    this checkout's simulators that are booted, its tests' too, and creates none: a project's idle step, which
+    the flow runs once a task's candidate is recorded and when it stops for the developer. delete removes this
+    worktree's simulators, its tests' too, and refuses to run in the main checkout.
+
+    wait exits once the Mac has a free slot of its limit on booted simulators: its memory in GB over 8, or
+    DEV_FLOW_SIMULATORS=<n> in ~/.config/dev-flow/settings. Every booted or booting simulator counts,
+    whoever booted it, the parallel testing clones and the previews' too. While none is free it says once
+    a minute which simulators hold the slots, and after 30 minutes it fails. run.sh and test.sh wait this
+    way themselves before they boot one. wait is for a project whose checks are its own scripts, put before
+    them in a check step: it holds nothing, so a script that boots after it can meet a slot another took.
 
     Options:
       -h, --help    Show this help message
     """
+
+  /// This checkout's simulators by name, whether or not each exists: its Watch, its iPad, its iPhone and the one
+  /// its tests run on
+  static func checkoutSimulators(_ ctx: Context) -> [String] {
+    let name = Simulators.checkoutName(ctx)
+    return ["\(name) Watch", "\(name) iPad", name, Simulators.testName(ctx)]
+  }
 
   /// The newest Apple Watch Series the newest watchOS runtime supports, and that runtime
   static func watchDeviceType(_ ctx: Context) -> (type: String, runtime: String)? {

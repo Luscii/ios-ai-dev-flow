@@ -115,6 +115,28 @@ public enum Simulators {
     return "\(ctx.project.name) \((top as NSString).lastPathComponent)"
   }
 
+  /// The simulator this checkout's tests run on: "<name> Tests" in the main checkout, and in a worktree one of its
+  /// own, "<name> <worktree folder> Tests", so two worktrees' runs never install over each other on one simulator,
+  /// which xcodebuild's clones kept apart until test.sh stopped making them
+  public static func testName(_ ctx: Context) -> String {
+    if ctx.isLinkedWorktree {
+      "\(checkoutName(ctx)) Tests"
+    } else {
+      ctx.project.testSimulator
+    }
+  }
+
+  /// The UDID of the simulator of that name while it's booted or booting, and nil otherwise
+  public static func running(_ name: String, _ ctx: Context) -> String? {
+    guard let found = named(name, in: available(ctx)),
+      found.line.contains("(Booted)") || found.line.contains("(Booting)")
+    else {
+      return nil
+    }
+
+    return found.udid
+  }
+
   /// Whether an available simulator has exactly that name
   public static func exists(_ name: String, _ ctx: Context) -> Bool {
     named(name, in: available(ctx)) != nil
@@ -262,6 +284,11 @@ public enum Simulators {
 
       return "platform=iOS,id=\(udid)"
     }
+    return try "platform=iOS Simulator,id=\(simulatorUDID(simulator, ctx))"
+  }
+
+  /// The UDID of the simulator a command runs on: the one named, or the checkout's default. It has to exist
+  public static func simulatorUDID(_ simulator: String?, _ ctx: Context) throws -> String {
     let name: String
     if let simulator, simulator.isEmpty == false {
       name = simulator
@@ -277,10 +304,31 @@ public enum Simulators {
       throw Exit(1)
     }
 
-    return "platform=iOS Simulator,id=\(udid)"
+    return udid
   }
 
   // MARK: Internal
+
+  /// How long a shutdown may take, in seconds: two minutes, or 20 seconds from an interruption's cleanup, which
+  /// DEV_FLOW_SHUTDOWN_TIMEOUT gives for the suites
+  static func shutdownLimit(_ ctx: Context, interrupted: Bool = false) -> TimeInterval {
+    Double(ctx.environment["DEV_FLOW_SHUTDOWN_TIMEOUT"] ?? "") ?? (interrupted ? 20 : 120)
+  }
+
+  /// Whether the simulator with that UDID is booted or booting
+  static func isRunning(udid: String, _ ctx: Context) -> Bool {
+    available(ctx).contains { $0.contains("(\(udid)) (Booted)") || $0.contains("(\(udid)) (Booting)") }
+  }
+
+  /// Shuts a running simulator down, and says whether it's shut down now. One another run shut down meanwhile
+  /// counts, since simctl fails the shutdown of a simulator already shut down
+  static func shutDown(udid: String, _ ctx: Context) -> Bool {
+    let call = Shell.capture(
+      ["xcrun", "simctl", "shutdown", udid], environment: ctx.environment, errorOutput: .discard,
+      timeout: shutdownLimit(ctx),
+    )
+    return call.output.succeeded || isRunning(udid: udid, ctx) == false
+  }
 
   /// The listing's line of the simulator with exactly that name, and its UDID: past its indent, the whole name
   /// followed by the device's UDID in parentheses, as simctl lists a device, so a name that only starts with it, as
