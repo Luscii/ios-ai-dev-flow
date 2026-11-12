@@ -64,6 +64,8 @@ It returns each screenshot's path with a caption and alt text, and says what it 
 
 The flow shuts this checkout's simulators down once a task's candidate is recorded and whenever the task stops for the developer, when the project's `idle` step is `./Scripts/simulators.sh shutdown`: a check that resumes after either boots its simulator again with `run.sh`, never with `simctl boot`.
 
+Shut them down yourself once a simulator check is done at any other time, a subagent's included, with `./Scripts/simulators.sh shutdown`: a booted simulator holds one of the Mac's slots, and the checkout's next `test.sh` waits for a free one, up to 30 minutes.
+
 `run.sh` boots a simulator that isn't booted only once the Mac has a free slot of its limit on booted simulators, and waits for one, saying which simulators hold the slots. Let it wait. When the wait fails, after 30 minutes, note it on the task (`./Scripts/task.sh note`) and ask the developer, and never boot the simulator with `simctl boot` instead. A preview's render needs no slot: ask for no wait before one.
 
 `run.sh` uninstalls the app first, which erases its data. To keep it, as a dataset load or a check across launches needs, install with `simctl` instead, from the folder `./Scripts/build.sh` builds the app into, which `./Scripts/build.sh --products` prints. A project's own steps reuse `$PRODUCTS`, such as a Watch app's:

@@ -430,10 +430,15 @@ started=$SECONDS
 output="$(waiting)"
 status=$?
 HELD="this Mac takes 4 booted simulators, and these hold them: Summit, Summit race, Summit climb, Summit Tests"
+OWN="./Scripts/simulators.sh shutdown frees this checkout's own among them, once no check here is using them"
+ASK="Note it on the task (./Scripts/task.sh note) and ask the developer: never boot one with simctl boot around the limit."
 expect "With every slot taken it says at once, and again, which simulators hold them, and fails at its limit" \
   test "$status" -eq 1 -a "$(grep -c -F "Waiting for a free simulator slot: $HELD" <<< "$output")" -ge 2 \
-  -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD. Note it on the task (./Scripts/task.sh note) and ask the developer: never boot one with simctl boot around the limit." <<< "$output")" \
-  -a "$((SECONDS - started))" -lt 20
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD." <<< "$output")" -a "$((SECONDS - started))" -lt 20
+expect "It names the checkout's own among them, with the command that frees them, and its failure says to run it" \
+  test "$(grep -c -x -F "ℹ️  Waiting for a free simulator slot: $HELD. $OWN: Summit, Summit Tests" <<< "$output")" -ge 2 \
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD. $OWN: Summit, Summit Tests. Shut those down and run this again: never boot one with simctl boot around the limit." <<< "$output")" \
+  -a "$(calls shutdown)" = "0"
 (sleep 1; booted "$SUMMIT_UDID" "$RACE" "$TESTS") &
 output="$(waiting DEV_FLOW_SLOT_TIMEOUT=20)"
 status=$?
@@ -466,6 +471,9 @@ UNLISTED="simctl doesn't list every booted one, only Summit, Summit race, Clone 
 expect "With its folder there, the previews set it can't list leaves the count unknown, which is no free slot" \
   test "$status" -eq 1 -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $UNLISTED" <<< "$output")" \
   -a -n "$(grep -F "No simulator slot freed in 2 seconds: this Mac takes 4 booted simulators, and $UNLISTED." <<< "$output")"
+expect "It still names the checkout's own of those it lists, and its failure still says to ask the developer" \
+  test -n "$(grep -x -F "ℹ️  Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $UNLISTED. $OWN: Summit" <<< "$output")" \
+  -a -n "$(grep -F "and $UNLISTED. $OWN: Summit. $ASK" <<< "$output")"
 rm -r "$TMP/home/Library/Developer/Xcode" "$TMP/set-testing"
 mkdir -p "$TMP/home/Library/Developer/XCTestDevices"
 output="$(waiting)"
@@ -488,6 +496,13 @@ output="$(waiting)"
 status=$?
 expect "A Mac with 16 GB takes 2" test "$status" -eq 1 \
   -a -n "$(grep -F "this Mac takes 2 booted simulators, and these hold them: Summit, Summit race" <<< "$output")"
+booted "$RACE" "$CLIMB"
+output="$(waiting)"
+status=$?
+expect "With none of the checkout's own among them, it names no command and its failure says to ask the developer" \
+  test "$status" -eq 1 -a -z "$(grep -F "simulators.sh shutdown" <<< "$output")" \
+  -a -n "$(grep -F "and these hold them: Summit race, Summit climb. $ASK" <<< "$output")"
+booted "$SUMMIT_UDID" "$RACE"
 echo "DEV_FLOW_SIMULATORS=3" > "$SETTINGS"
 output="$(waiting)"
 status=$?
