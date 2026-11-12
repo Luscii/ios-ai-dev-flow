@@ -102,27 +102,6 @@ public enum Simulators {
     return false
   }
 
-  /// Boots the simulator in a free slot of the Mac's limit, waiting for one, unless a listing shows it booted or
-  /// booting, opens the Simulator app when Xcode has one, and waits for the boot. Whether it booted it. The
-  /// simulator's helpers keep their output on the terminal, or in /dev/null: none of them is read through a pipe,
-  /// which a helper that outlives the command would keep open
-  public static func boot(_ name: String, _ ctx: Context) throws -> Bool {
-    guard let udid = udid(of: name, ctx) else {
-      throw Exit(1)
-    }
-
-    let booted = try SimulatorSlots.boot(udid: udid, ctx)
-    // Some Xcode installs ship without the Simulator app; the simulator still runs without its window.
-    if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
-      Log.info("Simulator app not found; the simulator runs without a window")
-    }
-    guard waitForBoot(name, ctx) else {
-      throw Exit(1)
-    }
-
-    return booted
-  }
-
   /// The simulator this checkout runs on and takes screenshots with: the project's name in the main checkout, and in a
   /// worktree one of its own, "<name> <worktree folder>", so two tickets' checks never install over each other.
   /// Its Watch pair is "<name> Watch". See "Parallel agents" in Docs/development-process.md.
@@ -334,6 +313,36 @@ public enum Simulators {
   }
 
   // MARK: Internal
+
+  /// Boots the simulator in a free slot of the Mac's limit, waiting for one, unless a listing shows it booted or
+  /// booting, opens the Simulator app when Xcode has one, and waits until simctl bootstatus says it finished
+  /// booting, outside the Mac's lock. Whether it booted it. The simulator's helpers keep their output on the
+  /// terminal, or in /dev/null: none of them is read through a pipe, which a helper that outlives it would hold open
+  static func boot(_ name: String, _ ctx: Context) throws -> Bool {
+    guard let udid = udid(of: name, ctx) else {
+      throw Exit(1)
+    }
+
+    let booted = try SimulatorSlots.boot(udid: udid, ctx)
+    // Some Xcode installs ship without the Simulator app; the simulator still runs without its window.
+    if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
+      Log.info("Simulator app not found; the simulator runs without a window")
+    }
+    // The listing says Booted long before the system has started: an app installed before SpringBoard's first load
+    // of its notification sources is never registered for notifications (iOS 27.2). DEV_FLOW_BOOT_TIMEOUT gives the
+    // limit in seconds for the suites
+    let limit = Double(ctx.environment["DEV_FLOW_BOOT_TIMEOUT"] ?? "") ?? 180
+    let wait = Shell.stream(["xcrun", "simctl", "bootstatus", udid], environment: ctx.environment, timeout: limit)
+    guard wait.status == 0, wait.timedOut == false else {
+      throw Failure(
+        wait.timedOut
+          ? "The \(name) simulator didn't finish booting in \(Int(limit)) seconds: xcrun simctl bootstatus \(udid)"
+          : "Couldn't tell whether the \(name) simulator finished booting: xcrun simctl bootstatus \(udid) exited with \(wait.status)"
+      )
+    }
+
+    return booted
+  }
 
   /// How long a shutdown may take, in seconds: two minutes, or 20 seconds from an interruption's cleanup, which
   /// DEV_FLOW_SHUTDOWN_TIMEOUT gives for the suites

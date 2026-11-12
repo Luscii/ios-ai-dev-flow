@@ -112,7 +112,9 @@ EOF
 # $TMP/shutdown-hangs never does, and with $TMP/shutdown-hangs-once not the first time, reads a build with no
 # warning, and its
 # swift-format marks each file it's given once, so a formatted file shows. It boots a simulator, after half a
-# second with $TMP/boot-slow, or fails to with $TMP/boot-fails, leaving it booting when the file says so. The
+# second with $TMP/boot-slow, or fails to with $TMP/boot-fails, leaving it booting when the file says so. Its
+# bootstatus returns once the simulator is booted, fails with $TMP/bootstatus-fails, and with
+# $TMP/bootstatus-hangs never answers. The
 # testing and the previews set list the lines of $TMP/set-<name>, and fail without the file, as simctl does for a
 # set whose folder is missing, and with $TMP/list-hangs the listing the slots are counted from, the one without
 # "available", never answers. It installs and launches nothing
@@ -165,6 +167,11 @@ case "\$1" in
           exit 1
         fi
         sed -i '' "s/(\$3) (Shutdown)/(\$3) (Booted)/" "$TMP/devices"
+        ;;
+      "bootstatus "*)
+        [ ! -e "$TMP/bootstatus-fails" ] || exit 1
+        [ ! -e "$TMP/bootstatus-hangs" ] || exec "$TMP/test-sleep" 60
+        until grep -qF "(\$3) (Booted)" "$TMP/devices"; do sleep 0.1; done
         ;;
       "uninstall "* | "install "* | "launch "*) ;;
       *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
@@ -912,14 +919,36 @@ mkdir -p "$APP"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.lantern</string></dict></plist>' \
   > "$APP/Info.plist"
+# booting_order: the boot, its bootstatus, the uninstall and the install, in the order the calls were made
+booting_order() {
+  grep -oE "^xcrun simctl (boot|bootstatus|uninstall|install) " "$TMP/calls.log" | awk '{ print $3 }' | paste -sd ' ' -
+}
 run run.sh
 expect "run.sh boots its simulator in a free slot, then installs and launches the app" '[ "$status" -eq 0 ] \
   && called "xcrun simctl boot $LANTERN" && called "xcrun simctl install Lantern .*/Lantern\.app" \
   && grep -qF "App launched successfully" "$TMP/output" && [ "$(state_of "$LANTERN")" = "Booted" ]'
+expect "It installs only once simctl bootstatus says the boot finished" \
+  '[ "$(booting_order)" = "boot bootstatus uninstall install" ] && called "xcrun simctl bootstatus $LANTERN"'
 run run.sh
 expect "With its simulator booted it waits for no slot and boots nothing, on a full Mac" '[ "$status" -eq 0 ] \
-  && ! grep -q "^xcrun simctl boot" "$TMP/calls.log" && ! grep -qF "simulator slot" "$TMP/output" \
+  && ! grep -q "^xcrun simctl boot " "$TMP/calls.log" && ! grep -qF "simulator slot" "$TMP/output" \
   && called "xcrun simctl install Lantern .*/Lantern\.app"'
+expect "and asks bootstatus, which waits for nothing more, before it installs" \
+  '[ "$(booting_order)" = "bootstatus uninstall install" ]'
+touch "$TMP/bootstatus-fails"
+run run.sh
+rm "$TMP/bootstatus-fails"
+expect "A bootstatus that fails fails run.sh, naming it, with nothing installed" '[ "$status" -eq 1 ] \
+  && grep -qF "Couldn'"'"'t tell whether the Lantern simulator finished booting: xcrun simctl bootstatus $LANTERN exited with 1" "$TMP/output" \
+  && ! grep -qE "^xcrun simctl (uninstall|install) " "$TMP/calls.log"'
+touch "$TMP/bootstatus-hangs"
+started=$SECONDS
+DEV_FLOW_BOOT_TIMEOUT=1 run run.sh
+rm "$TMP/bootstatus-hangs"
+expect "One that never answers is stopped at its limit, with nothing installed and nothing left running" \
+  '[ "$status" -eq 1 ] && [ "$((SECONDS - started))" -lt 20 ] \
+  && grep -qF "The Lantern simulator didn'"'"'t finish booting in 1 seconds: xcrun simctl bootstatus $LANTERN" "$TMP/output" \
+  && ! grep -qE "^xcrun simctl (uninstall|install) " "$TMP/calls.log" && [ -z "$(/usr/bin/pgrep -f "$TMP/test-sleep")" ]'
 run run.sh --simulator MiniLantern
 expect "For another simulator it waits, says which holds the slot, and fails with nothing installed" '[ "$status" -eq 1 ] \
   && grep -qF "Waiting for a free simulator slot: this Mac takes 1 booted simulator, and these hold them: Lantern" "$TMP/output" \

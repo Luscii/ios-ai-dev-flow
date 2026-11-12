@@ -87,6 +87,7 @@ case "\$2 \$3" in
     [ "\$mode" != "raced" ] || exit 149
     ;;
   "boot "*) echo "\$3" >> "\$B" ;;
+  "bootstatus "*) ;;
   "spawn "*) ;;
   *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
 esac
@@ -592,10 +593,12 @@ output="$(booting)"
 status=$?
 expect "boot boots the worktree's phone in a free slot, opening the Simulator app, as run.sh does" test "$status" -eq 0 \
   -a "$(calls "boot $RACE")" = "1" -a "$(paste -sd ',' - < "$TMP/booted")" = "$SUMMIT_UDID,$RACE" \
-  -a -n "$(grep -xF "open -a Simulator" "$TMP/calls.log")" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")"
+  -a -n "$(grep -xF "open -a Simulator" "$TMP/calls.log")" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")" \
+  -a "$(grep -oE "^xcrun simctl boot(status)? " "$TMP/calls.log" | paste -sd ',' -)" = "xcrun simctl boot ,xcrun simctl bootstatus "
 output="$(booting)"
 status=$?
-expect "With the phone booted already, boot leaves it as it is and says so" test "$status" -eq 0 -a "$(calls boot)" = "1" \
+expect "With the phone booted already, boot leaves it as it is and says so, once bootstatus answers" test "$status" -eq 0 \
+  -a "$(calls "boot ")" = "1" -a "$(calls bootstatus)" = "2" \
   -a -n "$(grep -F "The Summit race simulator was booted already, and is left as it is" <<< "$output")"
 output="$(booting --ipad)"
 status=$?

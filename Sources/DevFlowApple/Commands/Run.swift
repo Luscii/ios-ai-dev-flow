@@ -196,7 +196,8 @@ public enum RunCommand {
     Usage: run.sh [OPTIONS]
 
     Run the app on the iOS Simulator, a real device, or the Mac. A simulator that isn't booted boots once
-    the Mac has a free slot of its limit on booted simulators, which run.sh waits for, up to 30 minutes.
+    the Mac has a free slot of its limit on booted simulators, which run.sh waits for, up to 30 minutes. The
+    app installs only once simctl bootstatus says the simulator finished booting, up to 3 minutes.
 
     Options:
       -h, --help               Show this help message
