@@ -534,6 +534,45 @@ output="$(dev doctor)"
 status=$?
 expect "A project without the Apple set gets no warning" '! grep -q "No idle step" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .
+# The UI-test schemes the config names: doctor checks each against the Xcode project's listing, its Schemes
+# section alone, so a target of the name doesn't pass, and notes it can't check them before there's one
+jq '.project.uiTestScheme = "Gone" | .project.watchUITestScheme = "SummitWatchUITests"' "$PROJECT/.dev/config.json" \
+  > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "Without a workspace or an Xcode project yet, doctor notes the UI-test schemes aren't checked, and passes" \
+  '[ "$status" -eq 0 ] && grep -qF "The UI-test schemes aren'"'"'t checked: neither Summit.xcworkspace nor Summit.xcodeproj is here yet" <<< "$output"'
+mkdir "$PROJECT/Summit.xcodeproj"
+cat > "$TMP/cli/xcodebuild" <<'EOF'
+#!/bin/bash
+[ "$*" = "-project Summit.xcodeproj -list" ] || exit 1
+cat <<'LIST'
+Information about project "Summit":
+    Targets:
+        Summit
+        SummitWatchUITests
+
+    Build Configurations:
+        Debug
+
+    Schemes:
+        Summit
+        SummitUITests
+LIST
+EOF
+chmod +x "$TMP/cli/xcodebuild"
+output="$(dev doctor)"
+status=$?
+expect "doctor fails a UI-test scheme the Xcode project lacks, and one it has only as a target" '[ "$status" -eq 1 ] \
+  && grep -qF ".dev/config.json'"'"'s project.uiTestScheme, Gone, names no scheme of Summit.xcodeproj" <<< "$output" \
+  && grep -qF ".dev/config.json'"'"'s project.watchUITestScheme, SummitWatchUITests, names no scheme of Summit.xcodeproj" <<< "$output"'
+jq '.project.uiTestScheme = "SummitUITests" | del(.project.watchUITestScheme)' "$PROJECT/.dev/config.json" \
+  > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "and passes one it has" '[ "$status" -eq 0 ] && ! grep -qF "names no scheme" <<< "$output"'
+rm -rf "$TMP/cli/xcodebuild" "$PROJECT/Summit.xcodeproj"
+git -C "$PROJECT" checkout --quiet .
 # No shim over Scripts/deploy.sh: it's the project's own step
 printf '#!/bin/bash\necho shipped\n' > "$PROJECT/Scripts/deploy.sh" && chmod +x "$PROJECT/Scripts/deploy.sh"
 dev install > /dev/null
