@@ -29,6 +29,11 @@ Both scripts auto-detect the connected device. If auto-detection fails or multip
 
 ## Troubleshooting
 
+`build.sh` ends a failed build with the kind of failure it was, and the lines above it give `xcodebuild`'s reason. A project's first build for a device can meet the three stops after the first one here.
+
 - **Device not found**: it must be unlocked, trusted, and on the same network or plugged in. Check `xcrun devicectl list devices`.
-- **Install fails with provisioning error**: open the workspace in Xcode once so automatic signing refreshes profiles, then retry.
+- **The build waits for the device, then stops with "Developer Mode disabled"**: a device that never ran a development build has Developer Mode off. The developer turns it on, on the device, in Settings → Privacy & Security.
+- **The build stops with "requires a provisioning profile"**: when the project sets a team and no signing style, Xcode takes the style as manual, and neither opening the workspace in Xcode nor `-allowProvisioningUpdates` fixes it. The project's build settings need `CODE_SIGN_STYLE` set to `Automatic` for device builds, such as `"CODE_SIGN_STYLE[sdk=iphoneos*]": "Automatic"` in a Tuist project's `Project.swift`. That's a change to the project, so ask the developer before making it.
+- **The build stops because the device "isn't registered in your developer account"**: registering it changes the developer's Apple account, so ask them first. On their word, take the `xcodebuild` line `DEBUG=1 ./Scripts/build.sh --device <udid>` prints, and run it once without its `-resultBundlePath` and the path after it, and with `-allowProvisioningUpdates -allowProvisioningDeviceRegistration` added. Then build with `build.sh --device` again.
+- **Install fails with provisioning error**: with automatic signing, open the workspace in Xcode once so it refreshes the profiles, then retry.
 - **Launch fails right after install**: the device may be prompting to trust the developer (Settings → General → VPN & Device Management).
