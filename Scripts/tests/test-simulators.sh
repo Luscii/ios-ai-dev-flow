@@ -402,6 +402,21 @@ status=$?
 expect "delete deletes the worktree's test simulator with its others, and never the main checkout's" test "$status" -eq 0 \
   -a "$(cut -d '|' -f 1 "$TMP/devices" | paste -sd ',' -)" = "Summit,Summit Tests,Summit climb"
 
+# The Watch simulator a worktree's Watch UI tests run on, which test.sh --ui creates unpaired, is its own too
+reset
+RACE_TESTS_WATCH="AAAAAAAA-0000-4000-8000-000000000006"
+echo "Summit race Tests Watch|$RACE_TESTS_WATCH|$WATCH_TYPE|com.apple.CoreSimulator.SimRuntime.watchOS-27-0" \
+  >> "$TMP/devices"
+booted "$RACE_TESTS_WATCH"
+output="$(simulators "$WORKTREE" shutdown)"
+status=$?
+expect "shutdown shuts down the worktree's test Watch simulator" test "$status" -eq 0 -a ! -s "$TMP/booted" \
+  -a -n "$(grep -F "Shut down the Summit race Tests Watch simulator" <<< "$output")"
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+expect "and delete deletes it" test "$status" -eq 0 -a -z "$(grep -F "Summit race Tests Watch" "$TMP/devices")" \
+  -a -n "$(grep -F "Deleted the Summit race Tests Watch simulator" <<< "$output")"
+
 # wait: a free slot of the Mac's limit on booted simulators, its memory in GB over 8 or the settings' number, with
 # every booted and booting simulator of simctl's three sets counted. Each case has a HOME of its own, for the
 # settings and the Mac's lock, a wait of 2 seconds, and a report every 0.6

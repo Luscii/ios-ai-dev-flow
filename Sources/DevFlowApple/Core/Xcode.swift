@@ -286,19 +286,20 @@ public enum Xcode {
     return copy
   }
 
-  /// Deletes the checkout's gate folder and the Mac launches' copies, under the gate's lock, so no build or launch
-  /// is using them. Whether there was anything to delete
+  /// Deletes the checkout's gate folder, the Mac launches' copies and the UI test runs' result bundles, under the
+  /// gate's lock, so no build or launch is using them. Whether there was anything to delete
   @discardableResult
   static func removeGate(_ ctx: Context) throws -> Bool {
     let gate = gateFolder(ctx)
-    // No lock and no folder: no gate build or launch ever ran here. Otherwise the folders are looked for under the
-    // lock, after any build or launch holding it made them
-    guard ctx.fileExists("\(gate).lock") || ctx.directoryExists(gate) || ctx.directoryExists("\(gate)-run") else {
+    let folders = [gate, "\(gate)-run", testResultsFolder(ctx)]
+    // No lock and no folder: no gate build, launch or UI test run ever ran here. Otherwise the folders are looked
+    // for under the lock, after any build or launch holding it made them
+    guard ctx.fileExists("\(gate).lock") || folders.contains(where: ctx.directoryExists) else {
       return false
     }
 
     return try withGateLock(ctx, shared: false) {
-      let folders = [gate, "\(gate)-run"].filter { ctx.directoryExists($0) }
+      let folders = folders.filter { ctx.directoryExists($0) }
       for folder in folders {
         try FileManager.default.removeItem(atPath: folder)
       }
@@ -415,47 +416,79 @@ public enum Xcode {
       .max { made($0) < made($1) }
   }
 
-  /// Why each failed test of a result bundle failed, as Xcode's Report navigator says it: the test, then an
-  /// expectation that failed or an issue recorded, its further lines indented, once for each one, and for a test
-  /// with arguments, with the argument it's of. They're read from the bundle's tree of tests, since its summary
-  /// keeps only a test's first, and the summary gives the failed tests the tree has no message for, which is
-  /// every one when the tree can't be read. Empty when the bundle can't be read
-  static func testFailures(inResults path: String, _ ctx: Context) -> [String] {
-    func read(_ part: String) -> [String: Any]? {
-      let output = ctx.capture(
-        ["xcrun", "xcresulttool", "get", "test-results", part, "--path", path], errorOutput: .discard,
-      )
-      guard output.succeeded, let data = output.stdout.data(using: .utf8) else {
-        return nil
+  /// Where test.sh --ui keeps each run's result bundle, one folder per checkout beside the build gate's, so a run
+  /// reads the bundle at the path it gave xcodebuild and never an overlapping run's. removeGate deletes it
+  static func testResultsFolder(_ ctx: Context) -> String {
+    "\(gateFolder(ctx))-tests"
+  }
+
+  /// A part of a result bundle's test results, "tests" or "summary", as xcresulttool reads it. Nil when the bundle
+  /// can't be read
+  static func testResult(_ part: String, inResults path: String, _ ctx: Context) -> [String: Any]? {
+    let output = ctx.capture(
+      ["xcrun", "xcresulttool", "get", "test-results", part, "--path", path], errorOutput: .discard,
+    )
+    guard output.succeeded, let data = output.stdout.data(using: .utf8) else {
+      return nil
+    }
+
+    return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+  }
+
+  /// The tests of a run with retries that passed only on a retry: each passed test with a repetition that failed,
+  /// as xcodebuild's -retry-tests-on-failure records it. Nil when the bundle's tree of tests can't be read
+  static func retriedTests(inResults path: String, _ ctx: Context) -> [String]? {
+    guard let nodes = testResult("tests", inResults: path, ctx)?["testNodes"] as? [[String: Any]] else {
+      return nil
+    }
+
+    func retried(_ node: [String: Any]) -> [String] {
+      let children = node["children"] as? [[String: Any]] ?? []
+      guard node["nodeType"] as? String == "Test Case" else {
+        return children.flatMap(retried)
       }
 
-      return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      let failedOnce = children.contains {
+        $0["nodeType"] as? String == "Repetition" && $0["result"] as? String == "Failed"
+      }
+      let test = node["nodeIdentifier"] as? String ?? node["name"] as? String ?? ""
+      return node["result"] as? String == "Passed" && failedOnce ? [test] : []
     }
+    return nodes.flatMap(retried)
+  }
+
+  /// Why each failed test of a result bundle failed, as Xcode's Report navigator says it: the test, then an
+  /// expectation that failed or an issue recorded, its further lines indented, once for each one, and for a test
+  /// with arguments, with the argument it's of, and for a run with retries, the repetition it's of. They're read
+  /// from the bundle's tree of tests, since its summary keeps only a test's first, and the summary gives the failed
+  /// tests the tree has no message for, which is every one when the tree can't be read. Empty when the bundle can't
+  /// be read
+  static func testFailures(inResults path: String, _ ctx: Context) -> [String] {
     var failures: [String] = []
     var told = Set<String>()
-    // A failed test's messages are its children, or those of each argument it failed for
-    func walk(_ node: [String: Any], test: String?, argument: String?) {
+    // A failed test's messages are its children, or those of each argument it failed for, or each repetition
+    func walk(_ node: [String: Any], test: String?, labels: [String]) {
       let type = node["nodeType"] as? String
       let name = node["name"] as? String ?? ""
       if type == "Failure Message", let test {
         told.insert(test)
-        failures.append("\(test)\(argument.map { ", with \($0)" } ?? ""): \(name)".replacing("\n", with: "\n    "))
+        failures.append("\(([test] + labels).joined(separator: ", ")): \(name)".replacing("\n", with: "\n    "))
       }
       guard type != "Test Case" || node["result"] as? String == "Failed" else {
         return
       }
 
+      let label = type == "Arguments" ? ["with \(name)"] : type == "Repetition" ? [name] : []
       for child in node["children"] as? [[String: Any]] ?? [] {
         walk(
-          child, test: type == "Test Case" ? node["nodeIdentifier"] as? String ?? name : test,
-          argument: type == "Arguments" ? name : argument,
+          child, test: type == "Test Case" ? node["nodeIdentifier"] as? String ?? name : test, labels: labels + label,
         )
       }
     }
-    for node in read("tests")?["testNodes"] as? [[String: Any]] ?? [] {
-      walk(node, test: nil, argument: nil)
+    for node in testResult("tests", inResults: path, ctx)?["testNodes"] as? [[String: Any]] ?? [] {
+      walk(node, test: nil, labels: [])
     }
-    for failure in read("summary")?["testFailures"] as? [[String: Any]] ?? [] {
+    for failure in testResult("summary", inResults: path, ctx)?["testFailures"] as? [[String: Any]] ?? [] {
       let test = failure["testIdentifierString"] as? String ?? failure["testName"] as? String ?? ""
       if told.contains(test) == false {
         failures.append("\(test): \(failure["failureText"] as? String ?? "")".replacing("\n", with: "\n    "))

@@ -57,7 +57,9 @@ git -C "$REPO" checkout -q -b feat/plain
 # The stand-ins, first on the PATH, each recording its call in calls.log. xcodebuild lists a project as Xcode
 # 27.2 does, with its targets and configurations before the schemes in $TMP/schemes, and builds nothing. A test
 # run boots its simulator, and with $TMP/test-waits sleeps through this suite's own sleep. With $TMP/test-fails,
-# it fails as one with a failed test does, leaving the result bundle the file names, if any
+# it fails as one with a failed test does, leaving the result bundle the file names, if any. A run given a
+# -resultBundlePath makes the bundle there, with the tree and the summary $TMP/ui/<scheme>.tests.json and
+# .summary.json hold, and fails as a failed test does with $TMP/ui/<scheme>.fails
 cat > "$TMP/listing" <<'EOF'
 Information about project "Lantern":
     Targets:
@@ -83,6 +85,21 @@ if [ "\$1" = test ]; then
   udid="\$(sed -n 's/.*id=\\([0-9A-F-]*\\).*/\\1/p' <<< "\$*")"
   [ -z "\$udid" ] || sed -i '' "s/(\$udid) (Shutdown)/(\$udid) (Booted)/" "$TMP/devices"
   [ ! -e "$TMP/test-waits" ] || exec "$TMP/test-sleep" 60
+fi
+bundle=""
+scheme=""
+previous=""
+for argument in "\$@"; do
+  [ "\$previous" != -resultBundlePath ] || bundle="\$argument"
+  [ "\$previous" != -scheme ] || scheme="\$argument"
+  previous="\$argument"
+done
+if [ "\$1" = test ] && [ -n "\$bundle" ]; then
+  mkdir -p "\$bundle"
+  for part in tests summary; do
+    [ ! -e "$TMP/ui/\$scheme.\$part.json" ] || cp "$TMP/ui/\$scheme.\$part.json" "\$bundle/\$part.json"
+  done
+  [ ! -e "$TMP/ui/\$scheme.fails" ] || exit 65
 fi
 if [ "\$1" = test ] && [ -e "$TMP/test-fails" ]; then
   [ -s "$TMP/test-fails" ] && rm -rf "\$(cat "$TMP/test-fails")" && mkdir -p "\$(cat "$TMP/test-fails")"
@@ -110,6 +127,7 @@ case "\$1" in
     fi
     [ "\$*" != "simctl list devices" ] || [ ! -e "$TMP/list-hangs" ] || exec "$TMP/test-sleep" 60
     case "\$2 \$3" in
+      "list runtimes") cat "$TMP/runtimes" ;;
       "list devices")
         if [[ " \$* " == *" --json "* ]]; then
           awk 'BEGIN { printf "{\"devices\": {\"com.apple.CoreSimulator.SimRuntime.iOS-27-0\": [" }
@@ -129,6 +147,7 @@ case "\$1" in
         echo "\$udid"
         ;;
       "shutdown "*)
+        [ ! -e "$TMP/shutdown-fails" ] || exit 1
         [ ! -e "$TMP/shutdown-hangs" ] || exec "$TMP/test-sleep" 60
         if [ -e "$TMP/shutdown-hangs-once" ]; then
           rm "$TMP/shutdown-hangs-once"
@@ -149,7 +168,10 @@ case "\$1" in
     esac
     ;;
   xcresulttool)
-    if [ "\$3 \$4" = "test-results tests" ]; then
+    # A UI run's own bundle holds its JSON, and one without it can't be read
+    if [ "\$3" = test-results ] && [[ "\$6" == */dev-flow-gate/*-tests/*.xcresult ]]; then
+      cat "\$6/\$4.json" 2> /dev/null || exit 1
+    elif [ "\$3 \$4" = "test-results tests" ]; then
       cat "$TMP/tests.json"
     elif [ "\$3" = test-results ]; then
       cat "$TMP/failures.json"
@@ -171,6 +193,12 @@ printf '%s\n' '== Devices ==' '-- iOS 27.0 --' '    Lantern (11111111-1111-4111-
   '    Lantern Tests (22222222-2222-4222-8222-222222222222) (Shutdown)' \
   '    MiniLantern (33333333-3333-4333-8333-333333333333) (Shutdown)' \
   '    MiniLantern Tests (44444444-4444-4444-8444-444444444444) (Shutdown)' > "$TMP/devices"
+# A watchOS runtime with an Apple Watch Series, which a test Watch simulator is created from
+cat > "$TMP/runtimes" <<'EOF'
+{"runtimes": [{"platform": "watchOS", "isAvailable": true, "version": "27.0",
+  "identifier": "com.apple.CoreSimulator.SimRuntime.watchOS-27-0",
+  "supportedDeviceTypes": [{"identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11-46mm"}]}]}
+EOF
 # xcbeautify passes the output through, so the developer's own never reads the stand-ins'
 printf '#!/bin/bash\necho "xcbeautify $*" >> "%s/calls.log"\nexec cat\n' "$TMP" > "$TMP/bin/xcbeautify"
 # mise runs the pinned tool from the PATH, so the tools are these stand-ins, not the computer's, in the folder it
@@ -360,6 +388,108 @@ expect "A failing run that left no result bundle, as one that didn't compile, li
   '[ "$status" -eq 65 ] && ! grep -q "^xcrun xcresulttool" "$TMP/calls.log" \
   && ! grep -qF "Why the tests failed" "$TMP/output" && grep -qF "Tests failed (exit code: 65)" "$TMP/output"'
 rm -rf "$TMP/test-fails" "$TMP/home/Library/Developer/Xcode/DerivedData/Lantern-tests"
+
+# test.sh --ui: the UI tests' scheme, project.uiTestScheme's, on the test simulator, retrying a failed test once,
+# each run reading the result bundle at the path it gives, beside the build gate's folder
+TESTS="22222222-2222-4222-8222-222222222222"
+UI_BUNDLE="$GATE-tests/[0-9A-F-]{36}\.xcresult"
+run test.sh --ui
+expect "test.sh --ui refuses a config without project.uiTestScheme, naming it, before any tool runs" '[ "$status" -eq 1 ] \
+  && grep -qF "of the scheme project.uiTestScheme names in .dev/config.json, and it names none" "$TMP/output" \
+  && [ ! -s "$TMP/calls.log" ]'
+configure ', "uiTestScheme": "LanternUITests"'
+schemes Lantern LanternUITests
+mkdir -p "$TMP/ui"
+# ui_tree <scheme> <test cases' JSON>: the tree that scheme's run leaves in its bundle
+ui_tree() {
+  printf '{"testNodes": [{"nodeType": "Test Suite", "name": "LampUITests", "result": "Passed", "children": [%s]}]}\n' \
+    "$2" > "$TMP/ui/$1.tests.json"
+}
+PASSED='{"nodeType": "Test Case", "name": "testLights()", "nodeIdentifier": "LampUITests/testLights()", "result": "Passed"}'
+RETRIED='{"nodeType": "Test Case", "name": "testDims()", "nodeIdentifier": "LampUITests/testDims()", "result": "Passed",
+  "children": [{"nodeType": "Repetition", "name": "First Run", "result": "Failed",
+    "children": [{"nodeType": "Failure Message", "name": "No glow"}]},
+  {"nodeType": "Repetition", "name": "Retry 1", "result": "Passed"}]}'
+TWICE='{"nodeType": "Test Case", "name": "testOil()", "nodeIdentifier": "LampUITests/testOil()", "result": "Failed",
+  "children": [{"nodeType": "Repetition", "name": "First Run", "result": "Failed",
+    "children": [{"nodeType": "Failure Message", "name": "Dry"}]},
+  {"nodeType": "Repetition", "name": "Retry 1", "result": "Failed",
+    "children": [{"nodeType": "Failure Message", "name": "Still dry"}]}]}'
+ui_tree LanternUITests "$PASSED"
+run test.sh --ui
+expect "test.sh --ui runs that scheme on the test simulator, retrying a failed test once, into a bundle of its own" \
+  '[ "$status" -eq 0 ] \
+  && called "xcodebuild test -project Lantern\.xcodeproj -scheme LanternUITests -configuration Debug -destination platform=iOS Simulator,id=$TESTS -parallel-testing-enabled NO -resultBundlePath $UI_BUNDLE -retry-tests-on-failure -test-iterations 2" \
+  && called "xcrun xcresulttool get test-results tests --path $UI_BUNDLE" && called "xcrun simctl shutdown $TESTS" \
+  && grep -qF "The UI tests passed" "$TMP/output" && ! grep -qF "Passed only on its retry" "$TMP/output"'
+ui_tree LanternUITests "$PASSED, $RETRIED"
+run test.sh --ui
+expect "A run whose only failure passed on its retry passes and names that test, noting nothing with no task started" \
+  '[ "$status" -eq 0 ] && grep -qF "Passed only on its retry, so it may be flaky: LampUITests/testDims()" "$TMP/output" \
+  && ! grep -qF "testLights" "$TMP/output" && ! grep -qF "Noted at" "$TMP/output" && [ ! -e "$REPO/.dev/tasks" ]'
+ui_tree LanternUITests "$RETRIED, $TWICE"
+echo '{"testFailures": [{"testIdentifierString": "LampUITests/testOil()", "failureText": "Dry"}]}' \
+  > "$TMP/ui/LanternUITests.summary.json"
+touch "$TMP/ui/LanternUITests.fails"
+run test.sh --ui
+expect "A test that fails twice fails the run with each repetition's line, after one that passed on its retry is named" \
+  '[ "$status" -eq 65 ] && grep -qF "Passed only on its retry, so it may be flaky: LampUITests/testDims()" "$TMP/output" \
+  && grep -qxF "  LampUITests/testOil(), First Run: Dry" "$TMP/output" \
+  && grep -qxF "  LampUITests/testOil(), Retry 1: Still dry" "$TMP/output" \
+  && grep -qE "result bundle: $UI_BUNDLE" "$TMP/output" && grep -qF "Tests failed (exit code: 65)" "$TMP/output"'
+rm "$TMP/ui/LanternUITests.fails" "$TMP/ui/LanternUITests.summary.json" "$TMP/ui/LanternUITests.tests.json"
+run test.sh --ui
+expect "A passing run whose tree can't be read fails, naming its bundle" '[ "$status" -eq 1 ] \
+  && grep -qE "read the tests of this run.s result bundle, $UI_BUNDLE, so a test that passed only on its retry" "$TMP/output"'
+
+# With project.watchUITestScheme, --ui then runs the Watch's UI tests on a test Watch simulator it creates unpaired,
+# booted only once the iPhone's is shut down. --only and another destination run the first alone, --watch the Watch's
+configure ', "uiTestScheme": "LanternUITests", "watchUITestScheme": "LanternWatchUITests"'
+schemes Lantern LanternUITests LanternWatchUITests
+ui_tree LanternUITests "$PASSED"
+ui_tree LanternWatchUITests "$PASSED"
+run test.sh --ui --skip LampUITests/testOil
+WATCH="$(sed -n 's/^    Lantern Tests Watch (\([0-9A-F-]*\)) .*/\1/p' "$TMP/devices")"
+expect "--ui then runs the Watch's scheme on a test Watch simulator it creates, once the iPhone's is shut down" \
+  '[ "$status" -eq 0 ] && [ -n "$WATCH" ] && grep -qF "The Watch'"'"'s UI tests passed" "$TMP/output" \
+  && called "xcrun simctl create Lantern Tests Watch com\.apple\.CoreSimulator\.SimDeviceType\.Apple-Watch-Series-11-46mm com\.apple\.CoreSimulator\.SimRuntime\.watchOS-27-0" \
+  && called "xcodebuild test -project Lantern\.xcodeproj -scheme LanternUITests .* -skip-testing:LampUITests/testOil" \
+  && called "xcodebuild test -project Lantern\.xcodeproj -scheme LanternWatchUITests -configuration Debug -destination platform=watchOS Simulator,id=$WATCH -parallel-testing-enabled NO -resultBundlePath $UI_BUNDLE -retry-tests-on-failure -test-iterations 2 -skip-testing:LampUITests/testOil" \
+  && [ "$(grep -E "^xcrun simctl (shutdown $TESTS|boot $WATCH)\$" "$TMP/calls.log" | tr "\n" ";")" = "xcrun simctl shutdown $TESTS;xcrun simctl boot $WATCH;" ] \
+  && grep -qF "($WATCH) (Shutdown)" "$TMP/devices" && ! grep -q "^xcrun simctl pair" "$TMP/calls.log"'
+run test.sh --ui --only LampUITests/testLights
+expect "--ui --only runs the UI tests' scheme alone" '[ "$status" -eq 0 ] \
+  && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] \
+  && called "xcodebuild test .* -scheme LanternUITests .* -only-testing:LampUITests/testLights"'
+run test.sh --ui --simulator MiniLantern
+expect "--ui --simulator runs it alone on that simulator" '[ "$status" -eq 0 ] \
+  && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] \
+  && called "xcodebuild test .* -scheme LanternUITests .*,id=33333333-3333-4333-8333-333333333333 .*"'
+run test.sh --ui --watch --only LampUITests/testLights
+expect "--ui --watch runs the Watch's UI tests alone, on the test Watch simulator, made once" '[ "$status" -eq 0 ] \
+  && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] && ! grep -q "^xcrun simctl create" "$TMP/calls.log" \
+  && called "xcodebuild test .* -scheme LanternWatchUITests .*,id=$WATCH .* -only-testing:LampUITests/testLights"'
+# The iPhone's test simulator still booted after its run, booted before it or left by a shutdown that failed: the
+# run stops before the Watch's, naming the remedy, and shuts down no simulator it didn't boot
+sed -i '' "s/($TESTS) (Shutdown)/($TESTS) (Booted)/" "$TMP/devices"
+run test.sh --ui
+expect "With the test simulator booted before the run, the Watch's UI tests don't run, and the remedy is named" \
+  '[ "$status" -eq 1 ] && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] \
+  && ! grep -qE "^xcrun simctl (boot|shutdown)" "$TMP/calls.log" && grep -qF "($TESTS) (Booted)" "$TMP/devices" \
+  && grep -qF "Lantern Tests is still booted, so the Watch'"'"'s UI tests didn'"'"'t run" "$TMP/output" \
+  && grep -qF "Shut it down with ./Scripts/simulators.sh shutdown once no check here is using it, then run ./Scripts/test.sh --ui --watch." "$TMP/output"'
+sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
+touch "$TMP/shutdown-fails"
+run test.sh --ui
+rm "$TMP/shutdown-fails"
+expect "So with a shutdown that fails" '[ "$status" -eq 1 ] && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] \
+  && ! grep -q "^xcrun simctl boot $WATCH" "$TMP/calls.log" \
+  && grep -qF "Couldn'"'"'t shut down the simulator this run booted" "$TMP/output" \
+  && grep -qF "Lantern Tests is still booted, so the Watch'"'"'s UI tests didn'"'"'t run" "$TMP/output"'
+sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
+rm -rf "$TMP/ui"
+configure ''
+schemes Lantern
 
 # --kit reads the Kits with tests from a Tuist manifest, which this project doesn't have
 run test.sh --kit Lantern
