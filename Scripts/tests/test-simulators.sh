@@ -42,6 +42,12 @@ P="$TMP/pairs"
 B="$TMP/booted"
 if [ "\$2" = "--set" ]; then
   [ -e "$TMP/set-\$3" ] || exit 1
+  # A set's shutdown marks its simulator shut down in the set's listing, and fails with \$TMP/set-shutdown-fails
+  if [ "\$4" = "shutdown" ]; then
+    [ ! -e "$TMP/set-shutdown-fails" ] || exit 1
+    sed -i '' "/(\$5)/s/(Boot[a-z]*)/(Shutdown)/" "$TMP/set-\$3"
+    exit 0
+  fi
   [[ " \$* " != *" --json "* ]] || exec cat "$TMP/set-\$3.json"
   echo "Using the \$3 Device Set"
   cat "$TMP/set-\$3"
@@ -97,6 +103,9 @@ chmod +x "$TMP/bin/xcrun"
 printf '#!/bin/bash\ncat "%s/memory"\n' "$TMP" > "$TMP/bin/sysctl"
 chmod +x "$TMP/bin/sysctl"
 ln -s /bin/sleep "$TMP/list-sleep"
+# A ps stand-in, which prints $TMP/ps-output, the processes' elapsed times and commands, and fails with $TMP/ps-fails
+printf '#!/bin/bash\n[ ! -e "%s/ps-fails" ] || exit 1\ncat "%s/ps-output" 2> /dev/null\nexit 0\n' "$TMP" "$TMP" > "$TMP/bin/ps"
+chmod +x "$TMP/bin/ps"
 # A log stand-in, so logs.sh streams nothing real, and an open one, so boot opens no Simulator app
 for tool in log open; do
   printf '#!/bin/bash\necho "%s $*" >> "%s/calls.log"\n' "$tool" "$TMP" > "$TMP/bin/$tool"
@@ -477,26 +486,89 @@ output="$(waiting)"
 status=$?
 expect "A booted test clone and a booting preview each hold a slot" test "$status" -eq 1 \
   -a -n "$(grep -F "these hold them: Summit, Summit race, Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview)" <<< "$output")"
-# Each preview among them says when simctl last used it, from its lastUsedAt, which tells a session's own renders'
-# from another's. Without it, or with a listing that fails, as above, it reads as it did. The wait shuts none down
+# Each preview among them says when it booted, from its lastUsedAt, which simctl sets at the boot and no render
+# moves. Without it, or with a listing that fails, as above, it reads as it did
 preview_json() {
   printf '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"udid": "DDDDDDDD-0000-4000-8000-000000000001", "name": "iPhone 18 Pro", "state": "Booting"%s}]}}\n' \
     "$1" > "$TMP/set-previews.json"
 }
-preview_json ", \"lastUsedAt\": \"$(date -u -v-5M +%Y-%m-%dT%H:%M:%SZ)\""
+# booted_ago <minutes>: the preview's lastUsedAt, that many minutes back
+booted_ago() {
+  preview_json ", \"lastUsedAt\": \"$(date -u -v-"$1"M +%Y-%m-%dT%H:%M:%SZ)\""
+}
+booted_ago 5
 output="$(waiting)"
 status=$?
-HELD_PREVIEW="these hold them: Summit, Summit race, Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview, last used 5 minutes ago)"
-expect "A preview among them says when simctl last used it, in the wait's line and its failure" test "$status" -eq 1 \
+HELD_PREVIEW="these hold them: Summit, Summit race, Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview, booted 5 minutes ago)"
+expect "A preview among them says when it booted, in the wait's line and its failure" test "$status" -eq 1 \
   -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $HELD_PREVIEW" <<< "$output")" \
   -a -n "$(grep -F "No simulator slot freed in 2 seconds: this Mac takes 4 booted simulators, and $HELD_PREVIEW" <<< "$output")" \
   -a "$(calls "--set previews list devices --json")" -ge 1 -a "$(calls "--set previews shutdown")" = "0"
 preview_json ""
 output="$(waiting)"
 status=$?
-expect "One without lastUsedAt reads as it did" test "$status" -eq 1 \
+expect "One without lastUsedAt reads as it did, and isn't shut down" test "$status" -eq 1 \
   -a -n "$(grep -F "Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview)" <<< "$output")" \
-  -a -z "$(grep -F "last used" <<< "$output")"
+  -a -z "$(grep -F "(a preview, booted" <<< "$output")" -a "$(calls "--set previews shutdown")" = "0"
+
+# The wait shuts down a preview no session has rendered changed code on for an hour: its newest preview agent,
+# which Xcode starts at such a render, started over an hour ago, or none runs and it booted over an hour ago
+PREVIEW_UDID="DDDDDDDD-0000-4000-8000-000000000001"
+AGENT="$TMP/home/Library/Developer/Xcode/UserData/Previews/Simulator Devices/$PREVIEW_UDID/data/Containers/Bundle/Application/A1/XCPreviewAgent.app/XCPreviewAgent"
+# preview_booting: the preview booting again in its set's listing, as a shutdown leaves it shut down
+preview_booting() {
+  printf '%s\n' '== Devices ==' '-- iOS 27.0 --' "    iPhone 18 Pro ($PREVIEW_UDID) (Booting) " > "$TMP/set-previews"
+}
+shutdowns() {
+  grep -c "^xcrun simctl --set previews shutdown $PREVIEW_UDID\$" "$TMP/calls.log" || true
+}
+booted_ago 180
+printf '%s\n' "02:00:00 $AGENT" "1-01:00:00 $AGENT" "   10:00 /usr/libexec/other" > "$TMP/ps-output"
+before="$(shutdowns)"
+output="$(waiting)"
+status=$?
+expect "A preview whose newest agent started over an hour ago is shut down, and the wait goes on in its slot" \
+  test "$status" -eq 0 -a "$(shutdowns)" -eq $((before + 1)) \
+  -a -n "$(grep -F "Shut down iPhone 18 Pro (a preview, booted 3 hours ago), which no session has rendered changed code on for an hour: its preview agent started 2 hours ago" <<< "$output")" \
+  -a -n "$(grep -F "A simulator slot is free: 3 of 4 booted" <<< "$output")"
+preview_booting
+printf '%s\n' "   05:00 $AGENT" "02:00:00 $AGENT" > "$TMP/ps-output"
+before="$(shutdowns)"
+output="$(waiting)"
+status=$?
+expect "One whose newest agent started 5 minutes ago is left, though it booted 3 hours ago" test "$status" -eq 1 \
+  -a "$(shutdowns)" -eq "$before" -a -z "$(grep -F "Shut down" <<< "$output")"
+rm "$TMP/ps-output"
+booted_ago 120
+before="$(shutdowns)"
+output="$(waiting)"
+status=$?
+expect "One that runs no agent and booted over an hour ago is shut down" test "$status" -eq 0 \
+  -a "$(shutdowns)" -eq $((before + 1)) \
+  -a -n "$(grep -F "Shut down iPhone 18 Pro (a preview, booted 2 hours ago), which no session has rendered changed code on for an hour: it booted 2 hours ago and runs no preview agent" <<< "$output")"
+preview_booting
+booted_ago 50
+before="$(shutdowns)"
+output="$(waiting)"
+status=$?
+expect "and one that booted within the hour is left" test "$status" -eq 1 -a "$(shutdowns)" -eq "$before"
+booted_ago 120
+touch "$TMP/ps-fails"
+before="$(shutdowns)"
+output="$(waiting)"
+status=$?
+expect "A ps that fails leaves every preview, since an idle one can't be told from one in use" test "$status" -eq 1 \
+  -a "$(shutdowns)" -eq "$before" -a -n "$(grep -F "iPhone 18 Pro (a preview, booted 2 hours ago)" <<< "$output")"
+rm "$TMP/ps-fails"
+touch "$TMP/set-shutdown-fails"
+before="$(shutdowns)"
+output="$(waiting)"
+status=$?
+expect "A shutdown that fails warns once, and the wait goes on to its limit" test "$status" -eq 1 \
+  -a "$(shutdowns)" -eq $((before + 1)) \
+  -a "$(grep -c -F "Couldn't shut down iPhone 18 Pro (a preview, booted 2 hours ago): xcrun simctl --set previews shutdown $PREVIEW_UDID failed, so it still holds a slot" <<< "$output")" -eq 1 \
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds" <<< "$output")"
+rm "$TMP/set-shutdown-fails"
 rm "$TMP/set-previews" "$TMP/set-previews.json"
 output="$(waiting)"
 status=$?

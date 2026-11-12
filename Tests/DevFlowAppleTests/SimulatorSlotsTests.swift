@@ -60,18 +60,27 @@ struct SimulatorSlotsTests {
     )
   }
 
-  @Test func `a preview's last use reads in minutes, and in hours from two hours on`() {
+  @Test func `a preview's boot reads in minutes, and in hours from two hours on`() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let before = { (seconds: TimeInterval) in SimulatorSlots.lastUse(now.addingTimeInterval(-seconds), now: now) }
-    #expect(before(30) == "last used 0 minutes ago")
-    #expect(before(60) == "last used 1 minute ago")
-    #expect(before(5 * 60 + 59) == "last used 5 minutes ago")
-    #expect(before(119 * 60) == "last used 119 minutes ago")
-    #expect(before(2 * 3600) == "last used 2 hours ago")
-    #expect(before(-90) == "last used 0 minutes ago")
+    let before = { (seconds: TimeInterval) in SimulatorSlots.booted(now.addingTimeInterval(-seconds), now: now) }
+    #expect(before(30) == "booted 0 minutes ago")
+    #expect(before(60) == "booted 1 minute ago")
+    #expect(before(5 * 60 + 59) == "booted 5 minutes ago")
+    #expect(before(119 * 60) == "booted 119 minutes ago")
+    #expect(before(2 * 3600) == "booted 2 hours ago")
+    #expect(before(-90) == "booted 0 minutes ago")
   }
 
-  @Test func `the previews' listing gives each one's last use by UDID, and nothing when it fails`() throws {
+  @Test func `ps's elapsed time reads in seconds, with its hours and days when it gives them`() {
+    #expect(SimulatorSlots.elapsed("05:09") == 309)
+    #expect(SimulatorSlots.elapsed("02:00:01") == 7201)
+    #expect(SimulatorSlots.elapsed("1-01:00:00") == 90000)
+    #expect(SimulatorSlots.elapsed("12") == nil)
+    #expect(SimulatorSlots.elapsed("a:00") == nil)
+    #expect(SimulatorSlots.elapsed("x-01:00:00") == nil)
+  }
+
+  @Test func `the previews' listing gives each one's boot by UDID, and nothing when it fails`() throws {
     let fixture = Fixture()
     let devices = """
       {"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
