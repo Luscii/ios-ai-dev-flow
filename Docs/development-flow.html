@@ -443,7 +443,7 @@ cd .worktrees/keep-event-names              # the rest runs in the worktree
     <ul class="points">
       <li><strong>Two rounds on their own.</strong> If the third review still finds something to fix, the flow stops and shows the developer what's left, so two agents never argue in circles while you're away. A finding that survived two fixes gets its root cause investigated and recorded before a third attempt.</li>
       <li><strong>A fix that changes the design</strong> goes back to S2, so its architecture review comes before it's built.</li>
-      <li><strong>Only the developer</strong> rejects a finding as wrong, accepts a risk, or lets a fix go beyond the ticket. The agent asks, then records the answer with <code>task.sh decide</code>.</li>
+      <li><strong>Only the developer</strong> rejects a finding as wrong, accepts a risk, or lets a fix go beyond the ticket. The agent asks, then records the answer with <code>task.sh decide</code>. They also choose between fixes that differ in what the product does, a Medium finding's too: the reviewer asks it as a question, or the agent asks before it fixes, with accepting the risk as one of the options.</li>
       <li><strong>Two days without a PR</strong> gets a warning on every <code>flow.sh</code> run. Work that won't fit lands what's done behind a flag and continues on a new branch.</li>
       <li><strong>Waiting on you counts as waiting.</strong> <code>flow.sh</code> records each wait for your answer, so <code>task.sh timings</code> shows where a ticket's time really went.</li>
     </ul>
