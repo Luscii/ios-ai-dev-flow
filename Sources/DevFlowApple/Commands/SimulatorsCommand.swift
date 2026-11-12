@@ -172,7 +172,7 @@ public enum SimulatorsCommand {
     runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. boot boots the phone,
     or with --ipad the iPad, each created on first use as above, in a free slot of the Mac's limit, waiting
     for one as run.sh does, and leaves one booted already as it is, returning once simctl bootstatus says it
-    finished booting: for a check with no app to run, such as one in dev-flow's own checkout or one of a
+    finished booting, and 5 s more after its own boot: for a check with no app to run, such as one in dev-flow's own checkout or one of a
     system app, which never boots with simctl boot. shutdown shuts down
     this checkout's simulators that are booted, its tests' and its Watch UI tests' too, and creates none: a
     project's idle step, which the flow runs once a task's candidate is recorded and at each stop of flow.sh

@@ -116,7 +116,7 @@ EOF
 # swift-format marks each file it's given once, so a formatted file shows. It boots a simulator, after half a
 # second with $TMP/boot-slow, or fails to with $TMP/boot-fails, leaving it booting when the file says so. Its
 # bootstatus returns once the simulator is booted, fails with $TMP/bootstatus-fails, and with
-# $TMP/bootstatus-hangs never answers. The
+# $TMP/bootstatus-hangs never answers, and it and each install record when, in $TMP/times. The
 # testing and the previews set list the lines of $TMP/set-<name>, and fail without the file, as simctl does for a
 # set whose folder is missing, and with $TMP/list-hangs the listing the slots are counted from, the one without
 # "available", never answers. It installs and launches nothing
@@ -174,8 +174,10 @@ case "\$1" in
         [ ! -e "$TMP/bootstatus-fails" ] || exit 1
         [ ! -e "$TMP/bootstatus-hangs" ] || exec "$TMP/test-sleep" 60
         until grep -qF "(\$3) (Booted)" "$TMP/devices"; do sleep 0.1; done
+        python3 -I -c 'import time; print("bootstatus", time.time())' >> "$TMP/times"
         ;;
-      "uninstall "* | "install "* | "launch "*) ;;
+      "install "*) python3 -I -c 'import time; print("install", time.time())' >> "$TMP/times" ;;
+      "uninstall "* | "launch "*) ;;
       *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
     esac
     ;;
@@ -251,13 +253,14 @@ printf '#!/bin/bash\necho %s\n' "$((32 * 1024 * 1024 * 1024))" > "$TMP/bin/sysct
 chmod +x "$TMP"/bin/*
 
 # run <script> [<argument>...]: that script of the stand-in, or of the checkout CHECKOUT names, from its root, with
-# the stand-ins first on the PATH, a HOME of its own, and calls.log emptied first
+# the stand-ins first on the PATH, a HOME of its own, no margin after a fresh boot unless DEV_FLOW_BOOT_MARGIN
+# gives one, and calls.log emptied first
 run() {
   local script="$1"
   shift
   : > "$TMP/calls.log"
-  (cd "${CHECKOUT:-$REPO}" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" "./Scripts/$script" "$@") \
-    > "$TMP/output" 2>&1
+  (cd "${CHECKOUT:-$REPO}" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" \
+    DEV_FLOW_BOOT_MARGIN="${DEV_FLOW_BOOT_MARGIN:-0}" "./Scripts/$script" "$@") > "$TMP/output" 2>&1
   status=$?
 }
 
@@ -957,18 +960,25 @@ printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
 booting_order() {
   grep -oE "^xcrun simctl (boot|bootstatus|uninstall|install) " "$TMP/calls.log" | awk '{ print $3 }' | paste -sd ' ' -
 }
-run run.sh
+# after_margin <seconds>: whether every install began that long after the first bootstatus returned
+after_margin() {
+  awk -v margin="$1" '$1 == "bootstatus" && first == "" { first = $2 } $1 == "install" { n++; if ($2 < first + margin) bad = 1 }
+    END { exit (n == 0 || first == "" || bad) }' "$TMP/times"
+}
+: > "$TMP/times"
+DEV_FLOW_BOOT_MARGIN=1 run run.sh
 expect "run.sh boots its simulator in a free slot, then installs and launches the app" '[ "$status" -eq 0 ] \
   && called "xcrun simctl boot $LANTERN" && called "xcrun simctl install Lantern .*/Lantern\.app" \
   && grep -qF "App launched successfully" "$TMP/output" && [ "$(state_of "$LANTERN")" = "Booted" ]'
-expect "It installs only once simctl bootstatus says the boot finished" \
-  '[ "$(booting_order)" = "boot bootstatus uninstall install" ] && called "xcrun simctl bootstatus $LANTERN"'
-run run.sh
+expect "It installs only once simctl bootstatus says the boot finished, and the margin after a boot it made" \
+  '[ "$(booting_order)" = "boot bootstatus uninstall install" ] && called "xcrun simctl bootstatus $LANTERN" \
+  && grep -qF "Waiting 1 s more for the system to finish starting, past bootstatus" "$TMP/output" && after_margin 1'
+DEV_FLOW_BOOT_MARGIN=1 run run.sh
 expect "With its simulator booted it waits for no slot and boots nothing, on a full Mac" '[ "$status" -eq 0 ] \
   && ! grep -q "^xcrun simctl boot " "$TMP/calls.log" && ! grep -qF "simulator slot" "$TMP/output" \
   && called "xcrun simctl install Lantern .*/Lantern\.app"'
-expect "and asks bootstatus, which waits for nothing more, before it installs" \
-  '[ "$(booting_order)" = "bootstatus uninstall install" ]'
+expect "and asks bootstatus, which waits for nothing more, and no margin, before it installs" \
+  '! grep -qF "s more for the system to finish starting" "$TMP/output" && [ "$(booting_order)" = "bootstatus uninstall install" ]'
 touch "$TMP/bootstatus-fails"
 run run.sh
 rm "$TMP/bootstatus-fails"
@@ -990,9 +1000,12 @@ expect "For another simulator it waits, says which holds the slot, and fails wit
 mark "$LANTERN" Shutdown
 touch "$TMP/boot-slow"
 : > "$TMP/calls.log"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/run.sh > "$TMP/first" 2>&1) &
+: > "$TMP/times"
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh \
+  > "$TMP/first" 2>&1) &
 FIRST=$!
-(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/run.sh) > "$TMP/output" 2>&1
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh) \
+  > "$TMP/output" 2>&1
 status=$?
 wait "$FIRST"
 first=$?
@@ -1001,6 +1014,8 @@ cat "$TMP/first" >> "$TMP/output"
 expect "Two run.sh started together on one simulator, with one slot, boot it once and both install" \
   '[ "$status" -eq 0 ] && [ "$first" -eq 0 ] && [ "$(grep -c "^xcrun simctl boot " "$TMP/calls.log")" = "1" ] \
   && [ "$(grep -c "^xcrun simctl install " "$TMP/calls.log")" = "2" ] && ! grep -qF "No simulator slot" "$TMP/output"'
+expect "Neither installs before the margin after the boot, which the one that didn't boot waited for" \
+  'after_margin 1 && grep -qF "Waiting for another script'"'"'s boot of this simulator to finish" "$TMP/output"'
 unset DEV_FLOW_SLOT_TIMEOUT DEV_FLOW_SLOT_REPORT
 
 echo ""

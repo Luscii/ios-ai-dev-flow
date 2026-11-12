@@ -239,6 +239,18 @@ public enum Xcode {
     )
   }
 
+  /// A boot's lock on its simulator, by its UDID, beside the gates' locks: exclusive, held from the boot through
+  /// simctl bootstatus and the margin after a fresh boot, so another script on that simulator goes on only once its
+  /// system has started. It's taken before the Mac's lock, and never while holding it
+  static func holdBootLock(_ udid: String, _ ctx: Context) throws -> Int32 {
+    let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
+    let digest = SHA256.hash(data: Data(udid.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
+    return try hold(
+      "\(folder)/simulator-boot-\(digest).lock", shared: false, named: "the simulator's boot lock",
+      waiting: "another script's boot of this simulator",
+    )
+  }
+
   /// build.sh's build, the zero-warnings gate: into the gate's folder, or the folder given, under the gate's lock,
   /// which the cleanup takes too. A folder a build left unverified (failed, warned or interrupted) is deleted
   /// first, and this build's marker goes only once it passes

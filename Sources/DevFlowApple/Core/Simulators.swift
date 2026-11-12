@@ -316,13 +316,16 @@ public enum Simulators {
 
   /// Boots the simulator in a free slot of the Mac's limit, waiting for one, unless a listing shows it booted or
   /// booting, opens the Simulator app when Xcode has one, and waits until simctl bootstatus says it finished
-  /// booting, outside the Mac's lock. Whether it booted it. The simulator's helpers keep their output on the
+  /// booting, and a margin more after a boot it made, outside the Mac's lock and under the simulator's own, which
+  /// another script on it waits for. Whether it booted it. The simulator's helpers keep their output on the
   /// terminal, or in /dev/null: none of them is read through a pipe, which a helper that outlives it would hold open
   static func boot(_ name: String, _ ctx: Context) throws -> Bool {
     guard let udid = udid(of: name, ctx) else {
       throw Exit(1)
     }
 
+    let lock = try Xcode.holdBootLock(udid, ctx)
+    defer { close(lock) }
     let booted = try SimulatorSlots.boot(udid: udid, ctx)
     // Some Xcode installs ship without the Simulator app; the simulator still runs without its window.
     if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
@@ -339,6 +342,16 @@ public enum Simulators {
           ? "The \(name) simulator didn't finish booting in \(Int(limit)) seconds: xcrun simctl bootstatus \(udid)"
           : "Couldn't tell whether the \(name) simulator finished booting: xcrun simctl bootstatus \(udid) exited with \(wait.status)"
       )
+    }
+
+    // bootstatus came back 0.4 s before SpringBoard's first load in a cold boot on iOS 27.2, so a boot made here
+    // waits 5 s more (the developer, 2026-11-12). DEV_FLOW_BOOT_MARGIN gives it in seconds for the suites
+    let margin = Double(ctx.environment["DEV_FLOW_BOOT_MARGIN"] ?? "") ?? 5
+    if booted, margin > 0 {
+      Log.info(
+        "Waiting \(Int(margin)) s more for the system to finish starting, past bootstatus: an app installed before SpringBoard's first load of notification sources gets no notifications"
+      )
+      Thread.sleep(forTimeInterval: margin)
     }
 
     return booted

@@ -582,22 +582,28 @@ expect "Once the holder ends, however it ends, the lock is free" test "$status" 
 
 # boot: the checkout's phone, or its iPad, booted in a free slot of the Mac's limit as run.sh boots before it
 # installs, for a check with no app to run
-# booting [<argument>...]: simulators.sh boot in the worktree, waiting up to $TIMEOUT seconds, 2 by default
+# booting [<argument>...]: simulators.sh boot in the worktree, waiting up to $TIMEOUT seconds for a slot, 2 by
+# default, and $MARGIN seconds after its own boot, none by default
 booting() {
   (cd "$WORKTREE" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT="${TIMEOUT:-2}" \
-    DEV_FLOW_SLOT_REPORT=0.6 ./Scripts/simulators.sh boot "$@" 2>&1)
+    DEV_FLOW_SLOT_REPORT=0.6 DEV_FLOW_BOOT_MARGIN="${MARGIN:-0}" ./Scripts/simulators.sh boot "$@" 2>&1)
 }
 booted "$SUMMIT_UDID"
 : > "$TMP/calls.log"
-output="$(booting)"
+started=$SECONDS
+output="$(MARGIN=1 booting)"
 status=$?
 expect "boot boots the worktree's phone in a free slot, opening the Simulator app, as run.sh does" test "$status" -eq 0 \
   -a "$(calls "boot $RACE")" = "1" -a "$(paste -sd ',' - < "$TMP/booted")" = "$SUMMIT_UDID,$RACE" \
   -a -n "$(grep -xF "open -a Simulator" "$TMP/calls.log")" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")" \
   -a "$(grep -oE "^xcrun simctl boot(status)? " "$TMP/calls.log" | paste -sd ',' -)" = "xcrun simctl boot ,xcrun simctl bootstatus "
-output="$(booting)"
+expect "and returns once bootstatus answers and the margin after its own boot is over" \
+  test -n "$(grep -F "Waiting 1 s more for the system to finish starting, past bootstatus" <<< "$output")" \
+  -a "$((SECONDS - started))" -ge 1
+output="$(MARGIN=1 booting)"
 status=$?
 expect "With the phone booted already, boot leaves it as it is and says so, once bootstatus answers" test "$status" -eq 0 \
+  -a -z "$(grep -F "s more for the system to finish starting" <<< "$output")" \
   -a "$(calls "boot ")" = "1" -a "$(calls bootstatus)" = "2" \
   -a -n "$(grep -F "The Summit race simulator was booted already, and is left as it is" <<< "$output")"
 output="$(booting --ipad)"
