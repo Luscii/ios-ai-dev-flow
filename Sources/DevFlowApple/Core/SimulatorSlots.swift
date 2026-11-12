@@ -65,12 +65,50 @@ enum SimulatorSlots {
         errorOutput: .discard, timeout: limit,
       )
       if listing.output.succeeded, listing.timedOut == false {
-        running += Self.running(in: listing.output.lines).map { ("\($0.name)\(set.label)", $0.udid) }
+        let found = Self.running(in: listing.output.lines)
+        // A preview's last use, which tells one session's renders from another's: nothing lists when one booted
+        let used = set.label == " (a preview)" && found.isEmpty == false ? previewsLastUsed(ctx, within: limit) : [:]
+        running += found.map { simulator in
+          let label = used[simulator.udid].map { " (a preview, \(lastUse($0)))" } ?? set.label
+          return ("\(simulator.name)\(label)", simulator.udid)
+        }
       } else if set.folder.map({ ctx.directoryExists("\(ctx.home)/\($0)") }) ?? true {
         complete = false
       }
     }
     return (running, complete)
+  }
+
+  /// Each preview simulator's last use, by its UDID, from the previews' JSON listing within the time limit: simctl
+  /// gives every simulator a lastUsedAt, and none a boot time. Empty when the listing fails, so the line reads as
+  /// it did without them
+  static func previewsLastUsed(_ ctx: Context, within limit: TimeInterval) -> [String: Date] {
+    let listing = Shell.capture(
+      ["xcrun", "simctl", "--set", "previews", "list", "devices", "--json"], environment: ctx.environment,
+      errorOutput: .discard, timeout: limit,
+    )
+    guard listing.output.succeeded, listing.timedOut == false, let data = listing.output.stdout.data(using: .utf8),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let runtimes = root["devices"] as? [String: [[String: Any]]]
+    else {
+      return [:]
+    }
+
+    let dates = ISO8601DateFormatter()
+    var used: [String: Date] = [:]
+    for device in runtimes.values.joined() {
+      if let udid = device["udid"] as? String, let date = (device["lastUsedAt"] as? String).flatMap(dates.date(from:)) {
+        used[udid] = date
+      }
+    }
+    return used
+  }
+
+  /// A simulator's last use, as "last used 5 minutes ago", in hours from two hours on
+  static func lastUse(_ date: Date, now: Date = Date()) -> String {
+    let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
+    return minutes < 120
+      ? "last used \(minutes) minute\(minutes == 1 ? "" : "s") ago" : "last used \(minutes / 60) hours ago"
   }
 
   /// Runs the body once the Mac has a free slot, under the Mac's lock, so no two scripts count the same slot as

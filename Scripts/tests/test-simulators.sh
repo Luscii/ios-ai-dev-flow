@@ -30,7 +30,8 @@ WORKTREE="$MAIN/.worktrees/race"
 # A simctl stand-in. Its devices are name|udid|type|runtime lines in $TMP/devices, the booted ones' UDIDs the
 # lines of $TMP/booted, its pairs watch|phone lines in $TMP/pairs, and its runtimes the JSON in $TMP/runtimes. It
 # records every call. The testing and the previews set list the lines of $TMP/set-<name>, and fail without the
-# file, as simctl does for a set whose folder is missing. With $TMP/list-hangs, the listing the slots are counted
+# file, as simctl does for a set whose folder is missing, and in JSON the file $TMP/set-<name>.json, failing
+# without it. With $TMP/list-hangs, the listing the slots are counted
 # from, the one without "available", never answers
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/xcrun" <<EOF
@@ -41,6 +42,7 @@ P="$TMP/pairs"
 B="$TMP/booted"
 if [ "\$2" = "--set" ]; then
   [ -e "$TMP/set-\$3" ] || exit 1
+  [[ " \$* " != *" --json "* ]] || exec cat "$TMP/set-\$3.json"
   echo "Using the \$3 Device Set"
   cat "$TMP/set-\$3"
   exit 0
@@ -474,7 +476,27 @@ output="$(waiting)"
 status=$?
 expect "A booted test clone and a booting preview each hold a slot" test "$status" -eq 1 \
   -a -n "$(grep -F "these hold them: Summit, Summit race, Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview)" <<< "$output")"
-rm "$TMP/set-previews"
+# Each preview among them says when simctl last used it, from its lastUsedAt, which tells a session's own renders'
+# from another's. Without it, or with a listing that fails, as above, it reads as it did. The wait shuts none down
+preview_json() {
+  printf '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"udid": "DDDDDDDD-0000-4000-8000-000000000001", "name": "iPhone 18 Pro", "state": "Booting"%s}]}}\n' \
+    "$1" > "$TMP/set-previews.json"
+}
+preview_json ", \"lastUsedAt\": \"$(date -u -v-5M +%Y-%m-%dT%H:%M:%SZ)\""
+output="$(waiting)"
+status=$?
+HELD_PREVIEW="these hold them: Summit, Summit race, Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview, last used 5 minutes ago)"
+expect "A preview among them says when simctl last used it, in the wait's line and its failure" test "$status" -eq 1 \
+  -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $HELD_PREVIEW" <<< "$output")" \
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds: this Mac takes 4 booted simulators, and $HELD_PREVIEW" <<< "$output")" \
+  -a "$(calls "--set previews list devices --json")" -ge 1 -a "$(calls "--set previews shutdown")" = "0"
+preview_json ""
+output="$(waiting)"
+status=$?
+expect "One without lastUsedAt reads as it did" test "$status" -eq 1 \
+  -a -n "$(grep -F "Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview)" <<< "$output")" \
+  -a -z "$(grep -F "last used" <<< "$output")"
+rm "$TMP/set-previews" "$TMP/set-previews.json"
 output="$(waiting)"
 status=$?
 expect "A set simctl can't list counts none while its folder isn't there" test "$status" -eq 0 \
