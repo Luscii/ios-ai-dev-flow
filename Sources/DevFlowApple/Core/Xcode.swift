@@ -86,6 +86,11 @@ public enum Xcode {
       ["xcodebuild"] + containerOptions(ctx) + [
         "-scheme", scheme, "-configuration", configuration, "-destination", destination, "-resultBundlePath", results,
       ] + (derivedData.map { ["-derivedDataPath", $0] } ?? []) + settings + ["build"]
+    // As a line to paste: a word with a space or a quote goes in single quotes
+    let words = arguments.map { word in
+      word.contains { " '".contains($0) } ? "'\(word.replacingOccurrences(of: "'", with: #"'\''"#))'" : word
+    }
+    Log.debug(words.joined(separator: " "))
     let code: Int32
     if ctx.which("xcbeautify") != nil {
       code = Shell.pipeline(arguments, ["xcbeautify"], environment: ctx.environment)
@@ -108,14 +113,8 @@ public enum Xcode {
 
       Log.success("Build successful")
 
-    case 65:
-      Log.error("Build failed (compilation errors)")
-
-    case 70:
-      Log.error("Build failed (internal error)")
-
     default:
-      Log.error("Build failed (exit code: \(code))")
+      Log.error(failure(code: code, errors: issues("errors", inResults: results, ctx)))
     }
     if code != 0 {
       throw Exit(code)
@@ -339,15 +338,7 @@ public enum Xcode {
   /// The warnings a build's result bundle holds, as Xcode's Issue Navigator lists them: each with its file and line,
   /// relative to the checkout. Nil when the bundle can't be read
   static func warnings(inResults path: String, _ ctx: Context) -> [String]? {
-    let output = ctx.capture(["xcrun", "xcresulttool", "get", "build-results", "--path", path], errorOutput: .discard)
-    guard output.succeeded, let data = output.stdout.data(using: .utf8),
-      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let warnings = root["warnings"] as? [[String: Any]]
-    else {
-      return nil
-    }
-
-    return warnings.map { warning in
+    issues("warnings", inResults: path, ctx)?.map { warning in
       let message = warning["message"] as? String ?? ""
       guard let url = (warning["sourceURL"] as? String).flatMap(URLComponents.init(string:)) else {
         return message
@@ -363,6 +354,41 @@ public enum Xcode {
         .map { ":\($0 + 1)" } ?? ""
       return "\(file)\(line): \(message)"
     }
+  }
+
+  /// The warnings or the errors of a build's result bundle, as xcresulttool reads them. Nil when the bundle can't
+  /// be read
+  static func issues(_ kind: String, inResults path: String, _ ctx: Context) -> [[String: Any]]? {
+    let output = ctx.capture(["xcrun", "xcresulttool", "get", "build-results", "--path", path], errorOutput: .discard)
+    guard output.succeeded, let data = output.stdout.data(using: .utf8),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else {
+      return nil
+    }
+
+    return root[kind] as? [[String: Any]]
+  }
+
+  /// A failed build's last line, from its result bundle's errors: xcodebuild's code is 65 for a missing provisioning
+  /// profile as for a compile error, and 70 for a destination it can't use. Only an error in a source file has a
+  /// line, and with no errors to read, the line names no cause
+  static func failure(code: Int32, errors: [[String: Any]]?) -> String {
+    if code == 70 {
+      return "Build failed: xcodebuild stopped on its own error, above, such as a destination it couldn't use"
+    }
+    guard code == 65, let errors, errors.isEmpty == false else {
+      return "Build failed (exit code: \(code))"
+    }
+
+    if errors.contains(where: { ($0["sourceURL"] as? String)?.contains("StartingLineNumber=") == true }) {
+      return "Build failed (compilation errors)"
+    }
+    let signing = ["provisioning profile", "signing", "registered in your developer account"]
+    let messages = errors.compactMap { $0["message"] as? String }
+    if messages.contains(where: { message in signing.contains { message.localizedCaseInsensitiveContains($0) } }) {
+      return "Build failed (signing): no source failed to compile, and its errors, above, are about signing"
+    }
+    return "Build failed: its \(errors.count) error(s), above, are in no source file"
   }
 
   /// The result bundle of the test run that started at the date given: the newest one made since in this
