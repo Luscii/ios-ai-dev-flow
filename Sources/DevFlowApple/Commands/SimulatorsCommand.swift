@@ -18,6 +18,11 @@ public enum SimulatorsCommand {
       wantsUDID = true
       rest.removeFirst()
     }
+    var wantsIPad = false
+    if command == "boot", rest.first == "--ipad" {
+      wantsIPad = true
+      rest.removeFirst()
+    }
     if let extra = rest.first {
       throw Failure("Unknown option: \(extra)")
     }
@@ -68,21 +73,24 @@ public enum SimulatorsCommand {
       Log.write(wantsUDID ? watchUDID : name)
 
     case "ipad":
-      // For a check a ticket's criteria give the iPad, the checkout's own like its phone
-      let name = "\(Simulators.checkoutName(ctx)) iPad"
-      if Simulators.exists(name, ctx) == false {
-        guard let (type, runtime) = Simulators.newestType("iPad-Pro", ctx) else {
-          throw Failure("No iOS runtime with an iPad Pro simulator. Install one in Xcode → Settings → Components.")
-        }
-        guard Simulators.create(name, type: type, runtime: runtime, ctx) != nil else {
-          throw Exit(1)
-        }
-      }
+      let name = try iPad(ctx)
       guard let udid = Simulators.udid(of: name, ctx) else {
         throw Exit(1)
       }
 
       Log.write(wantsUDID ? udid : name)
+
+    case "boot":
+      // For a check with no app to run, booted as run.sh boots before it installs
+      guard let name = try wantsIPad ? iPad(ctx) : Simulators.resolveDefault(ctx) else {
+        throw Exit(1)
+      }
+
+      if try Simulators.boot(name, ctx) {
+        Log.success("Booted the \(name) simulator")
+      } else {
+        Log.success("The \(name) simulator was booted already, and is left as it is")
+      }
 
     case "delete":
       // Only the main checkout's Git directory is the one its worktrees share
@@ -149,6 +157,7 @@ public enum SimulatorsCommand {
     Usage: simulators.sh phone [--udid]
            simulators.sh watch [--udid]
            simulators.sh ipad [--udid]
+           simulators.sh boot [--ipad]
            simulators.sh shutdown
            simulators.sh delete
            simulators.sh wait
@@ -160,10 +169,14 @@ public enum SimulatorsCommand {
     newest iPhone. watch prints its Watch simulator, "<phone> Watch", created on first use with the newest
     Apple Watch Series the newest watchOS runtime supports, and paired with the phone. ipad prints its
     iPad simulator, "<name> iPad" or "<name> <worktree> iPad", created on first use as the newest iOS
-    runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. shutdown shuts down
+    runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. boot boots the phone,
+    or with --ipad the iPad, each created on first use as above, in a free slot of the Mac's limit, waiting
+    for one as run.sh does, and leaves one booted already as it is, returning once simctl bootstatus says it
+    finished booting, and 5 s more after its own boot: for a check with no app to run, such as one in dev-flow's own checkout or one of a
+    system app, which never boots with simctl boot. shutdown shuts down
     this checkout's simulators that are booted, its tests' and its Watch UI tests' too, and creates none: a
-    project's idle step, which the flow runs once a task's candidate is recorded and when it stops for the
-    developer. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, and refuses
+    project's idle step, which the flow runs once a task's candidate is recorded and at each stop of flow.sh
+    for the developer, not at a wait recorded in the chat with task.sh wait start. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, and refuses
     to run in the main checkout.
 
     wait exits once the Mac has a free slot of its limit on booted simulators: its memory in GB over 8, or
@@ -176,6 +189,21 @@ public enum SimulatorsCommand {
     Options:
       -h, --help    Show this help message
     """
+
+  /// This checkout's iPad simulator, for a check a ticket's criteria give the iPad, the checkout's own like its phone,
+  /// created on first use as the newest iOS runtime's newest iPad Pro
+  static func iPad(_ ctx: Context) throws -> String {
+    let name = "\(Simulators.checkoutName(ctx)) iPad"
+    if Simulators.exists(name, ctx) == false {
+      guard let (type, runtime) = Simulators.newestType("iPad-Pro", ctx) else {
+        throw Failure("No iOS runtime with an iPad Pro simulator. Install one in Xcode → Settings → Components.")
+      }
+      guard Simulators.create(name, type: type, runtime: runtime, ctx) != nil else {
+        throw Exit(1)
+      }
+    }
+    return name
+  }
 
   /// This checkout's simulators by name, whether or not each exists: its Watch, its iPad, its iPhone, the Watch its
   /// Watch UI tests run on, and the one its tests run on

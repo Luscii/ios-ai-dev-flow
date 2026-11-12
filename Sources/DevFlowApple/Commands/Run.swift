@@ -196,7 +196,9 @@ public enum RunCommand {
     Usage: run.sh [OPTIONS]
 
     Run the app on the iOS Simulator, a real device, or the Mac. A simulator that isn't booted boots once
-    the Mac has a free slot of its limit on booted simulators, which run.sh waits for, up to 30 minutes.
+    the Mac has a free slot of its limit on booted simulators, which run.sh waits for, up to 30 minutes. The
+    app installs only once simctl bootstatus says the simulator finished booting, up to 3 minutes, and 5 s
+    more after a boot run.sh made, which another script on that simulator waits for too.
 
     Options:
       -h, --help               Show this help message
@@ -231,25 +233,14 @@ public enum RunCommand {
     Log.info("Using simulator: \(simulator)")
     Log.info("App path: \(appPath)")
 
-    // The simulator's helpers keep their output on the terminal, or in /dev/null, as bash left it: none of
-    // them is read through a pipe, which a helper that outlives the command would keep open
     // In a free slot of the Mac's limit on booted simulators, waiting for one, unless it's booted already
     Log.step("Booting simulator...")
-    guard let udid = Simulators.udid(of: simulator, ctx) else {
-      throw Exit(1)
-    }
-
-    if try SimulatorSlots.boot(udid: udid, ctx) {
+    if try Simulators.boot(simulator, ctx) {
       Log.info("Simulator booted")
     } else {
       Log.debug("Simulator already booted")
     }
-    // Some Xcode installs ship without the Simulator app; the simulator still runs without its window.
-    if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
-      Log.info("Simulator app not found; the simulator runs without a window")
-    }
-    guard Simulators.waitForBoot(simulator, ctx), let bundle = Xcode.bundleIdentifier(of: appPath, expected: bundleID)
-    else {
+    guard let bundle = Xcode.bundleIdentifier(of: appPath, expected: bundleID) else {
       throw Exit(1)
     }
 

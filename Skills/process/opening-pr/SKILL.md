@@ -88,7 +88,11 @@ Report the PR URL, for a visual change the Artifact's link or the page's path, w
 
 ## Waiting on the developer
 
-`flow.sh` records the wait itself when it stops for the developer's decision (exit 2) at a stage that is neither blocked nor theirs, and the command that records their answer ends it: `task.sh decide`, `answer` for a review's questions, `approve`, `stage S3 completed --reason`, `stage <id> active` after another block, `switch`, or a return with `back`. A blocked stage (`[!]`), S9 and S10 count as waiting on the developer already. Whenever the task otherwise pauses for the developer's answer in the chat, at any stage, record it: `./Scripts/task.sh wait start --reason <what's asked>` right before asking, and `./Scripts/task.sh wait end` once they answer. The timings then count it as waiting on the developer, not as the stage's own time, and the checklist shows the question while it's open.
+`flow.sh` records the wait itself when it stops for the developer's decision (exit 2) at a stage that is neither blocked nor theirs, and the command that records their answer ends it: `task.sh decide`, `answer` for a review's questions, `approve`, `stage S3 completed --reason`, `stage <id> active` after another block, `switch`, or a return with `back`. A blocked stage (`[!]`), S9 and S10 count as waiting on the developer already. Whenever the task otherwise pauses for the developer's answer in the chat, at any stage, record it: `./Scripts/task.sh wait start --reason <what's asked>` right before asking, and `./Scripts/task.sh wait end` once they answer. The timings then count it as waiting on the developer, not as the stage's own time, and the checklist shows the question while it's open. `flow.sh`'s stops and the candidate's record run the project's idle step, such as an app's `./Scripts/simulators.sh shutdown`, but `wait start` runs none, since a check may still be using what it frees: shut the checkout's simulators down yourself once a check is done.
+
+## The session's settings
+
+When the session's model or effort changes in the middle of a task, the developer's own change or one after a usage limit they said to go on from with another model, record it at once: `./Scripts/task.sh switch --model <id> [--effort <level>] --reason <why>`. The stage the task is at runs on the new settings, and the stages done keep the ones they ran on.
 
 ## Notifications
 

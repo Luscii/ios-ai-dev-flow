@@ -15,28 +15,36 @@ public enum BuildCommand {
       return
     }
     var kits: [String] = []
+    var configuration: String?
     var others: [String] = []
     var rest = arguments[...]
     while let argument = rest.popFirst() {
-      guard argument == "--kit" else {
+      guard argument == "--kit" || argument == "--configuration" else {
         others.append(argument)
         continue
       }
-      guard let kit = rest.popFirst(), kit.isEmpty == false, kit.hasPrefix("-") == false else {
-        throw Failure("--kit needs a Kit, such as ModelKit")
+      guard let value = rest.popFirst(), value.isEmpty == false, value.hasPrefix("-") == false else {
+        throw Failure(
+          argument == "--kit" ? "--kit needs a Kit, such as ModelKit" : "--configuration needs one, such as Release"
+        )
       }
 
-      kits.append(kit)
+      if argument == "--kit" {
+        kits.append(value)
+      } else {
+        configuration = value
+      }
     }
     if kits.isEmpty == false {
-      guard others.isEmpty else {
-        throw Failure("--kit builds a Kit alone, with no destination: \(others.joined(separator: " "))")
+      let options = others + (configuration.map { ["--configuration", $0] } ?? [])
+      guard options.isEmpty else {
+        throw Failure("--kit builds a Kit alone, with no destination: \(options.joined(separator: " "))")
       }
 
       try buildKits(kits, ctx)
       return
     }
-    let target = try Simulators.Target.parse(arguments, script: "build.sh", usage: usage, ctx)
+    let target = try Simulators.Target.parse(others, script: "build.sh", usage: usage, ctx)
 
     let destination = try Simulators.destination(
       useDevice: target.useDevice, deviceID: target.deviceID, simulator: target.simulator, useMac: target.useMac, ctx,
@@ -46,9 +54,19 @@ public enum BuildCommand {
     try ctx.requireXcodeTool("xcodebuild")
     try Xcode.requireContainer(ctx)
     try Xcode.requireScheme(Xcode.appScheme(ctx), ctx)
+    guard let configuration else {
+      try Xcode.gateBuild(
+        scheme: Xcode.appScheme(ctx), configuration: ctx.project.configuration, destination: destination, ctx,
+      )
+      return
+    }
+
+    // Another configuration builds apart, so the gate's build, the one run.sh installs, stays as it was
+    let folder = Xcode.configurationsFolder(ctx)
     try Xcode.gateBuild(
-      scheme: Xcode.appScheme(ctx), configuration: ctx.project.configuration, destination: destination, ctx,
+      scheme: Xcode.appScheme(ctx), configuration: configuration, destination: destination, folder: folder, ctx,
     )
+    Log.info("Built \(configuration) into \(folder), apart from the build run.sh installs and --products prints")
   }
 
   // MARK: Internal
@@ -63,12 +81,16 @@ public enum BuildCommand {
     so several subagents build their Kits at once. It compiles the Kit and the Kits it depends on, and
     runs no test; the app, its extensions and the Watch still build with build.sh alone. --products prints
     the folder build.sh builds the app's products into, its build gate's Build/Products, and builds nothing.
+    --configuration <name> builds the scheme in another configuration of the project's, such as Release,
+    for the same destinations, into a DerivedData of its own beside the build gate's, so the build run.sh
+    installs and --products prints is untouched, whether it passes or fails. Warnings fail it too.
 
     Options:
       -h, --help               Show this help message
       -d, --device [UUID]      Build for a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Build for a specific simulator
       -m, --mac                Build for the Mac, the default for a Mac-only app
+      --configuration <name>   Build in that configuration, such as Release, apart from the gate's build
       --kit <Kit>              Build only that Kit, with swift build (repeatable)
       --products               Print the folder build.sh builds the app into, and build nothing
 

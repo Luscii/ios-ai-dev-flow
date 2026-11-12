@@ -55,7 +55,8 @@ git -C "$REPO" update-ref refs/remotes/origin/main HEAD
 git -C "$REPO" checkout -q -b feat/plain
 
 # The stand-ins, first on the PATH, each recording its call in calls.log. xcodebuild lists a project as Xcode
-# 27.2 does, with its targets and configurations before the schemes in $TMP/schemes, and builds nothing. A test
+# 27.2 does, with its targets and configurations before the schemes in $TMP/schemes, and builds nothing, failing
+# a build as a failed compile does with $TMP/build-fails. A test
 # run boots its simulator, and with $TMP/test-waits sleeps through this suite's own sleep. With $TMP/test-fails,
 # it fails as one with a failed test does, leaving the result bundle the file names, if any. A run given a
 # -resultBundlePath makes the bundle there, with the tree and the summary $TMP/ui/<scheme>.tests.json and
@@ -81,6 +82,7 @@ if [ "\${!#}" = "-list" ]; then
   cat "$TMP/listing"
   sed 's/^/        /' "$TMP/schemes"
 fi
+[ "\${!#}" != build ] || [ ! -e "$TMP/build-fails" ] || exit 65
 if [ "\$1" = test ]; then
   udid="\$(sed -n 's/.*id=\\([0-9A-F-]*\\).*/\\1/p' <<< "\$*")"
   [ -z "\$udid" ] || sed -i '' "s/(\$udid) (Shutdown)/(\$udid) (Booted)/" "$TMP/devices"
@@ -112,7 +114,9 @@ EOF
 # $TMP/shutdown-hangs never does, and with $TMP/shutdown-hangs-once not the first time, reads a build with no
 # warning, and its
 # swift-format marks each file it's given once, so a formatted file shows. It boots a simulator, after half a
-# second with $TMP/boot-slow, or fails to with $TMP/boot-fails, leaving it booting when the file says so. The
+# second with $TMP/boot-slow, or fails to with $TMP/boot-fails, leaving it booting when the file says so. Its
+# bootstatus returns once the simulator is booted, fails with $TMP/bootstatus-fails, and with
+# $TMP/bootstatus-hangs never answers, and it and each install record when, in $TMP/times. The
 # testing and the previews set list the lines of $TMP/set-<name>, and fail without the file, as simctl does for a
 # set whose folder is missing, and with $TMP/list-hangs the listing the slots are counted from, the one without
 # "available", never answers. It installs and launches nothing
@@ -166,7 +170,14 @@ case "\$1" in
         fi
         sed -i '' "s/(\$3) (Shutdown)/(\$3) (Booted)/" "$TMP/devices"
         ;;
-      "uninstall "* | "install "* | "launch "*) ;;
+      "bootstatus "*)
+        [ ! -e "$TMP/bootstatus-fails" ] || exit 1
+        [ ! -e "$TMP/bootstatus-hangs" ] || exec "$TMP/test-sleep" 60
+        until grep -qF "(\$3) (Booted)" "$TMP/devices"; do sleep 0.1; done
+        python3 -I -c 'import time; print("bootstatus", time.time())' >> "$TMP/times"
+        ;;
+      "install "*) python3 -I -c 'import time; print("install", time.time())' >> "$TMP/times" ;;
+      "uninstall "* | "launch "*) ;;
       *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
     esac
     ;;
@@ -242,13 +253,14 @@ printf '#!/bin/bash\necho %s\n' "$((32 * 1024 * 1024 * 1024))" > "$TMP/bin/sysct
 chmod +x "$TMP"/bin/*
 
 # run <script> [<argument>...]: that script of the stand-in, or of the checkout CHECKOUT names, from its root, with
-# the stand-ins first on the PATH, a HOME of its own, and calls.log emptied first
+# the stand-ins first on the PATH, a HOME of its own, no margin after a fresh boot unless DEV_FLOW_BOOT_MARGIN
+# gives one, and calls.log emptied first
 run() {
   local script="$1"
   shift
   : > "$TMP/calls.log"
-  (cd "${CHECKOUT:-$REPO}" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" "./Scripts/$script" "$@") \
-    > "$TMP/output" 2>&1
+  (cd "${CHECKOUT:-$REPO}" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" \
+    DEV_FLOW_BOOT_MARGIN="${DEV_FLOW_BOOT_MARGIN:-0}" "./Scripts/$script" "$@") > "$TMP/output" 2>&1
   status=$?
 }
 
@@ -332,6 +344,35 @@ wait "$holder"
 rm "$TMP/held"
 expect "A gate build waits for another one in the same checkout" \
   '[ "$status" -eq 0 ] && grep -qF "Waiting for this checkout" "$TMP/output"'
+
+# --configuration builds another configuration, such as Release, into a DerivedData of its own beside the gate's,
+# with the gate's marker, so the build run.sh installs and --products prints stays as it was, passing or failing
+gate_kept() {
+  [ -d "$GATE/Build/Products" ] && [ ! -e "$GATE/.dev-flow-gate-unverified" ]
+}
+run build.sh --configuration Release
+expect "build.sh --configuration builds that configuration into its own folder beside the gate's" '[ "$status" -eq 0 ] \
+  && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Release -destination platform=iOS Simulator,id=11111111-1111-4111-8111-111111111111 -resultBundlePath [^ ]+\.xcresult -derivedDataPath $GATE-configurations COMPILER_INDEX_STORE_ENABLE=NO build" \
+  && [ -d "$GATE-configurations" ] && [ ! -e "$GATE-configurations/.dev-flow-gate-unverified" ] && gate_kept \
+  && grep -qF "Built Release into $GATE-configurations" "$TMP/output"'
+touch "$TMP/build-fails"
+run build.sh --configuration Release --simulator MiniLantern
+rm "$TMP/build-fails"
+expect "One that fails, for another destination too, deletes its own folder and leaves the gate's build verified" \
+  '[ "$status" -eq 65 ] && called "xcodebuild .* -configuration Release -destination platform=iOS Simulator,id=33333333-3333-4333-8333-333333333333 .*" \
+  && [ ! -e "$GATE-configurations" ] && gate_kept'
+run build.sh --products
+expect "so --products still prints the gate's" '[ "$status" -eq 0 ] && [ "$(cat "$TMP/output")" = "$GATE/Build/Products" ]'
+echo '{"warnings": [{"message": "Variable was never used"}]}' > "$TMP/warnings.json"
+run build.sh --configuration Release
+rm "$TMP/warnings.json"
+expect "A warning fails it, as it fails any build.sh, and the gate's build stays as it was" '[ "$status" -eq 1 ] \
+  && grep -qF "Variable was never used" "$TMP/output" && [ ! -e "$GATE-configurations" ] && gate_kept'
+run build.sh --configuration
+expect "--configuration needs a name" '[ "$status" -eq 1 ] && grep -qF -- "--configuration needs one, such as Release" "$TMP/output"'
+run build.sh --kit LampKit --configuration Release
+expect "and goes with no --kit" \
+  '[ "$status" -eq 1 ] && grep -qF -- "--kit builds a Kit alone, with no destination: --configuration Release" "$TMP/output"'
 
 run test.sh
 expect "test.sh runs the app's scheme in Debug on its test simulator, in the scheme's language and region" \
@@ -674,9 +715,12 @@ other_state() {
   [ -d "$DERIVED/Lantern-other" ] && echo "Lantern-other"
 }
 before="$(other_state)"
+# Another configuration's build, which clean.sh deletes with the gate's
+mkdir -p "$GATE-configurations/Build"
 run clean.sh
 expect "clean.sh deletes the main checkout's DerivedData and untracked Package.resolved, and nothing of the worktree's" \
   '[ "$status" -eq 0 ] && [ "$(other_state)" = "$before" ] && [ ! -e "$DERIVED/Lantern-main" ] \
+  && [ ! -e "$GATE-configurations" ] \
   && [ ! -e "$REPO/$RESOLVED" ] && [ -f "$REPO/Lantern.xcodeproj/project.pbxproj" ] && [ -f "$REPO/Package.resolved" ]'
 run clean-packages.sh
 expect "clean-packages.sh deletes the main checkout's .build folders, and not the worktree's" \
@@ -912,14 +956,43 @@ mkdir -p "$APP"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.lantern</string></dict></plist>' \
   > "$APP/Info.plist"
-run run.sh
+# booting_order: the boot, its bootstatus, the uninstall and the install, in the order the calls were made
+booting_order() {
+  grep -oE "^xcrun simctl (boot|bootstatus|uninstall|install) " "$TMP/calls.log" | awk '{ print $3 }' | paste -sd ' ' -
+}
+# after_margin <seconds>: whether every install began that long after the first bootstatus returned
+after_margin() {
+  awk -v margin="$1" '$1 == "bootstatus" && first == "" { first = $2 } $1 == "install" { n++; if ($2 < first + margin) bad = 1 }
+    END { exit (n == 0 || first == "" || bad) }' "$TMP/times"
+}
+: > "$TMP/times"
+DEV_FLOW_BOOT_MARGIN=1 run run.sh
 expect "run.sh boots its simulator in a free slot, then installs and launches the app" '[ "$status" -eq 0 ] \
   && called "xcrun simctl boot $LANTERN" && called "xcrun simctl install Lantern .*/Lantern\.app" \
   && grep -qF "App launched successfully" "$TMP/output" && [ "$(state_of "$LANTERN")" = "Booted" ]'
-run run.sh
+expect "It installs only once simctl bootstatus says the boot finished, and the margin after a boot it made" \
+  '[ "$(booting_order)" = "boot bootstatus uninstall install" ] && called "xcrun simctl bootstatus $LANTERN" \
+  && grep -qF "Waiting 1 s more for the system to finish starting, past bootstatus" "$TMP/output" && after_margin 1'
+DEV_FLOW_BOOT_MARGIN=1 run run.sh
 expect "With its simulator booted it waits for no slot and boots nothing, on a full Mac" '[ "$status" -eq 0 ] \
-  && ! grep -q "^xcrun simctl boot" "$TMP/calls.log" && ! grep -qF "simulator slot" "$TMP/output" \
+  && ! grep -q "^xcrun simctl boot " "$TMP/calls.log" && ! grep -qF "simulator slot" "$TMP/output" \
   && called "xcrun simctl install Lantern .*/Lantern\.app"'
+expect "and asks bootstatus, which waits for nothing more, and no margin, before it installs" \
+  '! grep -qF "s more for the system to finish starting" "$TMP/output" && [ "$(booting_order)" = "bootstatus uninstall install" ]'
+touch "$TMP/bootstatus-fails"
+run run.sh
+rm "$TMP/bootstatus-fails"
+expect "A bootstatus that fails fails run.sh, naming it, with nothing installed" '[ "$status" -eq 1 ] \
+  && grep -qF "Couldn'"'"'t tell whether the Lantern simulator finished booting: xcrun simctl bootstatus $LANTERN exited with 1" "$TMP/output" \
+  && ! grep -qE "^xcrun simctl (uninstall|install) " "$TMP/calls.log"'
+touch "$TMP/bootstatus-hangs"
+started=$SECONDS
+DEV_FLOW_BOOT_TIMEOUT=1 run run.sh
+rm "$TMP/bootstatus-hangs"
+expect "One that never answers is stopped at its limit, with nothing installed and nothing left running" \
+  '[ "$status" -eq 1 ] && [ "$((SECONDS - started))" -lt 20 ] \
+  && grep -qF "The Lantern simulator didn'"'"'t finish booting in 1 seconds: xcrun simctl bootstatus $LANTERN" "$TMP/output" \
+  && ! grep -qE "^xcrun simctl (uninstall|install) " "$TMP/calls.log" && [ -z "$(/usr/bin/pgrep -f "$TMP/test-sleep")" ]'
 run run.sh --simulator MiniLantern
 expect "For another simulator it waits, says which holds the slot, and fails with nothing installed" '[ "$status" -eq 1 ] \
   && grep -qF "Waiting for a free simulator slot: this Mac takes 1 booted simulator, and these hold them: Lantern" "$TMP/output" \
@@ -927,9 +1000,12 @@ expect "For another simulator it waits, says which holds the slot, and fails wit
 mark "$LANTERN" Shutdown
 touch "$TMP/boot-slow"
 : > "$TMP/calls.log"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/run.sh > "$TMP/first" 2>&1) &
+: > "$TMP/times"
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh \
+  > "$TMP/first" 2>&1) &
 FIRST=$!
-(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/run.sh) > "$TMP/output" 2>&1
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh) \
+  > "$TMP/output" 2>&1
 status=$?
 wait "$FIRST"
 first=$?
@@ -938,6 +1014,8 @@ cat "$TMP/first" >> "$TMP/output"
 expect "Two run.sh started together on one simulator, with one slot, boot it once and both install" \
   '[ "$status" -eq 0 ] && [ "$first" -eq 0 ] && [ "$(grep -c "^xcrun simctl boot " "$TMP/calls.log")" = "1" ] \
   && [ "$(grep -c "^xcrun simctl install " "$TMP/calls.log")" = "2" ] && ! grep -qF "No simulator slot" "$TMP/output"'
+expect "Neither installs before the margin after the boot, which the one that didn't boot waited for" \
+  'after_margin 1 && grep -qF "Waiting for another script'"'"'s boot of this simulator to finish" "$TMP/output"'
 unset DEV_FLOW_SLOT_TIMEOUT DEV_FLOW_SLOT_REPORT
 
 echo ""

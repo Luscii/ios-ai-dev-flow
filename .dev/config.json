@@ -77,7 +77,7 @@
       }
     ],
     "verify-ui": { "skip": "No candidate takes captures: a command-line tool, whose flow page is reviewed as its HTML" },
-    "after-merge": { "skip": "Nothing to clean: no DerivedData, no simulators" },
+    "after-merge": "./Scripts/simulators.sh delete",
     "validate-release": { "skip": "A version is its tag, made on the merge" },
     "deploy": { "skip": "A version is its tag, made on the merge" }
   },

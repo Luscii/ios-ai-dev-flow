@@ -296,6 +296,17 @@ struct DerivedDataTests {
     #expect(ctx.directoryExists(Xcode.testResultsFolder(ctx)) == false)
   }
 
+  @Test func `the cleanup deletes the other configurations' builds, kept beside the gate's, with no gate build`() throws
+  {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let products = "\(Xcode.configurationsFolder(ctx))/Build/Products/Release-iphonesimulator"
+    #expect(products.hasPrefix("\(Xcode.gateFolder(ctx))-configurations/"))
+    try FileManager.default.createDirectory(atPath: products, withIntermediateDirectories: true)
+    #expect(try Xcode.removeGate(ctx))
+    #expect(ctx.directoryExists(Xcode.configurationsFolder(ctx)) == false)
+  }
+
   @Test func `the cleanup waits for a gate build that holds the lock, and deletes what it made under it`() throws {
     let fixture = Fixture()
     let ctx = fixture.context

@@ -352,7 +352,9 @@ public struct Task {
   }
 
   /// Runs the project's idle step, when it has one, as the task stops using what it holds: its candidate recorded,
-  /// or a stop for the developer. A project without the step, or that skips it, runs nothing. Never in the main
+  /// or a stop of flow.sh for the developer. Not a wait recorded in the chat, wait start, while a check the session
+  /// or a subagent runs may still be using what the step frees, such as simulators, which it can't tell from idle
+  /// ones (the developer, 2026-11-12). A project without the step, or that skips it, runs nothing. Never in the main
   /// checkout, the developer's own, where a release task waits. Nothing waits on the step: one that fails, or runs
   /// past its limit, warns and is recorded, for the run's review (the developer, 2026-11-11). The caller saves its
   /// own change first, since this loads the state and saves it.
@@ -756,9 +758,6 @@ public enum TaskCommand {
       try state.wait(positional.first ?? "", reason: reason)
       try task.save(state)
       task.show(state)
-      if positional.first == "start" {
-        task.idle()
-      }
 
     case "classify":
       var state = try task.load()
@@ -1095,8 +1094,11 @@ public enum TaskCommand {
       wait end                                 timings count it as waiting on them. flow.sh records its own stops
                                                for their answer, and the command that records it ends the wait
       switch --model <id> [--effort <level>] --reason <why>
-                                               Change the session's settings, only when the developer asks, or record
-                                               the effort once the session reads it
+                                               Record a change of the session's model or effort in the middle of a
+                                               task, at once: the developer's own change, or one after a usage limit
+                                               they said to go on from. The stage the task is at runs on the new
+                                               settings, and the stages done keep theirs. Or record the effort once
+                                               the session reads it
       timings [--summary]                      Where the task's time went: each stage, the reviews, the checks, and
                                                waiting on the developer, replayed from its events. --summary is one line
       note "<what happened>"                   Note at once what broke or needed a workaround, for the run's review

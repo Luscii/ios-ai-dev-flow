@@ -314,6 +314,49 @@ public enum Simulators {
 
   // MARK: Internal
 
+  /// Boots the simulator in a free slot of the Mac's limit, waiting for one, unless a listing shows it booted or
+  /// booting, opens the Simulator app when Xcode has one, and waits until simctl bootstatus says it finished
+  /// booting, and a margin more after a boot it made, outside the Mac's lock and under the simulator's own, which
+  /// another script on it waits for. Whether it booted it. The simulator's helpers keep their output on the
+  /// terminal, or in /dev/null: none of them is read through a pipe, which a helper that outlives it would hold open
+  static func boot(_ name: String, _ ctx: Context) throws -> Bool {
+    guard let udid = udid(of: name, ctx) else {
+      throw Exit(1)
+    }
+
+    let lock = try Xcode.holdBootLock(udid, ctx)
+    defer { close(lock) }
+    let booted = try SimulatorSlots.boot(udid: udid, ctx)
+    // Some Xcode installs ship without the Simulator app; the simulator still runs without its window.
+    if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
+      Log.info("Simulator app not found; the simulator runs without a window")
+    }
+    // The listing says Booted long before the system has started, and an app installed then is never registered for
+    // notifications (iOS 27.2). DEV_FLOW_BOOT_TIMEOUT gives the limit in seconds for the suites
+    let limit = Double(ctx.environment["DEV_FLOW_BOOT_TIMEOUT"] ?? "") ?? 180
+    let wait = Shell.stream(["xcrun", "simctl", "bootstatus", udid], environment: ctx.environment, timeout: limit)
+    guard wait.status == 0, wait.timedOut == false else {
+      throw Failure(
+        wait.timedOut
+          ? "The \(name) simulator didn't finish booting in \(Int(limit)) seconds: xcrun simctl bootstatus \(udid)"
+          : "Couldn't tell whether the \(name) simulator finished booting: xcrun simctl bootstatus \(udid) exited with \(wait.status)"
+      )
+    }
+
+    // bootstatus comes back about 2 s into a cold boot. On iOS 27.2 an app installed 5 s in got no notifications (2 of
+    // 2), and one installed 10 s in did (3 of 3), so a boot made here waits 5 s more (the developer, 2026-11-12).
+    // DEV_FLOW_BOOT_MARGIN gives it in seconds for the suites
+    let margin = Double(ctx.environment["DEV_FLOW_BOOT_MARGIN"] ?? "") ?? 5
+    if booted, margin > 0 {
+      Log.info(
+        "Waiting \(Int(margin)) s more for the system to finish starting, past bootstatus: an app installed in a boot's first seconds gets no notifications"
+      )
+      Thread.sleep(forTimeInterval: margin)
+    }
+
+    return booted
+  }
+
   /// How long a shutdown may take, in seconds: two minutes, or 20 seconds from an interruption's cleanup, which
   /// DEV_FLOW_SHUTDOWN_TIMEOUT gives for the suites
   static func shutdownLimit(_ ctx: Context, interrupted: Bool = false) -> TimeInterval {

@@ -30,7 +30,8 @@ WORKTREE="$MAIN/.worktrees/race"
 # A simctl stand-in. Its devices are name|udid|type|runtime lines in $TMP/devices, the booted ones' UDIDs the
 # lines of $TMP/booted, its pairs watch|phone lines in $TMP/pairs, and its runtimes the JSON in $TMP/runtimes. It
 # records every call. The testing and the previews set list the lines of $TMP/set-<name>, and fail without the
-# file, as simctl does for a set whose folder is missing. With $TMP/list-hangs, the listing the slots are counted
+# file, as simctl does for a set whose folder is missing, and in JSON the file $TMP/set-<name>.json, failing
+# without it. With $TMP/list-hangs, the listing the slots are counted
 # from, the one without "available", never answers
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/xcrun" <<EOF
@@ -41,6 +42,7 @@ P="$TMP/pairs"
 B="$TMP/booted"
 if [ "\$2" = "--set" ]; then
   [ -e "$TMP/set-\$3" ] || exit 1
+  [[ " \$* " != *" --json "* ]] || exec cat "$TMP/set-\$3.json"
   echo "Using the \$3 Device Set"
   cat "$TMP/set-\$3"
   exit 0
@@ -84,6 +86,8 @@ case "\$2 \$3" in
     grep -v "^\$3\$" "\$B" > "\$B.next"; mv "\$B.next" "\$B"
     [ "\$mode" != "raced" ] || exit 149
     ;;
+  "boot "*) echo "\$3" >> "\$B" ;;
+  "bootstatus "*) ;;
   "spawn "*) ;;
   *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
 esac
@@ -93,12 +97,11 @@ chmod +x "$TMP/bin/xcrun"
 printf '#!/bin/bash\ncat "%s/memory"\n' "$TMP" > "$TMP/bin/sysctl"
 chmod +x "$TMP/bin/sysctl"
 ln -s /bin/sleep "$TMP/list-sleep"
-# A log stand-in, so logs.sh streams nothing real
-cat > "$TMP/bin/log" <<EOF
-#!/bin/bash
-echo "log \$*" >> "$TMP/calls.log"
-EOF
-chmod +x "$TMP/bin/log"
+# A log stand-in, so logs.sh streams nothing real, and an open one, so boot opens no Simulator app
+for tool in log open; do
+  printf '#!/bin/bash\necho "%s $*" >> "%s/calls.log"\n' "$tool" "$TMP" > "$TMP/bin/$tool"
+  chmod +x "$TMP/bin/$tool"
+done
 
 PHONE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"
 IOS="com.apple.CoreSimulator.SimRuntime.iOS-27-0"
@@ -474,7 +477,27 @@ output="$(waiting)"
 status=$?
 expect "A booted test clone and a booting preview each hold a slot" test "$status" -eq 1 \
   -a -n "$(grep -F "these hold them: Summit, Summit race, Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview)" <<< "$output")"
-rm "$TMP/set-previews"
+# Each preview among them says when simctl last used it, from its lastUsedAt, which tells a session's own renders'
+# from another's. Without it, or with a listing that fails, as above, it reads as it did. The wait shuts none down
+preview_json() {
+  printf '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"udid": "DDDDDDDD-0000-4000-8000-000000000001", "name": "iPhone 18 Pro", "state": "Booting"%s}]}}\n' \
+    "$1" > "$TMP/set-previews.json"
+}
+preview_json ", \"lastUsedAt\": \"$(date -u -v-5M +%Y-%m-%dT%H:%M:%SZ)\""
+output="$(waiting)"
+status=$?
+HELD_PREVIEW="these hold them: Summit, Summit race, Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview, last used 5 minutes ago)"
+expect "A preview among them says when simctl last used it, in the wait's line and its failure" test "$status" -eq 1 \
+  -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $HELD_PREVIEW" <<< "$output")" \
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds: this Mac takes 4 booted simulators, and $HELD_PREVIEW" <<< "$output")" \
+  -a "$(calls "--set previews list devices --json")" -ge 1 -a "$(calls "--set previews shutdown")" = "0"
+preview_json ""
+output="$(waiting)"
+status=$?
+expect "One without lastUsedAt reads as it did" test "$status" -eq 1 \
+  -a -n "$(grep -F "Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview)" <<< "$output")" \
+  -a -z "$(grep -F "last used" <<< "$output")"
+rm "$TMP/set-previews" "$TMP/set-previews.json"
 output="$(waiting)"
 status=$?
 expect "A set simctl can't list counts none while its folder isn't there" test "$status" -eq 0 \
@@ -556,10 +579,59 @@ expect "While another script holds the Mac's lock, wait counts nothing, says so,
 output="$(waiting)"
 status=$?
 expect "Once the holder ends, however it ends, the lock is free" test "$status" -eq 0
+
+# boot: the checkout's phone, or its iPad, booted in a free slot of the Mac's limit as run.sh boots before it
+# installs, for a check with no app to run
+# booting [<argument>...]: simulators.sh boot in the worktree, waiting up to $TIMEOUT seconds for a slot, 2 by
+# default, and $MARGIN seconds after its own boot, none by default
+booting() {
+  (cd "$WORKTREE" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT="${TIMEOUT:-2}" \
+    DEV_FLOW_SLOT_REPORT=0.6 DEV_FLOW_BOOT_MARGIN="${MARGIN:-0}" ./Scripts/simulators.sh boot "$@" 2>&1)
+}
+booted "$SUMMIT_UDID"
+: > "$TMP/calls.log"
+started=$SECONDS
+output="$(MARGIN=1 booting)"
+status=$?
+expect "boot boots the worktree's phone in a free slot, opening the Simulator app, as run.sh does" test "$status" -eq 0 \
+  -a "$(calls "boot $RACE")" = "1" -a "$(paste -sd ',' - < "$TMP/booted")" = "$SUMMIT_UDID,$RACE" \
+  -a -n "$(grep -xF "open -a Simulator" "$TMP/calls.log")" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")" \
+  -a "$(grep -oE "^xcrun simctl boot(status)? " "$TMP/calls.log" | paste -sd ',' -)" = "xcrun simctl boot ,xcrun simctl bootstatus "
+expect "and returns once bootstatus answers and the margin after its own boot is over" \
+  test -n "$(grep -F "Waiting 1 s more for the system to finish starting, past bootstatus" <<< "$output")" \
+  -a "$((SECONDS - started))" -ge 1
+output="$(MARGIN=1 booting)"
+status=$?
+expect "With the phone booted already, boot leaves it as it is and says so, once bootstatus answers" test "$status" -eq 0 \
+  -a -z "$(grep -F "s more for the system to finish starting" <<< "$output")" \
+  -a "$(calls "boot ")" = "1" -a "$(calls bootstatus)" = "2" \
+  -a -n "$(grep -F "The Summit race simulator was booted already, and is left as it is" <<< "$output")"
+output="$(booting --ipad)"
+status=$?
+IPAD="$(udid_of "Summit race iPad")"
+expect "boot --ipad creates the worktree's iPad on first use, as the newest runtime's newest iPad Pro, and boots it" \
+  test "$status" -eq 0 -a -n "$IPAD" -a "$(calls "boot $IPAD")" = "1" \
+  -a -n "$(grep -xF "xcrun simctl create Summit race iPad $IPAD_TYPE $NEW_IOS" "$TMP/calls.log")" \
+  -a -n "$(grep -F "Booted the Summit race iPad simulator" <<< "$output")"
+echo $((16 * GB)) > "$TMP/memory"
+booted "$SUMMIT_UDID" "$CLIMB"
+(sleep 1; booted "$SUMMIT_UDID") &
+output="$(TIMEOUT=20 booting)"
+status=$?
+wait
+expect "With every slot taken, boot waits, saying what holds them, and boots once one frees" test "$status" -eq 0 \
+  -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 2 booted simulators, and these hold them: Summit, Summit climb" <<< "$output")" \
+  -a "$(calls "boot $RACE")" = "2" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")"
+echo $((32 * GB)) > "$TMP/memory"
+output="$(simulators "$WORKTREE" shutdown --ipad)"
+status=$?
+expect "--ipad goes with boot alone" test "$status" -eq 1 -a -n "$(grep -F "Unknown option: --ipad" <<< "$output")"
+
 output="$(simulators "$MAIN" --help)"
 status=$?
 expect "The help says wait is for a project's own scripts, put before them in a check step" test "$status" -eq 0 \
   -a -n "$(grep -F "wait is for a project whose checks are its own scripts, put before" <<< "$output")"
+expect "and boot is for a check with no app to run" test -n "$(grep -F "for a check with no app to run" <<< "$output")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

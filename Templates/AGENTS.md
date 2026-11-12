@@ -54,7 +54,10 @@ The hard rules:
   `model` unset and pass the session's `effort` when you know it). Only reviews run
   on the reviewer `.dev/config.json` sets, of another family unless its reason
   says why the session's own. A task keeps the
-  settings it started with.
+  settings it started with until the session's model or effort changes in the
+  middle of it, the developer's own change or one after a usage limit they said
+  to go on from: record that at once with `./Scripts/task.sh switch --model <id>
+  [--effort <level>] --reason <why>`.
 - A PR's size counts only added lines of logic and infrastructure: hand-written
   Swift, scripts, build and tool config, and the development process. Tests, demo
   fixtures, generated files, localizations, other docs, assets, and deleted lines
@@ -141,7 +144,8 @@ checkout's setup against the framework version it pins.
 - The flow is the same in every project; this project's own scripts are its steps
   under `steps` in `.dev/config.json`, or `Scripts/<step>.sh` by convention: `check`
   (S5, whose results S8 reads), `verify-ui` (S6, run by `task.sh candidate` for a visual candidate, with
-  its captures taken in), `idle` (in a worktree, once a candidate is recorded and at each stop for the
-  developer, when the project has it), `after-merge` (S10), `validate-release` (S11) and `deploy`
+  its captures taken in), `idle` (in a worktree, once a candidate is recorded and at each
+  stop of `flow.sh` for the developer, not at a `task.sh wait start`, when the project has
+  it), `after-merge` (S10), `validate-release` (S11) and `deploy`
   (S12). A step this project skips says why, and the reviewer sees it. `./Scripts/dev
   deploy` runs the deploy step only when the developer asks for a deploy, never on its own.

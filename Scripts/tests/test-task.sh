@@ -513,6 +513,11 @@ expect "A switch is recorded, and the reviewer comes from the other family" test
   -a "$(state '.events[-1] | "\(.event) \(.from.model) \(.to.model) \(.reason)"')" = "switch claude-opus-5-5 gpt-6.1-sol The developer asked for GPT" \
   -a "$(state '.reviewer.model')" = "claude-opus-5-5" -a "$(state '.stages[3].by.model')" = "gpt-6.1-sol" \
   -a "$(state '.stages[0].by.model')" = "claude-opus-5-5"
+output="$(task --help)"
+status=$?
+expect "The help names switch for a change of the session's model in the middle of a task, a usage limit's too" \
+  test "$status" -eq 0 -a -n "$(grep -F "Record a change of the session's model or effort in the middle of a" <<< "$output")" \
+  -a -n "$(grep -F "task, at once: the developer's own change, or one after a usage limit" <<< "$output")"
 
 # change <file> <lines>: an uncommitted change on the ticket's branch
 change() {
