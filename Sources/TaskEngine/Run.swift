@@ -149,6 +149,16 @@ extension TaskState {
         add(event["at"], "Back to S4\(event["by"] == "developer" ? ", as the developer asked" : ""): \(reason)")
       } else if event["event"] == "classify", unchanged.isEmpty == false {
         add(event["at"], "Classified with --logic-unchanged \(unchanged.joined(separator: ", ")): \(reason)")
+      } else if event["event"] == "ticket-stop" {
+        add(
+          event["at"],
+          "flow.sh stopped at \(event["stage"].string ?? ""): the ticket's note changed (\(event["diff"].string ?? ""))",
+        )
+      } else if event["event"] == "ticket" {
+        add(
+          event["at"],
+          "The ticket's note changed, taken at \(event["stage"].string ?? "") by \(event["by"].string ?? ""): \(reason) (\(event["diff"].string ?? ""))",
+        )
       }
     }
     // Each of S4's escapes once: the flow's own return to S4 completes it again with the reason that still covers it

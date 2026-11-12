@@ -19,11 +19,13 @@ extension TaskState {
     coverage: JSON,
   ) {
     let stamp = now
+    // The ticket's change the run hands off, which its answer clears
+    let ticket = json["ticketPending"]["revision"]
     updateReview(reviewID) { review in
       review["runs"].append([
         "run": .int(run), "candidate": .string(candidate), "started": .string(stamp), "status": "running",
         "design": design["version"], "handoff": .string(handoff), "result": .string(result), "log": .string(log),
-        "coverage": coverage,
+        "coverage": coverage, "ticket": ticket,
       ])
     }
   }
@@ -95,6 +97,33 @@ extension TaskState {
 
   public mutating func recordTicket(_ path: String) {
     json["ticket"] = .string(path)
+  }
+
+  /// The ticket's note as the task takes it, by the hash of its scope. A change taken gets the next revision,
+  /// pending until a code review hands it off, which S7 and the final gate wait for, and its event with its diff
+  public mutating func recordTicketScope(_ sha: String, change: (by: String, reason: String, diff: String)?) {
+    json["ticketSha"] = .string(sha)
+    guard let change else {
+      return
+    }
+
+    let revision = (json["ticketRevision"].int ?? 0) + 1
+    json["ticketRevision"] = .int(revision)
+    let taken: [String: JSON] = [
+      "revision": .int(revision), "stage": .string(currentStage), "by": .string(change.by),
+      "reason": .string(change.reason), "diff": .string(change.diff),
+    ]
+    json["ticketPending"] = .object(taken.merging(["at": .string(now)]) { $1 })
+    record(event: taken.merging(["event": "ticket"]) { $1 })
+  }
+
+  /// flow.sh's stop on the ticket's note changed to the version that hash names, with its diff, once per version
+  public mutating func recordTicketStop(sha: String, diff: String) {
+    if json["events"].elements.contains(where: { $0["event"] == "ticket-stop" && $0["sha"].string == sha }) == false {
+      record(event: [
+        "event": "ticket-stop", "stage": .string(currentStage), "sha": .string(sha), "diff": .string(diff),
+      ])
+    }
   }
 
   /// The context files kept with the task, which every review gets

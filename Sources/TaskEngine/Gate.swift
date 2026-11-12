@@ -219,6 +219,12 @@ extension TaskState {
     if (reviewed || skipped) == false || recorded != commit {
       throw TaskError("S8 passes the candidate S7 reviewed. Complete S7 first: stage S7 completed")
     }
+    let ticket = json["ticketPending"]
+    if ticket != .null, skipped == false {
+      throw TaskError(
+        "The ticket's note changed at \(ticket["stage"].string ?? "") (\(ticket["by"].string ?? ""): \(ticket["reason"].string ?? "")), after S7's review. Run flow.sh: its S7 review reads the change"
+      )
+    }
     let short = (commit.string ?? "").prefix(7)
     if head != commit.string {
       let after = reviewCovers ? "review \(review["id"].int ?? 0) of" : "candidate \(candidate["id"].int ?? 0),"

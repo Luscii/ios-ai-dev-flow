@@ -728,6 +728,11 @@ extension TaskState {
     }
     let s7 = try position("S7")
     update(stage: s7) { $0["review"] = review }
+    // The ticket's change this run handed off is reviewed; one taken while it ran waits for the next
+    let handedOff = self.review(reviewID)["runs"].elements.first { $0["run"].int == run }?["ticket"] ?? .null
+    if handedOff != .null, handedOff == json["ticketPending"]["revision"] {
+      json["ticketPending"] = .null
+    }
     if capped {
       let reason =
         "Review \(reviewID) still finds \(Self.ids(needsAction)) to act on after \(rounds) rounds of fixes, the most without the developer"
