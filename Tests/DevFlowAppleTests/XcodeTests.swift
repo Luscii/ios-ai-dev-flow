@@ -477,6 +477,20 @@ struct BuildFailureTests {
     #expect(Xcode.failure(code: 1, errors: [Self.compile]) == "Build failed (exit code: 1)")
   }
 
+  @Test func `the DEBUG line gives a shell each word as the build passed it`() {
+    let fixture = Fixture()
+    let arguments = [
+      "xcodebuild", "-scheme", "Summit Dev", "-configuration", "Debug(Dev)", "-destination",
+      "platform=iOS Simulator,name=Javier's iPhone", "PRICE=$HOME & more", "", "a\\b*?", "-derivedDataPath",
+      "/tmp/gate-1",
+    ]
+    let line = Xcode.line(of: arguments)
+    #expect(line.hasPrefix("xcodebuild -scheme 'Summit Dev' -configuration 'Debug(Dev)' -destination "))
+    #expect(line.hasSuffix(" -derivedDataPath /tmp/gate-1"))
+    let read = fixture.context.capture(["bash", "-c", "printf '%s\\n' \(line)"])
+    #expect(read.stdout.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) == arguments + [""])
+  }
+
   @Test func `a failed build ends with the line its bundle's errors give, and exits as xcodebuild did`() {
     let fixture = Fixture()
     fixture.fakeTool("xcodebuild", "exit 65")

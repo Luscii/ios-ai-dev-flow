@@ -86,11 +86,7 @@ public enum Xcode {
       ["xcodebuild"] + containerOptions(ctx) + [
         "-scheme", scheme, "-configuration", configuration, "-destination", destination, "-resultBundlePath", results,
       ] + (derivedData.map { ["-derivedDataPath", $0] } ?? []) + settings + ["build"]
-    // As a line to paste: a word with a space or a quote goes in single quotes
-    let words = arguments.map { word in
-      word.contains { " '".contains($0) } ? "'\(word.replacing("'", with: #"'\''"#))'" : word
-    }
-    Log.debug(words.joined(separator: " "))
+    Log.debug(line(of: arguments))
     let code: Int32
     if ctx.which("xcbeautify") != nil {
       code = Shell.pipeline(arguments, ["xcbeautify"], environment: ctx.environment)
@@ -367,6 +363,16 @@ public enum Xcode {
     }
 
     return root[kind] as? [[String: Any]]
+  }
+
+  /// A command as a line to paste into a shell, which reads each word as it is: every word goes in single quotes
+  /// but one of letters, digits and the few marks no shell reads
+  static func line(of arguments: [String]) -> String {
+    let words = arguments.map { word in
+      let plain = word.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_.,:=/@%+-".contains($0)) }
+      return plain && word.isEmpty == false ? word : "'\(word.replacing("'", with: #"'\''"#))'"
+    }
+    return words.joined(separator: " ")
   }
 
   /// A failed build's last line, from its result bundle's errors: xcodebuild's code is 65 for a missing provisioning
