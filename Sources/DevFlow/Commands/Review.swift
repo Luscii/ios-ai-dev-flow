@@ -804,7 +804,7 @@ struct Review {
 
         Examine the technical design the handoff names before it's implemented: the approach, module boundaries, data and its storage, shared contracts, and risks, against the ticket's acceptance criteria, the code it touches, and \(vision).
         Answer only with the JSON your output schema asks for. Give each finding a severity (Critical and High send the design back, Medium needs a fix or the developer's decision), its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
-        Put in questions what only the developer can decide: a product ambiguity, a scope decision, or an approval such as a schema's model design. Your review doesn't replace those approvals.
+        Put in questions what only the developer can decide: a product ambiguity, a scope decision, an approval such as a schema's model design, or the choice between a finding's remedies when they differ in what the product does. Your review doesn't replace those approvals.
         """
     } else {
       prompt += """
@@ -814,7 +814,7 @@ struct Review {
         Give each finding a severity (Critical and High block the candidate, Medium needs a fix or the developer's decision, Low can wait), its location, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
         Give each finding its id: the earlier finding's, as the handoff lists it, when that one remains, and empty when it's new. Its route is design when the fix changes the technical design (a module boundary, stored data, or a shared contract), and implementation otherwise. inScope is false when the fix goes beyond the ticket's acceptance criteria.
         In earlier, say of each earlier finding the handoff lists whether it's fixed or remains, with what changed or why it remains. Leave it empty when the handoff lists none.
-        Put in questions what only the developer can decide, such as a product ambiguity or a scope decision.
+        Put in questions what only the developer can decide, such as a product ambiguity, a scope decision, or the choice between a finding's remedies when they differ in what the product does.
         """
       if coverage == "targeted" {
         prompt +=

@@ -15,7 +15,7 @@ When `.dev/skills/run-tests.md` exists, read it too: the project's own additions
 ./Scripts/test.sh
 ```
 
-Runs the test scheme, `./Scripts/config.sh testScheme`, on the checkout's own test simulator, "<name> Tests" in the main checkout and "<name> <worktree folder> Tests" in a worktree, which it creates on first use with the device type and runtime of the "<name>" simulator, `<name>` being the app's (`./Scripts/config.sh name`), or on the Mac for a Mac-only app. A run takes that one simulator, waits for another run on it to end, and shuts it down again when the run booted it. It boots it once the Mac has a free slot of its limit on booted simulators, which it waits for: when that wait fails, after 30 minutes, note it on the task (`./Scripts/task.sh note`) and ask the developer. Tests never shut down "<name>", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
+Runs the test scheme, `./Scripts/config.sh testScheme`, on the checkout's own test simulator, "<name> Tests" in the main checkout and "<name> <worktree folder> Tests" in a worktree, which it creates on first use with the device type and runtime of the "<name>" simulator, `<name>` being the app's (`./Scripts/config.sh name`), or on the Mac for a Mac-only app. A run takes that one simulator, waits for another run on it to end, and shuts it down again when the run booted it. It boots it once the Mac has a free slot of its limit on booted simulators, which it waits for: when the wait names this checkout's own simulators among those that hold the slots, free them with `./Scripts/simulators.sh shutdown` once no check here is using them, and when it fails, after 30 minutes, note it on the task (`./Scripts/task.sh note`) and ask the developer. Tests never shut down "<name>", so the app and its data stay ready for screenshots. For one Kit's tests, or another target:
 
 ```bash
 ./Scripts/test.sh --kit <Kit>                # only that Kit's tests, under Tuist; repeat --kit for more Kits
@@ -61,7 +61,7 @@ It cleans, regenerates the workspace when Tuist makes one, checks, builds, runs 
 
 ### If a test fails
 
-A failing run ends with "Why the tests failed:", then each failed test with its failure text, the expectation that failed or the issue recorded, which `test.sh` reads from the run's result bundle, since the log of a parallel run names the test and never why. It gives each test's first failure. The rest is in the bundle the log names under "Test session results":
+A failing run ends with "Why the tests failed:", then each failed test with its failure text, the expectation that failed or the issue recorded, which `test.sh` reads from the run's result bundle, since the log of a parallel run names the test and never why. It gives every failure of each test, and for a test with arguments, the argument each one is of, as `, with <argument>` after the test. Where each one was recorded is in the bundle the log names under "Test session results":
 
 ```bash
 xcrun xcresulttool get test-results tests --path <the .xcresult the log names>

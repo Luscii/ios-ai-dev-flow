@@ -415,23 +415,53 @@ public enum Xcode {
       .max { made($0) < made($1) }
   }
 
-  /// Why each failed test of a result bundle failed, as Xcode's Report navigator says it: the test, then the
-  /// expectation that failed or the issue recorded, its further lines indented. Empty when the bundle can't be read
+  /// Why each failed test of a result bundle failed, as Xcode's Report navigator says it: the test, then an
+  /// expectation that failed or an issue recorded, its further lines indented, once for each one, and for a test
+  /// with arguments, with the argument it's of. They're read from the bundle's tree of tests, since its summary
+  /// keeps only a test's first, and the summary gives the failed tests the tree has no message for, which is
+  /// every one when the tree can't be read. Empty when the bundle can't be read
   static func testFailures(inResults path: String, _ ctx: Context) -> [String] {
-    let output = ctx.capture(
-      ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", path], errorOutput: .discard,
-    )
-    guard output.succeeded, let data = output.stdout.data(using: .utf8),
-      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let failures = root["testFailures"] as? [[String: Any]]
-    else {
-      return []
-    }
+    func read(_ part: String) -> [String: Any]? {
+      let output = ctx.capture(
+        ["xcrun", "xcresulttool", "get", "test-results", part, "--path", path], errorOutput: .discard,
+      )
+      guard output.succeeded, let data = output.stdout.data(using: .utf8) else {
+        return nil
+      }
 
-    return failures.map { failure in
-      let test = failure["testIdentifierString"] as? String ?? failure["testName"] as? String ?? ""
-      return "\(test): \(failure["failureText"] as? String ?? "")".replacing("\n", with: "\n    ")
+      return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
+    var failures: [String] = []
+    var told = Set<String>()
+    // A failed test's messages are its children, or those of each argument it failed for
+    func walk(_ node: [String: Any], test: String?, argument: String?) {
+      let type = node["nodeType"] as? String
+      let name = node["name"] as? String ?? ""
+      if type == "Failure Message", let test {
+        told.insert(test)
+        failures.append("\(test)\(argument.map { ", with \($0)" } ?? ""): \(name)".replacing("\n", with: "\n    "))
+      }
+      guard type != "Test Case" || node["result"] as? String == "Failed" else {
+        return
+      }
+
+      for child in node["children"] as? [[String: Any]] ?? [] {
+        walk(
+          child, test: type == "Test Case" ? node["nodeIdentifier"] as? String ?? name : test,
+          argument: type == "Arguments" ? name : argument,
+        )
+      }
+    }
+    for node in read("tests")?["testNodes"] as? [[String: Any]] ?? [] {
+      walk(node, test: nil, argument: nil)
+    }
+    for failure in read("summary")?["testFailures"] as? [[String: Any]] ?? [] {
+      let test = failure["testIdentifierString"] as? String ?? failure["testName"] as? String ?? ""
+      if told.contains(test) == false {
+        failures.append("\(test): \(failure["failureText"] as? String ?? "")".replacing("\n", with: "\n    "))
+      }
+    }
+    return failures
   }
 
   // MARK: Private

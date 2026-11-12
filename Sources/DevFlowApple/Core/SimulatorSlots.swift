@@ -85,10 +85,12 @@ enum SimulatorSlots {
     let timeout = Double(ctx.environment["DEV_FLOW_SLOT_TIMEOUT"] ?? "") ?? 30 * 60
     let report = Double(ctx.environment["DEV_FLOW_SLOT_REPORT"] ?? "") ?? 60
     let takes = "this Mac takes \(limit) booted simulator\(limit == 1 ? "" : "s")"
+    let own = Set(SimulatorsCommand.checkoutSimulators(ctx))
     let start = Date()
     var reported: Date?
     while true {
       var holding = "another script is booting one"
+      var remedy = "Note it on the task (./Scripts/task.sh note) and ask the developer"
       if let lock = try lock(ctx) {
         // Released at the end of this turn, after the body when it runs
         defer { close(lock) }
@@ -108,11 +110,21 @@ enum SimulatorSlots {
           state.complete
           ? "these hold them: \(names)"
           : "simctl doesn't list every booted one" + (names.isEmpty ? "" : ", only \(names)")
+        // This checkout's own among them, which it can free itself. A listing that isn't whole may hide what
+        // else holds a slot, so the developer is still asked
+        let mine = state.running.map(\.name).filter(own.contains)
+        if mine.isEmpty == false {
+          holding +=
+            ". ./Scripts/simulators.sh shutdown frees this checkout's own among them, once no check here is using them: \(mine.joined(separator: ", "))"
+          if state.complete {
+            remedy = "Shut those down and run this again"
+          }
+        }
       }
       guard Date().timeIntervalSince(start) < timeout else {
         let waited = timeout < 60 ? "\(Int(timeout)) seconds" : "\(Int(timeout / 60)) minutes"
         throw Failure(
-          "No simulator slot freed in \(waited): \(takes), and \(holding). Note it on the task (./Scripts/task.sh note) and ask the developer: never boot one with simctl boot around the limit."
+          "No simulator slot freed in \(waited): \(takes), and \(holding). \(remedy): never boot one with simctl boot around the limit."
         )
       }
 
