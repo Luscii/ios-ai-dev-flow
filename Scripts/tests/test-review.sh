@@ -312,6 +312,8 @@ grep -qF "acceptance criteria in the context and the project's vision in the Vis
   && grep -qF "(a module boundary, stored data, or a shared contract)" "$TMP/calls.log" \
   && ! grep -qE "Docs/vision.md|Kit boundaries" "$TMP/calls.log"
 expect "The code review names AGENTS.md's vision and design guidelines, where the project has neither file" test $? -eq 0
+expect "It's told to ask the developer which remedy, when a finding's remedies differ in what the product does" \
+  grep -qF "such as a product ambiguity, a scope decision, or the choice between a finding's remedies when they differ in what the product does." "$TMP/calls.log"
 expect "The answer comes back with how the run ended" grep -q "The struct is empty" <<< "$output"
 grep -q "Review 1 (code, run 1, by gpt-6.1-sol at high): answered. Candidate 1: code accepted, UI/UX not-applicable." <<< "$output" \
   && called "--output-schema" && called "$REPO/.dev/tasks/chore-race-screen/reviews/1/code-review.schema.json"
@@ -411,6 +413,8 @@ grep -qF "the approach, module boundaries, data and its storage, shared contract
   && grep -qF "the code it touches, and the project's vision in the Vision section of AGENTS.md." "$TMP/calls.log" \
   && ! grep -qE "Docs/vision.md|Kit boundaries" "$TMP/calls.log"
 expect "It weighs any project's module boundaries, against AGENTS.md's vision where there's no Docs/vision.md" test $? -eq 0
+expect "It's told to ask the developer which remedy too" \
+  grep -qF "an approval such as a schema's model design, or the choice between a finding's remedies when they differ in what the product does." "$TMP/calls.log"
 output="$(review_from other resume 1)"
 expect "Resuming a claude review resumes its session" test "$(grep -A1 -xF -- --resume "$TMP/calls.log" | tail -1)" = "$SESSION_ID"
 
