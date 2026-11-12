@@ -126,7 +126,9 @@ enum SimulatorSlots {
       return nil
     }
 
-    let regex = try? NSRegularExpression(pattern: #"^\s*(\S+)\s+.*/Simulator Devices/([0-9A-Fa-f-]{36})/.*XCPreviewAgent"#)
+    let regex = try? NSRegularExpression(
+      pattern: #"^\s*(\S+)\s+.*/Simulator Devices/([0-9A-Fa-f-]{36})/.*XCPreviewAgent"#
+    )
     var agents: [String: TimeInterval] = [:]
     for line in ps.output.lines {
       guard let match = regex?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
@@ -150,7 +152,7 @@ enum SimulatorSlots {
       return nil
     }
 
-    return TimeInterval(clock.compactMap(\.self).reduce(0) { $0 * 60 + $1 } + days * 86_400)
+    return TimeInterval(clock.compactMap(\.self).reduce(0) { $0 * 60 + $1 } + days * 86400)
   }
 
   /// The booted preview simulators no session has rendered changed code on for an hour, with why: their newest
