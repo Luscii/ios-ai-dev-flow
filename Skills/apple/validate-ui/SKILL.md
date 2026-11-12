@@ -66,7 +66,7 @@ It returns each screenshot's path with a caption and alt text, and says what it 
 ./Scripts/run.sh --flag <name>   # with a development flag on
 ```
 
-The flow shuts this checkout's simulators down once a task's candidate is recorded and whenever the task stops for the developer, when the project's `idle` step is `./Scripts/simulators.sh shutdown`: a check that resumes after either boots its simulator again with `run.sh`, never with `simctl boot`.
+The flow shuts this checkout's simulators down once a task's candidate is recorded and at each stop of `flow.sh` for the developer, when the project's `idle` step is `./Scripts/simulators.sh shutdown`, but not at a wait recorded in the chat with `task.sh wait start`: a check that resumes after either boots its simulator again with `run.sh`, or `./Scripts/simulators.sh boot` with no app to run, never with `simctl boot`.
 
 Shut them down yourself once a simulator check is done at any other time, a subagent's included, with `./Scripts/simulators.sh shutdown`: a booted simulator holds one of the Mac's slots, and the checkout's next `test.sh` waits for a free one, up to 30 minutes.
 

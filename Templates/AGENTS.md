@@ -141,7 +141,8 @@ checkout's setup against the framework version it pins.
 - The flow is the same in every project; this project's own scripts are its steps
   under `steps` in `.dev/config.json`, or `Scripts/<step>.sh` by convention: `check`
   (S5, whose results S8 reads), `verify-ui` (S6, run by `task.sh candidate` for a visual candidate, with
-  its captures taken in), `idle` (in a worktree, once a candidate is recorded and at each stop for the
-  developer, when the project has it), `after-merge` (S10), `validate-release` (S11) and `deploy`
+  its captures taken in), `idle` (in a worktree, once a candidate is recorded and at each
+  stop of `flow.sh` for the developer, not at a `task.sh wait start`, when the project has
+  it), `after-merge` (S10), `validate-release` (S11) and `deploy`
   (S12). A step this project skips says why, and the reviewer sees it. `./Scripts/dev
   deploy` runs the deploy step only when the developer asks for a deploy, never on its own.

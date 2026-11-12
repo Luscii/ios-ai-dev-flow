@@ -175,8 +175,8 @@ public enum SimulatorsCommand {
     finished booting: for a check with no app to run, such as one in dev-flow's own checkout or one of a
     system app, which never boots with simctl boot. shutdown shuts down
     this checkout's simulators that are booted, its tests' and its Watch UI tests' too, and creates none: a
-    project's idle step, which the flow runs once a task's candidate is recorded and when it stops for the
-    developer. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, and refuses
+    project's idle step, which the flow runs once a task's candidate is recorded and at each stop of flow.sh
+    for the developer, not at a wait recorded in the chat with task.sh wait start. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, and refuses
     to run in the main checkout.
 
     wait exits once the Mac has a free slot of its limit on booted simulators: its memory in GB over 8, or
