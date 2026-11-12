@@ -164,12 +164,8 @@ public enum TestCommand {
     }
     var previous: String?
     for run in runs {
-      // The Watch's run boots its simulator only once the iPhone's is shut down. One booted before the run stays
-      // booted, as a run leaves a simulator it didn't boot, and so does one whose shutdown failed
-      if let udid = previous, Simulators.isRunning(udid: udid, ctx) {
-        throw Failure(
-          "\(TestOptions.simulator(ctx)) is still booted, so the Watch's UI tests didn't run: this checkout's test runs keep one simulator booted at a time. Shut it down with ./Scripts/simulators.sh shutdown once no check here is using it, then run ./Scripts/test.sh --ui --watch."
-        )
+      if let udid = previous {
+        try requireShutDown(udid, ctx)
       }
       previous = try test(run, options, target, ctx)
     }
@@ -365,6 +361,29 @@ public enum TestCommand {
       Log.warning("Only those Kits' tests ran. Run every test with ./Scripts/test.sh before pushing.")
     }
     return udid
+  }
+
+  /// Passes only once simctl lists the iPhone's test simulator shut down, so the Watch's run boots its simulator with
+  /// no other of the checkout's tests booted. One booted before the run stays booted, as a run leaves a simulator it
+  /// didn't boot, and so does one whose shutdown failed. A listing that fails, or doesn't list it, says neither
+  static func requireShutDown(_ udid: String, _ ctx: Context) throws {
+    let listing = ctx.capture(["xcrun", "simctl", "list", "devices", "available"], errorOutput: .discard)
+    let line = listing.succeeded ? listing.lines.first { $0.contains("(\(udid)) (") } : nil
+    if line?.contains("(\(udid)) (Shutdown)") == true {
+      return
+    }
+    let simulator = TestOptions.simulator(ctx)
+    let remedy = "then run ./Scripts/test.sh --ui --watch."
+    guard let line else {
+      throw Failure(
+        "simctl couldn't say whether \(simulator) is shut down, so the Watch's UI tests didn't run: check it with xcrun simctl list devices, \(remedy)"
+      )
+    }
+
+    Log.debug(line)
+    throw Failure(
+      "\(simulator) is still booted, so the Watch's UI tests didn't run: this checkout's test runs keep one simulator booted at a time. Shut it down with ./Scripts/simulators.sh shutdown once no check here is using it, \(remedy)"
+    )
   }
 
   /// Names each test that passed only on its retry, and notes it on the checkout's task when one is started, as

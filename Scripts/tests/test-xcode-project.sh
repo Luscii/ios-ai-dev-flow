@@ -99,6 +99,8 @@ if [ "\$1" = test ] && [ -n "\$bundle" ]; then
   for part in tests summary; do
     [ ! -e "$TMP/ui/\$scheme.\$part.json" ] || cp "$TMP/ui/\$scheme.\$part.json" "\$bundle/\$part.json"
   done
+  # A listing that fails from now on, as one after the run might
+  [ ! -e "$TMP/list-fails-after-test" ] || touch "$TMP/list-fails"
   [ ! -e "$TMP/ui/\$scheme.fails" ] || exit 65
 fi
 if [ "\$1" = test ] && [ -e "$TMP/test-fails" ]; then
@@ -126,6 +128,7 @@ case "\$1" in
       exit 0
     fi
     [ "\$*" != "simctl list devices" ] || [ ! -e "$TMP/list-hangs" ] || exec "$TMP/test-sleep" 60
+    [ "\$*" != "simctl list devices available" ] || [ ! -e "$TMP/list-fails" ] || exit 1
     case "\$2 \$3" in
       "list runtimes") cat "$TMP/runtimes" ;;
       "list devices")
@@ -478,6 +481,13 @@ expect "With the test simulator booted before the run, the Watch's UI tests don'
   && ! grep -qE "^xcrun simctl (boot|shutdown)" "$TMP/calls.log" && grep -qF "($TESTS) (Booted)" "$TMP/devices" \
   && grep -qF "Lantern Tests is still booted, so the Watch'"'"'s UI tests didn'"'"'t run" "$TMP/output" \
   && grep -qF "Shut it down with ./Scripts/simulators.sh shutdown once no check here is using it, then run ./Scripts/test.sh --ui --watch." "$TMP/output"'
+touch "$TMP/list-fails-after-test"
+run test.sh --ui
+rm "$TMP/list-fails-after-test" "$TMP/list-fails"
+expect "So with a listing after the run that fails, which can't say the test simulator is shut down" \
+  '[ "$status" -eq 1 ] && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] \
+  && ! grep -q "^xcrun simctl boot" "$TMP/calls.log" \
+  && grep -qF "simctl couldn'"'"'t say whether Lantern Tests is shut down, so the Watch'"'"'s UI tests didn'"'"'t run: check it with xcrun simctl list devices, then run ./Scripts/test.sh --ui --watch." "$TMP/output"'
 sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
 touch "$TMP/shutdown-fails"
 run test.sh --ui
