@@ -191,7 +191,7 @@ swift test                   # Run the Swift suites; the S5 check
 ./Scripts/suites.sh          # Run the bash suites in Scripts/tests/ and the Swift suites; the S5 check
 ./Scripts/format.sh          # SwiftFormat + Apple swift-format; the S5 check, which fails when it changes a file
 ./Scripts/lint.sh            # SwiftLint on .swiftlint.yml; the S5 check after format
-./Scripts/pr-size.sh         # Added lines of logic and infrastructure vs the 300-line target (fails above 500)
+./Scripts/pr-size.sh         # Added lines of logic and infrastructure vs the 300-line target (fails above 500); the S5 check after lint
 ./Scripts/flow.sh            # Advance this worktree's task through its stages, with its reviews
 ./Scripts/task.sh            # A task's checklist, checks, candidate, findings and decisions
 ./Scripts/review.sh          # Have the task's reviewer check its design or candidate (flow.sh runs it)

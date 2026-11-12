@@ -60,6 +60,10 @@
         "command": "./Scripts/lint.sh"
       },
       {
+        "name": "size",
+        "command": "./Scripts/pr-size.sh"
+      },
+      {
         "name": "build",
         "command": "swift build"
       },
