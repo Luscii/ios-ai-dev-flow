@@ -28,7 +28,7 @@ Rebase only when `merge-tree` reports a conflict; squash merge doesn't need an u
 
 ## 3. Pass the checks (S4–S5)
 
-Commit the implementation with its tests and complete S4 (`./Scripts/task.sh stage S4 completed`). A change to Swift outside tests with no test added or changed is refused: add the tests it needs, or say why it needs none with `--no-tests --reason <why>`. `flow.sh` then runs the checks `.dev/config.json` lists on that commit, which `./Scripts/config.sh checks` prints, and reruns only the ones that haven't passed on it.
+Commit the implementation with its tests and complete S4 (`./Scripts/task.sh stage S4 completed`). Write a commit message of several lines to a file in the session's scratchpad and commit it with `git commit -F <file>`, since the agents' hook doesn't read `$'…'` quotes and denies a git call beside them. A change to Swift outside tests with no test added or changed is refused: add the tests it needs, or say why it needs none with `--no-tests --reason <why>`. `flow.sh` then runs the checks `.dev/config.json` lists on that commit, which `./Scripts/config.sh checks` prints, and reruns only the ones that haven't passed on it.
 
 Every check must pass on the commit. A check that changes the sources doesn't pass: commit what it regenerated or reformatted, and `flow.sh` takes the new commit back through S4's rules and checks it. With the Apple commands, `test.sh` runs only the test bundles and never compiles the app or its extensions, which `build.sh` does, and `test.sh --kit <Kit>` is only for runs while iterating.
 

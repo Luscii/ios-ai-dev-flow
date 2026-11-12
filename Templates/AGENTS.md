@@ -44,6 +44,9 @@ The hard rules:
   own, since the dialog may hide the chat.
 - Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a
   call that changes files: a shell's directory may not carry over to the next call.
+  Write a commit message of several lines to a file in the session's scratchpad and
+  commit it with `git commit -F <file>`: the agents' hook doesn't read `$'…'` quotes,
+  and denies a git call beside them.
 - A task's records in `.dev/tasks/` change only through `task.sh` and the flow's
   scripts: never write them by hand, which the agents' hook denies.
 - A review ticket changes no code and runs without `flow.sh`: it works in a
