@@ -102,6 +102,27 @@ public enum Simulators {
     return false
   }
 
+  /// Boots the simulator in a free slot of the Mac's limit, waiting for one, unless a listing shows it booted or
+  /// booting, opens the Simulator app when Xcode has one, and waits for the boot. Whether it booted it. The
+  /// simulator's helpers keep their output on the terminal, or in /dev/null: none of them is read through a pipe,
+  /// which a helper that outlives the command would keep open
+  public static func boot(_ name: String, _ ctx: Context) throws -> Bool {
+    guard let udid = udid(of: name, ctx) else {
+      throw Exit(1)
+    }
+
+    let booted = try SimulatorSlots.boot(udid: udid, ctx)
+    // Some Xcode installs ship without the Simulator app; the simulator still runs without its window.
+    if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
+      Log.info("Simulator app not found; the simulator runs without a window")
+    }
+    guard waitForBoot(name, ctx) else {
+      throw Exit(1)
+    }
+
+    return booted
+  }
+
   /// The simulator this checkout runs on and takes screenshots with: the project's name in the main checkout, and in a
   /// worktree one of its own, "<name> <worktree folder>", so two tickets' checks never install over each other.
   /// Its Watch pair is "<name> Watch". See "Parallel agents" in Docs/development-process.md.

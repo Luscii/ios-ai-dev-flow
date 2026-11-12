@@ -84,6 +84,7 @@ case "\$2 \$3" in
     grep -v "^\$3\$" "\$B" > "\$B.next"; mv "\$B.next" "\$B"
     [ "\$mode" != "raced" ] || exit 149
     ;;
+  "boot "*) echo "\$3" >> "\$B" ;;
   "spawn "*) ;;
   *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
 esac
@@ -93,12 +94,11 @@ chmod +x "$TMP/bin/xcrun"
 printf '#!/bin/bash\ncat "%s/memory"\n' "$TMP" > "$TMP/bin/sysctl"
 chmod +x "$TMP/bin/sysctl"
 ln -s /bin/sleep "$TMP/list-sleep"
-# A log stand-in, so logs.sh streams nothing real
-cat > "$TMP/bin/log" <<EOF
-#!/bin/bash
-echo "log \$*" >> "$TMP/calls.log"
-EOF
-chmod +x "$TMP/bin/log"
+# A log stand-in, so logs.sh streams nothing real, and an open one, so boot opens no Simulator app
+for tool in log open; do
+  printf '#!/bin/bash\necho "%s $*" >> "%s/calls.log"\n' "$tool" "$TMP" > "$TMP/bin/$tool"
+  chmod +x "$TMP/bin/$tool"
+done
 
 PHONE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"
 IOS="com.apple.CoreSimulator.SimRuntime.iOS-27-0"
@@ -556,10 +556,51 @@ expect "While another script holds the Mac's lock, wait counts nothing, says so,
 output="$(waiting)"
 status=$?
 expect "Once the holder ends, however it ends, the lock is free" test "$status" -eq 0
+
+# boot: the checkout's phone, or its iPad, booted in a free slot of the Mac's limit as run.sh boots before it
+# installs, for a check with no app to run
+# booting [<argument>...]: simulators.sh boot in the worktree, waiting up to $TIMEOUT seconds, 2 by default
+booting() {
+  (cd "$WORKTREE" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT="${TIMEOUT:-2}" \
+    DEV_FLOW_SLOT_REPORT=0.6 ./Scripts/simulators.sh boot "$@" 2>&1)
+}
+booted "$SUMMIT_UDID"
+: > "$TMP/calls.log"
+output="$(booting)"
+status=$?
+expect "boot boots the worktree's phone in a free slot, opening the Simulator app, as run.sh does" test "$status" -eq 0 \
+  -a "$(calls "boot $RACE")" = "1" -a "$(paste -sd ',' - < "$TMP/booted")" = "$SUMMIT_UDID,$RACE" \
+  -a -n "$(grep -xF "open -a Simulator" "$TMP/calls.log")" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")"
+output="$(booting)"
+status=$?
+expect "With the phone booted already, boot leaves it as it is and says so" test "$status" -eq 0 -a "$(calls boot)" = "1" \
+  -a -n "$(grep -F "The Summit race simulator was booted already, and is left as it is" <<< "$output")"
+output="$(booting --ipad)"
+status=$?
+IPAD="$(udid_of "Summit race iPad")"
+expect "boot --ipad creates the worktree's iPad on first use, as the newest runtime's newest iPad Pro, and boots it" \
+  test "$status" -eq 0 -a -n "$IPAD" -a "$(calls "boot $IPAD")" = "1" \
+  -a -n "$(grep -xF "xcrun simctl create Summit race iPad $IPAD_TYPE $NEW_IOS" "$TMP/calls.log")" \
+  -a -n "$(grep -F "Booted the Summit race iPad simulator" <<< "$output")"
+echo $((16 * GB)) > "$TMP/memory"
+booted "$SUMMIT_UDID" "$CLIMB"
+(sleep 1; booted "$SUMMIT_UDID") &
+output="$(TIMEOUT=20 booting)"
+status=$?
+wait
+expect "With every slot taken, boot waits, saying what holds them, and boots once one frees" test "$status" -eq 0 \
+  -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 2 booted simulators, and these hold them: Summit, Summit climb" <<< "$output")" \
+  -a "$(calls "boot $RACE")" = "2" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")"
+echo $((32 * GB)) > "$TMP/memory"
+output="$(simulators "$WORKTREE" shutdown --ipad)"
+status=$?
+expect "--ipad goes with boot alone" test "$status" -eq 1 -a -n "$(grep -F "Unknown option: --ipad" <<< "$output")"
+
 output="$(simulators "$MAIN" --help)"
 status=$?
 expect "The help says wait is for a project's own scripts, put before them in a check step" test "$status" -eq 0 \
   -a -n "$(grep -F "wait is for a project whose checks are its own scripts, put before" <<< "$output")"
+expect "and boot is for a check with no app to run" test -n "$(grep -F "for a check with no app to run" <<< "$output")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then
