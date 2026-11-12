@@ -254,6 +254,9 @@ run build.sh
 expect "build.sh builds the app's scheme in Debug from the Xcode project" '[ "$status" -eq 0 ] \
   && called "xcodebuild -project Lantern\.xcodeproj -list" \
   && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=iOS Simulator,id=11111111-1111-4111-8111-111111111111 -resultBundlePath [^ ]+\.xcresult -derivedDataPath [^ ]+/dev-flow-gate/Lantern-[0-9a-f]{12} COMPILER_INDEX_STORE_ENABLE=NO build"'
+DEBUG=1 run build.sh
+expect "DEBUG=1 prints the xcodebuild line the build runs, to paste: a word with a space goes in quotes" \
+  'grep -qE "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination '"'"'platform=iOS Simulator,id=11111111-1111-4111-8111-111111111111'"'"' -resultBundlePath [^ ]+\.xcresult .* build\$" "$TMP/output"'
 # The zero-warnings gate builds into its own DerivedData, which it keeps only while its last build left no
 # warning, since an incremental build lists only the warnings of the files it recompiles
 GATE="$(ls -d "$TMP/home/Library/Developer/Xcode/DerivedData/dev-flow-gate/Lantern-"* 2> /dev/null | head -n 1)"

@@ -430,6 +430,87 @@ struct BuildWarningsTests {
   }
 }
 
+// MARK: - BuildFailureTests
+
+/// build.sh ends a failed build with what its result bundle's errors show it was, which xcodebuild's code doesn't
+struct BuildFailureTests {
+  static var compile: [String: Any] {
+    [
+      "message": "Cannot convert value of type 'String' to specified type 'Int'",
+      "sourceURL": "file:///Summit/ModelKit/Date.swift#EndingLineNumber=0&StartingColumnNumber=13&StartingLineNumber=0",
+    ]
+  }
+
+  @Test func `an error in a source file is a compile error, whatever the others are`() {
+    let signing: [String: Any] = ["message": #""Summit" requires a provisioning profile."#]
+    #expect(Xcode.failure(code: 65, errors: [signing, Self.compile]) == "Build failed (compilation errors)")
+  }
+
+  @Test(arguments: [
+    #""Summit" requires a provisioning profile. Select a provisioning profile in the Signing & Capabilities editor."#,
+    #"Signing for "Summit" requires a development team."#,
+    #"Device "iPhone" isn't registered in your developer account."#,
+  ])
+  func `errors about a provisioning profile, signing or an unregistered device are named as signing`(message: String) {
+    // Xcode gives such an error the project's file, with no line
+    let errors: [[String: Any]] = [["message": message, "sourceURL": "file:///Summit/Summit.xcodeproj"]]
+    #expect(
+      Xcode.failure(code: 65, errors: errors)
+        == "Build failed (signing): no source failed to compile, and its errors, above, are about signing"
+    )
+  }
+
+  @Test func `other errors in no source file are counted as that`() {
+    let errors: [[String: Any]] = [["message": "Undefined symbol: _main"], ["message": "Linker command failed"]]
+    #expect(Xcode.failure(code: 65, errors: errors) == "Build failed: its 2 error(s), above, are in no source file")
+  }
+
+  @Test func `xcodebuild's own error, such as a destination it couldn't use, is named whatever the bundle holds`() {
+    let line = "Build failed: xcodebuild stopped on its own error, above, such as a destination it couldn't use"
+    #expect(Xcode.failure(code: 70, errors: [Self.compile]) == line)
+    #expect(Xcode.failure(code: 70, errors: nil) == line)
+  }
+
+  @Test func `a build with no errors to read, or another code, names no cause`() {
+    #expect(Xcode.failure(code: 65, errors: nil) == "Build failed (exit code: 65)")
+    #expect(Xcode.failure(code: 65, errors: []) == "Build failed (exit code: 65)")
+    #expect(Xcode.failure(code: 1, errors: [Self.compile]) == "Build failed (exit code: 1)")
+  }
+
+  @Test func `the DEBUG line gives a shell each word as the build passed it`() {
+    let fixture = Fixture()
+    let arguments = [
+      "xcodebuild", "-scheme", "Summit Dev", "-configuration", "Debug(Dev)", "-destination",
+      "platform=iOS Simulator,name=Someone's iPhone", "PRICE=$HOME & more", "", "a\\b*?", "-derivedDataPath",
+      "/tmp/gate-1",
+    ]
+    let line = Xcode.line(of: arguments)
+    #expect(line.hasPrefix("xcodebuild -scheme 'Summit Dev' -configuration 'Debug(Dev)' -destination "))
+    #expect(line.hasSuffix(" -derivedDataPath /tmp/gate-1"))
+    let read = fixture.context.capture(["bash", "-c", "printf '%s\\n' \(line)"])
+    #expect(read.stdout.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) == arguments + [""])
+  }
+
+  @Test func `a failed build ends with the line its bundle's errors give, and exits as xcodebuild did`() {
+    let fixture = Fixture()
+    fixture.fakeTool("xcodebuild", "exit 65")
+    fixture.fakeTool(
+      "xcrun",
+      #"""
+      [ "$1 $2 $3" = "xcresulttool get build-results" ] || exit 1
+      echo '{"warnings": [], "errors": [{"message": "No signing certificate found for the team"}]}'
+      """#,
+    )
+    let messages = Log.Capture()
+    Log.$capture.withValue(messages) {
+      #expect(throws: Exit.self) {
+        try Xcode.build(scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
+      }
+    }
+    #expect(messages.contains("Build failed (signing)"))
+  }
+}
+
 // MARK: - TestFailuresTests
 
 /// test.sh says why each test failed, from the result bundle its run left in the checkout's DerivedData
