@@ -88,7 +88,7 @@ public enum Xcode {
       ] + (derivedData.map { ["-derivedDataPath", $0] } ?? []) + settings + ["build"]
     // As a line to paste: a word with a space or a quote goes in single quotes
     let words = arguments.map { word in
-      word.contains { " '".contains($0) } ? "'\(word.replacingOccurrences(of: "'", with: #"'\''"#))'" : word
+      word.contains { " '".contains($0) } ? "'\(word.replacing("'", with: #"'\''"#))'" : word
     }
     Log.debug(words.joined(separator: " "))
     let code: Int32
