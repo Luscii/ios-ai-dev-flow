@@ -54,7 +54,10 @@ The hard rules:
   `model` unset and pass the session's `effort` when you know it). Only reviews run
   on the reviewer `.dev/config.json` sets, of another family unless its reason
   says why the session's own. A task keeps the
-  settings it started with.
+  settings it started with until the session's model or effort changes in the
+  middle of it, the developer's own change or one after a usage limit they said
+  to go on from: record that at once with `./Scripts/task.sh switch --model <id>
+  [--effort <level>] --reason <why>`.
 - A PR's size counts only added lines of logic and infrastructure: hand-written
   Swift, scripts, build and tool config, and the development process. Tests, demo
   fixtures, generated files, localizations, other docs, assets, and deleted lines

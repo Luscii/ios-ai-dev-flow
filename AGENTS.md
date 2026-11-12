@@ -86,7 +86,11 @@ hard rules:
   Comments, and proposes fix tickets for the developer's approval.
 - Design, implementation, fixes and every subagent run on the session's own model
   and effort. Only reviews run on the reviewer `.dev/config.json` sets, of
-  another family unless its reason says why the session's own.
+  another family unless its reason says why the session's own. When the
+  session's model or effort changes in the middle of a task, the developer's
+  own change or one after a usage limit they said to go on from, record it at
+  once with `./Scripts/task.sh switch --model <id> [--effort <level>] --reason
+  <why>`.
 - A PR's size counts only added lines of logic and infrastructure: Swift, scripts,
   tool config, and the development process: `AGENTS.md`, `Docs/development-process.md`
   and the generic skills in `Skills/`. Tests, other docs, and deleted lines don't

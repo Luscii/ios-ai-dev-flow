@@ -1094,8 +1094,11 @@ public enum TaskCommand {
       wait end                                 timings count it as waiting on them. flow.sh records its own stops
                                                for their answer, and the command that records it ends the wait
       switch --model <id> [--effort <level>] --reason <why>
-                                               Change the session's settings, only when the developer asks, or record
-                                               the effort once the session reads it
+                                               Record a change of the session's model or effort in the middle of a
+                                               task, at once: the developer's own change, or one after a usage limit
+                                               they said to go on from. The stage the task is at runs on the new
+                                               settings, and the stages done keep theirs. Or record the effort once
+                                               the session reads it
       timings [--summary]                      Where the task's time went: each stage, the reviews, the checks, and
                                                waiting on the developer, replayed from its events. --summary is one line
       note "<what happened>"                   Note at once what broke or needed a workaround, for the run's review
