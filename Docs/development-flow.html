@@ -324,7 +324,7 @@ cd .worktrees/keep-event-names              # the rest runs in the worktree
 
         <article class="card o-session" id="s5" data-stage="S5">
           <div class="top"><span class="num">S5</span><span class="chip o-session">session</span><h3>Local automated checks</h3></div>
-          <p>The project's own checks run on the exact commit. In an app those are typically <code>check.sh</code>, <code>build.sh</code> and <code>test.sh</code>; in dev-flow itself, format, lint, build, the Swift tests and the bash suites. Each result is saved with its commit and its log, and a check that already passed on that commit doesn't run again.</p>
+          <p>The project's own checks run on the exact commit. In an app those are typically <code>check.sh</code>, <code>build.sh</code> and <code>test.sh</code>; in dev-flow itself, format, lint, the size check, build, the Swift tests and the bash suites. Each result is saved with its commit and its log, and a check that already passed on that commit doesn't run again.</p>
           <div class="gate"><b>The gate refuses</b><span>Uncommitted changes. A check that changes files, such as the formatter, doesn't pass: commit what it changed, and the new commit gets checked.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # runs task.sh check for you</code></pre></div>
         </article>

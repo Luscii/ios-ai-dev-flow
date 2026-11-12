@@ -738,6 +738,8 @@ expect "There, it writes back the shims, changes.sh's included, the process skil
 output="$(self doctor)"
 status=$?
 expect "doctor passes the framework's own checkout" '[ "$status" -eq 0 ]'
+expect "Its S5 checks the size after lint, before the build: a size past the limit waits for the developer there" \
+  '[ "$(self config checks | sed -n 3p)" = "size: ./Scripts/pr-size.sh" ]'
 # Its agents' hooks run the main checkout's tool: from a linked worktree whose own tool lets every command
 # through, as a broken build would, Claude's command and Codex's each deny a merge
 git -C "$SELF" worktree add --quiet -b chore/hooks "$SELF/.worktrees/hooks"
