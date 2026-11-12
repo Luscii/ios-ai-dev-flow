@@ -55,7 +55,8 @@ git -C "$REPO" update-ref refs/remotes/origin/main HEAD
 git -C "$REPO" checkout -q -b feat/plain
 
 # The stand-ins, first on the PATH, each recording its call in calls.log. xcodebuild lists a project as Xcode
-# 27.2 does, with its targets and configurations before the schemes in $TMP/schemes, and builds nothing. A test
+# 27.2 does, with its targets and configurations before the schemes in $TMP/schemes, and builds nothing, failing
+# a build as a failed compile does with $TMP/build-fails. A test
 # run boots its simulator, and with $TMP/test-waits sleeps through this suite's own sleep. With $TMP/test-fails,
 # it fails as one with a failed test does, leaving the result bundle the file names, if any. A run given a
 # -resultBundlePath makes the bundle there, with the tree and the summary $TMP/ui/<scheme>.tests.json and
@@ -81,6 +82,7 @@ if [ "\${!#}" = "-list" ]; then
   cat "$TMP/listing"
   sed 's/^/        /' "$TMP/schemes"
 fi
+[ "\${!#}" != build ] || [ ! -e "$TMP/build-fails" ] || exit 65
 if [ "\$1" = test ]; then
   udid="\$(sed -n 's/.*id=\\([0-9A-F-]*\\).*/\\1/p' <<< "\$*")"
   [ -z "\$udid" ] || sed -i '' "s/(\$udid) (Shutdown)/(\$udid) (Booted)/" "$TMP/devices"
@@ -339,6 +341,35 @@ wait "$holder"
 rm "$TMP/held"
 expect "A gate build waits for another one in the same checkout" \
   '[ "$status" -eq 0 ] && grep -qF "Waiting for this checkout" "$TMP/output"'
+
+# --configuration builds another configuration, such as Release, into a DerivedData of its own beside the gate's,
+# with the gate's marker, so the build run.sh installs and --products prints stays as it was, passing or failing
+gate_kept() {
+  [ -d "$GATE/Build/Products" ] && [ ! -e "$GATE/.dev-flow-gate-unverified" ]
+}
+run build.sh --configuration Release
+expect "build.sh --configuration builds that configuration into its own folder beside the gate's" '[ "$status" -eq 0 ] \
+  && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Release -destination platform=iOS Simulator,id=11111111-1111-4111-8111-111111111111 -resultBundlePath [^ ]+\.xcresult -derivedDataPath $GATE-configurations COMPILER_INDEX_STORE_ENABLE=NO build" \
+  && [ -d "$GATE-configurations" ] && [ ! -e "$GATE-configurations/.dev-flow-gate-unverified" ] && gate_kept \
+  && grep -qF "Built Release into $GATE-configurations" "$TMP/output"'
+touch "$TMP/build-fails"
+run build.sh --configuration Release --simulator MiniLantern
+rm "$TMP/build-fails"
+expect "One that fails, for another destination too, deletes its own folder and leaves the gate's build verified" \
+  '[ "$status" -eq 65 ] && called "xcodebuild .* -configuration Release -destination platform=iOS Simulator,id=33333333-3333-4333-8333-333333333333 .*" \
+  && [ ! -e "$GATE-configurations" ] && gate_kept'
+run build.sh --products
+expect "so --products still prints the gate's" '[ "$status" -eq 0 ] && [ "$(cat "$TMP/output")" = "$GATE/Build/Products" ]'
+echo '{"warnings": [{"message": "Variable was never used"}]}' > "$TMP/warnings.json"
+run build.sh --configuration Release
+rm "$TMP/warnings.json"
+expect "A warning fails it, as it fails any build.sh, and the gate's build stays as it was" '[ "$status" -eq 1 ] \
+  && grep -qF "Variable was never used" "$TMP/output" && [ ! -e "$GATE-configurations" ] && gate_kept'
+run build.sh --configuration
+expect "--configuration needs a name" '[ "$status" -eq 1 ] && grep -qF -- "--configuration needs one, such as Release" "$TMP/output"'
+run build.sh --kit LampKit --configuration Release
+expect "and goes with no --kit" \
+  '[ "$status" -eq 1 ] && grep -qF -- "--kit builds a Kit alone, with no destination: --configuration Release" "$TMP/output"'
 
 run test.sh
 expect "test.sh runs the app's scheme in Debug on its test simulator, in the scheme's language and region" \
@@ -681,9 +712,12 @@ other_state() {
   [ -d "$DERIVED/Lantern-other" ] && echo "Lantern-other"
 }
 before="$(other_state)"
+# Another configuration's build, which clean.sh deletes with the gate's
+mkdir -p "$GATE-configurations/Build"
 run clean.sh
 expect "clean.sh deletes the main checkout's DerivedData and untracked Package.resolved, and nothing of the worktree's" \
   '[ "$status" -eq 0 ] && [ "$(other_state)" = "$before" ] && [ ! -e "$DERIVED/Lantern-main" ] \
+  && [ ! -e "$GATE-configurations" ] \
   && [ ! -e "$REPO/$RESOLVED" ] && [ -f "$REPO/Lantern.xcodeproj/project.pbxproj" ] && [ -f "$REPO/Package.resolved" ]'
 run clean-packages.sh
 expect "clean-packages.sh deletes the main checkout's .build folders, and not the worktree's" \

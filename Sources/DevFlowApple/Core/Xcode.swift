@@ -239,10 +239,13 @@ public enum Xcode {
     )
   }
 
-  /// build.sh's build, the zero-warnings gate: into the gate's folder, under its lock. A folder a build left
-  /// unverified (failed, warned or interrupted) is deleted first, and this build's marker goes only once it passes
-  static func gateBuild(scheme: String, configuration: String, destination: String, _ ctx: Context) throws {
-    let gate = gateFolder(ctx)
+  /// build.sh's build, the zero-warnings gate: into the gate's folder, or the folder given, under the gate's lock,
+  /// which the cleanup takes too. A folder a build left unverified (failed, warned or interrupted) is deleted
+  /// first, and this build's marker goes only once it passes
+  static func gateBuild(
+    scheme: String, configuration: String, destination: String, folder: String? = nil, _ ctx: Context,
+  ) throws {
+    let gate = folder ?? gateFolder(ctx)
     try withGateLock(ctx, shared: false) {
       let marker = "\(gate)/\(gateMarker)"
       if ctx.fileExists(marker) {
@@ -286,12 +289,19 @@ public enum Xcode {
     return copy
   }
 
-  /// Deletes the checkout's gate folder, the Mac launches' copies and the UI test runs' result bundles, under the
-  /// gate's lock, so no build or launch is using them. Whether there was anything to delete
+  /// The DerivedData build.sh --configuration builds another configuration into, beside the gate's, which neither
+  /// run.sh nor --products reads. One for every other configuration, since xcodebuild keeps each one's apart there
+  static func configurationsFolder(_ ctx: Context) -> String {
+    "\(gateFolder(ctx))-configurations"
+  }
+
+  /// Deletes the checkout's gate folder, the Mac launches' copies, the UI test runs' result bundles and the other
+  /// configurations' builds, under the gate's lock, so no build or launch is using them. Whether there was anything
+  /// to delete
   @discardableResult
   static func removeGate(_ ctx: Context) throws -> Bool {
     let gate = gateFolder(ctx)
-    let folders = [gate, "\(gate)-run", testResultsFolder(ctx)]
+    let folders = [gate, "\(gate)-run", testResultsFolder(ctx), configurationsFolder(ctx)]
     // No lock and no folder: no gate build, launch or UI test run ever ran here. Otherwise the folders are looked
     // for under the lock, after any build or launch holding it made them
     guard ctx.fileExists("\(gate).lock") || folders.contains(where: ctx.directoryExists) else {
