@@ -43,6 +43,12 @@ expect "the process set holds its skills" '[ "$output" = "opening-pr roadmap run
 output="$(ls "$REPO/Skills/apple" | tr '\n' ' ')"
 expect "the apple set holds its skills" '[ "$output" = "bump-version deploy-device release-notes run-tests ux-design validate-ui " ]'
 
+# The one xcodebuild run a skill gives, to register a device, starts from build.sh's own line: left with its
+# -derivedDataPath it would fill the gate's folder, and the next build.sh would pass files it never checked for warnings
+output="$(grep -F -- "-allowProvisioningDeviceRegistration" "$REPO/Skills/apple/deploy-device/SKILL.md")"
+expect "deploy-device's registration build leaves out the gate's -derivedDataPath, and the result bundle's path" \
+  'grep -qF "without its \`-resultBundlePath\` and \`-derivedDataPath\` and the path after each" <<< "$output"'
+
 # Each skill is named after its folder, says when to use it, and reads the project's notes for it
 output=""
 for skill in "$REPO"/Skills/*/*/; do
