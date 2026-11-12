@@ -785,7 +785,7 @@ public enum DoctorCommand {
     if ctx.git(["config", "core.hooksPath"]) != "Scripts/hooks" {
       problems.append("The git hooks aren't installed: core.hooksPath isn't Scripts/hooks")
     }
-    problems += configProblems(ctx)
+    problems += configProblems(ctx) + schemeProblems(ctx)
     computerWarnings(ctx).forEach { Log.warning($0) }
     // dev-flow's own vault is optional: without it, a run's review logs dev-flow's findings in the project's backlog
     if let vault = ctx.frameworkVault, ctx.directoryExists(vault) == false {
@@ -831,7 +831,8 @@ public enum DoctorCommand {
     Usage: doctor.sh
 
     Checks the project's setup against the framework version it runs on, and exits 1 naming each problem: a
-    missing shim, hooks not installed, an invalid or incomplete config, a missing or dangling skill or doc link,
+    missing shim, hooks not installed, an invalid or incomplete config, a UI-test scheme it names that the
+    workspace or the Xcode project lacks, a missing or dangling skill or doc link,
     a link to a skill no configured set holds, an AGENTS.md block missing or of another version, a PR template
     differing from the version's, Claude's settings without the guardrails' hook, a .codex/config.toml without
     the version's block or with the flow's entries outside it, and, for the apple set, a .mcp.json without
@@ -1017,6 +1018,40 @@ public enum DoctorCommand {
       }
     }
     return problems
+  }
+
+  /// The UI-test schemes the config names that the workspace, or the Xcode project without one, doesn't have: only
+  /// its listing's Schemes section counts, never a target or a configuration of the name. As the Apple commands
+  /// choose what to build, which the engine can't import. Unchecked, with a note, when there's neither or no listing
+  static func schemeProblems(_ ctx: Context) -> [String] {
+    let named = [("uiTestScheme", ctx.project.uiTestScheme), ("watchUITestScheme", ctx.project.watchUITestScheme)]
+      .compactMap { key, scheme in scheme.map { (key, $0) } }
+    guard named.isEmpty == false else {
+      return []
+    }
+    guard
+      let container = [ctx.project.workspace, ctx.project.xcodeproj].first(where: {
+        ctx.directoryExists("\(ctx.root)/\($0)")
+      })
+    else {
+      Log.info(
+        "The UI-test schemes aren't checked: neither \(ctx.project.workspace) nor \(ctx.project.xcodeproj) is here yet"
+      )
+      return []
+    }
+
+    let option = container.hasSuffix(".xcworkspace") ? "-workspace" : "-project"
+    let listing = ctx.capture(["xcodebuild", option, container, "-list"], errorOutput: .discard)
+    guard listing.succeeded else {
+      Log.info("The UI-test schemes aren't checked: xcodebuild couldn't list \(container)'s")
+      return []
+    }
+
+    let lines = listing.lines.map { $0.trimmingCharacters(in: .whitespaces) }
+    let schemes = Set(lines.drop { $0 != "Schemes:" }.dropFirst().prefix { $0.isEmpty == false })
+    return named.filter { schemes.contains($0.1) == false }.map {
+      "\(Project.configFile)'s project.\($0.0), \($0.1), names no scheme of \(container)"
+    }
   }
 
   /// What keeps a step's command from running: its program, a path under the root or one on PATH

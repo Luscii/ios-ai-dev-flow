@@ -161,9 +161,10 @@ public enum SimulatorsCommand {
     Apple Watch Series the newest watchOS runtime supports, and paired with the phone. ipad prints its
     iPad simulator, "<name> iPad" or "<name> <worktree> iPad", created on first use as the newest iOS
     runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. shutdown shuts down
-    this checkout's simulators that are booted, its tests' too, and creates none: a project's idle step, which
-    the flow runs once a task's candidate is recorded and when it stops for the developer. delete removes this
-    worktree's simulators, its tests' too, and refuses to run in the main checkout.
+    this checkout's simulators that are booted, its tests' and its Watch UI tests' too, and creates none: a
+    project's idle step, which the flow runs once a task's candidate is recorded and when it stops for the
+    developer. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, and refuses
+    to run in the main checkout.
 
     wait exits once the Mac has a free slot of its limit on booted simulators: its memory in GB over 8, or
     DEV_FLOW_SIMULATORS=<n> in ~/.config/dev-flow/settings. Every booted or booting simulator counts,
@@ -176,11 +177,11 @@ public enum SimulatorsCommand {
       -h, --help    Show this help message
     """
 
-  /// This checkout's simulators by name, whether or not each exists: its Watch, its iPad, its iPhone and the one
-  /// its tests run on
+  /// This checkout's simulators by name, whether or not each exists: its Watch, its iPad, its iPhone, the Watch its
+  /// Watch UI tests run on, and the one its tests run on
   static func checkoutSimulators(_ ctx: Context) -> [String] {
     let name = Simulators.checkoutName(ctx)
-    return ["\(name) Watch", "\(name) iPad", name, Simulators.testName(ctx)]
+    return ["\(name) Watch", "\(name) iPad", name, Simulators.testWatchName(ctx), Simulators.testName(ctx)]
   }
 
   /// The newest Apple Watch Series the newest watchOS runtime supports, and that runtime

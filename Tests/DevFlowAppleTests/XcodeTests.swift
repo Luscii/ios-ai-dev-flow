@@ -285,6 +285,17 @@ struct DerivedDataTests {
     #expect(try Xcode.removeGate(ctx) == false)
   }
 
+  @Test func `the cleanup deletes the UI test runs' result bundles, kept beside the gate's, with no gate build`() throws
+  {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let bundle = "\(Xcode.testResultsFolder(ctx))/run.xcresult"
+    #expect(bundle.hasPrefix("\(Xcode.gateFolder(ctx))-tests/"))
+    try FileManager.default.createDirectory(atPath: bundle, withIntermediateDirectories: true)
+    #expect(try Xcode.removeGate(ctx))
+    #expect(ctx.directoryExists(Xcode.testResultsFolder(ctx)) == false)
+  }
+
   @Test func `the cleanup waits for a gate build that holds the lock, and deletes what it made under it`() throws {
     let fixture = Fixture()
     let ctx = fixture.context
@@ -553,6 +564,27 @@ struct TestFailuresTests {
        "failureText": "XCTAssertEqual failed: (\"1\") is not equal to (\"2\") - first"}]}
     """#
 
+  /// The tree of a run with one retry, trimmed from the bundle of a throwaway package's run on Xcode 27.2: a test
+  /// that failed twice, one that passed on its retry, and one that passed at once
+  static let retries = #"""
+    {"testNodes": [{"name": "Probe-Package", "nodeType": "Test Plan", "result": "Failed", "children": [
+      {"name": "ProbeTests", "nodeType": "Unit test bundle", "result": "Failed", "children": [
+        {"name": "FlowTests", "nodeType": "Test Suite", "result": "Failed", "children": [
+          {"name": "testAlwaysFails()", "nodeIdentifier": "FlowTests/testAlwaysFails()", "nodeType": "Test Case",
+           "result": "Failed", "children": [
+            {"name": "First Run", "nodeIdentifier": "1", "nodeType": "Repetition", "result": "Failed", "children": [
+              {"name": "failed - fails every time", "nodeType": "Failure Message"}]},
+            {"name": "Retry 1", "nodeIdentifier": "2", "nodeType": "Repetition", "result": "Failed", "children": [
+              {"name": "failed - fails every time", "nodeType": "Failure Message"}]}]},
+          {"name": "testFlaky()", "nodeIdentifier": "FlowTests/testFlaky()", "nodeType": "Test Case",
+           "result": "Passed", "children": [
+            {"name": "First Run", "nodeIdentifier": "1", "nodeType": "Repetition", "result": "Failed", "children": [
+              {"name": "failed - first try fails", "nodeType": "Failure Message"}]},
+            {"name": "Retry 1", "nodeIdentifier": "2", "nodeType": "Repetition", "result": "Passed"}]},
+          {"name": "testPasses()", "nodeIdentifier": "FlowTests/testPasses()", "nodeType": "Test Case",
+           "result": "Passed"}]}]}]}]}
+    """#
+
   /// A result bundle in a DerivedData folder, the checkout's unless another is named, made at the date given
   @discardableResult
   static func bundle(_ fixture: Fixture, _ name: String, in folder: String = "Summit-mine", made: Date) -> String {
@@ -637,6 +669,47 @@ struct TestFailuresTests {
     #expect(
       Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
         "ProbeTests/fails(): Issue recorded: one", "ProbeTests/crashes(): Crash: the test runner exited",
+      ]
+    )
+  }
+
+  @Test func `a test that passed only on its retry is named, never one that failed twice or passed at once`() {
+    let fixture = Fixture()
+    Self.results(fixture, tests: Self.retries, summary: nil)
+    #expect(Xcode.retriedTests(inResults: "run.xcresult", fixture.context) == ["FlowTests/testFlaky()"])
+    Self.results(fixture, tests: Self.tree, summary: nil)
+    #expect(Xcode.retriedTests(inResults: "run.xcresult", fixture.context) == [])
+  }
+
+  @Test(arguments: ["exit 1", "echo 'not JSON'", #"echo '{"devices": []}'"#])
+  func `a tree that can't be read, or lists no tests, names no retry and says so`(xcrun: String) {
+    let fixture = Fixture()
+    fixture.fakeTool("xcrun", xcrun)
+    #expect(Xcode.retriedTests(inResults: "run.xcresult", fixture.context) == nil)
+  }
+
+  @Test func `a test that failed twice reads once for each repetition, after the argument it's of`() {
+    let fixture = Fixture()
+    let summary = #"""
+      {"testFailures": [{"testIdentifierString": "FlowTests/testAlwaysFails()", "failureText": "failed - fails every time"}]}
+      """#
+    Self.results(fixture, tests: Self.retries, summary: summary)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        "FlowTests/testAlwaysFails(), First Run: failed - fails every time",
+        "FlowTests/testAlwaysFails(), Retry 1: failed - fails every time",
+      ]
+    )
+    let arguments = #"""
+      {"testNodes": [{"nodeType": "Test Case", "name": "w", "nodeIdentifier": "T/`w`(word:)", "result": "Failed",
+        "children": [{"nodeType": "Arguments", "name": "\"a\"", "result": "Failed", "children": [
+          {"nodeType": "Repetition", "name": "Retry 1", "result": "Failed", "children": [
+            {"nodeType": "Failure Message", "name": "Issue recorded: saw a"}]}]}]}]}
+      """#
+    Self.results(fixture, tests: arguments, summary: #"{"testFailures": []}"#)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        #"T/`w`(word:), with "a", Retry 1: Issue recorded: saw a"#
       ]
     )
   }

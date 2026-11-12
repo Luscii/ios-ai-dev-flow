@@ -126,6 +126,11 @@ public enum Simulators {
     }
   }
 
+  /// The Watch simulator this checkout's Watch UI tests run on, "<test simulator> Watch", unpaired
+  public static func testWatchName(_ ctx: Context) -> String {
+    "\(testName(ctx)) Watch"
+  }
+
   /// The UDID of the simulator of that name while it's booted or booting, and nil otherwise
   public static func running(_ name: String, _ ctx: Context) -> String? {
     guard let found = named(name, in: available(ctx)),

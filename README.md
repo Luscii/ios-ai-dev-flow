@@ -79,7 +79,7 @@ A project depends on dev-flow by exact tag, through a thin Swift package in `Scr
 To set a project up:
 
 1. From a dev-flow checkout at the version you'll pin, copy `Scripts/dev` into the project's `Scripts/`, `Templates/Tool/` to `Scripts/Tool/`, and `Templates/config.json` to `.dev/config.json`.
-2. Fill in `.dev/config.json`: the project's name, bundle IDs, build names (scheme, configuration and test scheme), platforms, development flags, checks, size rules, the files a worktree needs copied in, Kit layer rules and skill sets, beside the review settings, risks and checklists the flow reads.
+2. Fill in `.dev/config.json`: the project's name, bundle IDs, build names (scheme, configuration, test scheme and, for UI tests, the UI-test schemes), platforms, development flags, checks, size rules, the files a worktree needs copied in, Kit layer rules and skill sets, beside the review settings, risks and checklists the flow reads.
 3. Run `./Scripts/dev install`. It sets the checkout up on the pinned version: the shims, the git hooks and the agents' hooks, the skills, the process doc, the templates and the dev-flow block of `AGENTS.md`. Running it again changes nothing.
 4. Run `./Scripts/dev doctor` to check the setup, and commit what install wrote.
 
