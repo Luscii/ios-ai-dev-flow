@@ -27,6 +27,23 @@ Runs the test scheme, `./Scripts/config.sh testScheme`, on the checkout's own te
 
 `--kit` is for runs while iterating. It still builds every test target, and a change in one Kit can break another Kit's tests, so run the full suite before every push.
 
+### UI tests
+
+When the config names a UI-test scheme (`./Scripts/config.sh uiTestScheme`), `--ui` runs it on the same test simulator, the same way, and the project's checks say where it runs, such as a check of its own after the tests:
+
+```bash
+./Scripts/test.sh --ui                                  # the UI tests, then the Watch's when the config names them
+./Scripts/test.sh --ui --only <target>/<class>/<test>   # only that test (repeatable), the first scheme alone
+./Scripts/test.sh --ui --skip <target>/<class>          # all but that (repeatable), given to both schemes
+./Scripts/test.sh --ui --watch                          # only the Watch's UI tests
+./Scripts/test.sh --ui --simulator "<name> iPad"        # the UI tests alone, on another simulator
+```
+
+- **A failed test runs once more.** One that passes on its retry passes the run, which prints "Passed only on its retry, so it may be flaky" with its name and notes it on the task, so the run's review lists it. Leave the note: the review is where a flaky test gets its fix. A test that fails twice fails the run, with each repetition's failure under "Why the tests failed".
+- **The Watch's UI tests**, `./Scripts/config.sh watchUITestScheme`, run after the app's on the checkout's test Watch simulator, "<test simulator> Watch", created unpaired on first use. They start only once the first run's simulator is shut down: when the run stops because it's still booted, free it with `./Scripts/simulators.sh shutdown` once no check here is using it, then run `./Scripts/test.sh --ui --watch`, rather than the whole run again.
+- **A run reads its own result bundle**, which the log names under "Test session results", and Xcode's Reports don't list. A passing run that can't read it fails, since it can't name the tests that needed their retry: run it again.
+- **A pass's settings**: a variable `TEST_RUNNER_<NAME>` in the environment reaches the tests as `<NAME>`, as `xcodebuild` passes it, such as a pass's language, appearance or text size from a project's script.
+
 ### Test targets included
 
 The test scheme's targets are the scheme's own. Under Tuist, `Project.swift` generates them from a list such as `allTestTargets`, which `--kit` reads, so treat that list as the source of truth; do not maintain a duplicate target list in this skill.
