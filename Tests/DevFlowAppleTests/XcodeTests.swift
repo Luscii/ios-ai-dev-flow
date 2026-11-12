@@ -515,6 +515,44 @@ struct BuildFailureTests {
 
 /// test.sh says why each test failed, from the result bundle its run left in the checkout's DerivedData
 struct TestFailuresTests {
+  /// The tree as xcresulttool prints it for a Swift Testing test with three issues, one with arguments that
+  /// fails for two of them, an XCTest test with two failures, and a test that passed
+  static let tree = #"""
+    {"devices": [], "testNodes": [{"nodeType": "Test Plan", "name": "Probe-Package", "result": "Failed", "children": [
+      {"nodeType": "Unit test bundle", "name": "ProbeTests", "result": "Failed", "children": [
+        {"nodeType": "Test Suite", "name": "OldTests", "result": "Failed", "children": [
+          {"nodeType": "Test Case", "name": "testTwo()", "nodeIdentifier": "OldTests/testTwo()", "result": "Failed",
+           "children": [
+            {"nodeType": "Failure Message", "name": "XCTAssertEqual failed: (\"1\") is not equal to (\"2\") - first"},
+            {"nodeType": "Failure Message", "name": "XCTAssertEqual failed: (\"1\") is not equal to (\"3\") - second"}]}]},
+        {"nodeType": "Test Suite", "name": "ProbeTests", "result": "Failed", "children": [
+          {"nodeType": "Test Case", "name": "three issues", "nodeIdentifier": "ProbeTests/`three issues`()",
+           "result": "Failed", "children": [
+            {"nodeType": "Failure Message", "name": "Issue recorded: first text"},
+            {"nodeType": "Failure Message", "name": "Issue recorded: second text"},
+            {"nodeType": "Failure Message", "name": "Expectation failed: one == 2\none → 1: third text"}]},
+          {"nodeType": "Test Case", "name": "passes()", "nodeIdentifier": "ProbeTests/passes()", "result": "Passed"},
+          {"nodeType": "Test Case", "name": "with arguments", "nodeIdentifier": "ProbeTests/`with arguments`(word:)",
+           "result": "Failed", "children": [
+            {"nodeType": "Arguments", "name": "\"a\"", "result": "Failed", "children": [
+              {"nodeType": "Failure Message", "name": "Issue recorded: saw a"},
+              {"nodeType": "Failure Message", "name": "Expectation failed: word == \"b\"\nword → \"a\""}]},
+            {"nodeType": "Arguments", "name": "\"b\"", "result": "Passed"},
+            {"nodeType": "Arguments", "name": "\"c\"", "result": "Failed", "children": [
+              {"nodeType": "Failure Message", "name": "Issue recorded: saw c"}]}]}]}]}]}]}
+    """#
+
+  /// The summary of the same run, which keeps the first failure of each test
+  static let summary = #"""
+    {"failedTests": 3, "testFailures": [
+      {"testName": "three issues", "testIdentifierString": "ProbeTests/`three issues`()",
+       "failureText": "Issue recorded: first text"},
+      {"testName": "with arguments", "testIdentifierString": "ProbeTests/`with arguments`(word:)",
+       "failureText": "Issue recorded: saw a"},
+      {"testName": "testTwo()", "testIdentifierString": "OldTests/testTwo()",
+       "failureText": "XCTAssertEqual failed: (\"1\") is not equal to (\"2\") - first"}]}
+    """#
+
   /// A result bundle in a DerivedData folder, the checkout's unless another is named, made at the date given
   @discardableResult
   static func bundle(_ fixture: Fixture, _ name: String, in folder: String = "Summit-mine", made: Date) -> String {
@@ -522,6 +560,16 @@ struct TestFailuresTests {
     try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
     try? FileManager.default.setAttributes([.creationDate: made], ofItemAtPath: path)
     return path
+  }
+
+  /// A fake xcresulttool that prints the bundle's tree of tests and its summary, each from its file when it's there
+  static func results(_ fixture: Fixture, tests: String?, summary: String?) {
+    tests.map { fixture.write("tests.json", $0) }
+    summary.map { fixture.write("summary.json", $0) }
+    fixture.fakeTool(
+      "xcrun",
+      #"[ "$1 $2 $3 $5 $6" = "xcresulttool get test-results --path run.xcresult" ] && cat "$(dirname "$0")/../$4.json""#,
+    )
   }
 
   @Test func `each failed test reads with its failure text, its further lines indented`() {
@@ -537,6 +585,58 @@ struct TestFailuresTests {
       Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
         "ProbeTests/`The answer is right`(): Expectation failed: problems.isEmpty\n    problems → [\"first\"]",
         "recorded(): Issue recorded: Its own text",
+      ]
+    )
+  }
+
+  @Test func `every issue of a failed test reads, and one of a test with arguments names its argument`() {
+    let fixture = Fixture()
+    Self.results(fixture, tests: Self.tree, summary: Self.summary)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        #"OldTests/testTwo(): XCTAssertEqual failed: ("1") is not equal to ("2") - first"#,
+        #"OldTests/testTwo(): XCTAssertEqual failed: ("1") is not equal to ("3") - second"#,
+        "ProbeTests/`three issues`(): Issue recorded: first text",
+        "ProbeTests/`three issues`(): Issue recorded: second text",
+        "ProbeTests/`three issues`(): Expectation failed: one == 2\n    one → 1: third text",
+        #"ProbeTests/`with arguments`(word:), with "a": Issue recorded: saw a"#,
+        "ProbeTests/`with arguments`(word:), with \"a\": Expectation failed: word == \"b\"\n    word → \"a\"",
+        #"ProbeTests/`with arguments`(word:), with "c": Issue recorded: saw c"#,
+      ]
+    )
+  }
+
+  @Test func `a tree that can't be read leaves the summary's first failure of each test`() {
+    let fixture = Fixture()
+    Self.results(fixture, tests: nil, summary: Self.summary)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        "ProbeTests/`three issues`(): Issue recorded: first text",
+        "ProbeTests/`with arguments`(word:): Issue recorded: saw a",
+        #"OldTests/testTwo(): XCTAssertEqual failed: ("1") is not equal to ("2") - first"#,
+      ]
+    )
+  }
+
+  @Test func `a failed test the tree has no message for keeps the summary's line, after the tree's`() {
+    let fixture = Fixture()
+    let tree = #"""
+      {"testNodes": [{"nodeType": "Test Suite", "name": "ProbeTests", "result": "Failed", "children": [
+        {"nodeType": "Test Case", "name": "crashes()", "nodeIdentifier": "ProbeTests/crashes()", "result": "Failed"},
+        {"nodeType": "Test Case", "name": "known()", "nodeIdentifier": "ProbeTests/known()", "result": "Passed",
+         "children": [{"nodeType": "Failure Message", "name": "A passed test's message"}]},
+        {"nodeType": "Test Case", "name": "fails()", "nodeIdentifier": "ProbeTests/fails()", "result": "Failed",
+         "children": [{"nodeType": "Failure Message", "name": "Issue recorded: one"}]}]}]}
+      """#
+    let summary = #"""
+      {"testFailures": [
+        {"testIdentifierString": "ProbeTests/crashes()", "failureText": "Crash: the test runner exited"},
+        {"testIdentifierString": "ProbeTests/fails()", "failureText": "Issue recorded: one"}]}
+      """#
+    Self.results(fixture, tests: tree, summary: summary)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        "ProbeTests/fails(): Issue recorded: one", "ProbeTests/crashes(): Crash: the test runner exited",
       ]
     )
   }

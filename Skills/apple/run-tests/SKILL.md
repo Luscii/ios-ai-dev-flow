@@ -61,7 +61,7 @@ It cleans, regenerates the workspace when Tuist makes one, checks, builds, runs 
 
 ### If a test fails
 
-A failing run ends with "Why the tests failed:", then each failed test with its failure text, the expectation that failed or the issue recorded, which `test.sh` reads from the run's result bundle, since the log of a parallel run names the test and never why. It gives each test's first failure. The rest is in the bundle the log names under "Test session results":
+A failing run ends with "Why the tests failed:", then each failed test with its failure text, the expectation that failed or the issue recorded, which `test.sh` reads from the run's result bundle, since the log of a parallel run names the test and never why. It gives every failure of each test, and for a test with arguments, the argument each one is of, as `, with <argument>` after the test. Where each one was recorded is in the bundle the log names under "Test session results":
 
 ```bash
 xcrun xcresulttool get test-results tests --path <the .xcresult the log names>

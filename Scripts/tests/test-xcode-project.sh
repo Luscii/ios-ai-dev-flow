@@ -149,7 +149,9 @@ case "\$1" in
     esac
     ;;
   xcresulttool)
-    if [ "\$3" = test-results ]; then
+    if [ "\$3 \$4" = "test-results tests" ]; then
+      cat "$TMP/tests.json"
+    elif [ "\$3" = test-results ]; then
       cat "$TMP/failures.json"
     else
       cat "$TMP/warnings.json" 2> /dev/null || echo '{"warnings": []}'
@@ -307,7 +309,8 @@ expect "test.sh runs the app's scheme in Debug on its test simulator, in the sch
   && ! grep -q "^xcrun xcresulttool" "$TMP/calls.log" && ! grep -qF "Why the tests failed" "$TMP/output"'
 
 # A failing run says why each test failed, from the result bundle xcodebuild left in the checkout's DerivedData,
-# which stays where its log names it. An earlier run's bundle is never read
+# which stays where its log names it. An earlier run's bundle is never read. The bundle's tree of tests has every
+# issue of a test, and its summary the first one only, which is all there is for a test the tree has no message for
 LOGS="$TMP/home/Library/Developer/Xcode/DerivedData/Lantern-tests/Logs/Test"
 mkdir -p "$LOGS/Test-earlier.xcresult"
 touch -t 202601010000 "$LOGS/Test-earlier.xcresult"
@@ -319,25 +322,37 @@ cat > "$TMP/failures.json" <<'EOF'
    "failureText": "Expectation failed: problems.isEmpty\nproblems → [\"The wick is wet\"]"},
   {"testName": "testOld()", "testIdentifierString": "OldTests/testOld()", "failureText": "Issue recorded: No oil"}]}
 EOF
+cat > "$TMP/tests.json" <<'EOF'
+{"testNodes": [{"nodeType": "Test Plan", "name": "Lantern", "result": "Failed", "children": [
+  {"nodeType": "Test Suite", "name": "LampTests", "result": "Failed", "children": [
+    {"nodeType": "Test Case", "name": "The lamp lights", "nodeIdentifier": "LampTests/`The lamp lights`()",
+     "result": "Failed", "children": [
+      {"nodeType": "Failure Message", "name": "Expectation failed: problems.isEmpty\nproblems → [\"The wick is wet\"]"},
+      {"nodeType": "Failure Message", "name": "Issue recorded: The glass is black"}]}]},
+  {"nodeType": "Test Suite", "name": "OldTests", "result": "Failed", "children": [
+    {"nodeType": "Test Case", "name": "testOld()", "nodeIdentifier": "OldTests/testOld()", "result": "Failed"}]}]}]}
+EOF
 why_failed() {
-  grep -A4 -xF "Why the tests failed:" "$TMP/output"
+  grep -A5 -xF "Why the tests failed:" "$TMP/output"
 }
 WHY='Why the tests failed:
   LampTests/`The lamp lights`(): Expectation failed: problems.isEmpty
     problems → ["The wick is wet"]
+  LampTests/`The lamp lights`(): Issue recorded: The glass is black
   OldTests/testOld(): Issue recorded: No oil'
 echo "$LOGS/Test-this-run.xcresult" > "$TMP/test-fails"
 run test.sh
-expect "A failing test.sh prints each failed test with its failure text, before its last line" \
-  '[ "$status" -eq 65 ] && [ "$(why_failed | head -n 4)" = "$WHY" ] \
+expect "A failing test.sh prints each failed test with every issue's text, before its last line" \
+  '[ "$status" -eq 65 ] && [ "$(why_failed | head -n 5)" = "$WHY" ] \
   && why_failed | tail -n 1 | grep -qF "Tests failed (exit code: 65)" \
+  && called "xcrun xcresulttool get test-results tests --path $LOGS/Test-this-run\.xcresult" \
   && called "xcrun xcresulttool get test-results summary --path $LOGS/Test-this-run\.xcresult" \
-  && [ "$(grep -c "^xcrun xcresulttool" "$TMP/calls.log")" -eq 1 ] && [ -d "$LOGS/Test-this-run.xcresult" ]'
+  && [ "$(grep -c "^xcrun xcresulttool" "$TMP/calls.log")" -eq 2 ] && [ -d "$LOGS/Test-this-run.xcresult" ]'
 mv "$TMP/bin/xcbeautify" "$TMP/xcbeautify"
 PATH="/usr/bin:/bin:/usr/sbin:/sbin" run test.sh
 mv "$TMP/xcbeautify" "$TMP/bin/xcbeautify"
 expect "It prints them without xcbeautify too" \
-  '[ "$status" -eq 65 ] && grep -qF "xcbeautify not found" "$TMP/output" && [ "$(why_failed | head -n 4)" = "$WHY" ]'
+  '[ "$status" -eq 65 ] && grep -qF "xcbeautify not found" "$TMP/output" && [ "$(why_failed | head -n 5)" = "$WHY" ]'
 rm -rf "$LOGS/Test-this-run.xcresult"
 : > "$TMP/test-fails"
 run test.sh
