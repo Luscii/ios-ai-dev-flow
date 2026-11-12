@@ -481,7 +481,7 @@ struct BuildFailureTests {
     let fixture = Fixture()
     let arguments = [
       "xcodebuild", "-scheme", "Summit Dev", "-configuration", "Debug(Dev)", "-destination",
-      "platform=iOS Simulator,name=Javier's iPhone", "PRICE=$HOME & more", "", "a\\b*?", "-derivedDataPath",
+      "platform=iOS Simulator,name=Someone's iPhone", "PRICE=$HOME & more", "", "a\\b*?", "-derivedDataPath",
       "/tmp/gate-1",
     ]
     let line = Xcode.line(of: arguments)
