@@ -19,14 +19,24 @@ extension TaskState {
     coverage: JSON,
   ) {
     let stamp = now
-    // The ticket's change the run hands off, which its answer clears
-    let ticket = json["ticketPending"]["revision"]
     updateReview(reviewID) { review in
       review["runs"].append([
         "run": .int(run), "candidate": .string(candidate), "started": .string(stamp), "status": "running",
         "design": design["version"], "handoff": .string(handoff), "result": .string(result), "log": .string(log),
-        "coverage": coverage, "ticket": ticket,
+        "coverage": coverage,
       ])
+    }
+  }
+
+  /// The revision of the ticket's change the run's handoff listed, read with the handoff, which the run's answer
+  /// clears: a change taken after the handoff was written waits for the next review
+  public mutating func recordRunTicket(reviewID: Int, run: Int, revision: JSON) {
+    updateReview(reviewID) { review in
+      var runs = review["runs"].elements
+      if let index = runs.lastIndex(where: { $0["run"].int == run }) {
+        runs[index]["ticket"] = revision
+      }
+      review["runs"] = .array(runs)
     }
   }
 

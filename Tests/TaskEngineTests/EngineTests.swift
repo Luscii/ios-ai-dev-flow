@@ -1603,11 +1603,14 @@ struct TicketChangeTests {
     state.recordTicketScope(sha, change: (by: "task.sh ticket", reason: reason, diff: "/tmp/\(sha).diff"))
   }
 
-  static func run(_ state: inout TaskState, _ run: Int) {
+  /// A run of review 1, whose handoff listed the change of that revision, the one pending now by default
+  static func run(_ state: inout TaskState, _ run: Int, handedOff: JSON? = nil) {
+    let revision = handedOff ?? state.json["ticketPending"]["revision"]
     state.startRun(
       reviewID: 1, run: run, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md",
       result: "/tmp/run-\(run).md", log: "/tmp/run-\(run).log", coverage: .null,
     )
+    state.recordRunTicket(reviewID: 1, run: run, revision: revision)
   }
 
   /// A routine task whose candidate 1 the code review accepted, with S7 still active
@@ -1645,6 +1648,20 @@ struct TicketChangeTests {
     #expect(try Self.next(state)["step"] == "review")
   }
 
+  @Test func `s 7 doesn't complete from an earlier review while a change waits for its review`() throws {
+    var state = try Self.reviewed()
+    Self.change(&state, "s2", "A typo")
+    #expect(
+      throws: TaskError(
+        "The ticket's note changed at S7 (task.sh ticket: A typo), and no review has read it. Run flow.sh: its S7 review reads the change"
+      )
+    ) {
+      try state.setStage(
+        "S7", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: ["d1"],
+      )
+    }
+  }
+
   @Test func `the final gate refuses while a change waits for its review`() throws {
     var state = try Self.reviewed()
     for (stage, status) in [("S7", "completed"), ("S8", "active")] {
@@ -1669,8 +1686,10 @@ struct TicketChangeTests {
     state.recordTicketScope("s1", change: nil)
     Self.change(&state, "s2", "First")
     state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: nil)
-    Self.run(&state, 1)
+    // The second change comes after the handoff was written and before the run started
+    let handedOff = state.json["ticketPending"]["revision"]
     Self.change(&state, "s3", "Second")
+    Self.run(&state, 1, handedOff: handedOff)
     #expect(state.json["ticketPending"]["at"] == state.json["events"].elements.last?["at"])
     try state.reviewed(reviewID: 1, run: 1, answer: ReviewedTests.answer)
     #expect(state.json["ticketPending"]["revision"] == 2)

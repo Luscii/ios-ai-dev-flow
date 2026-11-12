@@ -366,7 +366,7 @@ struct Review {
       try diff.stdout.write(toFile: since, atomically: true, encoding: .utf8)
     }
     let handoff = "\(directory)/handoff.md"
-    try writeHandoff(to: handoff, since: since)
+    let ticket = try writeHandoff(to: handoff, since: since)
 
     // The answer's shape, written beside the handoff for the reviewer's tool to read
     let schema = "\(directory)/\(type)-review.schema.json"
@@ -413,6 +413,7 @@ struct Review {
         log: logPath,
         coverage: coverageRecord,
       )
+      $0.recordRunTicket(reviewID: reviewID, run: run, revision: ticket)
     }
 
     Log.step(
@@ -601,8 +602,9 @@ struct Review {
     try task.update { try $0.ask(stage: stage, review: reviewID, questions: questions) }
   }
 
-  /// The handoff is everything the reviewer knows about the task: it shares no memory with the session
-  func writeHandoff(to path: String, since: String) throws {
+  /// The handoff is everything the reviewer knows about the task: it shares no memory with the session. Gives the
+  /// revision of the ticket's change it lists last, which the run's answer clears
+  func writeHandoff(to path: String, since: String) throws -> JSON {
     let state = try task.load()
     var lines: [String] = []
     lines.append("# The \(type) review of \(task.name) (review \(reviewID), run \(run))")
@@ -784,6 +786,7 @@ struct Review {
       }
     }
     try (lines.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    return state.json["ticketPending"]["revision"]
   }
 
   /// The reviewer's command line: each adapter gets the reviewer's model and effort, read-only access, and no way

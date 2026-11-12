@@ -882,8 +882,9 @@ pace_note() {
 pace_note "The splits show the pace"
 flow_from claude start --model claude-opus-5-5 --effort high --ticket "$NOTE" > /dev/null
 TASK_DIR="$REPO/.dev/tasks/chore-race-screen"
+COPY="$TASK_DIR/ticket-scope/$(state '.ticketSha' | cut -c1-16).md"
 expect "The start records the note's scope, less its Comments, and keeps a copy" test "$(state '.ticketSha')" != "null" \
-  -a -n "$(grep -F "The splits show the pace" "$TASK_DIR/ticket-scope.md")" -a -z "$(grep -F "Comments" "$TASK_DIR/ticket-scope.md")"
+  -a -n "$(grep -F "The splits show the pace" "$COPY")" -a -z "$(grep -F "Comments" "$COPY")"
 pace_note "The splits show the pace" 200 $'\n### 2026-11-12 — Progress\n\nThe session wrote here.\n'
 output="$(flow_from claude)"
 status=$?
@@ -930,6 +931,16 @@ output="$(task ticket --reason "A typo")"
 status=$?
 expect "and task.sh ticket says no note is there" test "$status" -eq 1 -a -n "$(grep -F "No note is at $NOTE" <<< "$output")"
 mv "$NOTE.moved" "$NOTE"
+# A command refused after it read the note leaves the copy the task took, so the next change's diff still shows it
+pace_note "The splits show the pace and the gap, in seconds"
+output="$(task classify routine --reason "Again")"
+status=$?
+expect "A classification refused at S4 takes nothing" test "$status" -eq 1 \
+  -a "$(state '[.events[] | select(.event == "ticket")] | length')" = "1"
+task ticket --reason "Says the unit the criterion meant" > /dev/null
+expect "and the change taken next has its edit in its diff" \
+  test -n "$(grep -Fx -- "+- [ ] The splits show the pace and the gap, in seconds" "$(state '.events[-1].diff')")" \
+  -a "$(state '.events[-1].by')" = "task.sh ticket" -a "$(state '.stages[3].status')" = "active"
 commit "// the splits"
 task stage S4 completed > /dev/null
 flow_from claude > /dev/null
@@ -938,12 +949,12 @@ flow_from claude > /dev/null
 REVIEWS="$(grep -c "^exec" "$TMP/calls.log")"
 expect "The first review reads the change the classification took, with its diff" test "$(state '.stages[7].status')" = "completed" \
   -a -n "$(grep -F "The ticket's note changed at S1, taken by classify: A fix on an established pattern. Its diff: .dev/tasks/chore-race-screen/ticket-changes/2.diff" "$(state '.reviews[-1].runs[-1].handoff')")"
-pace_note "The splits show the pace and the gap between runners"
+pace_note "The splits show the pace and the gap, in seconds, between runners"
 output="$(task ticket --reason "Names who the gap is between, as the criterion meant")"
 status=$?
 expect "task.sh ticket after S7's review takes the change and returns to S7, clearing S8" test "$status" -eq 0 \
   -a "$(state '.stages[6].status')" = "active" -a "$(state '.stages[7].status')" = "pending" \
-  -a "$(state '.ticketPending.revision')" = "2"
+  -a "$(state '.ticketPending.revision')" = "3"
 output="$(flow_from claude)"
 status=$?
 expect "The next run rechecks the same candidate, targeted on the change, and the review clears it" test "$status" -eq 0 \

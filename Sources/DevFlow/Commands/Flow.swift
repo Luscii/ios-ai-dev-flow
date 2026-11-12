@@ -404,7 +404,7 @@ public enum FlowCommand {
     }
 
     let stopped = state.json["events"].elements.last { $0["event"] == "ticket-stop" && $0["sha"].string == sha }
-    let diff = try stopped?["diff"].string ?? task.ticketDiff(to: scope)
+    let diff = try stopped?["diff"].string ?? task.ticketDiff(from: recorded, to: scope)
     try task.update { $0.recordTicketStop(sha: sha, diff: diff) }
     let what =
       state.currentStage == "S1"
