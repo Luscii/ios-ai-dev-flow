@@ -86,11 +86,14 @@ The hard rules:
 - Fix the local review's findings without waiting to be asked: Critical and High
   always, Medium unless the developer accepts its risk. Low ones wait, listed in the
   report. Ask the developer before rejecting a finding, accepting a risk, or a fix
-  beyond the ticket, and record the answer (`task.sh decide`). A fix goes back
-  through S4–S7 (`task.sh back S4`) as a new candidate the reviewer rechecks, with
-  new captures if it changes what a screen shows. Run at most two rounds of fixes
-  on your own: if the third review still needs action, stop and show the developer
-  what's left.
+  beyond the ticket, and record the answer (`task.sh decide`). Ask them too, whatever
+  the finding's severity, before a fix that is a choice between behaviours of the
+  product, with accepting its risk as one of the options: the fix they choose goes in
+  the return's `--reason`, and in a file the recheck reads (`flow.sh --context`). A
+  fix goes back through S4–S7 (`task.sh back S4`) as a new candidate the reviewer
+  rechecks, with new captures if it changes what a screen shows. Run at most two
+  rounds of fixes on your own: if the third review still needs action, stop and
+  show the developer what's left.
 - A change the developer asks for at S9 that is exactly what they asked goes back with
   `task.sh back S4 --by developer --reason <what they asked>`: it runs the checks and
   gets new captures if visual, and its candidate passes S7 without the reviewer,
