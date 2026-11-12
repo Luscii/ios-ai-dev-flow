@@ -2,7 +2,7 @@
 
 This repository is a private fork of dev-flow. It adds the options below, for a project that shares its repository with people who don't use the flow. Each one is off when left out, so a project that sets none behaves as it does on upstream dev-flow.
 
-The fork makes no releases and keeps no changelog of its own: a project pins it by commit, and this file is where its options are documented.
+The fork makes no releases and keeps no changelog of its own: a project pins it by commit, and this file is where its options are documented, along with how it takes upstream's releases.
 
 ## In `.dev/.env`
 
@@ -178,3 +178,31 @@ Install doesn't link the named skills, so the project's own folder of that name 
 - **Install**, in a private layer, runs by the main checkout's bootstrap, copied in as `Scripts/dev`: `./Scripts/dev install`. A worktree the sync gave no `Scripts/Tool/Package.swift` stops there, with the fix.
 - **Generate** is the command this key gives, run with `bash -c` in the worktree, in place of `Scripts/generate.sh --auto`.
 - **A branch with commits of its own**, which `flow.sh start` refuses, is told this same setup to run before its start: `./Scripts/dev install` in a private layer, and this command.
+
+## Syncing upstream
+
+The fork takes upstream's releases when the developer asks, one release per PR, merged as a merge commit. The clone keeps upstream as a remote it only fetches from:
+
+```bash
+git remote add upstream git@github.com:<owner>/dev-flow.git
+git remote set-url --push upstream DISABLE
+```
+
+A sync goes through the flow like a ticket, with these steps in order:
+
+1. **Fetch the release**: `git fetch upstream --tags`, then read its `CHANGELOG.md` entry, its Migration included. A sync merges a version's tag, so the fork is always on a release that upstream reviewed and tagged. That tag is `upstream/main`'s head when nothing has merged there since the release.
+2. **Make the worktree**: `./Scripts/wt.sh new chore/sync-upstream-<version>`, with `-` for each `.` in the version, as in `chore/sync-upstream-3-7-0`.
+3. **Merge without committing**: `git -C <worktree> merge --no-ff --no-commit <version>`. Resolve each conflict so the fork's options keep working, and with no option set, the behavior stays upstream's. Then `git add` the resolutions. `--no-commit` stops the merge before its commit even when nothing conflicts, so the worktree's `HEAD` stays at `origin/main`, which is the only `HEAD` the start takes.
+4. **Start the task** with the merge staged: `flow.sh start --model <id> --no-ticket --context <note>`. The note goes outside the worktree and names the version, the conflicts and how each is resolved. `MERGE_HEAD` keeps the merge in progress until S4 commits it. The start also refuses a `.dev/config.json` that differs from HEAD's, because a task keeps the config it starts with. So when the release changes the config, copy the merged one outside the worktree first, put HEAD's back with `git -C <worktree> checkout HEAD -- .dev/config.json`, and start. Then copy the merged config back and `git add` it. The merge stays in progress throughout, and the release's config applies to tasks started after the sync merges.
+5. **Classify it as design**, with the risks the changes show: `task.sh classify routine` refuses and names them, as it did with `config`, `contracts` and `modules` for 3.7.0. Upstream brings real logic, so `--logic-unchanged` doesn't fit.
+6. **Design it (S2–S3)**: the design is the merge's conflict resolutions, and the architecture review checks them.
+7. **Commit the merge (S4)**: `git commit` makes the merge commit, with the fork's `main` and the release as its parents. A test for a resolution goes in the same commit or after it.
+8. **Have the developer approve the size** before the candidate: they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh` in the worktree themselves. A sync counts upstream's added lines, so it nearly always passes the limit, and only the developer approves that.
+9. **Record the candidate** with `task.sh candidate --no-ui --reason <why> --no-changelog-reason <why>`, since the fork makes no releases and keeps no `Changes/` file. When the release changed the flow page, it also takes `--no-ui-reason <what the page shows that changed>`.
+10. **Publish, and merge as a merge commit**: the PR's body says so, and the developer picks "Create a merge commit" on GitHub. A squash would leave the fork's `main` without upstream's commits, so the next sync would have no common history to merge from, and every file both sides changed would conflict again.
+11. **Push upstream's tags before `merged.sh`**: `git push origin <version>`, for each upstream version since the last sync. In the framework's own checkout, S10 tags the merge commit with the first version `CHANGELOG.md` names, unless `origin` already has that tag. Without the push, it would tag the fork's merge commit with upstream's version, or refuse when the clone has fetched upstream's tag. With the push, it finds the version tagged and tags nothing.
+12. **Review the run and record the merge**, as for any PR: the `run-review` skill, then `./Scripts/merged.sh`.
+13. **Move the project's pin**, in each project on the fork, in the order the release's Migration gives (see [Pinning the fork](#pinning-the-fork)):
+    - First, run the Migration's steps that must happen on the version before, such as copying a removed skill while its link still resolves.
+    - Then edit the commit in `Scripts/Tool/Package.swift` to the merge commit, together with any code or config edits the new version needs before it builds, and run `./Scripts/dev install`.
+    - Then do the rest of the Migration, and finish with `./Scripts/doctor.sh`.
