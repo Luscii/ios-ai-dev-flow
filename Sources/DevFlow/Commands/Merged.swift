@@ -55,7 +55,8 @@ public enum MergedCommand {
         )
       } else if ctx.gitOutput(["merge-base", "--is-ancestor", current, head]).succeeded == false,
         // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of them
-        holds(current, in: head, ctx) == false
+        holds(current, in: head, pushed: state.json["publications"].elements.compactMap { $0["commit"].string }, ctx)
+          == false
       {
         problems.append(
           "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer what becomes of them"
@@ -142,12 +143,14 @@ public enum MergedCommand {
     """
 
   /// Whether the head holds everything the branch has past their merge base: the branch's commits replayed on the
-  /// head in memory, one by one, each as its change from its first parent, leave the head's tree as it is. A commit
-  /// that restores what the head deleted, or re-applies one it reverted, changes it, though a merge of the two would
-  /// cancel it and git cherry take it for the head's patch. A git that fails, or a replay that conflicts, holds nothing
-  static func holds(_ branch: String, in head: String, _ ctx: Context) -> Bool {
+  /// head in memory, one by one, each as its change from its first parent, leave the head's tree as it is. Those
+  /// publish.sh pushed are left out, which the head holds as their copies once GitHub rebased it, and replaying them
+  /// again would conflict with a later edit of the same lines. A commit that restores what the head deleted, or
+  /// re-applies one it reverted, changes it, though a merge of the two would cancel it and git cherry take it for the
+  /// head's patch. A git that fails, or a replay that conflicts, holds nothing
+  static func holds(_ branch: String, in head: String, pushed: [String], _ ctx: Context) -> Bool {
     guard let original = ctx.git(["rev-parse", "\(head)^{tree}"]),
-      let commits = ctx.git(["rev-list", "--reverse", "--first-parent", "\(head)..\(branch)"])
+      let commits = ctx.git(["rev-list", "--reverse", "--first-parent", branch, "--not", head] + pushed)
     else {
       return false
     }
