@@ -175,9 +175,12 @@ hard rules:
   and a dated decision for the process doc's History goes under a `## History`
   line, as `- **YYYY-MM-DD**: <the decision>`. `task.sh candidate` refuses a
   branch that doesn't add its file, unless `--no-changelog-reason <why>` says why
-  it needs none. A branch that adds it updates what `README.md` and the flow page
-  say of its change: the candidate refuses one that changes neither, unless
-  `--no-pages-reason <why>` says why neither describes what it changed.
+  it needs none, and one that deletes another PR's, unless it says why, as that
+  PR's revert does. A PR that replaces what an unreleased entry says edits that
+  entry, which the candidate reads as the release does. A branch that adds its
+  file updates what `README.md` and the flow page say of its change: the
+  candidate refuses one that changes neither, unless `--no-pages-reason <why>`
+  says why neither describes what it changed.
 - A release's PR gathers the files with `./Scripts/changes.sh release` on its
   branch: it names the version from the largest kind, writes the entries under it
   in `CHANGELOG.md` in the order their PRs merged, with their migrations after them,
@@ -186,9 +189,10 @@ hard rules:
   checks. Between the release PR's candidate and its merge, the developer merges no
   other PR. If one merges anyway, the release goes back to S4: revert its commits,
   merge `origin/main`, run `changes.sh release` again, and write the intro and the
-  pin again. The release runs no release checklist (S11–S12): its version is its
-  tag, which `merged.sh` makes on the merge, and its PR's run is reviewed at the
-  merge, as a ticket's is.
+  pin again. `task.sh candidate` and `publish.sh` refuse the release until then,
+  and `merged.sh` tags no merge that holds a `Changes/` file. The release runs no
+  release checklist (S11–S12): its version is its tag, which `merged.sh` makes on
+  the merge, and its PR's run is reviewed at the merge, as a ticket's is.
 
 ## Commands
 

@@ -43,9 +43,10 @@ case "\$*" in
     if [ "\$(wc -l < "$TMP/fake/pr-heads")" -gt 1 ]; then sed -i '' 1d "$TMP/fake/pr-heads"; fi
     ;;
   *markFileAsViewed*)
+    echo "\$*" >> "$TMP/marks.log"
     [ -e "$TMP/fake/tick-fails" ] && exit 1
     for arg in "\$@"; do
-      case "\$arg" in path=*) echo "\${arg#path=}" >> "$TMP/ticked.log" ;; esac
+      case "\$arg" in p[0-9]*=*) echo "\${arg#*=}" >> "$TMP/ticked.log" ;; esac
     done
     ;;
   *)
@@ -58,7 +59,7 @@ chmod +x "$TMP/bin/"*
 
 # reset_fakes: a PR at the stand-in's commit, whose files are one of each kind
 reset_fakes() {
-  rm -f "$TMP/calls.log" "$TMP/ticked.log" "$TMP/fake/tick-fails" "$TMP/fake/fails"
+  rm -f "$TMP/calls.log" "$TMP/marks.log" "$TMP/ticked.log" "$TMP/fake/tick-fails" "$TMP/fake/fails"
   echo "$HEAD_SHA" > "$TMP/fake/pr-heads"
   cat > "$TMP/fake/files.json" <<'JSON'
 {"data": {"repository": {"pullRequest": {"id": "PR_kwDO", "files": {"nodes": [
@@ -96,16 +97,17 @@ fail() {
 }
 
 # A PR with one file of each kind: it ticks the uncounted files, and leaves the logic, the infrastructure,
-# the development process, and the file already ticked
+# the development process, and the file already ticked, in one call that marks each file
 reset_fakes
 output="$(mark_viewed 67)"
 status=$?
 ticked="$(cat "$TMP/ticked.log" 2>/dev/null)"
-if [ "$status" -eq 0 ] && [ "$ticked" = "$EXPECTED_TICKS" ] \
+if [ "$status" -eq 0 ] && [ "$ticked" = "$EXPECTED_TICKS" ] && [ "$(wc -l < "$TMP/marks.log" | tr -d ' ')" = "1" ] \
+  && grep -qF 'f3: markFileAsViewed(input: {pullRequestId: $id, path: $p3})' "$TMP/marks.log" \
   && grep -q "ticked 4 files as viewed, leaving 4 of logic and infrastructure" <<< "$output"; then
-  pass "It ticks the uncounted files that aren't ticked yet"
+  pass "It ticks the uncounted files that aren't ticked yet, in one call"
 else
-  fail "It ticks the uncounted files that aren't ticked yet" "exit $status, ticked:
+  fail "It ticks the uncounted files that aren't ticked yet, in one call" "exit $status, ticked:
 $ticked
 $output"
 fi

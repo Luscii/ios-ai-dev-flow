@@ -17,12 +17,13 @@ extension Context {
       environment[name] = value
     }
     // Whatever the developer's git config says, the output keeps the shape every reader below parses: no colors,
-    // color.diff's included, which color.ui doesn't override, and a patch's a/ and b/ prefixes. A diff's or a log's
-    // paths are from the folder git runs in, as ls-files' and the config's patterns are, leaving out what's outside
-    // it: the project's own, where the project is a subfolder of its repository, and the same at its top
+    // color.diff's included, which color.ui doesn't override, a patch's a/ and b/ prefixes, and no signature's check
+    // in a log. A diff's or a log's paths are from the folder git runs in, as ls-files' and the config's patterns
+    // are, leaving out what's outside it: the project's own, where the project is a subfolder of its repository,
+    // and the same at its top
     let shape = [
       "-c", "color.ui=never", "-c", "color.diff=never", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
-      "-c", "diff.relative=true",
+      "-c", "diff.relative=true", "-c", "log.showSignature=false",
     ]
     return Shell.capture(
       ["git"] + shape + arguments, in: directory ?? root, environment: environment, errorOutput: errorOutput,

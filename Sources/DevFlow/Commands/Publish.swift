@@ -92,8 +92,12 @@ public enum PublishCommand {
       problems += PublishLint.title(current.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
     }
     try refuse(problems)
-    // A branch that doesn't merge cleanly into origin/main is neither pushed nor published
+    // A branch that doesn't merge cleanly into origin/main is neither pushed nor published, nor is a release whose
+    // merge with it holds a changelog file the release didn't gather
     try ctx.requireMergeable()
+    if ctx.isFramework {
+      try ChangesCommand.requireGathered(ctx)
+    }
     // Nor is a size past the limit the developer hasn't approved. Their own run with PR_SIZE_OVERRIDE records the
     // approval on the task, so the state is read again, for the report to show it
     let size = try PRSizeCommand.check(ctx, commit: commit)
@@ -317,7 +321,12 @@ public enum PublishCommand {
       )
     }
     if published.succeeded == false {
-      throw Failure("PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it.")
+      let options = screenshots.lazy.map { "--screenshot '\($0.replacing("'", with: #"'\''"#))'" }.joined(
+        separator: " "
+      )
+      throw Failure(
+        "PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it\(options.isEmpty ? "" : ", with the same --screenshot options: \(options)")."
+      )
     }
     if let unviewed {
       FlowCommand.report(unviewed)

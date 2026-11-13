@@ -1013,8 +1013,8 @@ rm -r "$REPO/Scripts/Tool"
 git -C "$REPO" reset --quiet --hard "$setup_head"
 
 # In the framework's own checkout, the branch adds its changelog entry, Changes/<branch>.md, which the candidate
-# reads as the release does, or says why it needs none. A release's branch, which deletes files and whose merge with
-# origin/main leaves none, needs none. The stand-in is the framework's while it has Sources/DevFlow/Tool.swift, and
+# reads as the release does, or says why it needs none. A release's branch, whose CHANGELOG.md names another first
+# version than its base's, needs none. The stand-in is the framework's while it has Sources/DevFlow/Tool.swift, and
 # these cases leave the branch and origin/main as they found them
 case_head="$(git -C "$REPO" rev-parse HEAD)"
 old_main="$(git -C "$REPO" rev-parse origin/main)"
@@ -1103,25 +1103,84 @@ output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
 expect "A branch that adds its entry and changes a page passes, with no reason recorded" \
   test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null" -a "$(state '.candidates[0].pages')" = "null"
-# Two other PRs' files reach origin/main, and the branch takes them in. Deleting one of them, with its own file, is
-# no release; deleting both is
+# Two other PRs' files reach origin/main, and the branch takes them in. Deleting one, a rename included, is refused
+# whether or not the branch adds its own file, naming the checkout that puts it back, unless the reason says why it
+# goes, as a revert of that PR does
 on_main feat-other.md 'Kind: patch\n\n- Other\n' fix-more.md 'Kind: patch\n\n- More\n'
-git -C "$REPO" rm --quiet Changes/feat-other.md Changes/chore-race-screen.md
-git_commit "Gather one"
+git -C "$REPO" mv Changes/feat-other.md Changes/feat-renamed.md
+git_commit "Rename another PR's file"
 reset
 at_s6
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
-expect "A branch that deletes another PR's file but leaves one is no release, and needs its entry" \
-  test "$status" -eq 1 -a -n "$(grep -F "This branch adds no changelog entry" <<< "$output")"
-git -C "$REPO" rm --quiet Changes/fix-more.md
+expect "A branch that renames another PR's waiting file is refused with its own entry, naming the checkout that puts it back" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "This branch deletes another PR's entry waiting for the release, Changes/feat-other.md: git checkout $(git -C "$REPO" rev-parse origin/main) -- Changes/feat-other.md puts it back" <<< "$output")" \
+  -a -n "$(grep -F -- "Or say why, as a revert of that PR does: --no-changelog-reason <why>" <<< "$output")"
+output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "It reverts feat/other")"
+status=$?
+expect "--no-changelog-reason says why it goes, beside the branch's own entry, and the candidate records it" \
+  test "$status" -eq 0 -a "$(state '.candidates[0].changelog.reason')" = "It reverts feat/other"
+# An edit of another PR's entry, as a PR that replaces what it says makes, is taken, and read as the release reads it
+git -C "$REPO" mv Changes/feat-renamed.md Changes/feat-other.md
+printf 'Kind: patch\n\n- Other, as a later PR says it\n' > "$REPO/Changes/feat-other.md"
+git_commit "Edit another PR's entry"
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A branch's edit of another PR's entry is taken" test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null"
+printf -- '- Other, with no kind\n' > "$REPO/Changes/feat-other.md"
+git_commit "Break another PR's entry"
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "and read as the release reads it" test "$status" -eq 1 \
+  -a -n "$(grep -F "Changes/feat-other.md names no kind on its first line" <<< "$output")"
+printf 'Kind: patch\n\n- Other\n' > "$REPO/Changes/feat-other.md"
+git_commit "Restore another PR's entry"
+# Deleting every file is no release while CHANGELOG.md names the base's version: a release names its own
+git -C "$REPO" rm --quiet Changes/feat-other.md Changes/fix-more.md Changes/chore-race-screen.md
 git_commit "Gather all"
 reset
 at_s6
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
-expect "A release's branch, which deletes every file and whose merge with origin/main leaves none, needs none" \
+expect "A branch that deletes every file, its changelog naming no other version, is no release" test "$status" -eq 1 \
+  -a -n "$(grep -F "This branch deletes other PRs' entries waiting for the release, Changes/feat-other.md, Changes/fix-more.md:" <<< "$output")"
+printf '# Changelog\n\n## 1.1.0\n\n- Other\n- More\n' > "$REPO/CHANGELOG.md"
+git_commit "Release 1.1.0"
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A release's branch, whose changelog names another first version than its base's, needs no entry" \
   test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null"
+# A PR merges its file into origin/main after the release gathered the others: publish.sh, after its fetch, and the
+# candidate refuse the release, --no-changelog-reason or not, naming the file and AGENTS.md's remedy
+git -C "$REPO" checkout --quiet -B others origin/main
+printf 'Kind: patch\n\n- Later\n' > "$REPO/Changes/fix-later.md"
+git_commit "A later PR's entry"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" checkout --quiet chore/race-screen
+git -C "$REPO" branch --quiet -D others
+remedy="This release's merge with origin/main holds Changes/fix-later.md, which a PR merged after the release gathered the others. Revert the release's commits, merge origin/main, run ./Scripts/changes.sh release again, then write the version's intro and its pin in Templates/Tool/Package.swift again"
+output="$(publish)"
+status=$?
+expect "publish.sh refuses a release whose merge with origin/main holds a file, after its fetch" test "$status" -eq 1 \
+  -a -n "$(grep -F "$remedy" <<< "$output")"
+for reason in "" "Only a suite changed"; do
+  reset
+  at_s6
+  output="$(task candidate --no-ui --reason "Only the store changed" ${reason:+--no-changelog-reason "$reason"})"
+  status=$?
+  expect "and so does its candidate, naming the file and the remedy${reason:+, with --no-changelog-reason}" \
+    test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" -a -n "$(grep -F "$remedy" <<< "$output")"
+done
+git -C "$REPO" rm --quiet CHANGELOG.md
+git -C "$REPO" checkout --quiet origin/main -- Changes/feat-other.md Changes/fix-more.md
+git_commit "No release, and the other PRs' files back"
 # An earlier PR of this branch's name left its file waiting on origin/main: the branch can't add its own, nor pass
 # by changing that one, which would lose its entry
 on_main chore-race-screen.md 'Kind: patch\n\n- An earlier PR of this name\n'
@@ -1848,6 +1907,51 @@ for edit in '.size.tests = "^(AlphaKit|BetaKit)/"' '.size.snapshots = "^(AlphaKi
     -a -n "$(grep -F "a substantial change across several Kits, which the classification left out" <<< "$output")"
 done
 
+# A file that moves hides no risk: the changes read it as its old path's deletion and its new one's addition, every
+# line included, and the Kits' detector counts its every line in its new Kit. origin/main holds the files each case
+# moves, and the branch takes them in; the cases leave both as they found them
+reset
+moves_head="$(git -C "$REPO" rev-parse HEAD)"
+moves_main="$(git -C "$REPO" rev-parse origin/main)"
+git -C "$REPO" checkout --quiet -B others origin/main
+change ModelKit/Sources/ModelKit/Models/Race.swift "$(printf '@Model\nfinal class Race {\n  var name = ""\n}')"
+change Sources/DevFlow/Core/Helper.swift "struct Helper {}"
+change AlphaKit/Package.swift "// swift-tools-version: 6.0"
+change BetaKit/Package.swift "// swift-tools-version: 6.0"
+change AlphaKit/Sources/AlphaKit/Shared.swift "$(printf 'let shared%s = 1\n' 1 2 3 4)"
+git_commit "The files the cases move"
+git -C "$REPO" push --quiet origin HEAD:main
+git -C "$REPO" checkout --quiet chore/race-screen
+git -C "$REPO" branch --quiet -D others
+git -C "$REPO" fetch --quiet origin main
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com merge --quiet --no-edit origin/main
+# moved <name> <risk's title> <configure filter> <command>...: a routine task whose S4 the command's move can't complete
+moved() {
+  local name="$1" title="$2"
+  reset
+  configure "$3"
+  task start --model claude-opus-5-5 --effort high > /dev/null
+  task classify routine --reason "A fix on an established pattern" > /dev/null
+  task stage S4 active > /dev/null
+  (cd "$REPO" && eval "$4")
+  output="$(task stage S4 completed)"
+  status=$?
+  expect "$name can't complete S4 as routine" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "active" \
+    -a -n "$(grep -F "The changes show $title, which the classification left out" <<< "$output")"
+  git -C "$REPO" reset --quiet --hard
+}
+moved "A SwiftData model moved out of Models/ and renamed" "a SwiftData schema or migration change" . \
+  'mkdir -p ModelKit/Sources/ModelKit/Entities && git mv ModelKit/Sources/ModelKit/Models/Race.swift ModelKit/Sources/ModelKit/Entities/Event.swift && sed -i "" "s/class Race/class Event/" ModelKit/Sources/ModelKit/Entities/Event.swift'
+moved "A file moved from the engine into the Apple layer" "a change across the engine and the Apple layer" \
+  '.risks.modules = {title: "a change across the engine and the Apple layer", detect: "^Sources/DevFlowApple/[\\s\\S]*^Sources/(DevFlow|TaskEngine)/|^Sources/(DevFlow|TaskEngine)/[\\s\\S]*^Sources/DevFlowApple/"}' \
+  'mkdir -p Sources/DevFlowApple && git mv Sources/DevFlow/Core/Helper.swift Sources/DevFlowApple/Helper.swift'
+moved "A file moved unchanged into another Kit, past the detector's lines" "a substantial change across several Kits" \
+  '.risks.kits.detect = {kits: 2, lines: 3}' \
+  'mkdir -p BetaKit/Sources/BetaKit && git mv AlphaKit/Sources/AlphaKit/Shared.swift BetaKit/Sources/BetaKit/Shared.swift && printf "let gamma%s = 1\n" 1 2 3 4 > AlphaKit/Sources/AlphaKit/Gamma.swift'
+git -C "$REPO" push --quiet --force origin "$moves_main:main"
+git -C "$REPO" fetch --quiet origin main
+git -C "$REPO" checkout --quiet -B chore/race-screen "$moves_head"
+
 # A change inside a public protocol in a package's sources shows a change to a shared service contract
 reset
 task start --model claude-opus-5-5 --effort high > /dev/null
@@ -2013,7 +2117,8 @@ TOOLING="$REPO/.dev/tasks/chore-tooling.json"
 git -C "$REPO" checkout --quiet -b tooling-main origin/main
 change Scripts/Tool/Sources/Engine/Show.swift "let line = state.timingsText(now)"
 printf 'struct Race {}\nlet title = Text("Race")\n' > "$REPO/SummitKit/Sources/SummitKit/Models/Race.swift"
-git -C "$REPO" add -f Scripts/Tool/Sources/Engine/Show.swift
+mkdir -p "$REPO/SummitKit/Sources/SummitKit/Views" && printf 'struct Splits {}\n' > "$REPO/SummitKit/Sources/SummitKit/Views/Splits.swift"
+git -C "$REPO" add -f Scripts/Tool/Sources/Engine/Show.swift SummitKit/Sources/SummitKit/Views/Splits.swift
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -am "An engine, and a race's title"
 git -C "$REPO" push --quiet origin HEAD:main
 git -C "$REPO" checkout --quiet -b chore/tooling
@@ -2044,6 +2149,16 @@ output="$(task candidate --no-ui --reason "Only the flow's tooling changed")"
 status=$?
 expect "but a deleted line elsewhere still does" test "$status" -eq 1 -a "$(jq -r '.candidates | length' "$TOOLING")" = "1" \
   -a -n "$(grep -F 'The changes match ui.detect, so a screen may show them: -let title = Text("Race"). Take' <<< "$output")"
+# A file moved unchanged out of a path ui.detect matches still shows it, by its old path's deletion
+task back S4 --reason "The title stays, and the splits move" > /dev/null
+printf 'struct Race {}\nlet title = Text("Race")\n' > "$REPO/SummitKit/Sources/SummitKit/Models/Race.swift"
+git -C "$REPO" mv SummitKit/Sources/SummitKit/Views/Splits.swift SummitKit/Sources/SummitKit/Models/Splits.swift
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Move the splits"
+to_candidate
+output="$(task candidate --no-ui --reason "Only the flow's tooling changed")"
+status=$?
+expect "and so does a file moved unchanged out of a path it matches" test "$status" -eq 1 \
+  -a -n "$(grep -F "The changes match ui.detect, so a screen may show them: SummitKit/Sources/SummitKit/Views/Splits.swift. Take" <<< "$output")"
 git -C "$REPO" reset --quiet --hard
 git -C "$REPO" checkout --quiet chore/gates
 git -C "$REPO" branch --quiet -D tooling-main chore/tooling

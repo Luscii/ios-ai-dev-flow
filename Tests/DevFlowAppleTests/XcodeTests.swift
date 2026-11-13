@@ -385,10 +385,10 @@ struct PRSizeTests {
     #expect(CountedFiles.isCounted("Kit/Sources/Kit/Resources/prompt-v1.txt", project: plain) == false)
   }
 
-  @Test func `a rename counts only its changed lines, and a binary file none`() {
+  @Test func `a rename counts only its changed lines, with its old path, and a binary file none`() {
     let numstat = "300\t0\tKit/New.swift\0" + "1\t0\t\0Kit/Big.swift\0Kit/Moved.swift\0" + "-\t-\tLogo.png\0"
-    let counts = PRSizeCommand.parse(numstat).map { "\($0.added) \($0.path)" }
-    #expect(counts == ["300 Kit/New.swift", "1 Kit/Moved.swift"])
+    let counts = PRSizeCommand.parse(numstat).map { "\($0.added) \($0.old ?? "-") \($0.path)" }
+    #expect(counts == ["300 - Kit/New.swift", "1 Kit/Big.swift Kit/Moved.swift"])
   }
 
   // MARK: Private

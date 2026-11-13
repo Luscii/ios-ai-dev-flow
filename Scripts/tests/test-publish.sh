@@ -561,9 +561,10 @@ touch "$TMP/fake/attach-fails"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE#The race screen" \
   --ticket "$TMP/template.md")"
 status=$?
-expect "A failed upload saves the PR and leaves its stage active" test "$status" -eq 1 \
+expect "A failed upload saves the PR and leaves its stage active, naming the same screenshots for the next run" \
+  test "$status" -eq 1 \
   -a "$(state '"\(.pr.number) \(.stages[] | select(.id == "PR") | .status)"')" = "151 active" \
-  -a -n "$(grep -F "some screenshots didn't upload" <<< "$output")"
+  -a -n "$(grep -F "some screenshots didn't upload. Run this again to update it, with the same --screenshot options: --screenshot '$CAPTURE#The race screen'." <<< "$output")"
 expect "A failed upload still ticks the viewed files and leaves the review material" \
   test "$(cat "$TMP/viewed.log")" = "151" -a -f "$REPO/.dev/review/151/ticket.md"
 rm "$TMP/fake/attach-fails"

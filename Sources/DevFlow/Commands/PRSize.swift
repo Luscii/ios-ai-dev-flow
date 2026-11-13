@@ -150,8 +150,9 @@ public enum PRSizeCommand {
   }
 
   /// Each counted file the branch changed since it left the base, with its added lines, which count sums: of the
-  /// commit, or of the whole working tree when it's empty. The detector of a substantial change across Kits reads
-  /// them per Kit, by the project of the task's saved config, where the checkout's is the default.
+  /// commit, or of the whole working tree when it's empty. A file moved between two counted paths counts its changed
+  /// lines, and one moved into a counted path from one the size leaves out, such as a test made a source, every line.
+  /// A project given counts by its own rules, in place of those the size reads (sizeProject).
   public static func counted(
     _ ctx: Context, commit: String, base: String = "origin/main", project: Project? = nil,
   ) throws -> [(added: Int, path: String)] {
@@ -182,9 +183,17 @@ public enum PRSizeCommand {
 
     var files: [(added: Int, path: String)] = []
     let project = try project ?? sizeProject(ctx)
-    for (added, path) in parse(numstat.stdout) where CountedFiles.isCounted(path, project: project) {
-      Log.debug("\(added)\t\(path)")
-      files.append((added, path))
+    let counts = { (path: String) in CountedFiles.isCounted(path, project: project) }
+    let changes = parse(numstat.stdout)
+    // A move into what counts from what doesn't counts every line, as the diff without renames counts it
+    var whole: [String: Int] = [:]
+    if changes.contains(where: { $0.old.map(counts) == false && counts($0.path) }) {
+      whole = try wholeLines(ctx, commit: commit, base: base)
+    }
+    for (added, old, path) in changes where counts(path) {
+      let count = old.map(counts) == false ? whole[path] ?? added : added
+      Log.debug("\(count)\t\(path)")
+      files.append((count, path))
     }
     return files
   }
@@ -207,7 +216,9 @@ public enum PRSizeCommand {
     Counted: hand-written Swift, scripts, build and tool config, and the
     development process. Not counted: tests, demo fixtures, generated files,
     frozen model snapshots, localizations, other docs, assets, deleted lines, and
-    unchanged lines of renamed or moved files.
+    unchanged lines of a file moved or renamed between two counted paths. One
+    moved into a counted path from one that isn't, such as out of Tests/, counts
+    every line.
 
     Options:
       -h, --help    Show this help message
@@ -218,6 +229,25 @@ public enum PRSizeCommand {
                                    and pushes pass up to that count
       DEBUG=1                      List the count per file
     """
+
+  /// Each file's added lines since the merge base given, as git's diff without renames counts them, so a moved file
+  /// counts every line at its new path: of the commit, or of the whole working tree when it's empty. The detector
+  /// of a substantial change across Kits reads them per Kit
+  static func wholeLines(_ ctx: Context, commit: String, base: String) throws -> [String: Int] {
+    let numstat: Output? =
+      if commit.isEmpty == false {
+        ctx.gitOutput(["diff", "--numstat", "-z", "--no-renames", base, commit])
+      } else {
+        ctx.withSnapshotIndex { variables in
+          ctx.gitOutput(["diff", "--cached", "--numstat", "-z", "--no-renames", base], variables: variables)
+        }
+      }
+    guard let numstat, numstat.succeeded else {
+      throw Failure("git diff failed, so the PR size can't be counted.")
+    }
+
+    return Dictionary(parse(numstat.stdout).map { ($0.path, $0.added) }) { $1 }
+  }
 
   /// The project whose size rules count: the config the worktree's task started with, as every gate reads it, so a
   /// branch's own edit of its size rules applies from its next task on. The checkout's where there's no task, and
@@ -256,11 +286,11 @@ public enum PRSizeCommand {
       || one.sizeLimit != other.sizeLimit
   }
 
-  /// Added lines per changed file, from git's -z numstat: a rename is "added<TAB>deleted<TAB>" followed by the
-  /// old and new paths as separate fields, so moved files count only their changed lines. Binary files are
-  /// left out.
-  static func parse(_ output: String) -> [(added: Int, path: String)] {
-    var counts: [(Int, String)] = []
+  /// Added lines per changed file, from git's -z numstat, with a moved file's old path: a rename is
+  /// "added<TAB>deleted<TAB>" followed by the old and new paths as separate fields, so moved files count only their
+  /// changed lines. Binary files are left out.
+  static func parse(_ output: String) -> [(added: Int, old: String?, path: String)] {
+    var counts: [(Int, String?, String)] = []
     let records = output.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
     var index = 0
     while index < records.count {
@@ -271,12 +301,14 @@ public enum PRSizeCommand {
       }
 
       var path = fields.count > 2 ? String(fields[2]) : ""
+      var old: String?
       if path.isEmpty, index + 1 < records.count {
+        old = records[index]
         path = records[index + 1]
         index += 2
       }
       if let added = Int(fields[0]), path.isEmpty == false {
-        counts.append((added, path))
+        counts.append((added, old, path))
       }
     }
     return counts
