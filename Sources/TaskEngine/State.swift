@@ -200,12 +200,12 @@ public struct TaskState {
     needsAction.filter { $0["severity"].isIn("Critical", "High") }
   }
 
-  /// Each commit reviewed after the first is a round of fixes: a candidate recorded again on the commit a review
-  /// covered is none
+  /// Each candidate reviewed after the first is a round of fixes, but one recorded again on the commit the review
+  /// before it covered
   public var rounds: Int {
     let candidates = json["candidates"].elements
     let commits = json["reviewed"].elements.compactMap { id in candidates.first { $0["id"] == id }?["commit"].string }
-    return max(Set(commits).count - 1, 0)
+    return zip(commits, commits.dropFirst()).count { $0 != $1 }
   }
 
   /// S7's rounds: two, and one for each the developer grants there

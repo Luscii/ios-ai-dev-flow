@@ -251,13 +251,17 @@ extension TaskState {
 
     case "S7":
       let record = try stage("S7")["review"]
-      // The coverage a run of this candidate saved, so a recheck that stopped resumes without asking again
+      // The coverage a run of this candidate saved, so a recheck that stopped resumes without asking again: a run
+      // started since it was recorded, as one of an earlier candidate on its commit is that candidate's
       let saved =
         json["reviews"]
         .elements
         .filter { $0["type"].string == "code" }
         .flatMap { $0["runs"].elements }
-        .filter { $0["candidate"] == candidate["commit"] && $0["coverage"] != .null }
+        .filter {
+          $0["candidate"] == candidate["commit"] && $0["coverage"] != .null
+            && ($0["started"].string ?? "") >= (candidate["at"].string ?? "")
+        }
         .last?["coverage"] ?? .null
       let reviewed = json["reviewed"].elements
       // A change of the ticket's note no review has had yet passes neither way below: the reviewer reads it first

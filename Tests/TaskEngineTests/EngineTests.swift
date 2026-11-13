@@ -1946,6 +1946,70 @@ struct RoundsTests {
     #expect(state.rounds == 0)
   }
 
+  @Test
+  func `one recorded again on a commit a full recheck covered is targeted, and a run of its own keeps its coverage`()
+    throws
+  {
+    // Candidate 2, abc1234def, was the fix of candidate 1, rechecked in full
+    var state = try GateTests.atS7()
+    let first = state.lastCandidate
+    state.json["candidates"] = .array(
+      ["c1", "abc1234def"].enumerated().map { index, commit in
+        var candidate = first
+        candidate.merge(["id": .int(index + 1), "commit": .string(commit)])
+        return candidate
+      }
+    )
+    state.json["reviewed"] = [1, 2]
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
+    state.startRun(
+      reviewID: 1, run: 1, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
+      log: "/tmp/run-1.log", coverage: ["scope": "full", "reason": "The fix touches the whole screen"],
+    )
+    state.finishRun(reviewID: 1, run: 1, status: "answered", reason: "", reached: true, session: "thread-1")
+    // An hour later, it's recorded again on that commit
+    state = TaskState(json: state.json, now: "2026-10-26T11:00:00Z")
+    try state.back(to: "S6", reason: "The diff changed", fixes: [], by: "")
+    try state.recordCandidate(
+      id: 3, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+      noUI: true, reason: "Only the store changed",
+    )
+    try OrderTests.set(&state, "S7", "active")
+    #expect(
+      try Self.next(state)["coverage"] == [
+        "scope": "targeted", "reason": "Candidate 3 is candidate 2's commit, so its code didn't change",
+      ]
+    )
+    let own: JSON = ["scope": "full", "reason": "The session's choice"]
+    state.startRun(
+      reviewID: 1, run: 2, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-2.md",
+      log: "/tmp/run-2.log", coverage: own,
+    )
+    state.finishRun(
+      reviewID: 1, run: 2, status: "interrupted", reason: "It stopped before answering.", reached: false,
+      session: "thread-1",
+    )
+    #expect(try Self.next(state)["coverage"] == own)
+  }
+
+  @Test func `each change of the reviewed commit is a round, so a, b, a counts two, and a, a, b one`() throws {
+    var state = try GateTests.atS7()
+    let first = state.lastCandidate
+    for (commits, rounds) in [
+      (["A", "B", "A"], 2), (["A", "A", "B"], 1), (["A", "A"], 0), (["A", "B", "C"], 2),
+    ] {
+      state.json["candidates"] = .array(
+        commits.enumerated().map { index, commit in
+          var candidate = first
+          candidate.merge(["id": .int(index + 1), "commit": .string(commit)])
+          return candidate
+        }
+      )
+      state.json["reviewed"] = .array((1...commits.count).map { .int($0) })
+      #expect(state.rounds == rounds)
+    }
+  }
+
   @Test func `what the size leaves out, such as a test a fix adds, doesn't make a recheck full`() throws {
     // Candidate 3 is the fix of candidate 2, the last one reviewed
     var state = try Self.capped()
