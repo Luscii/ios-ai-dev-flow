@@ -55,8 +55,7 @@ public enum MergedCommand {
         )
       } else if ctx.gitOutput(["merge-base", "--is-ancestor", current, head]).succeeded == false,
         // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of them
-        holds(current, in: head, pushed: state.json["publications"].elements.compactMap { $0["commit"].string }, ctx)
-          == false
+        holds(current, in: head, ctx) == false
       {
         problems.append(
           "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer what becomes of them"
@@ -142,29 +141,44 @@ public enum MergedCommand {
     a time per repository: another waits for it.
     """
 
-  /// Whether the head holds everything the branch has past their merge base: the branch's commits replayed on the
-  /// head in memory, one by one, each as its change from its first parent, leave the head's tree as it is. A commit
-  /// publish.sh pushed whose patch the head holds is left out, as the head's copy of it once GitHub rebased it, since
-  /// replaying it again would conflict with a later edit of the same lines. A pushed commit the head dropped, one
-  /// that restores what the head deleted, or one that re-applies a commit it reverted changes the tree, though a
-  /// merge of the two would cancel a restoring one and git cherry take a re-applying one for the head's patch. A git
-  /// that fails, or a replay that conflicts, holds nothing
-  static func holds(_ branch: String, in head: String, pushed: [String], _ ctx: Context) -> Bool {
+  /// Whether the head holds everything the branch has past their merge base. GitHub's rebase ("Update with rebase")
+  /// copies the branch's commits onto a newer main in their order, each its commit replayed on the copy before it, so
+  /// the head's commits match the branch's in that order, each by the tree its commit's replay on the copy's parent
+  /// gives. The branch's commits past the last match are replayed on the head in memory, one by one, each as its
+  /// change from its first parent, which leaves the head's tree as it is when the head holds them. A commit the head
+  /// dropped, one that restores what it deleted, or one that re-applies a commit it reverted changes the tree, though
+  /// a merge of the two would cancel a restoring one, and git cherry take a re-applying one for the head's copy of the
+  /// commit it repeats. A git that fails, or a replay that conflicts, holds nothing
+  static func holds(_ branch: String, in head: String, _ ctx: Context) -> Bool {
     guard let original = ctx.git(["rev-parse", "\(head)^{tree}"]),
       let commits = ctx.git(["rev-list", "--reverse", "--first-parent", branch, "--not", head]),
-      let published = pushed.isEmpty ? "" : ctx.git(["rev-list"] + pushed + ["--not", head]),
-      let cherry = ctx.git(["cherry", head, branch])
+      let copies = ctx.git(["rev-list", "--reverse", "--first-parent", head, "--not", branch])
     else {
       return false
     }
 
-    // The pushed commits whose patch is in the head, which git cherry marks "-"
-    let copied = Set(published.split(separator: "\n"))
-      .intersection(cherry.split(separator: "\n").filter { $0.hasPrefix("- ") }.map { $0.dropFirst(2) })
-    var tree = original
-    for commit in commits.split(separator: "\n") where copied.contains(commit) == false {
+    // A commit replayed on a tree, as its change from its first parent, or nil when it conflicts
+    let replay = { (commit: Substring, tree: String) -> String? in
       let replayed = ctx.gitOutput(["merge-tree", "--write-tree", "--merge-base=\(commit)^", tree, String(commit)])
-      guard replayed.succeeded, let next = replayed.lines.first else {
+      return replayed.succeeded ? replayed.lines.first : nil
+    }
+    var rest = commits.split(separator: "\n")[...]
+    var matching = false
+    for copy in copies.split(separator: "\n") {
+      guard let next = rest.first, let parent = ctx.git(["rev-parse", "\(copy)^^{tree}"]) else {
+        break
+      }
+
+      if let replayed = replay(next, parent), replayed == ctx.git(["rev-parse", "\(copy)^{tree}"]) {
+        rest = rest.dropFirst()
+        matching = true
+      } else if matching {
+        break
+      }
+    }
+    var tree = original
+    for commit in rest {
+      guard let next = replay(commit, tree) else {
         return false
       }
 

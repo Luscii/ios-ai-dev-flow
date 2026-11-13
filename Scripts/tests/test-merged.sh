@@ -1045,6 +1045,36 @@ status=$?
 expect "A head reset to an earlier candidate, dropping a later pushed one, keeps its worktree" '[ "$status" -eq 1 ] \
   && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
 
+# A branch that added a file, reverted it and added it again, all pushed, whose head GitHub rebased and the developer
+# then dropped the last copy from: git cherry would take the last commit for the copy of the first, which it repeats,
+# but the head's copies match the branch's commits only up to the revert, so the worktree stays
+clean
+ready race-readded race-splits-01-screen 177
+for step in Add Revert Again; do
+  if [ "$step" = Revert ]; then rm "$WT/Summit/Readded.swift"; else echo "// Readded" > "$WT/Summit/Readded.swift"; fi
+  git -C "$WT" add -A
+  git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Readded: $step"
+done
+jq --arg commit "$(git -C "$WT" rev-parse HEAD)" '.publications += [{pr: 177, commit: $commit, complete: true}]' \
+  "$(state_file)" > "$TMP/state.json"
+mv "$TMP/state.json" "$(state_file)"
+echo "// Readded onto" > "$MAIN/Readded.swift"
+git -C "$MAIN" add Readded.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Main moves on once more"
+git -C "$MAIN" push --quiet origin main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet --detach "$TMP/rebased" origin/main
+for commit in $(git -C "$WT" rev-list --reverse "$(git -C "$WT" merge-base HEAD origin/main~1)..HEAD~1"); do
+  git -C "$TMP/rebased" -c user.name=Test -c user.email=test@example.com cherry-pick "$commit" > /dev/null
+done
+rebased="$(git -C "$TMP/rebased" rev-parse HEAD)"
+git -C "$MAIN" worktree remove --force "$TMP/rebased"
+merge "" "$rebased"
+output="$(merged)"
+status=$?
+expect "A rebased head that dropped the copy of a re-applied commit keeps its worktree" '[ "$status" -eq 1 ] \
+  && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
 # A release rebased onto main, a copy of each of its commits, is tagged on its last, against the version main named
 # before the copies, and said to break the flow's squash merge
 clean
