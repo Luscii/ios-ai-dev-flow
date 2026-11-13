@@ -56,6 +56,10 @@
         "command": "./Scripts/format.sh"
       },
       {
+        "name": "names",
+        "command": "bash Scripts/tests/test-names.sh"
+      },
+      {
         "name": "lint",
         "command": "./Scripts/lint.sh"
       },
@@ -77,6 +81,7 @@
       }
     ],
     "verify-ui": { "skip": "No candidate takes captures: a command-line tool, whose flow page is reviewed as its HTML" },
+    "idle": "./Scripts/simulators.sh shutdown",
     "after-merge": "./Scripts/simulators.sh delete",
     "validate-release": { "skip": "A version is its tag, made on the merge" },
     "deploy": { "skip": "A version is its tag, made on the merge" }

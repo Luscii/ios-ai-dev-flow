@@ -44,11 +44,12 @@ git -C "$FW" remote add origin "$FW"
 
 # Stand-ins for the computer's tools doctor checks, each signed in until a case signs it out with a file named
 # <tool>.out beside it, or with <tool>.home wherever CODEX_HOME doesn't reach it, as Codex reads its sign-in from
-# there, and the folder of the project's notes
+# there, and the folder of the project's notes. gh api answers with gh.api, the repository's settings, when a case
+# writes it, and fails otherwise, as it does without a GitHub remote
 mkdir -p "$TMP/cli" "$TMP/vaults/summit"
 for tool in mise gh codex claude; do
-  printf '#!/bin/bash\nif [ -e "%s.out" ] || { [ -e "%s.home" ] && [ -z "${CODEX_HOME:-}" ]; }; then echo "{\\"loggedIn\\": false}"; exit 1; fi\necho "{\\"loggedIn\\": true}"\n' \
-    "$TMP/cli/$tool" "$TMP/cli/$tool" > "$TMP/cli/$tool"
+  printf '#!/bin/bash\nif [ "$1" = api ]; then cat "%s.api" 2> /dev/null; exit; fi\nif [ -e "%s.out" ] || { [ -e "%s.home" ] && [ -z "${CODEX_HOME:-}" ]; }; then echo "{\\"loggedIn\\": false}"; exit 1; fi\necho "{\\"loggedIn\\": true}"\n' \
+    "$TMP/cli/$tool" "$TMP/cli/$tool" "$TMP/cli/$tool" > "$TMP/cli/$tool"
   chmod +x "$TMP/cli/$tool"
 done
 export PATH="$TMP/cli:$PATH"
@@ -59,6 +60,8 @@ git init --quiet -b main "$PROJECT"
 mkdir -p "$PROJECT/Scripts" "$PROJECT/.dev"
 cp "$SCRIPTS/dev" "$PROJECT/Scripts/"
 cp "$SCRIPTS/tests/config.json" "$PROJECT/.dev/config.json"
+# The folders git must ignore, as every project ignores them, which doctor checks
+printf '.worktrees/\nScripts/Tool/.build/\n' > "$PROJECT/.gitignore"
 # The clone's vault, in the file git ignores once install writes .dev/.gitignore
 echo "DEV_FLOW_VAULT=$TMP/vaults/summit" > "$PROJECT/.dev/.env"
 printf '# App\n\nKeep this line, the project'"'"'s own.\n' > "$PROJECT/AGENTS.md"
@@ -210,7 +213,26 @@ output="$(dev doctor)"
 status=$?
 expect "doctor passes a set-up project, naming the override and the latest tag" '[ "$status" -eq 0 ] \
   && grep -q "override is in use, DEV_FLOW_PATH=$FW" <<< "$output" && grep -q "dev-flow 1.2.0, the latest tag is 1.3.0" <<< "$output" \
-  && ! grep -q "signed in\|vault\|installed" <<< "$output"'
+  && ! grep -q "signed in\|vault\|installed\|GitHub allows" <<< "$output"'
+# A project kept in a subfolder of its repository, whose git hooks would never run: install and doctor refuse it,
+# writing nothing, while the project reached through a symlink is no subfolder, since the paths compare as on disk
+MONO="$TMP/mono"
+git init --quiet -b main "$MONO"
+mkdir -p "$MONO/app/Scripts" "$MONO/app/.dev"
+cp "$SCRIPTS/dev" "$MONO/app/Scripts/"
+cp "$SCRIPTS/tests/config.json" "$MONO/app/.dev/config.json"
+output="$(cd "$MONO/app" && DEV_FLOW_PATH="$FW" ./Scripts/dev install 2>&1)"
+status=$?
+expect "install refuses a project in a subfolder of its repository, naming its top, and writes nothing" '[ "$status" -eq 1 ] \
+  && grep -qF "$MONO/app is a subfolder of its repository, $MONO, whose git hooks never run from there" <<< "$output" \
+  && [ ! -e "$MONO/app/Scripts/flow.sh" ] && [ -z "$(git -C "$MONO" config core.hooksPath)" ]'
+output="$(cd "$MONO/app" && DEV_FLOW_PATH="$FW" ./Scripts/dev doctor 2>&1)"
+status=$?
+expect "and so does doctor" '[ "$status" -eq 1 ] && grep -qF "$MONO/app is a subfolder of its repository" <<< "$output"'
+ln -s "$PROJECT" "$TMP/linked"
+output="$(cd "$TMP/linked" && DEV_FLOW_PATH="$FW" ./Scripts/dev doctor 2>&1)"
+status=$?
+expect "doctor passes the project reached through a symlink" '[ "$status" -eq 0 ]'
 # dev-flow's own vault is optional, so doctor only notes it when it's missing or isn't a folder here
 cp "$HOME/.config/dev-flow/settings" "$TMP/settings.kept"
 echo "DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow" > "$HOME/.config/dev-flow/settings"
@@ -288,8 +310,8 @@ jq 'del(.hooks.PreToolUse[1])' "$PROJECT/.claude/settings.json" > "$TMP/settings
 output="$(dev doctor)"
 status=$?
 missing=".claude/settings.json doesn't run the flow's guardrails before each shell command, Monitor command and file tool call (dev pre-tool-use): run ./Scripts/dev install"
-expect "doctor names Claude's settings without the guardrails' hook" \
-  '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output" && grep -q "1 problem(s)" <<< "$output"'
+expect "doctor names Claude's settings without the guardrails' hook, which install fixes" \
+  '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output" && grep -qF "1 problem(s), which ./Scripts/dev install fixes" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .claude/settings.json
 jq '.hooks.PreToolUse[1].matcher = "Read"' "$PROJECT/.claude/settings.json" > "$TMP/settings.json" \
   && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
@@ -595,11 +617,20 @@ echo "# The project's own process" > "$PROJECT/Docs/development-process.md"
 output="$(dev install)"
 status=$?
 expect "install refuses to replace a project's own skill and doc, naming both, and writes nothing" '[ "$status" -eq 1 ] \
-  && grep -qF ".agents/skills/opening-pr and Docs/development-process.md are the project'"'"'s own, where the framework'"'"'s links go. Move each, then install again: nothing was written" <<< "$output" \
+  && grep -qF ".agents/skills/opening-pr and Docs/development-process.md are the project'"'"'s own, where the framework'"'"'s links or shims go. Move each, then install again: nothing was written" <<< "$output" \
   && [ ! -e "$PROJECT/Scripts/flow.sh" ] && [ "$(cat "$PROJECT/.agents/skills/opening-pr/SKILL.md")" = "# The project'"'"'s own" ] \
   && [ "$(cat "$PROJECT/Docs/development-process.md")" = "# The project'"'"'s own process" ]'
 rm -rf "$PROJECT/.agents/skills/opening-pr"
 git -C "$PROJECT" checkout --quiet Scripts/flow.sh Docs/development-process.md
+# A script of the project's own where a shim goes, told by the shim's exec line, which install doesn't overwrite
+printf '#!/bin/bash\necho "The project'"'"'s own build"\n' > "$PROJECT/Scripts/build.sh"
+rm "$PROJECT/Scripts/flow.sh"
+output="$(dev install)"
+status=$?
+expect "install refuses to replace a script of the project's own where a shim goes, and writes nothing" '[ "$status" -eq 1 ] \
+  && grep -qF "Scripts/build.sh is the project'"'"'s own, where the framework'"'"'s link or shim goes. Move it, then install again: nothing was written" <<< "$output" \
+  && [ ! -e "$PROJECT/Scripts/flow.sh" ] && grep -q "The project'"'"'s own build" "$PROJECT/Scripts/build.sh"'
+git -C "$PROJECT" checkout --quiet Scripts/
 
 # Links to skills no configured set holds: one a later version removed, in both agents' folders, and a set the
 # config no longer lists. doctor names each, and install removes them, keeping the project's own skill
@@ -626,6 +657,11 @@ expect "install removes them, saying so, and keeps the project's own skill" '[ "
 cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 rm -rf "$PROJECT/.agents/skills/own" "$PROJECT/.claude/skills/own"
 dev install > /dev/null
+# The link the override left, once DEV_FLOW_PATH is unset: doctor reads no files of it, and names install
+output="$(cd "$PROJECT" && ./Scripts/dev doctor 2>&1)"
+status=$?
+expect "doctor names a framework link an earlier DEV_FLOW_PATH left once it's unset, with install" '[ "$status" -eq 1 ] \
+  && grep -qF ".dev/framework links to $FW, which an earlier DEV_FLOW_PATH left, and it'"'"'s unset: run ./Scripts/dev install" <<< "$output"'
 
 # With no override, install resolves the pinned framework into the thin package's checkout and links that
 output="$(dev_pinned install)"
@@ -670,6 +706,15 @@ expect "install resolves the pin every time, so a checkout left behind is the pi
 output="$(dev_pinned doctor)"
 status=$?
 expect "and doctor passes it again" '[ "$status" -eq 0 ]'
+# The checkout gone, as rm -rf Scripts/Tool/.build leaves it: the link dangles, and doctor names install, not the
+# changelog it can't read
+mv "$PROJECT/Scripts/Tool/.build" "$TMP/tool-build.kept"
+output="$(dev_pinned doctor)"
+status=$?
+expect "doctor names a framework link to a folder that's gone, with install" '[ "$status" -eq 1 ] \
+  && grep -qF ".dev/framework links to $PROJECT/Scripts/Tool/.build/checkouts/dev-flow, which doesn'"'"'t exist: run ./Scripts/dev install" <<< "$output" \
+  && ! grep -q "CHANGELOG" <<< "$output"'
+mv "$TMP/tool-build.kept" "$PROJECT/Scripts/Tool/.build"
 
 # config <key>: a project key, a list one value per line, a path into the file, and a key the file lacks
 expect "config prints a project key" '[ "$(dev config name)" = "Summit" ]'
@@ -680,6 +725,10 @@ expect "config prints the checks S5 runs, one name: command line each" \
 expect "config prints the vault as this clone's: DEV_FLOW_VAULT in its .dev/.env" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
 printf 'DEV_FLOW_VAULT="~/Notes/summit"\n' > "$PROJECT/.dev/.env"
 expect "config prints the file's vault from ~ with the home folder in its place" '[ "$(dev config vault)" = "$HOME/Notes/summit" ]'
+printf 'export DEV_FLOW_VAULT=%s  # the notes\n' "$TMP/vaults/summit" > "$PROJECT/.dev/.env"
+expect "config reads an export line in .dev/.env, without its inline comment" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
+printf 'DEV_FLOW_VAULT="%s" # quoted, then a comment\n' "$TMP/vaults/summit" > "$PROJECT/.dev/.env"
+expect "and a quoted value before one" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
 rm "$PROJECT/.dev/.env"
 output="$(export DEV_FLOW_VAULT="$TMP/vaults"; dev config vault)"
 status=$?
@@ -711,7 +760,71 @@ jq 'del(.size, .sync)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
 expect "config prints the size rules and the sync list the engine uses when a config leaves them out" \
   '[ "$(dev config size.target)" = "300" ] && [ "$(dev config size.limit)" = "500" ] && [ -z "$(dev config sync)" ] \
     && dev config sync > /dev/null'
+jq 'del(.project.platforms, .project.environmentPrefix, .kitDependencies)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+expect "and the platforms, the launch variables' prefix and the Kit rules' file" '[ "$(dev config platforms)" = "ios" ] \
+  && [ "$(dev config environmentPrefix)" = "APP" ] && [ "$(dev config kitDependencies)" = ".dev/kit-dependencies.txt" ]'
+output="$(dev config uiTestScheme)"
+status=$?
+expect "while a key with no default still exits 1" '[ "$status" -eq 1 ] && grep -q "has no uiTestScheme" <<< "$output"'
 cp "$TMP/current.json" "$PROJECT/.dev/config.json"
+
+# A config that doesn't parse, or whose project.skills isn't a list, as a misspelt key leaves it, reads as the
+# defaults, with no skill sets: install and doctor refuse it, naming the file, and every skill link stays
+printf '{"project": {"name": "Summit",}\n' > "$PROJECT/.dev/config.json"
+output="$(dev install)"
+status=$?
+expect "install refuses a config that doesn't parse, naming it, and keeps every skill link" '[ "$status" -eq 1 ] \
+  && grep -qF ".dev/config.json can'"'"'t be read" <<< "$output" && grep -qF "Fix it: nothing was changed" <<< "$output" \
+  && [ -L "$PROJECT/.agents/skills/opening-pr" ] && [ -L "$PROJECT/.claude/skills/bump-version" ]'
+output="$(dev_pinned doctor)"
+status=$?
+expect "and doctor names it alone" '[ "$status" -eq 1 ] && grep -qF ".dev/config.json can'"'"'t be read" <<< "$output" \
+  && ! grep -q "links to a skill" <<< "$output"'
+jq '.project.skill = .project.skills | del(.project.skills)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+output="$(dev install)"
+status=$?
+expect "install refuses a config whose project.skills isn't a list" '[ "$status" -eq 1 ] \
+  && grep -qF ".dev/config.json'"'"'s project.skills isn'"'"'t a list of skill sets" <<< "$output" && [ -L "$PROJECT/.agents/skills/opening-pr" ]'
+output="$(dev_pinned doctor)"
+status=$?
+expect "and so does doctor" '[ "$status" -eq 1 ] && grep -qF "project.skills isn'"'"'t a list" <<< "$output"'
+# A config a ticket's or a release's start would refuse, by the start's own validation, which install doesn't fix
+jq 'del(.risks, .checklists.release)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+output="$(dev_pinned doctor)"
+status=$?
+expect "doctor names what a ticket's and a release's start would refuse, and not install for it" '[ "$status" -eq 1 ] \
+  && grep -qF "A start refuses it: .dev/config.json needs risks" <<< "$output" \
+  && grep -qF "A start refuses it: .dev/config.json has no release checklist" <<< "$output" && grep -q "2 problem(s)$" <<< "$output"'
+cp "$TMP/current.json" "$PROJECT/.dev/config.json"
+
+# The folders git must ignore, which install doesn't write: doctor names one git doesn't ignore, and install only
+# for the problems it fixes
+cp "$PROJECT/.gitignore" "$TMP/gitignore.kept"
+echo "Scripts/Tool/.build/" > "$PROJECT/.gitignore"
+rm "$PROJECT/Scripts/flow.sh"
+output="$(dev_pinned doctor)"
+status=$?
+expect "doctor names .worktrees/ when git doesn't ignore it, and install only for the missing shim" '[ "$status" -eq 1 ] \
+  && grep -qF "git doesn'"'"'t ignore .worktrees/: add it to .gitignore" <<< "$output" \
+  && grep -qF "2 problem(s). ./Scripts/dev install fixes the first 1" <<< "$output"'
+cp "$TMP/gitignore.kept" "$PROJECT/.gitignore"
+git -C "$PROJECT" checkout --quiet Scripts/flow.sh
+
+# The repository's GitHub settings: doctor warns of a merge the flow doesn't make, with the command the developer
+# runs, and passes, since they're the repository's
+printf '{"allow_merge_commit": true, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "COMMIT_OR_PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
+  > "$TMP/cli/gh.api"
+output="$(dev_pinned doctor)"
+status=$?
+expect "doctor warns of GitHub settings that allow a merge the flow doesn't make, with the command, and passes" '[ "$status" -eq 0 ] \
+  && grep -qF "GitHub allows merge commits, a squash commit'"'"'s title other than the PR'"'"'s in this repository" <<< "$output" \
+  && grep -qF "The developer runs: gh api -X PATCH repos/{owner}/{repo} -F allow_merge_commit=false -F allow_rebase_merge=false -F allow_squash_merge=true -F squash_merge_commit_title=PR_TITLE -F squash_merge_commit_message=PR_BODY -F delete_branch_on_merge=true" <<< "$output"'
+printf '{"allow_merge_commit": false, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
+  > "$TMP/cli/gh.api"
+output="$(dev_pinned doctor)"
+status=$?
+expect "and nothing once they're the flow's" '[ "$status" -eq 0 ] && ! grep -q "GitHub allows" <<< "$output"'
+rm "$TMP/cli/gh.api"
 
 # An AGENTS.md whose block lost its closing marker, as an edit or a conflict can leave it: install refuses, naming
 # the file, and writes nothing, where it appended a second block that the next run swallowed the project's lines into
@@ -777,8 +890,8 @@ expect "There, it writes back the shims, changes.sh's included, the process skil
 output="$(self doctor)"
 status=$?
 expect "doctor passes the framework's own checkout" '[ "$status" -eq 0 ]'
-expect "Its S5 checks the size after lint, before the build: a size past the limit waits for the developer there" \
-  '[ "$(self config checks | sed -n 3p)" = "size: ./Scripts/pr-size.sh" ]'
+expect "Its S5 checks the names right after format, and the size after lint, before the build: a size past the limit waits for the developer there" \
+  '[ "$(self config checks | sed -n 2p)" = "names: bash Scripts/tests/test-names.sh" ] && [ "$(self config checks | sed -n 4p)" = "size: ./Scripts/pr-size.sh" ]'
 # Its agents' hooks run the main checkout's tool: from a linked worktree whose own tool lets every command
 # through, as a broken build would, Claude's command and Codex's each deny a merge
 git -C "$SELF" worktree add --quiet -b chore/hooks "$SELF/.worktrees/hooks"

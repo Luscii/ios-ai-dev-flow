@@ -40,12 +40,11 @@ A release has a checklist of its own, S11 (release validation) and S12 (deploy a
 In a session, a ticket looks like this:
 
 ```bash
-./Scripts/wt.sh new fix/keep-event-names                     # a worktree on a new branch, cut from origin/main; it prints its path
-cd .worktrees/keep-event-names                               # every later command runs in the worktree, never the main checkout
-./Scripts/flow.sh start --model <id> --ticket <note's path>  # start the task; it prints the checklist
-./Scripts/flow.sh                                            # run again after each step it stops at; it names the next one
-./Scripts/publish.sh --title <title> --body <file>           # open the PR once the final gate passes
-./Scripts/merged.sh                                          # after the developer merges
+./Scripts/wt.sh new fix/keep-event-names                               # a worktree on a new branch, cut from origin/main; it prints its path
+<worktree>/Scripts/flow.sh start --model <id> --ticket <note's path>  # every later command runs by the worktree's path, never a cd; it prints the checklist
+<worktree>/Scripts/flow.sh                                            # run again after each step it stops at; it names the next one
+<worktree>/Scripts/publish.sh --title <title> --body <file>           # open the PR once the final gate passes
+<worktree>/Scripts/merged.sh                                          # after the developer merges
 ```
 
 `./Scripts/task.sh status` prints the checklist at any time, and `./Scripts/task.sh --help` lists every command a stage needs.
@@ -70,6 +69,7 @@ The hooks catch an agent's mistake, not an agent set on getting around them. The
 - `Skills/`: the generic skills, in two sets a project's config picks from: `process`, for every project, and `apple`, for an Apple app. They read a project's values through `dev config`, and its specifics from its `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`.
 - `Docs/development-process.md`: every rule of the flow with the reason behind it, which every project links as its own `Docs/development-process.md`.
 - `Docs/development-flow.html`: the flow explained on one page, with a walk through a ticket's stages. Open it in a browser.
+- A clone of this repository, such as a fork, gives its `.dev/config.json` its own `project.name`: its worktrees' simulators are named after it, so two clones of one name would share them.
 - What `dev install` writes here from this repository's sources, and commits: the shims in `Scripts/`, the `process` skills linked into `.agents/skills` and `.claude/skills` from `Skills/process/`, and the agents' hooks in `.claude/settings.json` and `.codex/config.toml`, which run the main checkout's tool, built from `main`.
 
 ## Using dev-flow in a project
@@ -81,7 +81,9 @@ To set a project up:
 1. From a dev-flow checkout at the version you'll pin, copy `Scripts/dev` into the project's `Scripts/`, `Templates/Tool/` to `Scripts/Tool/`, and `Templates/config.json` to `.dev/config.json`.
 2. Fill in `.dev/config.json`: the project's name, bundle IDs, build names (scheme, configuration, test scheme and, for UI tests, the UI-test schemes), platforms, development flags, checks, size rules, the files a worktree needs copied in, Kit layer rules and skill sets, beside the review settings, risks and checklists the flow reads.
 3. Run `./Scripts/dev install`. It sets the checkout up on the pinned version: the shims, the git hooks and the agents' hooks, the skills, the process doc, the templates and the dev-flow block of `AGENTS.md`. Running it again changes nothing.
-4. Run `./Scripts/dev doctor` to check the setup, and commit what install wrote.
+4. Run `./Scripts/dev doctor` to check the setup. Commit what install wrote on a branch of its own, since the hooks install just set up refuse a commit on `main`, push it with `git push --no-verify`, since they pass only `publish.sh`'s pushes, and merge its PR.
+
+The project keeps `.dev/` and `Scripts/` at its repository's top, where git runs the hooks from: install and doctor refuse a project in a subfolder, whose hooks would never run.
 
 From then on, `dev config <key>` gives the skills the project's values, and `dev doctor` names whatever is missing or behind. Each clone sets its vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. A task's state lives in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`; git ignores all of them, and `.dev/.env`.
 
@@ -106,7 +108,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 
 ## Tests
 
-`swift test` runs the engine's and the commands' Swift suites. `Scripts/tests/test-<name>.sh` are the bash acceptance suites: each runs a stand-in checkout, with copies of the shims, against the tool `Scripts/dev engine` builds. `./Scripts/suites.sh` runs all of them.
+`swift test` runs the engine's and the commands' Swift suites. `Scripts/tests/test-<name>.sh` are the bash acceptance suites: each runs a stand-in checkout, with copies of the shims, against the tool `Scripts/dev engine` builds. `./Scripts/suites.sh` runs all of them, four at a time, each to its own log, on the engine it builds before them: each suite writes only inside its own folder, but for SwiftPM's caches, which SwiftPM shares between the runs. The Swift suites are the `test` check's, so `suites.sh` doesn't run them again here.
 
 ## Learn more
 

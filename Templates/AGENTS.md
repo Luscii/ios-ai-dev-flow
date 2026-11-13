@@ -68,9 +68,9 @@ The hard rules:
   work in the same area rather than leaving small tickets small. A PR can land up
   to {{limit}}, the hard limit. Over {{target}} before any code, or heading past {{limit}}, stop and
   propose a split. Don't squeeze code to fit a number. Past the limit, only the
-  developer approves the size: they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh`
-  themselves, which the task records, and its checks and pushes pass up to that
-  count. The agents' hook denies the variable in a command.
+  developer approves the size: they run `PR_SIZE_OVERRIDE="<reason>" <worktree>/Scripts/pr-size.sh`
+  themselves, by the worktree's path, which the task records, and its checks and pushes
+  pass up to that count. The agents' hook denies the variable in a command.
 - The generic skills and `Docs/development-process.md` are dev-flow's, linked by
   `dev install` through `.dev/framework`: never edit them here, since a change to
   one is a dev-flow PR. This project's own specifics for a skill go in
@@ -145,8 +145,8 @@ checkout's setup against the framework version it pins.
 - The checks `.dev/config.json` names are the candidate's gate (S5), which `flow.sh`
   runs on its commit, and whose results S8 reads: {{checks}}. `./Scripts/task.sh check <name>` runs one again.
 - The flow is the same in every project; this project's own scripts are its steps
-  under `steps` in `.dev/config.json`, or `Scripts/<step>.sh` by convention: `check`
-  (S5, whose results S8 reads), `verify-ui` (S6, run by `task.sh candidate` for a visual candidate, with
+  under `steps` in `.dev/config.json`: `check` (S5, whose results S8 reads), only there,
+  and, there or as `Scripts/<step>.sh` by convention, `verify-ui` (S6, run by `task.sh candidate` for a visual candidate, with
   its captures taken in), `idle` (in a worktree, once a candidate is recorded and at each
   stop of `flow.sh` for the developer, not at a `task.sh wait start`, when the project has
   it), `after-merge` (S10), `validate-release` (S11) and `deploy`

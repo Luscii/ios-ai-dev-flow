@@ -13,6 +13,28 @@ extension TaskState {
     task: String, kind: String, branch: String?, model: String?, effort: String?, config: JSON, now: String,
   ) throws -> TaskState {
     let (session, reviewer) = try resolve(model: model, effort: effort, in: config)
+    var stages = try validate(config: config, kind: kind).elements.map { stage -> JSON in
+      var stage = stage
+      stage.merge(["status": "pending", "history": []])
+      return stage
+    }
+    var state = TaskState(
+      json: [
+        "task": .string(task), "kind": .string(kind), "branch": branch.map { .string($0) } ?? .null,
+        "created": .string(now),
+        "session": session.json, "reviewer": reviewer.json, "config": config, "stages": .array(stages),
+        "events": [["at": .string(now), "event": "start", "session": session.json, "reviewer": reviewer.json]],
+      ], now: now,
+    )
+    stages[0].merge(["status": "active", "by": state.by(stage: stages[0]), "at": .string(now)])
+    state.json["stages"] = .array(stages)
+    return state
+  }
+
+  /// The checklist a task of the kind starts with, once the configuration holds what its gates read, or the first
+  /// thing that refuses the start. Doctor, S4 and S5 check a config with it too, so none that refuses every later
+  /// start merges
+  public static func validate(config: JSON, kind: String) throws -> JSON {
     let checklist = config["checklists"][kind]
     guard checklist != .null else {
       throw TaskError(".dev/config.json has no \(kind) checklist")
@@ -117,22 +139,7 @@ extension TaskState {
         throw TaskError("risks.\(risk).ownPR in .dev/config.json isn't a list of the paths its own PR may touch")
       }
     }
-    var stages = checklist.elements.map { stage -> JSON in
-      var stage = stage
-      stage.merge(["status": "pending", "history": []])
-      return stage
-    }
-    var state = TaskState(
-      json: [
-        "task": .string(task), "kind": .string(kind), "branch": branch.map { .string($0) } ?? .null,
-        "created": .string(now),
-        "session": session.json, "reviewer": reviewer.json, "config": config, "stages": .array(stages),
-        "events": [["at": .string(now), "event": "start", "session": session.json, "reviewer": reviewer.json]],
-      ], now: now,
-    )
-    stages[0].merge(["status": "active", "by": state.by(stage: stages[0]), "at": .string(now)])
-    state.json["stages"] = .array(stages)
-    return state
+    return checklist
   }
 
   // MARK: stage

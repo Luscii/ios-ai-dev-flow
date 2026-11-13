@@ -476,7 +476,7 @@ run task.sh note "The splits suite needed a second run"
 output="$(merged)"
 status=$?
 expect "The merge is recorded, completing the developer's review, and after-merge runs in the worktree" \
-  '[ "$status" -eq 0 ] && says "PR #151 was merged with a merge commit, not squashed as the flow merges: its merge is recorded all the same" \
+  '[ "$status" -eq 0 ] && says "PR #151 was merged with a merge commit, not squashed as the flow merges: its merge is recorded all the same. The repository'"'"'s GitHub settings allow it: ./Scripts/doctor.sh names the ones to change, with the command that changes them" \
     && [ "$(jq -r "[.stages[] | select(.id == \"S9\" or .id == \"S10\") | .status] | join(\" \")" \
     "$TMP/after/feat-race-splits.json")" = "completed completed" ] && grep -qxF "after-merge in $WT" "$TMP/after/calls.log"'
 expect "The ticket's task line is ticked with the merge's date, no release in a project, and no other line changes" \
