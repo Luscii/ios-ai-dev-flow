@@ -92,7 +92,7 @@ public enum EvidenceCommand {
     case "list":
       guard ctx.fileExists(manifestPath) else {
         throw Failure(
-          "No captures are kept for \(branch). Keep them with: evidence.sh add <preview|simulator> <image>..."
+          "No captures are kept for \(branch). Keep them with: evidence.sh add <preview|simulator> <image>... --caption <what it shows>"
         )
       }
 

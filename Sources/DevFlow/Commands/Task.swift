@@ -1037,6 +1037,8 @@ public enum TaskCommand {
       let commit = ctx.headCommit ?? ""
       let tree = ctx.git(["rev-parse", "HEAD^{tree}"]) ?? ""
       let evidenceDir = "\(task.directory)/evidence"
+      // The gates that don't read the captures pass before verify-ui takes any
+      try state.requireCandidate(commit: commit, tree: tree)
       var step = JSON.null
       if noUI == false {
         step = try verifyUI(commit: commit, tree: tree, task: task, state: state, ctx: ctx)
@@ -1069,7 +1071,7 @@ public enum TaskCommand {
       }
       if noUI == false, captures.isEmpty {
         throw Failure(
-          "No UI capture shows \(commit.prefix(7)). Take this commit's previews and screenshots, and keep them: evidence.sh add <preview|simulator> <image>... If nothing a screen shows changed: --no-ui --reason <why>"
+          "No UI capture shows \(commit.prefix(7)). Take this commit's previews and screenshots, and keep them: evidence.sh add <preview|simulator> <image>... --caption <what it shows>. If nothing a screen shows changed: --no-ui --reason <why>"
         )
       }
       // The reviewer reads copies, written before S6 completes, and review.sh checks they still have the hashes
@@ -1272,7 +1274,8 @@ public enum TaskCommand {
                                                Record the developer's decision on a finding: accept a Medium one's risk,
                                                reject it as wrong, or extend the ticket to fix it. Only they decide.
       decide round --reason <what the developer decided>
-                                               Record the developer granting a round of fixes past the two allowed
+                                               Record the developer granting a round past the two allowed, of fixes
+                                               at S7 or of the design's revisions at S3, which lifts the cap's block
       answer <review id> --reason <what the developer answered>
                                                Record the developer's answer to a review's questions, which every
                                                later review reads, and set the stage they blocked active again
@@ -1377,22 +1380,35 @@ public enum TaskCommand {
 
 extension Task {
   /// What the task needs next, and who does it, for the flow: the files a fix changed since the last candidate
-  /// reviewed decide what its recheck covers
+  /// reviewed decide what its recheck covers, of those the two candidates' own diffs touch, with the ones the size
+  /// leaves out apart
   public func next(_ state: TaskState, coverageGiven: Bool) throws -> JSON {
     var changed: [String] = []
     let candidates = state.json["candidates"].elements
     if let lastReviewed = state.json["reviewed"].elements.last?.int,
-      let reviewedCommit = candidates.first(where: { $0["id"].int == lastReviewed })?["commit"].string,
+      let reviewed = candidates.first(where: { $0["id"].int == lastReviewed }),
+      let reviewedCommit = reviewed["commit"].string,
       let nextCommit = candidates.last?["commit"].string, reviewedCommit != nextCommit
     {
-      changed = (ctx.git(["diff", "--name-only", reviewedCommit, nextCommit]) ?? "")
-        .split(separator: "\n")
-        .map(String.init)
+      changed = ctx.paths(
+        ["diff", "--name-only", "-z", reviewedCommit, nextCommit, "--"]
+          + ownPaths([reviewed, candidates.last ?? .null])
+      )
     }
+    let project = Project(json: state.config)
     let head = headCommit()
     return try state.next(
       designSha: designSha(state), head: head, tree: head == "dirty" ? "" : currentTree(), coverageGiven: coverageGiven,
-      changed: changed,
+      changed: changed, uncounted: changed.filter { CountedFiles.isCounted($0, project: project) == false },
     )
+  }
+
+  /// The paths either candidate's own diff touches, from where its branch left origin/main: what a recheck reads as
+  /// the fix, leaving out what a merge with origin/main brought in
+  func ownPaths(_ candidates: [JSON]) -> [String] {
+    let paths = candidates.flatMap { candidate in
+      ctx.paths(["diff", "--name-only", "-z", candidate["base"].string ?? "", candidate["commit"].string ?? ""])
+    }
+    return Array(Set(paths)).sorted()
   }
 }

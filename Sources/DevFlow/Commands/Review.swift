@@ -62,6 +62,8 @@ public enum ReviewCommand {
         throw Failure("Unknown option: \(argument)")
       }
     }
+    // A review run as its own command holds the worktree's lock, as flow.sh's does, so no two review one candidate
+    try FlowCommand.lock(ctx, as: "review.sh")
     var review = try Review(
       ctx: ctx, command: command, reviewID: reviewID, context: context, coverage: coverage, why: why,
     )
@@ -83,7 +85,8 @@ public enum ReviewCommand {
     the spec, decisions, earlier findings. It changes nothing.
     A code review covers the candidate that task.sh candidate recorded, while S7 is active, and the
     worktree has to hold exactly that commit.
-    resume continues an interrupted review in the reviewer's own session, or rechecks it after fixes.
+    resume continues an interrupted review in the reviewer's own session, or rechecks it after fixes. It holds
+    the worktree's lock, as flow.sh does, unless flow.sh runs it.
     A code review of a fix says what it covers, and why: targeted rechecks the earlier findings and the
     changes since the last candidate reviewed, for a limited fix, and full reviews the whole candidate again.
 
@@ -178,7 +181,7 @@ struct Review {
       let earlier = state.json["candidates"].elements.first {
         $0["id"] == last && (last != candidate["id"] || ticketChanged)
       }
-      reviewed = earlier.map { ["id": $0["id"], "commit": $0["commit"]] } ?? .null
+      reviewed = earlier ?? .null
       if reviewed != .null, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
         throw Failure(
           "Candidate \(reviewed["id"].int ?? 0) was reviewed before this one. Say what the review covers, and why: --coverage targeted for a limited fix, or full when its impact is broader, --reason <why>"
@@ -264,6 +267,8 @@ struct Review {
 
     directory = "\(task.directory)/reviews/\(reviewID)"
     run = state.review(reviewID)["runs"].elements.count + 1
+    let previous = state.review(reviewID)["runs"].elements.last ?? .null
+    failure = previous["status"] == "failed" ? previous["reason"].string ?? "" : ""
     outPath = "\(directory)/run-\(run).out"
     logPath = "\(directory)/run-\(run).log"
     resultPath = "\(directory)/run-\(run).md"
@@ -293,6 +298,8 @@ struct Review {
   let sessionRef: String
   let directory: String
   let run: Int
+  /// Why the review's last run failed, or empty
+  let failure: String
   let outPath: String
   let logPath: String
   let resultPath: String
@@ -367,7 +374,9 @@ struct Review {
       since = "\(directory)/since-candidate-\(reviewed["id"].int ?? 0).diff"
       let from = reviewed["commit"].string ?? ""
       let to = candidateRecord["commit"].string ?? ""
-      let diff = ctx.gitOutput(["diff", "--no-ext-diff", from, to], errorOutput: .terminal)
+      // On the paths the two candidates' own diffs touch, so what a merge with origin/main brought isn't the fix
+      let own = task.ownPaths([reviewed, candidateRecord])
+      let diff = ctx.gitOutput(["diff", "--no-ext-diff", from, to, "--"] + own, errorOutput: .terminal)
       guard diff.succeeded else {
         throw Failure(
           "Couldn't diff candidate \(reviewed["id"].int ?? 0) (\(from.prefix(7))) and this one, so the reviewer can't see what changed since"
@@ -465,6 +474,7 @@ struct Review {
     if timedOut {
       return finish(
         "failed", "It timed out after \(Self.limit(ctx)), and was stopped. The next flow.sh retries it.", 1,
+        stopped: true,
       )
     }
     if code != 0 {
@@ -505,7 +515,7 @@ struct Review {
       return finish(
         "failed",
         "Its answer isn't the \(type) review's result: findings with a severity, location, evidence, expected behavior, and remedy, and questions.",
-        1,
+        1, refused: true,
       )
     }
 
@@ -536,7 +546,7 @@ struct Review {
           )
         }
       } catch let error as TaskError {
-        return finish("failed", error.message, 1)
+        return finish("failed", error.message, 1, refused: true)
       }
       let version = "design v\(design["version"].int ?? 0)"
       switch outcome {
@@ -553,6 +563,14 @@ struct Review {
           return finish(
             "needs-input",
             "It sent \(version) back with blocking findings, and asks the developer questions, so S2 is blocked until they're answered: then revise the design.",
+            2,
+          )
+        }
+        // Past the rounds the developer allows, the next revision is theirs to grant
+        if let cap = try task.load().designCap {
+          return finish(
+            "needs-input",
+            "It sent \(version) back with blocking findings. \(cap), so the developer decides: another round, task.sh decide round --reason <what the developer decided>.\(refused)",
             2,
           )
         }
@@ -576,7 +594,7 @@ struct Review {
     do {
       try task.update { try $0.reviewed(reviewID: reviewID, run: run, answer: result) }
     } catch let error as TaskError {
-      return finish("failed", error.message, 1)
+      return finish("failed", error.message, 1, refused: true)
     } catch {
       return finish("failed", "\(error)", 1)
     }
@@ -596,7 +614,7 @@ struct Review {
     if s7["status"].string == "blocked" {
       return finish(
         "needs-input",
-        "Candidate \(candidateID): \(outcomes). \(s7["reason"].string ?? ""), so the developer decides: task.sh decide.",
+        "Candidate \(candidateID): \(outcomes). \(s7["reason"].string ?? ""), so the developer decides: \(TaskState.roundCap).",
         2,
       )
     }
@@ -822,16 +840,23 @@ struct Review {
       : "the design guidelines AGENTS.md names, and \(vision)"
     var prompt =
       if run == 1 {
-        "You're the independent \(type) reviewer of a task in this project, running locally in its git worktree: \(ctx.root). Stay in it. Read \(ctx.relative(handoff)) first: the task, its checklist, and the context you're given. Follow AGENTS.md and Docs/development-process.md."
+        "You're the independent \(type) reviewer of a task in this project, running locally in its git worktree: \(ctx.root). Stay in it. Read \(ctx.relative(handoff)) first: the task, its checklist, and the context you're given. Follow AGENTS.md."
+      } else if type == "architecture" {
+        "Read \(ctx.relative(handoff)) again: it names the design to review now, and any new context. Continue your architecture review where it stopped. If you finished it, review that design: list again as findings the earlier ones it leaves unresolved, since only this answer's findings count, and any new ones, and say in the summary which earlier ones it resolves."
       } else {
         "Read \(ctx.relative(handoff)) again: it has the current commit, the design to review, and any new context. Continue your \(type) review where it stopped. If you finished it, recheck each earlier finding against the current changes, say which are fixed, and report any new ones."
       }
+    // A resumed reviewer whose last run failed, as on an answer the flow refused, is told why
+    if run != 1, failure.isEmpty == false {
+      prompt += "\nYour last run failed: \(failure)"
+    }
     prompt +=
       "\nYou only review: change no file, commit nothing, and start no agent or worktree. The session that owns the task makes every fix."
     if type == "architecture" {
       prompt += """
 
         Examine the technical design the handoff names before it's implemented: the approach, module boundaries, data and its storage, shared contracts, and risks, against the ticket's acceptance criteria, the code it touches, and \(vision).
+        Check that it answers the S2 checklist: the isolation contract of each actor or @MainActor type (what it hides from synchronous callers, and what crosses its boundary); the lifetime of every piece of state (who owns what outlives a view, and what a recreated view loses); and for each failure it injects, whether it matches the real one (a throw before or after the mutation, and what each leaves behind).
         Answer only with the JSON your output schema asks for. Give each finding a severity (Critical and High send the design back, Medium needs a fix or the developer's decision), its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
         Put in questions what only the developer can decide: a product ambiguity, a scope decision, an approval such as a schema's model design, or the choice between a finding's remedies when they differ in what the product does. Your review doesn't replace those approvals.
         """
@@ -1006,8 +1031,11 @@ struct Review {
     return validFindings(result["findings"])
   }
 
-  /// Records how the run ended, and reports it to the session; returns the exit code
-  func finish(_ status: String, _ reason: String, _ code: Int32) -> Int32 {
+  /// Records how the run ended, and reports it to the session; returns the exit code. An answer the flow refused is
+  /// marked so, and a Claude run stopped before it answered, interrupted or timed out, keeps the session it started
+  func finish(_ status: String, _ reason: String, _ code: Int32, refused: Bool = false, stopped: Bool = false)
+    -> Int32
+  {
     var ref = ""
     var reached = false
     let answer = readAnswer()
@@ -1032,13 +1060,16 @@ struct Review {
     } else if answer["modelUsage"].fields.isEmpty == false {
       reached = true
       ref = answer["session_id"].string ?? ""
-    } else if status == "interrupted" {
+    } else if status == "interrupted" || stopped {
       ref = sessionRef
     }
     // Claude names its session before it starts, but has one only once a run reaches the model. A review whose
     // runs all failed before, as on an expired login, has none to resume, so the next run starts a new review.
     try? task.update {
       $0.finishRun(reviewID: reviewID, run: run, status: status, reason: reason, reached: reached, session: ref)
+      if refused {
+        $0.refuseAnswer(reviewID: reviewID, run: run)
+      }
     }
     let result = (try? String(contentsOfFile: resultPath, encoding: .utf8)) ?? ""
     let log = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""

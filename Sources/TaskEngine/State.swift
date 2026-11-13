@@ -144,6 +144,10 @@ public struct TaskState {
 
   // MARK: Public
 
+  /// The round cap's stop: another round, or the developer's decision on each finding
+  public static let roundCap =
+    "another round, task.sh decide round --reason <what the developer decided>, or each finding, task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>"
+
   public var json: JSON
   /// When this command runs, as every record it writes is stamped
   public let now: String
@@ -196,13 +200,42 @@ public struct TaskState {
     needsAction.filter { $0["severity"].isIn("Critical", "High") }
   }
 
-  /// Each candidate reviewed after the first is a round of fixes
+  /// Each candidate reviewed after the first is a round of fixes, but one recorded again on the commit the review
+  /// before it covered
   public var rounds: Int {
-    max(json["reviewed"].elements.count - 1, 0)
+    let candidates = json["candidates"].elements
+    let commits = json["reviewed"].elements.compactMap { id in candidates.first { $0["id"] == id }?["commit"].string }
+    return zip(commits, commits.dropFirst()).count { $0 != $1 }
   }
 
+  /// S7's rounds: two, and one for each the developer grants there
   public var allowedRounds: Int {
-    2 + json["grants"].elements.count
+    2 + json["grants"].elements.count(where: { $0["stage"] != "S3" })
+  }
+
+  /// Each design S3 reviewed after the first is a round of revisions, as each commit reviewed after the first is S7's
+  public var designRounds: Int {
+    let results = (try? stage("S3")).map { $0["history"].elements + [$0] } ?? []
+    return max(Set(results.compactMap { $0["review"]["design"].int }).count - 1, 0)
+  }
+
+  /// Why the design S3 reviewed last waits on the developer, or nil: it needs a revision, sent back or for its
+  /// Medium findings, past the rounds they allow, two and one for each they grant at S3
+  public var designCap: String? {
+    guard isDesignTask, ["S2", "S3"].contains(currentStage), let s3 = try? stage("S3") else {
+      return nil
+    }
+
+    let last = s3["review"] != .null ? s3 : s3["history"].elements.last ?? .null
+    let revise =
+      last["review"]["outcome"] == "changes-required"
+      || (last["review"]["medium"].int ?? 0) > 0 && last["status"] != "completed"
+    guard revise, designRounds >= 2 + json["grants"].elements.count(where: { $0["stage"] == "S3" }) else {
+      return nil
+    }
+
+    return
+      "Design v\(last["review"]["design"].int ?? 0) still needs a revision after \(designRounds) rounds, the most without the developer"
   }
 
   public var capped: Bool {

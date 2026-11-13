@@ -158,7 +158,7 @@ extension TaskState {
       {
         if head != candidate["commit"].string {
           throw TaskError(
-            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: back S5 --reason <why>"
+            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: back S5 --reason <why>\(Self.directedBack)"
           )
         }
         if blocking.isEmpty == false {
@@ -211,6 +211,10 @@ extension TaskState {
     }
   }
 
+  /// A directed candidate's way back after a later commit, beside the session's own
+  static let directedBack =
+    ", or for a change the developer asked for, exactly as asked: back S5 --by developer --reason <what the developer asked>"
+
   /// S4's rules read the worktree's tree it completed on, so S5 and the candidate refuse another, which goes back
   /// through them
   func seenByS4(tree: String, commit: String) throws {
@@ -246,7 +250,10 @@ extension TaskState {
     let short = (commit.string ?? "").prefix(7)
     if head != commit.string {
       let after = reviewCovers ? "review \(review["id"].int ?? 0) of" : "candidate \(candidate["id"].int ?? 0),"
-      throw TaskError("The worktree changed after \(after) \(short). Check the change from S5: back S5 --reason <why>")
+      let directed = candidate["directed"] != .null ? Self.directedBack : ""
+      throw TaskError(
+        "The worktree changed after \(after) \(short). Check the change from S5: back S5 --reason <why>\(directed)"
+      )
     }
     let missing = try unchecked(commit.string ?? "")
     if missing.isEmpty == false {

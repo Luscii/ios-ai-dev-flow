@@ -1306,7 +1306,17 @@ with_verify_ui '"true"'
 output="$(task candidate)"
 status=$?
 expect "A verify-ui that leaves no image is the refusal of a candidate with no capture" test "$status" -eq 1 \
-  -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
+  -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "evidence.sh add <preview|simulator> <image>... --caption <what it shows>." <<< "$output")"
+# verify-ui runs only once the candidate's own gates pass: S6 active, S4's tree, and every check passed on the commit
+rm -f "$TMP/steps/candidate"
+with_verify_ui "\"bash $TMP/steps/verify-ui\""
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Later"
+output="$(task candidate)"
+status=$?
+expect "A candidate its own gates refuse runs no verify-ui, so no capture is taken in" test "$status" -eq 1 \
+  -a ! -e "$TMP/steps/candidate" -a "$(state '[.steps[]? | select(.name == "verify-ui")] | length')" = "0" \
+  -a -n "$(grep -F "didn't pass on $(git -C "$REPO" rev-parse --short=7 HEAD). Run: check" <<< "$output")"
 with_verify_ui '"echo done > $DEV_FLOW_CAPTURES/simulator/output.txt"'
 output="$(task candidate)"
 status=$?
@@ -1588,9 +1598,16 @@ expect "Only the developer directs a change" test "$status" -eq 1 -a "$(state '.
 output="$(task back S4 --by developer --reason "The developer: sort the splits by station" --fix F2)"
 status=$?
 expect "A change the developer asks for fixes no finding" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "completed"
-output="$(task back S2 --by developer --reason "The developer: another store")"
+output="$(task back S1 --by developer --reason "The developer: another store")"
 status=$?
 expect "A change the developer asks for returns to S4, S5 or S6" test "$status" -eq 1 -a -n "$(grep -F "returns to S4, S5 or S6" <<< "$output")"
+# A routine task has no design to return to, so its return to S2 or S3 names S1, which classifies it again
+for stage in S2 S3; do
+  output="$(task back "$stage" --reason "Another store")"
+  status=$?
+  expect "A routine task's back $stage is refused, naming back S1" test "$status" -eq 1 \
+    -a -n "$(grep -F "A routine task skips S2 and S3. To design it: back S1 --reason <why>, then classify design" <<< "$output")"
+done
 output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
 status=$?
 expect "A change the developer asks for is recorded for the next candidate" \

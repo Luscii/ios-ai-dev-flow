@@ -187,6 +187,10 @@ extension TaskState {
       if status != "blocked", stage["asks"] != .null {
         stage["asks"] = .null
       }
+      // The round cap's block, which decide lifts, ends with any other status set
+      if stage["capped"] != .null {
+        stage["capped"] = .null
+      }
       // The tree S4's rules read, which S5 and the candidate hold every later commit to
       if id == "S4", status == "completed" {
         stage["tree"] = .string(tree)
@@ -359,6 +363,10 @@ extension TaskState {
       throw TaskError("A design is recorded while S2 is active")
     }
 
+    if let cap = designCap {
+      throw TaskError("\(cap). Ask the developer for another round: decide round --reason <what the developer decided>")
+    }
+
     let version = json["designs"].elements.count + 1
     json["designs"].append([
       "version": .int(version), "file": .string(file), "copy": .string(copy), "sha": .string(sha), "at": stamp,
@@ -396,10 +404,14 @@ extension TaskState {
 
   // MARK: back
 
-  /// Returns to an earlier stage, invalidating the later results
+  /// Returns to an earlier stage, invalidating the later results. `by` is "developer" for the change they asked for
+  /// on the PR, "flow" for flow.sh's own return after a late commit, and empty for any other
   public mutating func back(to id: String, reason: String, fixes: [String], by: String) throws {
     let stamp = JSON.string(now)
     let i = try position(id)
+    if isTicket, isDesignTask == false, ["S2", "S3"].contains(id) {
+      throw TaskError("A routine task skips S2 and S3. To design it: back S1 --reason <why>, then classify design")
+    }
     if stages[(i + 1)...].contains(where: { $0["status"].string != "pending" }) == false {
       throw TaskError("No later stage has a result. Use: stage \(id) active")
     }
@@ -424,9 +436,12 @@ extension TaskState {
       }
     }
     // The change the developer asked for on the PR, exactly as asked, marks the next candidate to pass S7 without a
-    // review, since the developer reviews it again at S9. Any other return clears it: the change is the session's too.
+    // review, since the developer reviews it again at S9. flow.sh's own return after a late commit keeps it, and the
+    // wait the session opened, and any other return clears it: the change is the session's too.
     if by.isEmpty {
       json["directed"] = .null
+    } else if by == "flow" {
+      // Kept as the developer directed it
     } else if isTicket == false {
       throw TaskError("Only a ticket has a change the developer asked for on its PR")
     } else if json["pr"] == .null {
@@ -454,7 +469,9 @@ extension TaskState {
       "event": "back", "stage": .string(id), "reason": .string(reason), "fixing": json["fixing"],
       "by": by.isEmpty ? .null : .string(by),
     ])
-    answered()
+    if by != "flow" {
+      answered()
+    }
   }
 
   // MARK: check
@@ -484,15 +501,7 @@ extension TaskState {
     noPreview: String = "", dropped: [JSON] = [],
   ) throws {
     let stamp = JSON.string(now)
-    guard isTicket, stageStatus("S6") == "active" else {
-      throw TaskError("A candidate is recorded while S6 is active")
-    }
-
-    try seenByS4(tree: tree, commit: commit)
-    let missing = try unchecked(commit)
-    if missing.isEmpty == false {
-      throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(commit.prefix(7)). Run: check")
-    }
+    try requireCandidate(commit: commit, tree: tree)
     if noUI, detected.isEmpty == false, override.isEmpty {
       throw TaskError(
         "The changes match ui.detect, so a screen may show them: \(detected.prefix(5).joined(separator: "; ")). Take this commit's captures, or say what keeps every screen the same: --no-ui --no-ui-reason <what>"
@@ -509,7 +518,7 @@ extension TaskState {
     }
     if noUI == false, uncovered.isEmpty == false, noPreview.isEmpty {
       throw TaskError(
-        "\(uncovered.joined(separator: ", ")) changed and have previews, and no preview capture of this candidate names them as its source. Render each and keep it: evidence.sh add preview <image> --sources <file>. If its previews can't show the change: --no-preview --reason <why>"
+        "\(uncovered.joined(separator: ", ")) changed and have previews, and no preview capture of this candidate names them as its source. Render each and keep it: evidence.sh add preview <image> --caption <what it shows> --sources <file>. If its previews can't show the change: --no-preview --reason <why>"
       )
     }
     let i = try position("S6")
@@ -543,6 +552,20 @@ extension TaskState {
       "directed": .bool(json["directed"] != .null),
     ])
     json["directed"] = .null
+  }
+
+  /// The candidate's gates that don't read its captures, which task.sh candidate passes before the verify-ui step
+  /// takes any: S6 active, the tree S4 completed on, and every check passed on the commit
+  public func requireCandidate(commit: String, tree: String) throws {
+    guard isTicket, stageStatus("S6") == "active" else {
+      throw TaskError("A candidate is recorded while S6 is active")
+    }
+
+    try seenByS4(tree: tree, commit: commit)
+    let missing = try unchecked(commit)
+    if missing.isEmpty == false {
+      throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(commit.prefix(7)). Run: check")
+    }
   }
 
   /// Completes S6 as recordCandidate does, and records on the candidate why its branch adds no changelog entry
@@ -632,17 +655,15 @@ extension TaskState {
       )
     }
 
-    let found =
-      answer["code"]["findings"].elements.map { finding -> JSON in
+    // A finding whose id names no open one, as a resumed reviewer gives a fixed one's that came back, is a new one
+    let found = ["code", "ui"].flatMap { part in
+      answer[part]["findings"].elements.map { finding -> JSON in
         var f = finding
-        f["part"] = "code"
+        f["part"] = .string(part)
+        f["id"] = openIDs.contains(f["id"].string ?? "") ? f["id"] : ""
         return f
       }
-      + answer["ui"]["findings"].elements.map { finding -> JSON in
-        var f = finding
-        f["part"] = "ui"
-        return f
-      }
+    }
     // One the developer decided needn't be listed again when it remains: it stays as they decided it
     let decided = Set(open.filter { $0["decision"]["kind"].isIn("accept", "reject") }.compactMap { $0["id"].string })
     let listed = found.compactMap { $0["id"].string }
@@ -736,7 +757,7 @@ extension TaskState {
     if capped {
       let reason =
         "Review \(reviewID) still finds \(Self.ids(needsAction)) to act on after \(rounds) rounds of fixes, the most without the developer"
-      update(stage: s7) { $0.merge(["status": "blocked", "at": stamp, "reason": .string(reason)]) }
+      update(stage: s7) { $0.merge(["status": "blocked", "at": stamp, "reason": .string(reason), "capped": true]) }
       record(event: ["event": "stage", "stage": "S7", "status": "blocked", "reason": .string(reason)])
     }
     record(event: [
@@ -777,15 +798,16 @@ extension TaskState {
   // MARK: decide
 
   /// Records what the developer decided: a finding's risk accepted, rejected as wrong, or the ticket extended to fix
-  /// it, or a round of fixes past the two allowed
+  /// it, or a round past the two allowed, of fixes at S7 or of the design's revisions at S3. Once nothing is over the
+  /// round cap, its block lifts, setting S7 active again
   public mutating func decide(_ id: String, kind: String, reason: String) throws {
     let stamp = JSON.string(now)
     if kind == "round" {
-      guard capped else {
+      guard capped || designCap != nil else {
         throw TaskError("No finding waits on a round of fixes past those allowed")
       }
 
-      json["grants"].append(["reason": .string(reason), "at": stamp])
+      json["grants"].append(["reason": .string(reason), "stage": designCap == nil ? "S7" : "S3", "at": stamp])
     } else {
       guard let finding = openFindings.first(where: { $0["id"].string == id }) else {
         throw TaskError("No finding \(id) is open")
@@ -812,6 +834,11 @@ extension TaskState {
       )
     }
     record(event: ["event": "decide", "finding": .string(id), "kind": .string(kind), "reason": .string(reason)])
+    if let s7 = try? position("S7"), stages[s7]["capped"] == true, capped == false {
+      let worker = by(stage: stages[s7])
+      update(stage: s7) { $0.merge(["status": "active", "reason": .null, "capped": .null, "by": worker, "at": stamp]) }
+      record(event: ["event": "stage", "stage": "S7", "status": "active", "reason": .null])
+    }
     answered()
   }
 

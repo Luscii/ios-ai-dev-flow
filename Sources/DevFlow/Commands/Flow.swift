@@ -78,26 +78,7 @@ public enum FlowCommand {
       throw Failure("Say what the recheck covers, and why: --coverage <targeted|full> --reason <why>")
     }
 
-    // One runner per worktree at a time, from before a task starts, so only the session edits the worktree, a
-    // review runs on a candidate nobody moves, and no second start overwrites the saved state. The lock is an
-    // flock on the file, which the system releases however the runner ends. The file names the runner holding it.
-    try FileManager.default.createDirectory(atPath: "\(ctx.root)/\(Task.folder)", withIntermediateDirectories: true)
-    let lockPath = "\(ctx.root)/\(Task.folder)/flow.lock"
-    let lock = open(lockPath, O_WRONLY | O_CREAT | O_APPEND, 0o644)
-    guard lock >= 0 else {
-      throw Failure("Couldn't open \(ctx.relative(lockPath))")
-    }
-
-    if flock(lock, LOCK_EX | LOCK_NB) != 0 {
-      let holder = ((try? String(contentsOfFile: lockPath, encoding: .utf8)) ?? "").trimmingCharacters(
-        in: .whitespacesAndNewlines
-      )
-      throw Failure("flow.sh (process \(holder)) is already advancing this worktree's task. One runs at a time.")
-    }
-    _ = fcntl(lock, F_SETFD, FD_CLOEXEC)
-    ftruncate(lock, 0)
-    _ = "\(getpid())\n".withCString { write(lock, $0, strlen($0)) }
-
+    try lock(ctx, as: "flow.sh")
     let task = try Task.current(ctx)
     if starting {
       // The ticket the task works, ready for an agent, or a chore's word that it has none, before anything is saved
@@ -296,7 +277,8 @@ public enum FlowCommand {
             detected: task.detectedRisks(current), changed: ChangedFiles(ctx)?.changedPaths() ?? [],
           )
           let covered = Set(strays.paths).isSubset(of: shared["paths"].elements.compactMap(\.string))
-          try task.back(to: stage, reason: reason)
+          // The flow's own return keeps the change the developer directed, and the wait the session opened
+          try task.update { try $0.back(to: stage, reason: reason, fixes: [], by: "flow") }
           try task.stage(stage, "completed", noTests: noTests, sharedPR: covered ? shared["reason"].string ?? "" : "")
           Log.step(
             "\(title(stage, state)) again, since \(reason), and completed on the new commit: the checks run on it"
@@ -361,6 +343,9 @@ public enum FlowCommand {
 
   // MARK: Internal
 
+  /// The worktrees whose lock this process holds
+  nonisolated(unsafe) static var locked: Set<String> = []
+
   static let usage = """
     Usage: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket> [--context <file>]...
                          [--no-hook --reason <why>]
@@ -380,7 +365,8 @@ public enum FlowCommand {
     --model and --effort, when given, have to be the settings the task saved. The effort is given when the
     session can read it, Codex from its config. Claude Code sets CLAUDE_EFFORT, which start reads when
     --effort isn't given. A later run records one the task started without. A fix's recheck covers what the
-    fix changed: targeted when it changes only files the findings name, and full otherwise, unless
+    fix changed, of the paths the candidates' own diffs touch: targeted when it changes only files the
+    findings name and what the size leaves out, or is the commit the last review covered, and full otherwise, unless
     --coverage says what it covers, as review.sh takes it. It never merges, and never publishes. The checklist is shown on start, and after
     a run that advanced the task; otherwise only what's next. A stop for the developer's answer records the wait on
     them (task.sh wait), unless its stage is blocked or their own, S9 and S10, which the timings count already,
@@ -391,6 +377,34 @@ public enum FlowCommand {
     Options:
       -h, --help    Show this help message
     """
+
+  /// One runner per worktree at a time, flow.sh or a review.sh run as its own command, from before a task starts, so
+  /// only the session edits the worktree, a review runs on a candidate nobody moves, and no second start overwrites
+  /// the saved state. The lock is an flock on the file, which the system releases however the runner ends, and once
+  /// per process, as flow.sh's own review takes it. The file names the runner holding it.
+  static func lock(_ ctx: Context, as runner: String) throws {
+    guard locked.contains(ctx.root) == false else {
+      return
+    }
+
+    try FileManager.default.createDirectory(atPath: "\(ctx.root)/\(Task.folder)", withIntermediateDirectories: true)
+    let lockPath = "\(ctx.root)/\(Task.folder)/flow.lock"
+    let lock = open(lockPath, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+    guard lock >= 0 else {
+      throw Failure("Couldn't open \(ctx.relative(lockPath))")
+    }
+
+    if flock(lock, LOCK_EX | LOCK_NB) != 0 {
+      let holder = ((try? String(contentsOfFile: lockPath, encoding: .utf8)) ?? "").trimmingCharacters(
+        in: .whitespacesAndNewlines
+      )
+      throw Failure("\(holder) is already advancing this worktree's task. One runs at a time.")
+    }
+    _ = fcntl(lock, F_SETFD, FD_CLOEXEC)
+    ftruncate(lock, 0)
+    _ = "\(runner) (process \(getpid()))\n".withCString { write(lock, $0, strlen($0)) }
+    locked.insert(ctx.root)
+  }
 
   /// A step's error, as the engine printed it when it ran as its own process
   /// The stop when the ticket's note changed since the task took it, with its diff and the commands that take it,
