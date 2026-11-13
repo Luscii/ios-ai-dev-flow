@@ -173,7 +173,11 @@ struct Review {
       }
       // A fix is a new candidate, and the session decides how much of it the review covers
       let last = state.json["reviewed"].elements.last
-      let earlier = state.json["candidates"].elements.first { $0["id"] == last && last != candidate["id"] }
+      // A change of the ticket's note after this candidate's review has it rechecked, as a fix would be
+      let ticketChanged = state.json["ticketPending"] != .null
+      let earlier = state.json["candidates"].elements.first {
+        $0["id"] == last && (last != candidate["id"] || ticketChanged)
+      }
       reviewed = earlier.map { ["id": $0["id"], "commit": $0["commit"]] } ?? .null
       if reviewed != .null, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
         throw Failure(
@@ -362,7 +366,7 @@ struct Review {
       try diff.stdout.write(toFile: since, atomically: true, encoding: .utf8)
     }
     let handoff = "\(directory)/handoff.md"
-    try writeHandoff(to: handoff, since: since)
+    let ticket = try writeHandoff(to: handoff, since: since)
 
     // The answer's shape, written beside the handoff for the reviewer's tool to read
     let schema = "\(directory)/\(type)-review.schema.json"
@@ -409,6 +413,7 @@ struct Review {
         log: logPath,
         coverage: coverageRecord,
       )
+      $0.recordRunTicket(reviewID: reviewID, run: run, revision: ticket)
     }
 
     Log.step(
@@ -597,8 +602,9 @@ struct Review {
     try task.update { try $0.ask(stage: stage, review: reviewID, questions: questions) }
   }
 
-  /// The handoff is everything the reviewer knows about the task: it shares no memory with the session
-  func writeHandoff(to path: String, since: String) throws {
+  /// The handoff is everything the reviewer knows about the task: it shares no memory with the session. Gives the
+  /// revision of the ticket's change it lists last, which the run's answer clears
+  func writeHandoff(to path: String, since: String) throws -> JSON {
     let state = try task.load()
     var lines: [String] = []
     lines.append("# The \(type) review of \(task.name) (review \(reviewID), run \(run))")
@@ -618,6 +624,12 @@ struct Review {
     if let none = state.json["hook"]["none"].string {
       lines.append(
         "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: \(none). Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes."
+      )
+    }
+    for event in state.json["events"].elements where event["event"] == "ticket" {
+      let by = event["by"].string ?? ""
+      lines.append(
+        "- The ticket's note changed at \(event["stage"].string ?? ""), taken by \(by == "task.sh ticket" ? "task.sh ticket as keeping the task's scope" : by): \(event["reason"].string ?? ""). Its diff: \(ctx.relative(event["diff"].string ?? "")). Check that it holds against the note, and report a finding when the change asks for more than the candidate does."
       )
     }
     lines.append("")
@@ -774,6 +786,7 @@ struct Review {
       }
     }
     try (lines.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    return state.json["ticketPending"]["revision"]
   }
 
   /// The reviewer's command line: each adapter gets the reviewer's model and effort, read-only access, and no way

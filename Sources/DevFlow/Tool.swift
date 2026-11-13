@@ -121,10 +121,17 @@ public enum Tool {
 
     // A list joined with newlines, as zsh passes an unquoted $list, reaches a script as one value: refused, since
     // format.sh formatted nothing and evidence.sh --sources read one path that way on 2026-10-28
-    if let joined = arguments.dropFirst().first(where: { $0.contains("\n") }) {
+    if let index = arguments.indices.dropFirst().first(where: { arguments[$0].contains("\n") }) {
+      let joined = arguments[index]
       let first = joined.split(separator: "\n", omittingEmptySubsequences: true).first ?? ""
+      // The option the value went with, which may take a file's path, as publish.sh --body does, rather than a list
+      let option =
+        joined.hasPrefix("--") && joined.contains("=")
+        ? String(joined.prefix { $0 != "=" })
+        : index > 1 && arguments[index - 1].hasPrefix("-") ? arguments[index - 1] : nil
+      let after = option.map { " after \($0). If \($0) takes a file, pass the file's path. Otherwise pass" } ?? ". Pass"
       Log.error(
-        "An argument holds several lines, starting \"\(first)\". Pass each value as its own argument: zsh doesn't split an unquoted $list, so give them through xargs or one by one"
+        "An argument holds several lines, starting \"\(first)\"\(after) each value as its own argument: zsh doesn't split an unquoted $list, so give them through xargs or one by one"
       )
       return 1
     }

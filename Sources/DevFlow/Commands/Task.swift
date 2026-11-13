@@ -491,6 +491,10 @@ public struct Task {
       if ticket.isEmpty == false {
         state.addContext([ticket])
       }
+      // The note as the task starts from it, which each flow.sh run compares
+      if let scope = ticketScope(state) {
+        try takeTicket(scope, &state, change: nil)
+      }
     }
     try save(state)
     return state
@@ -766,6 +770,8 @@ public enum TaskCommand {
       }
 
       let detected = state.isTicket ? try task.detectedRisks(state) : []
+      // The classification reads the ticket's note as it is now, at S1
+      _ = try task.takeTicketChange(&state, by: "classify", reason: reason)
       try state.classify(as: kindGiven, risks: risks, unchanged: unchanged, reason: reason, detected: detected)
       try task.save(state)
       task.show(state)
@@ -816,6 +822,43 @@ public enum TaskCommand {
         )
       }
       try state.back(to: id, reason: reason, fixes: fixes, by: by)
+      // A return to classify or design the task again takes the ticket's note as it is now
+      if ["S1", "S2"].contains(id) {
+        _ = try task.takeTicketChange(&state, by: "back \(id)", reason: reason)
+      }
+      try task.save(state)
+      task.show(state)
+
+    case "ticket":
+      var state = try task.load()
+      guard reason.isEmpty == false else {
+        throw Failure("Say why the change keeps the task's scope: ticket --reason <why>")
+      }
+      guard let path = state.ticket, path.isEmpty == false else {
+        throw Failure("This task has no ticket")
+      }
+      guard state.json["ticketSha"] != .null else {
+        throw Failure("This task started before the flow recorded its ticket's note, so it has nothing to compare")
+      }
+      guard task.ticketScope(state) != nil else {
+        throw Failure("No note is at \(path)")
+      }
+      guard try task.takeTicketChange(&state, by: "task.sh ticket", reason: reason) else {
+        throw Failure("The ticket's note is as the task recorded it")
+      }
+
+      // After S7's review, the task goes back to it, so the reviewer reads the change before the PR
+      if state.stageStatus("S7") == "completed" {
+        let why = "The ticket's note changed after the review, which reads it: \(reason)"
+        do {
+          try state.back(to: "S7", reason: why, fixes: [], by: "")
+        } catch {
+          try state.setStage(
+            "S7", "active", reason: why, designSha: task.designSha(state), detected: [], head: task.headCommit(),
+            material: task.material(state),
+          )
+        }
+      }
       try task.save(state)
       task.show(state)
 
@@ -1066,7 +1109,12 @@ public enum TaskCommand {
       back <S4|S5|S6> --by developer --reason <what the developer asked>
                                                Return for a change the developer asked for on the PR, exactly as asked,
                                                whose candidate passes S7 without the independent review
-      check [<name>]...                        Run the checks on this commit, each or the ones named, and record
+      ticket --reason <why the change keeps the task's scope>
+                                               Take a change of the ticket's note, outside its Comments, that keeps
+                                               the task's scope, such as a typo, which flow.sh stopped on. The
+                                               reviewer reads it and its diff; after S7, the task goes back to S7.
+                                               A change of scope goes back instead: back S1 or back S2, which take it
+      check [<name>]...                      Run the checks on this commit, each or the ones named, and record
                                                whether they passed, for S5
       candidate [--no-ui --reason <why>] [--no-ui-reason <what>] [--no-preview --reason <why>]
                 [--no-changelog-reason <why>] [--no-pages-reason <why>]

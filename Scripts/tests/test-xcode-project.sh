@@ -717,11 +717,16 @@ other_state() {
 before="$(other_state)"
 # Another configuration's build, which clean.sh deletes with the gate's
 mkdir -p "$GATE-configurations/Build"
+# The gate's folder is there before clean.sh, and checked right after it, since the teardown below deletes the
+# stand-in's whole DerivedData
+gate_before="$([ -d "$GATE" ] && echo there)"
 run clean.sh
 expect "clean.sh deletes the main checkout's DerivedData and untracked Package.resolved, and nothing of the worktree's" \
   '[ "$status" -eq 0 ] && [ "$(other_state)" = "$before" ] && [ ! -e "$DERIVED/Lantern-main" ] \
   && [ ! -e "$GATE-configurations" ] \
   && [ ! -e "$REPO/$RESOLVED" ] && [ -f "$REPO/Lantern.xcodeproj/project.pbxproj" ] && [ -f "$REPO/Package.resolved" ]'
+expect "clean.sh deletes the main checkout's build gate folder too" \
+  '[ "$gate_before" = there ] && [ -n "$GATE" ] && [ ! -e "$GATE" ]'
 run clean-packages.sh
 expect "clean-packages.sh deletes the main checkout's .build folders, and not the worktree's" \
   '[ "$status" -eq 0 ] && [ "$(other_state)" = "$before" ] && [ ! -e "$REPO/Vendor/.build" ]'
@@ -740,7 +745,6 @@ git -C "$REPO" worktree remove --force "$OTHER"
 git -C "$REPO" branch --quiet -D feat/other
 git -C "$REPO" reset --quiet --hard HEAD~1
 rm -rf "$REPO/Vendor" "$REPO/Lantern.xcodeproj/project.xcworkspace" "$REPO/.worktrees" "$DERIVED"
-expect "clean.sh deletes the main checkout's build gate folder too" '[ -n "$GATE" ] && [ ! -e "$GATE" ]'
 
 # A test run takes one simulator, its checkout's own, and leaves it as it found it: one it booted is shut down
 # again, however the run ends

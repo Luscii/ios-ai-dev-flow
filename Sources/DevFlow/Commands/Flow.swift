@@ -160,6 +160,11 @@ public enum FlowCommand {
       )
     }
 
+    // The ticket's note, outside its Comments, as the task took it: a change stops every run until it's taken
+    if starting == false {
+      try checkTicket(task)
+    }
+
     // The context every review gets, kept with the task
     if context.isEmpty == false {
       try task.update { $0.addContext(context) }
@@ -378,6 +383,39 @@ public enum FlowCommand {
     """
 
   /// A step's error, as the engine printed it when it ran as its own process
+  /// Stops when the ticket's note changed since the task took it, with its diff and the commands that take it,
+  /// recording the stop once per version of the note. A note gone from its path is warned of, since no command
+  /// points a task at another
+  static func checkTicket(_ task: Task) throws {
+    let state = try task.load()
+    guard let path = state.ticket, path.isEmpty == false, let recorded = state.json["ticketSha"].string else {
+      return
+    }
+    guard let scope = task.ticketScope(state) else {
+      Log.warning(
+        "The ticket's note isn't at \(path) any more, so this run can't tell whether it changed since the task recorded it"
+      )
+      return
+    }
+
+    let sha = Shell.sha256(of: Data(scope.utf8))
+    guard sha != recorded else {
+      return
+    }
+
+    let stopped = state.json["events"].elements.last { $0["event"] == "ticket-stop" && $0["sha"].string == sha }
+    let diff = try stopped?["diff"].string ?? task.ticketDiff(from: recorded, to: scope)
+    try task.update { $0.recordTicketStop(sha: sha, diff: diff) }
+    let what =
+      state.currentStage == "S1"
+      ? "Classify the task from it as it is now, which records it: task.sh classify <routine|design> [--risk <kind>]... --reason <why>"
+      : "A change of the task's scope goes back to classify it again, task.sh back S1 --reason <what changed>"
+        + (state.isDesignTask ? ", or to design it, task.sh back S2 --reason <what changed>" : "")
+        + ". One that keeps the scope, such as a typo, is recorded with task.sh ticket --reason <why it keeps the task's scope>, which the reviewer reads"
+    let text = (try? String(contentsOfFile: diff, encoding: .utf8)) ?? ""
+    throw Failure("The ticket's note changed since the task recorded it: \(path)\n\(text)\n\(what)")
+  }
+
   static func report(_ error: Error) {
     switch error {
     case let failure as Failure:

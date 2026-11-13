@@ -172,6 +172,15 @@ status=$?
 expect "An argument of several lines is refused, and says how to pass them" test "$status" -eq 1 \
   -a -n "$(grep -F 'An argument holds several lines, starting "RaceScreen.swift"' <<< "$output")" \
   -a -n "$(grep -F "xargs" <<< "$output")"
+expect "It names the option the value went with, which may take a file's path instead" \
+  test -n "$(grep -F '"RaceScreen.swift" after --sources. If --sources takes a file, pass the file'"'"'s path. Otherwise pass each value as its own argument' <<< "$output")"
+output="$(evidence add simulator "$TMP/shots/race-light.png" --caption "Both" "--sources=$(printf 'RaceScreen.swift\nRaceSplits.swift')")"
+expect "One given as --option=value names its option too" \
+  test -n "$(grep -F '"--sources=RaceScreen.swift" after --sources. If --sources takes a file' <<< "$output")"
+output="$(evidence add simulator "$(printf '%s\n%s' "$TMP/shots/race-light.png" "$TMP/shots/race-dark.png")" --caption "Both")"
+status=$?
+expect "One that follows no option reads as before" test "$status" -eq 1 \
+  -a -n "$(grep -F ". Pass each value as its own argument" <<< "$output")" -a -z "$(grep -F " after " <<< "$output")"
 
 # Refusals
 for args in "add" "add screenshot $TMP/shots/race-dark.png" "add preview" "add preview $TMP/shots/missing.png" \

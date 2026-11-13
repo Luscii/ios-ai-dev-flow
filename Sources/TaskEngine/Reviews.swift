@@ -28,6 +28,18 @@ extension TaskState {
     }
   }
 
+  /// The revision of the ticket's change the run's handoff listed, read with the handoff, which the run's answer
+  /// clears: a change taken after the handoff was written waits for the next review
+  public mutating func recordRunTicket(reviewID: Int, run: Int, revision: JSON) {
+    updateReview(reviewID) { review in
+      var runs = review["runs"].elements
+      if let index = runs.lastIndex(where: { $0["run"].int == run }) {
+        runs[index]["ticket"] = revision
+      }
+      review["runs"] = .array(runs)
+    }
+  }
+
   /// How the review's last run ended, and the reviewer's session to resume: the one the run named, or for a
   /// Claude review whose runs never reached the model, as on an expired login, none
   public mutating func finishRun(reviewID: Int, status: String, reason: String, reached: Bool, session: String) {
@@ -95,6 +107,33 @@ extension TaskState {
 
   public mutating func recordTicket(_ path: String) {
     json["ticket"] = .string(path)
+  }
+
+  /// The ticket's note as the task takes it, by the hash of its scope. A change taken gets the next revision,
+  /// pending until a code review hands it off, which S7 and the final gate wait for, and its event with its diff
+  public mutating func recordTicketScope(_ sha: String, change: (by: String, reason: String, diff: String)?) {
+    json["ticketSha"] = .string(sha)
+    guard let change else {
+      return
+    }
+
+    let revision = (json["ticketRevision"].int ?? 0) + 1
+    json["ticketRevision"] = .int(revision)
+    let taken: [String: JSON] = [
+      "revision": .int(revision), "stage": .string(currentStage), "by": .string(change.by),
+      "reason": .string(change.reason), "diff": .string(change.diff),
+    ]
+    json["ticketPending"] = .object(taken.merging(["at": .string(now)]) { $1 })
+    record(event: taken.merging(["event": "ticket"]) { $1 })
+  }
+
+  /// flow.sh's stop on the ticket's note changed to the version that hash names, with its diff, once per version
+  public mutating func recordTicketStop(sha: String, diff: String) {
+    if json["events"].elements.contains(where: { $0["event"] == "ticket-stop" && $0["sha"].string == sha }) == false {
+      record(event: [
+        "event": "ticket-stop", "stage": .string(currentStage), "sha": .string(sha), "diff": .string(diff),
+      ])
+    }
   }
 
   /// The context files kept with the task, which every review gets

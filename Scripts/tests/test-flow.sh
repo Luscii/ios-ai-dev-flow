@@ -869,6 +869,103 @@ expect "A later run can't change the ticket" test "$status" -eq 1 -a "$(state '.
 reset
 flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 expect "A chore with no ticket records none" test "$(state '.ticket')" = ""
+expect "and has no note to check" test "$(state '.ticketSha')" = "null"
+
+# The ticket's note, less its Comments, is the task's scope: a change stops every flow.sh run until a command takes it
+reset
+NOTE="$TMP/race-pace-01.md"
+# pace_note <criterion> [<estimate>] [<comment>]: the ticket's note
+pace_note() {
+  printf -- '---\nstatus: ready-for-agent\nestimate: %s\n---\n\n# Race pace\n\n## Acceptance criteria\n\n- [ ] %s\n\n## Comments\n%s' \
+    "${2:-200}" "$1" "${3:-}" > "$NOTE"
+}
+pace_note "The splits show the pace"
+flow_from claude start --model claude-opus-5-5 --effort high --ticket "$NOTE" > /dev/null
+TASK_DIR="$REPO/.dev/tasks/chore-race-screen"
+COPY="$TASK_DIR/ticket-scope/$(state '.ticketSha' | cut -c1-16).md"
+expect "The start records the note's scope, less its Comments, and keeps a copy" test "$(state '.ticketSha')" != "null" \
+  -a -n "$(grep -F "The splits show the pace" "$COPY")" -a -z "$(grep -F "Comments" "$COPY")"
+pace_note "The splits show the pace" 200 $'\n### 2026-11-12 — Progress\n\nThe session wrote here.\n'
+output="$(flow_from claude)"
+status=$?
+expect "A change under its Comments passes" test "$status" -eq 0 -a -z "$(grep -F "note changed" <<< "$output")"
+pace_note "The splits show the pace and the gap"
+output="$(flow_from claude)"
+status=$?
+expect "A change of its text stops the run at S1, with the diff and the classification that takes it" test "$status" -eq 1 \
+  -a -n "$(grep -F "The ticket's note changed since the task recorded it: $NOTE" <<< "$output")" \
+  -a -n "$(grep -Fx -- "+- [ ] The splits show the pace and the gap" <<< "$output")" \
+  -a -n "$(grep -F "Classify the task from it as it is now, which records it: task.sh classify" <<< "$output")" \
+  -a "$(state '.stages[0].status')" = "active"
+flow_from claude > /dev/null
+expect "The stop is recorded once for that version of the note, with its diff" \
+  test "$(state '[.events[] | select(.event == "ticket-stop")] | length')" = "1" -a -f "$TASK_DIR/ticket-changes/1.diff"
+task classify routine --reason "A fix on an established pattern" > /dev/null
+output="$(flow_from claude)"
+status=$?
+expect "The classification takes the change, with its diff, and the run goes on" test "$status" -eq 0 \
+  -a "$(state '.events[] | select(.event == "ticket") | "\(.by) \(.revision) \(.diff)"')" = "classify 1 $TASK_DIR/ticket-changes/2.diff" \
+  -a "$(state '.stages[3].status')" = "active"
+output="$(task ticket --reason "A typo")"
+status=$?
+expect "task.sh ticket refuses a note the task already took" test "$status" -eq 1 \
+  -a -n "$(grep -F "The ticket's note is as the task recorded it" <<< "$output")"
+pace_note "The splits show the pace and the gap" 220
+output="$(flow_from claude)"
+status=$?
+expect "A change of its frontmatter stops too, offering a routine task the return to S1 or task.sh ticket" \
+  test "$status" -eq 1 -a -n "$(grep -Fx -- "+estimate: 220" <<< "$output")" \
+  -a -n "$(grep -F "task.sh back S1 --reason <what changed>. One that keeps the scope" <<< "$output")" \
+  -a -z "$(grep -F "back S2" <<< "$output")" -a -n "$(grep -F "task.sh ticket --reason" <<< "$output")"
+pace_note "The splits show the pace and the gap"
+output="$(flow_from claude)"
+status=$?
+expect "A note changed back passes, and its stop stays on the record" test "$status" -eq 0 \
+  -a "$(state '[.events[] | select(.event == "ticket-stop")] | length')" = "2"
+mv "$NOTE" "$NOTE.moved"
+output="$(flow_from claude)"
+status=$?
+expect "A note gone from its path is warned of, and the run goes on" test "$status" -eq 0 \
+  -a -n "$(grep -F "The ticket's note isn't at $NOTE any more, so this run can't tell whether it changed" <<< "$output")"
+output="$(task ticket --reason "A typo")"
+status=$?
+expect "and task.sh ticket says no note is there" test "$status" -eq 1 -a -n "$(grep -F "No note is at $NOTE" <<< "$output")"
+mv "$NOTE.moved" "$NOTE"
+# A command refused after it read the note leaves the copy the task took, so the next change's diff still shows it
+pace_note "The splits show the pace and the gap, in seconds"
+output="$(task classify routine --reason "Again")"
+status=$?
+expect "A classification refused at S4 takes nothing" test "$status" -eq 1 \
+  -a "$(state '[.events[] | select(.event == "ticket")] | length')" = "1"
+task ticket --reason "Says the unit the criterion meant" > /dev/null
+expect "and the change taken next has its edit in its diff" \
+  test -n "$(grep -Fx -- "+- [ ] The splits show the pace and the gap, in seconds" "$(state '.events[-1].diff')")" \
+  -a "$(state '.events[-1].by')" = "task.sh ticket" -a "$(state '.stages[3].status')" = "active"
+commit "// the splits"
+task stage S4 completed > /dev/null
+flow_from claude > /dev/null
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+flow_from claude > /dev/null
+REVIEWS="$(grep -c "^exec" "$TMP/calls.log")"
+expect "The first review reads the change the classification took, with its diff" test "$(state '.stages[7].status')" = "completed" \
+  -a -n "$(grep -F "The ticket's note changed at S1, taken by classify: A fix on an established pattern. Its diff: .dev/tasks/chore-race-screen/ticket-changes/2.diff" "$(state '.reviews[-1].runs[-1].handoff')")"
+pace_note "The splits show the pace and the gap, in seconds, between runners"
+output="$(task ticket --reason "Names who the gap is between, as the criterion meant")"
+status=$?
+expect "task.sh ticket after S7's review takes the change and returns to S7, clearing S8" test "$status" -eq 0 \
+  -a "$(state '.stages[6].status')" = "active" -a "$(state '.stages[7].status')" = "pending" \
+  -a "$(state '.ticketPending.revision')" = "3"
+output="$(flow_from claude)"
+status=$?
+expect "The next run rechecks the same candidate, targeted on the change, and the review clears it" test "$status" -eq 0 \
+  -a "$(grep -c "^exec" "$TMP/calls.log")" -eq $((REVIEWS + 1)) -a "$(state '.stages[7].status')" = "completed" \
+  -a "$(state '.ticketPending')" = "null" \
+  -a "$(state '.reviews[-1].runs[-1].coverage.scope')" = "targeted" \
+  -a -n "$(grep -F "taken by task.sh ticket as keeping the task's scope: Names who the gap is between" "$(state '.reviews[-1].runs[-1].handoff')")"
+output="$(task run-review)"
+expect "The run's review lists the stops and the changes taken, with their diffs" \
+  test -n "$(grep -F "flow.sh stopped at S1: the ticket's note changed ($TASK_DIR/ticket-changes/1.diff)" <<< "$output")" \
+  -a -n "$(grep -F "The ticket's note changed, taken at PR by task.sh ticket: Names who the gap is between" <<< "$output")"
 
 # A session with no way to read its effort starts without one, and a later run records the one it read
 reset

@@ -237,15 +237,25 @@ extension TaskState {
         .filter { $0["candidate"] == candidate["commit"] && $0["coverage"] != .null }
         .last?["coverage"] ?? .null
       let reviewed = json["reviewed"].elements
+      // A change of the ticket's note no review has had yet passes neither way below: the reviewer reads it first
+      let ticket = json["ticketPending"]
       // The change the developer asked for, exactly as asked, passes without the reviewer
-      if candidate["directed"] != .null, record == .null || record["commit"] != candidate["commit"] {
+      if ticket == .null, candidate["directed"] != .null, record == .null || record["commit"] != candidate["commit"] {
         return blocking.isEmpty ? step("S7", "complete") : fix("S7")
       }
-      if record != .null, record["commit"] == candidate["commit"], (record["questions"].int ?? 0) == 0 {
+      if ticket == .null, record != .null, record["commit"] == candidate["commit"], (record["questions"].int ?? 0) == 0
+      {
         return blocking.isEmpty ? step("S7", "complete") : fix("S7")
       }
       var result = review("S7", "code")
-      if reviewed.isEmpty == false, reviewed.last != candidate["id"], coverageGiven == false, saved == .null {
+      if ticket != .null, reviewed.last == candidate["id"], coverageGiven == false {
+        result["coverage"] = [
+          "scope": "targeted",
+          "reason": .string(
+            "The ticket's note changed after candidate \(candidate["id"].int ?? 0)'s review, taken at \(ticket["stage"].string ?? "") by \(ticket["by"].string ?? ""): \(ticket["reason"].string ?? "")"
+          ),
+        ]
+      } else if reviewed.isEmpty == false, reviewed.last != candidate["id"], coverageGiven == false, saved == .null {
         result["coverage"] = defaultCoverage(changed: changed)
       } else {
         result["coverage"] = saved

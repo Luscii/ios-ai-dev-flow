@@ -1589,3 +1589,114 @@ struct RunReviewTests {
     #expect(state.currentStage == "S10")
   }
 }
+
+// MARK: - TicketChangeTests
+
+/// A change of the ticket's note a task takes waits for a code review that hands it off: S7 completes from no
+/// earlier review or direction, and the final gate refuses, until then
+struct TicketChangeTests {
+  static func next(_ state: TaskState) throws -> JSON {
+    try state.next(designSha: "missing", head: "abc1234def", tree: "tree", coverageGiven: false, changed: [])
+  }
+
+  static func change(_ state: inout TaskState, _ sha: String, _ reason: String) {
+    state.recordTicketScope(sha, change: (by: "task.sh ticket", reason: reason, diff: "/tmp/\(sha).diff"))
+  }
+
+  /// A run of review 1, whose handoff listed the change of that revision, the one pending now by default
+  static func run(_ state: inout TaskState, _ run: Int, handedOff: JSON? = nil) {
+    let revision = handedOff ?? state.json["ticketPending"]["revision"]
+    state.startRun(
+      reviewID: 1, run: run, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md",
+      result: "/tmp/run-\(run).md", log: "/tmp/run-\(run).log", coverage: .null,
+    )
+    state.recordRunTicket(reviewID: 1, run: run, revision: revision)
+  }
+
+  /// A routine task whose candidate 1 the code review accepted, with S7 still active
+  static func reviewed() throws -> TaskState {
+    var state = try GateTests.atS7()
+    state.recordTicketScope("s1", change: nil)
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    Self.run(&state, 1)
+    try state.reviewed(reviewID: 1, run: 1, answer: ReviewedTests.answer)
+    state.finishRun(reviewID: 1, status: "answered", reason: "", reached: true, session: "thread-1")
+    return state
+  }
+
+  @Test func `a change after the candidate's review has it reviewed again, targeted on the change`() throws {
+    var state = try Self.reviewed()
+    #expect(try Self.next(state)["step"] == "complete")
+    Self.change(&state, "s2", "A typo")
+    let next = try Self.next(state)
+    #expect(next["step"] == "review")
+    #expect(next["coverage"]["scope"] == "targeted")
+    #expect(
+      next["coverage"]["reason"]
+        == "The ticket's note changed after candidate 1's review, taken at S7 by task.sh ticket: A typo"
+    )
+  }
+
+  @Test func `a candidate the developer directed is reviewed after a change`() throws {
+    var state = try GateTests.atS7()
+    state.recordTicketScope("s1", change: nil)
+    var candidates = state.json["candidates"].elements
+    candidates[candidates.count - 1]["directed"] = ["reason": "As the developer asked", "at": "2026-11-12T00:00:00Z"]
+    state.json["candidates"] = .array(candidates)
+    #expect(try Self.next(state)["step"] == "complete")
+    Self.change(&state, "s2", "A typo")
+    #expect(try Self.next(state)["step"] == "review")
+  }
+
+  @Test func `s 7 doesn't complete from an earlier review while a change waits for its review`() throws {
+    var state = try Self.reviewed()
+    Self.change(&state, "s2", "A typo")
+    #expect(
+      throws: TaskError(
+        "The ticket's note changed at S7 (task.sh ticket: A typo), and no review has read it. Run flow.sh: its S7 review reads the change"
+      )
+    ) {
+      try state.setStage(
+        "S7", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: ["d1"],
+      )
+    }
+  }
+
+  @Test func `the final gate refuses while a change waits for its review`() throws {
+    var state = try Self.reviewed()
+    for (stage, status) in [("S7", "completed"), ("S8", "active")] {
+      try state.setStage(
+        stage, status, reason: "", designSha: "missing", detected: [], head: "abc1234def", material: ["d1"],
+      )
+    }
+    Self.change(&state, "s2", "A typo")
+    #expect(
+      throws: TaskError(
+        "The ticket's note changed at S8 (task.sh ticket: A typo), after S7's review. Run flow.sh: its S7 review reads the change"
+      )
+    ) {
+      try state.setStage(
+        "S8", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: ["d1"],
+      )
+    }
+  }
+
+  @Test func `only the review run that handed a change off clears it, though another came in the same second`() throws {
+    var state = try GateTests.atS7()
+    state.recordTicketScope("s1", change: nil)
+    Self.change(&state, "s2", "First")
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    // The second change comes after the handoff was written and before the run started
+    let handedOff = state.json["ticketPending"]["revision"]
+    Self.change(&state, "s3", "Second")
+    Self.run(&state, 1, handedOff: handedOff)
+    #expect(state.json["ticketPending"]["at"] == state.json["events"].elements.last?["at"])
+    try state.reviewed(reviewID: 1, run: 1, answer: ReviewedTests.answer)
+    #expect(state.json["ticketPending"]["revision"] == 2)
+    state.finishRun(reviewID: 1, status: "answered", reason: "", reached: true, session: "thread-1")
+    Self.run(&state, 2)
+    try state.reviewed(reviewID: 1, run: 2, answer: ReviewedTests.answer)
+    #expect(state.json["ticketPending"] == .null)
+    #expect(state.json["ticketSha"] == "s3")
+  }
+}
