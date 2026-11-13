@@ -78,26 +78,31 @@ expect "Without a Scripts/Tool, the package at the root is tested" test "$status
   -a "$(cat "$TMP/calls.log")" = "swift test --package-path $REPO"
 
 # The dev-flow repository itself, told by its Sources/DevFlow/Tool.swift: its test check runs the package's Swift
-# tests, so suites.sh doesn't, and its bash suites run four at a time, each to its own log, reported in their order.
-# Each of four suites waits for all four to start, which only four at once pass, and the last one ends first
+# tests, so suites.sh doesn't, and its bash suites run four at a time, the largest first, each to its own log,
+# reported in their order. The four largest each wait for all four to start, which only four at once pass, and the
+# smallest, first by name, refuses to start before them, though its result is read first
 mkdir -p "$REPO/Sources/DevFlow" "$REPO/Scripts/tests" && echo "// The tool" > "$REPO/Sources/DevFlow/Tool.swift"
-for name in a b c d; do
+cat > "$REPO/Scripts/tests/test-a.sh" <<SUITE
+#!/bin/bash
+[ "\$(ls "$TMP" | grep -c '^started-')" -eq 4 ] || { echo "test-a started before the largest"; exit 1; }
+SUITE
+for name in b c d e; do
   cat > "$REPO/Scripts/tests/test-$name.sh" <<SUITE
 #!/bin/bash
+# Larger than test-a: $(printf '%0100d' 0)
 touch "$TMP/started-$name"
 for _ in \$(seq 50); do [ "\$(ls "$TMP" | grep -c '^started-')" -eq 4 ] && break; sleep 0.1; done
 [ "\$(ls "$TMP" | grep -c '^started-')" -eq 4 ] || { echo "test-$name ran alone"; exit 1; }
-[ "$name" = d ] || sleep 0.5
 echo "suite $name's log"
-[ "$name" != b ]
+[ "$name" != c ]
 SUITE
 done
 output="$(suites)"
 status=$?
-expect "In the dev-flow repository, four suites run at once, reported in their order, and no Swift tests" \
+expect "In the dev-flow repository, four suites run at once, the largest first, reported in their order, and no Swift tests" \
   test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F "The Swift tests are the test check's, swift test" <<< "$output")" \
-  -a "$(grep -oE "test-[abcd] (passed|failed)|suite b's log|ran alone" <<< "$output")" = "$(printf "test-a passed\nsuite b's log\ntest-b failed\ntest-c passed\ntest-d passed")" \
-  -a -n "$(grep -F "Script tests failed: test-b" <<< "$output")"
+  -a "$(grep -oE "test-[a-e] (passed|failed)|suite c's log|ran alone|before the largest" <<< "$output")" = "$(printf "test-a passed\ntest-b passed\nsuite c's log\ntest-c failed\ntest-d passed\ntest-e passed")" \
+  -a -n "$(grep -F "Script tests failed: test-c" <<< "$output")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

@@ -34,14 +34,20 @@ public enum SuitesCommand {
       .filter { $0.hasPrefix("test-") && $0.hasSuffix(".sh") }
       .sorted()
     // In the framework's own checkout, whose suites each write only inside their own folder, four run at once on the
-    // engine built before them, each to its own log, read in order. A project's run one after another
+    // engine built before them, the largest first, so the slowest don't start last, each to its own log, read in
+    // order. A project's run one after another
     if ctx.isFramework {
       _ = logged(["\(ctx.scripts)/dev", "engine"], suiteContext, to: log)
     }
     let runs = suites.map { SuiteRun(["bash", "\(tests)/\($0)"], suiteContext, log: "\(log)-\($0)") }
+    let sizes = suites.map {
+      (try? FileManager.default.attributesOfItem(atPath: "\(tests)/\($0)"))?[.size] as? Int ?? 0
+    }
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = ctx.isFramework ? 4 : 1
-    queue.addOperations(runs, waitUntilFinished: false)
+    queue.addOperations(
+      ctx.isFramework ? zip(runs, sizes).sorted { $0.1 > $1.1 }.map(\.0) : runs, waitUntilFinished: false,
+    )
     for (suite, run) in zip(suites, runs) {
       run.waitUntilFinished()
       defer { try? FileManager.default.removeItem(atPath: run.log) }
