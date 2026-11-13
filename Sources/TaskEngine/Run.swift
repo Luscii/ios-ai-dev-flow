@@ -159,6 +159,11 @@ extension TaskState {
           event["at"],
           "The ticket's note changed, taken at \(event["stage"].string ?? "") by \(event["by"].string ?? ""): \(reason) (\(event["diff"].string ?? ""))",
         )
+      } else if event["event"] == "ticket-move" {
+        add(
+          event["at"],
+          "The ticket's note moved from \(event["from"].string ?? "") to \(event["to"].string ?? ""): \(reason)",
+        )
       }
     }
     // Each of S4's escapes once: the flow's own return to S4 completes it again with the reason that still covers it

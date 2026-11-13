@@ -138,6 +138,11 @@ public enum FlowCommand {
     } else if ticket != nil || noTicket {
       throw Failure("A task's ticket is the one it started with: --ticket and --no-ticket go with flow.sh start only")
     }
+    // The context every review gets, kept with the task, with a copy of each file, before anything stops the run
+    if context.isEmpty == false {
+      try task.update { $0.addContext(context) }
+      try task.keepContext(context)
+    }
     var state = try task.load()
     let savedModel = state.json["session"]["model"].string ?? ""
     let savedEffort = state.json["session"]["effort"].string ?? ""
@@ -160,15 +165,6 @@ public enum FlowCommand {
       )
     }
 
-    // The ticket's note, outside its Comments, as the task took it: a change stops every run until it's taken
-    if starting == false {
-      try checkTicket(task)
-    }
-
-    // The context every review gets, kept with the task
-    if context.isEmpty == false {
-      try task.update { $0.addContext(context) }
-    }
     state = try task.load()
     // A PR opens within two days of the branch, so a task past them without one says so on every run
     let age = Date().timeIntervalSince1970 - (Timings.seconds(state.json["created"].string ?? "") ?? .infinity)
@@ -203,7 +199,19 @@ public enum FlowCommand {
       Log.write(state.show())
     }
     var steps = 0
+    var warned = false
     while true {
+      // The ticket's note, outside its Comments, as the task took it, before every step: a change stops the run at
+      // the session's turn, keeping what the steps before recorded, until it's taken
+      if let stop = try checkTicket(task, warned: &warned) {
+        if steps > 0 {
+          Log.write("")
+          try Log.write(task.load().show())
+        }
+        Log.write("")
+        Log.warning(stop)
+        return
+      }
       state = try task.load()
       let next = try task.next(state, coverageGiven: coverage.isEmpty == false)
       let actor = next["actor"].string ?? ""
@@ -360,13 +368,15 @@ public enum FlowCommand {
 
     start saves the task with task.sh start, records its ticket, a note whose status is ready-for-agent and
     whose estimate: gives its counted lines, or --no-ticket for a chore with none, with its why and what done looks like in a --context file outside the worktree,
-    keeps the ticket and the --context files (the spec, decisions) for every review, and checks the tools the
-    stages need. It needs the agents' hook of this session's CLI to have stamped its call, or --no-hook to say
+    keeps the ticket and the --context files (the spec, decisions) for every review, with a copy of each that a
+    review reads once the file is gone, and checks the tools the stages need, never in the main checkout. It
+    needs the agents' hook of this session's CLI to have stamped its call, or --no-hook to say
     why none did: a CLI without hooks, or the developer's own start. Then, and on every later run, it takes each step
     that needs no one: it activates the next stage, runs the checks that haven't passed on this commit,
     completes a stage whose gate passes, and has the reviewer review the design at S3 and the
     candidate at S7, or continues a review that was interrupted. It stops at the session's turn, such as
-    the implementation, the candidate, or publishing, and at what only the developer decides, and says what's next.
+    the implementation, the candidate, publishing, or a change of the ticket's note, which it compares with the one
+    the task took before every step, and at what only the developer decides, and says what's next.
     --model and --effort, when given, have to be the settings the task saved. The effort is given when the
     session can read it, Codex from its config. Claude Code sets CLAUDE_EFFORT, which start reads when
     --effort isn't given. A later run records one the task started without. A fix's recheck covers what the
@@ -383,37 +393,44 @@ public enum FlowCommand {
     """
 
   /// A step's error, as the engine printed it when it ran as its own process
-  /// Stops when the ticket's note changed since the task took it, with its diff and the commands that take it,
-  /// recording the stop once per version of the note. A note gone from its path is warned of, since no command
-  /// points a task at another
-  static func checkTicket(_ task: Task) throws {
+  /// The stop when the ticket's note changed since the task took it, with its diff and the commands that take it,
+  /// recording the stop once per change, from the version the task took. A note gone from its path is warned of once
+  /// per run, with the command that points the task at it
+  static func checkTicket(_ task: Task, warned: inout Bool) throws -> String? {
     let state = try task.load()
     guard let path = state.ticket, path.isEmpty == false, let recorded = state.json["ticketSha"].string else {
-      return
+      return nil
     }
     guard let scope = task.ticketScope(state) else {
-      Log.warning(
-        "The ticket's note isn't at \(path) any more, so this run can't tell whether it changed since the task recorded it"
-      )
-      return
+      if warned == false {
+        Log.warning(
+          "The ticket's note isn't at \(path) any more, so this run can't tell whether it changed since the task recorded it. A note moved or renamed in the vault is pointed at with task.sh ticket --path <note> --reason <why>"
+        )
+      }
+      warned = true
+      return nil
     }
 
     let sha = Shell.sha256(of: Data(scope.utf8))
     guard sha != recorded else {
-      return
+      return nil
     }
 
-    let stopped = state.json["events"].elements.last { $0["event"] == "ticket-stop" && $0["sha"].string == sha }
+    let stopped = state.json["events"].elements.last {
+      $0["event"] == "ticket-stop" && $0["sha"].string == sha && $0["from"].string == recorded
+    }
     let diff = try stopped?["diff"].string ?? task.ticketDiff(from: recorded, to: scope)
     try task.update { $0.recordTicketStop(sha: sha, diff: diff) }
+    // A return to S2 needs a later stage's result, which S3 has once the design is handed to it
     let what =
       state.currentStage == "S1"
       ? "Classify the task from it as it is now, which records it: task.sh classify <routine|design> [--risk <kind>]... --reason <why>"
       : "A change of the task's scope goes back to classify it again, task.sh back S1 --reason <what changed>"
-        + (state.isDesignTask ? ", or to design it, task.sh back S2 --reason <what changed>" : "")
+        + (state.isDesignTask && state.stageStatus("S3") != "pending"
+          ? ", or to design it, task.sh back S2 --reason <what changed>" : "")
         + ". One that keeps the scope, such as a typo, is recorded with task.sh ticket --reason <why it keeps the task's scope>, which the reviewer reads"
     let text = (try? String(contentsOfFile: diff, encoding: .utf8)) ?? ""
-    throw Failure("The ticket's note changed since the task recorded it: \(path)\n\(text)\n\(what)")
+    return "The ticket's note changed since the task recorded it: \(path)\n\(text)\n\(what). Then run flow.sh again."
   }
 
   static func report(_ error: Error) {

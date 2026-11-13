@@ -205,8 +205,17 @@ struct Review {
     let named = context.map { $0.hasPrefix("/") ? $0 : "\(ctx.root)/\($0)" }
     var seen = Set<String>()
     let all = (savedContext + named).filter { seen.insert($0).inserted }
-    if let gone = all.first(where: { ctx.fileExists($0) == false }) {
-      throw Failure("The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it")
+    // A file gone from its path is read from the copy the task kept when it was added
+    for gone in all where ctx.fileExists(gone) == false {
+      guard ctx.fileExists(task.contextCopy(gone)) else {
+        throw Failure(
+          "The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it. A ticket's note moved or renamed in the vault is pointed at with task.sh ticket --path <note> --reason <why>"
+        )
+      }
+
+      Log.warning(
+        "The task's context \(gone) is gone, so the review reads the copy the task kept when it was added: \(ctx.relative(task.contextCopy(gone)))"
+      )
     }
     self.context = all
     if given == nil, all.isEmpty {
@@ -349,7 +358,9 @@ struct Review {
       let copy =
         "\(directory)/context/\(Shell.sha256(of: Data(source.utf8)).prefix(8))-\((file as NSString).lastPathComponent)"
       try? FileManager.default.removeItem(atPath: copy)
-      try FileManager.default.copyItem(atPath: source, toPath: copy)
+      try FileManager.default.copyItem(
+        atPath: ctx.fileExists(source) ? source : task.contextCopy(source), toPath: copy,
+      )
     }
     var since = ""
     if coverage.isEmpty == false {
@@ -630,6 +641,11 @@ struct Review {
       let by = event["by"].string ?? ""
       lines.append(
         "- The ticket's note changed at \(event["stage"].string ?? ""), taken by \(by == "task.sh ticket" ? "task.sh ticket as keeping the task's scope" : by): \(event["reason"].string ?? ""). Its diff: \(ctx.relative(event["diff"].string ?? "")). Check that it holds against the note, and report a finding when the change asks for more than the candidate does."
+      )
+    }
+    for event in state.json["events"].elements where event["event"] == "ticket-move" {
+      lines.append(
+        "- The ticket's note moved from \(event["from"].string ?? "") to \(event["to"].string ?? ""), as the session recorded: \(event["reason"].string ?? "")"
       )
     }
     lines.append("")

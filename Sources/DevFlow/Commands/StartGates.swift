@@ -2,10 +2,10 @@ import Foundation
 import TaskEngine
 
 /// What `task start` refuses to start a task without, every problem at once with its fix: a model of the family
-/// whose CLI runs the session's shell, the config HEAD commits when it commits one, and, for a ticket, a reviewer
-/// this computer can run, a branch named `<type>/<kebab-slug>` on a worktree fresh from origin/main, with the files
-/// the config syncs, and Xcode's permission for the main checkout when the project's agents use Xcode's MCP server.
-/// `wt new` makes such a worktree. See "Handoffs" in Docs/development-process.md.
+/// whose CLI runs the session's shell, and, for a ticket, a reviewer this computer can run, a linked worktree whose
+/// branch is named `<type>/<kebab-slug>`, fresh from origin/main, with the files the config syncs, and Xcode's
+/// permission for the main checkout when the project's agents use Xcode's MCP server. `wt new` makes such a
+/// worktree. See "Handoffs" in Docs/development-process.md.
 enum StartGates {
   // MARK: Internal
 
@@ -17,11 +17,17 @@ enum StartGates {
   static func problems(model: String, branch: String?, config: JSON, ctx: Context) -> (
     problems: [String], developer: Bool,
   ) {
-    var problems = [familyProblem(model: model, config: config, ctx: ctx), configProblem(config, ctx)]
+    var problems = [familyProblem(model: model, config: config, ctx: ctx)]
     guard let branch else {
       return (problems.compactMap(\.self), false)
     }
 
+    // merged.sh records a merge in its worktree only, which it removes
+    if ctx.isLinkedWorktree == false {
+      problems.append(
+        "This is the main checkout, where a ticket's merge can't be recorded: a ticket's task runs in its own worktree. Make it with ./Scripts/wt.sh new <type>/<slug>, and start there"
+      )
+    }
     if branchParts(branch) == nil {
       problems.append(
         "The branch \(branch) isn't <type>/<kebab-slug>, with a type of \(types.joined(separator: ", ")): make the worktree with ./Scripts/wt.sh new <type>/<slug>"
@@ -119,19 +125,6 @@ enum StartGates {
   }
 
   // MARK: Private
-
-  /// The config isn't the one HEAD commits, so the task would keep an edit no PR reviewed for good. A HEAD that
-  /// commits none, as on a project's adoption of the flow, has none it could differ from
-  private static func configProblem(_ config: JSON, _ ctx: Context) -> String? {
-    let committed = ctx.gitOutput(["show", "HEAD:./\(Project.configFile)"])
-    guard committed.succeeded, (try? JSONDecoder().decode(JSON.self, from: Data(committed.stdout.utf8))) != config
-    else {
-      return nil
-    }
-
-    return
-      "\(Project.configFile) isn't the one HEAD commits, and a task keeps the config it starts with: start on HEAD's (git checkout HEAD -- \(Project.configFile)), and commit the edit as the ticket's work, which reaches the tasks started after it merges"
-  }
 
   /// HEAD isn't origin/main's head, fetched now, or the fetch failed. A HEAD only behind it gets the fast-forward, and
   /// one with commits of its own the way to start its branch, as the developer chose on 2026-11-11 over a command

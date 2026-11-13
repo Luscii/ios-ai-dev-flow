@@ -86,11 +86,9 @@ public struct Task {
     }
   }
 
-  /// Applies a change to the state as it is saved now, and saves it, as a jq update did
+  /// Applies a change to the state as it is saved now, and saves it, as a jq update did, holding the task's lock
   public func update(_ change: (inout TaskState) throws -> Void) throws {
-    var state = try load()
-    try change(&state)
-    try save(state)
+    try updated(change)
   }
 
   public func loadConfig() throws -> JSON {
@@ -119,9 +117,14 @@ public struct Task {
     return tree
   }
 
-  /// The content hash of the file the last design was recorded from, or "missing"
+  /// The content hash of the file the last design was recorded from, or of the copy the task keeps once the file is
+  /// gone from its path, or "missing"
   public func designSha(_ state: TaskState) -> String {
-    guard let file = state.design["file"].string, let sha = Shell.sha256(of: file) else {
+    guard let file = state.design["file"].string,
+      let sha = Shell.sha256(
+        of: FileManager.default.fileExists(atPath: file) ? file : state.design["copy"].string ?? ""
+      )
+    else {
       return "missing"
     }
 
@@ -288,19 +291,21 @@ public struct Task {
         (result, why) = ("failed", "The commit changed while it ran")
       } else if headCommit() == "dirty" {
         (result, why) = (
-          "changed-sources", "It changed the sources. Commit its changes if they're right, and check the new commit",
+          "changed-sources",
+          "The worktree changed while it ran, by the check or by another edit. Commit the changes if they're right, and check the new commit",
         )
       } else if code != 0 {
         (result, why) = ("failed", "It exited with \(code)")
       } else {
         (result, why) = ("passed", nil)
       }
-      // As the check left it: a size check the developer's PR_SIZE_OVERRIDE reaches records their approval there
-      state = try load()
-      state.recordCheck(
-        name: name, command: runCommand, commit: commit, status: result, reason: why, log: log, started: started,
-      )
-      try save(state)
+      // On the state as the check left it: a size check the developer's PR_SIZE_OVERRIDE reaches records their
+      // approval there, and another command may have recorded something meanwhile
+      state = try updated {
+        $0.recordCheck(
+          name: name, command: runCommand, commit: commit, status: result, reason: why, log: log, started: started,
+        )
+      }
       if result != "passed" {
         let lines =
           (try? String(contentsOfFile: log, encoding: .utf8))?.split(separator: "\n", omittingEmptySubsequences: false)
@@ -313,18 +318,19 @@ public struct Task {
     return state
   }
 
-  /// Runs the step a stage needs, as the project supplies it, and records it: a command's outcome and log, or a
-  /// skip and its reason. A step the project lacks is a refusal naming the fix.
+  /// Runs the step a stage needs, as the project supplies it, and records it on the state as it is once the step ran:
+  /// a command's outcome and log, or a skip and its reason. A step the project lacks is a refusal naming the fix.
   public func step(_ name: String, at stage: String) throws {
-    var state = try load()
+    let state = try load()
     let resolution = Steps.resolve(name, config: state.config, ctx: ctx)
     switch resolution {
     case .skipped(let reason):
-      state.recordStep(
-        name: name, stage: stage, source: "skip", command: nil, reason: reason, status: "skipped", exit: nil, log: nil,
-        started: nil,
-      )
-      try save(state)
+      try update {
+        $0.recordStep(
+          name: name, stage: stage, source: "skip", command: nil, reason: reason, status: "skipped", exit: nil,
+          log: nil, started: nil,
+        )
+      }
       Log.info("\(name) skipped: \(reason)")
 
     case .command(let command, let source):
@@ -332,12 +338,12 @@ public struct Task {
       Log.step("\(name) at \(stage): \(command) (\(source)). The log is in \(ctx.relative(log)).")
       let started = Shell.now()
       let code = Steps.run(command, environment: ctx.environment, log: log, ctx: ctx)
-      state.recordStep(
-        name: name, stage: stage, source: source, command: command, reason: nil,
-        status: code == 0 ? "passed" : "failed",
-        exit: code, log: log, started: started,
-      )
-      try save(state)
+      try update {
+        $0.recordStep(
+          name: name, stage: stage, source: source, command: command, reason: nil,
+          status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
+        )
+      }
       guard code == 0 else {
         Log.write(Steps.tail(log))
         throw Failure("\(name) at \(stage) exited with \(code). Its log: \(ctx.relative(log))")
@@ -356,10 +362,10 @@ public struct Task {
   /// or a subagent runs may still be using what the step frees, such as simulators, which it can't tell from idle
   /// ones (the developer, 2026-11-12). A project without the step, or that skips it, runs nothing. Never in the main
   /// checkout, the developer's own, where a release task waits. Nothing waits on the step: one that fails, or runs
-  /// past its limit, warns and is recorded, for the run's review (the developer, 2026-11-11). The caller saves its
-  /// own change first, since this loads the state and saves it.
+  /// past its limit, warns and is recorded, for the run's review (the developer, 2026-11-11), on the state as it is
+  /// once the step ran.
   public func idle() {
-    guard ctx.isLinkedWorktree, var state = try? load() else {
+    guard ctx.isLinkedWorktree, let state = try? load() else {
       return
     }
 
@@ -374,11 +380,12 @@ public struct Task {
       // One stopped at its limit failed, whatever it exited with: a command that handles the TERM can exit with 0
       let failed = timedOut || code != 0
       let why = timedOut ? "ran past its limit of \(Int(limit)) seconds" : "exited with \(code)"
-      state.recordStep(
-        name: "idle", stage: state.currentStage, source: source, command: command, reason: failed ? why : nil,
-        status: failed ? "failed" : "passed", exit: code, log: log, started: started,
-      )
-      try? save(state)
+      try? update {
+        $0.recordStep(
+          name: "idle", stage: $0.currentStage, source: source, command: command, reason: failed ? why : nil,
+          status: failed ? "failed" : "passed", exit: code, log: log, started: started,
+        )
+      }
       if failed {
         Log.write(Steps.tail(log))
         Log.warning("idle \(why), and nothing waits on it. Its log: \(ctx.relative(log))")
@@ -395,10 +402,48 @@ public struct Task {
 
   // MARK: Internal
 
+  /// The task's locks this process holds, each with how many times it took it
+  nonisolated(unsafe) static var locks: [String: (file: Int32, depth: Int)] = [:]
+
   /// The run's log beside the task's state, which task.sh and the agents' hook only append to, so no command saving
   /// a copy of the state it loaded earlier writes over it: the notes, the hook's denials and the review's outcome
   var runLogPath: String {
     "\(directory)/run.jsonl"
+  }
+
+  /// Takes the task's lock, which every write of its state holds from its load to its save, so two commands at once
+  /// each keep their records: an flock on a file beside the state, which the system releases however the command
+  /// ends. A process holding it takes it again at once, and lets it go when its first taking does
+  func lock() throws {
+    if Task.locks[statePath] == nil {
+      try FileManager.default.createDirectory(atPath: "\(ctx.root)/\(Task.folder)", withIntermediateDirectories: true)
+      let file = open("\(ctx.root)/\(Task.folder)/\(name).lock", O_WRONLY | O_CREAT | O_CLOEXEC, 0o644)
+      guard file >= 0, flock(file, LOCK_EX) == 0 else {
+        throw Failure("Couldn't lock the task's state, \(ctx.relative(statePath))")
+      }
+
+      Task.locks[statePath] = (file, 0)
+    }
+    Task.locks[statePath]?.depth += 1
+  }
+
+  func unlock() {
+    Task.locks[statePath]?.depth -= 1
+    if let held = Task.locks[statePath], held.depth <= 0 {
+      close(held.file)
+      Task.locks[statePath] = nil
+    }
+  }
+
+  /// update(_:), giving the state it saved
+  @discardableResult
+  func updated(_ change: (inout TaskState) throws -> Void) throws -> TaskState {
+    try lock()
+    defer { unlock() }
+    var state = try load()
+    try change(&state)
+    try save(state)
+    return state
   }
 
   /// The run's log as it is now, an entry per line, each read on its own, passing over blank lines and any that
@@ -450,6 +495,8 @@ public struct Task {
   /// Saves a new task as start(model:effort:call:noHook:) does, with its ticket, a note's path or "" for a chore
   /// with none, which every review gets, in the same write, so an interrupt can't leave the task without it
   func start(model: String, effort: String, call: [String], noHook: String, ticket: String?) throws -> TaskState {
+    try lock()
+    defer { unlock() }
     let hooked = HookStamp.take(call, ctx: ctx)
     if hooked, noHook.isEmpty == false {
       throw Failure("The agents' hook saw this start, so it starts without --no-hook: leave it out")
@@ -464,7 +511,7 @@ public struct Task {
       )
     }
     // The session and the worktree are as a task needs them, every problem at once, before anything is saved
-    let config = try loadConfig()
+    let config = try startConfig()
     var gates = StartGates.problems(model: model, branch: branch, config: config, ctx: ctx)
     // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
     if hooked == false, noHook.isEmpty {
@@ -490,6 +537,7 @@ public struct Task {
       state.recordTicket(ticket)
       if ticket.isEmpty == false {
         state.addContext([ticket])
+        try keepContext([ticket])
       }
       // The note as the task starts from it, which each flow.sh run compares
       if let scope = ticketScope(state) {
@@ -503,6 +551,39 @@ public struct Task {
   /// The command this computer reviews as the task's reviewer with, which the task keeps (Agents), or null
   func reviewCommand(_ state: TaskState) -> JSON {
     Agents.review(of: state.json["reviewer"]["family"].string ?? "", ctx: ctx).map { .string($0) } ?? .null
+  }
+
+  /// The config a task starts with, which it keeps: the one HEAD commits, when it commits one, so no edit a PR hasn't
+  /// reviewed gates its own task. An uncommitted edit is warned of, and left in the worktree for the ticket's work
+  func startConfig() throws -> JSON {
+    let config = try loadConfig()
+    let committed = ctx.gitOutput(["show", "HEAD:./\(Project.configFile)"])
+    guard committed.succeeded, let head = try? JSONDecoder().decode(JSON.self, from: Data(committed.stdout.utf8)),
+      head != config
+    else {
+      return config
+    }
+
+    Log.warning(
+      "\(Project.configFile) has an edit HEAD doesn't commit, which a task doesn't take, so this one starts on HEAD's. Commit the edit as the ticket's work, and it reaches the tasks started after it merges"
+    )
+    return head
+  }
+
+  /// Where the task keeps its copy of a context file, which a review reads once the file is gone from its path: named
+  /// as a review names its own copies, by a hash of the file's path, then its name
+  func contextCopy(_ file: String) -> String {
+    "\(directory)/context/\(Shell.sha256(of: Data(file.utf8)).prefix(8))-\((file as NSString).lastPathComponent)"
+  }
+
+  /// Copies each context file into the task's folder as it's added, so a scratchpad's cleanup or a renamed spec
+  /// stops no review
+  func keepContext(_ files: [String]) throws {
+    try FileManager.default.createDirectory(atPath: "\(directory)/context", withIntermediateDirectories: true)
+    for file in files {
+      try? FileManager.default.removeItem(atPath: contextCopy(file))
+      try FileManager.default.copyItem(atPath: file, toPath: contextCopy(file))
+    }
   }
 
   /// The counted lines the changes add to each package's Sources/, uncommitted and untracked ones included, as
@@ -608,6 +689,7 @@ public enum TaskCommand {
     var noChangelogReason = ""
     var noPagesReason = ""
     var sharedPR = ""
+    var notePath = ""
     var noUI = false
     var noPreview = false
     var noTests = false
@@ -631,6 +713,7 @@ public enum TaskCommand {
         "--no-changelog-reason",
         "--no-pages-reason",
         "--no-ui-reason",
+        "--path",
         "--reason",
         "--release",
         "--risk",
@@ -664,6 +747,8 @@ public enum TaskCommand {
           noPagesReason = value
         case "--shared-pr":
           sharedPR = value
+        case "--path":
+          notePath = value
         default:
           by = value
         }
@@ -712,9 +797,27 @@ public enum TaskCommand {
       throw Failure("Give each note its own --logged, which \(stray) lacks: run-review --logged <note> --logged <note>")
     }
     let task = try Task.current(release: release, ctx)
+    // A command holds the task's lock from its load to its save. The checks, the candidate and a release's S11 take
+    // it for each of their writes, since a step of theirs runs for minutes
+    let long = command == "check" || command == "candidate" || command == "stage" && positional.first == "S11"
+    if long == false {
+      try task.lock()
+    }
+    defer {
+      if long == false {
+        task.unlock()
+      }
+    }
 
     switch command {
     case "start":
+      // A ticket's task starts with flow.sh, which records its ticket
+      guard task.kind == "release" else {
+        throw Failure(
+          "task.sh start starts a release's task: start --release <version> --model <id> [--effort <level>]. A ticket's starts with its ticket: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>"
+        )
+      }
+
       try task.show(task.start(model: model, effort: effort, call: ["task"] + arguments, noHook: noHook ? reason : ""))
 
     case "status":
@@ -746,8 +849,10 @@ public enum TaskCommand {
           "--shared-pr completes S4, saying why a risk's own PR shares other paths: stage S4 completed --shared-pr <why>"
         )
       }
-      // A release is validated before S11 completes
+      // A release is validated before S11 completes, once nothing else keeps S11 from completing
       if id == "S11", status == "completed" {
+        var trial = try task.load()
+        try trial.setStage(id, status, reason: reason, designSha: "", detected: [], head: "", material: [])
         try task.step("validate-release", at: "S11")
       }
       try task.stage(id, status, reason: reason, noTests: noTests ? reason : "", sharedPR: sharedPR)
@@ -842,10 +947,27 @@ public enum TaskCommand {
     case "ticket":
       var state = try task.load()
       guard reason.isEmpty == false else {
-        throw Failure("Say why the change keeps the task's scope: ticket --reason <why>")
+        throw Failure(
+          "Say why the change keeps the task's scope: ticket --reason <why>, or why the note moved: ticket --path <note> --reason <why>"
+        )
       }
       guard let path = state.ticket, path.isEmpty == false else {
         throw Failure("This task has no ticket")
+      }
+
+      // A note moved or renamed in the vault: the task and its reviews read it at its new path, and the next flow.sh
+      // compares its text with the one the task took
+      if notePath.isEmpty == false {
+        let note = ctx.absolute(notePath)
+        guard FileManager.default.isReadableFile(atPath: note) else {
+          throw Failure("No note is at \(note)")
+        }
+
+        state.moveTicket(to: note, reason: reason)
+        try task.keepContext([note])
+        try task.save(state)
+        task.show(state)
+        return
       }
       guard state.json["ticketSha"] != .null else {
         throw Failure("This task started before the flow recorded its ticket's note, so it has nothing to compare")
@@ -914,13 +1036,16 @@ public enum TaskCommand {
 
       let commit = ctx.headCommit ?? ""
       let tree = ctx.git(["rev-parse", "HEAD^{tree}"]) ?? ""
-      let id = state.json["candidates"].elements.count + 1
-      let dir = "\(task.directory)/candidates/\(id)"
       let evidenceDir = "\(task.directory)/evidence"
       var step = JSON.null
       if noUI == false {
-        step = try verifyUI(commit: commit, tree: tree, task: task, state: &state, ctx: ctx)
+        step = try verifyUI(commit: commit, tree: tree, task: task, state: state, ctx: ctx)
       }
+      // Recorded on the state as it is once verify-ui ran, holding the task's lock until it's saved
+      try task.lock()
+      state = try task.load()
+      let id = state.json["candidates"].elements.count + 1
+      let dir = "\(task.directory)/candidates/\(id)"
       // Only captures of this commit's source count, from evidence.sh: of exactly its tree, or of an earlier
       // one whose changes since touch none of the sources they name. Exploratory ones stay behind, and so do the
       // ones the session dropped, which the candidate records for the reviewer.
@@ -977,6 +1102,7 @@ public enum TaskCommand {
       )
       state.recordPagesReason(noPagesReason)
       try task.save(state)
+      task.unlock()
       task.show(state)
       task.idle()
 
@@ -1090,10 +1216,11 @@ public enum TaskCommand {
     Usage: task.sh <command> [--release <version>] [options]
 
     Commands:
-      start --model <id> [--effort <level>] [--no-hook --reason <why>]
-                                               Save the session's settings, the reviewer's, and the checklist.
-                                               The effort is left out when the session has no way to read it. The
-                                               agents' hook stamps the start it sees, with its session; --no-hook
+      start --release <version> --model <id> [--effort <level>] [--no-hook --reason <why>]
+                                               Start a release's S11–S12, saving the session's settings, the
+                                               reviewer's, and the checklist; a ticket's task starts with flow.sh
+                                               start. The effort is left out when the session has no way to read it.
+                                               The agents' hook stamps the start it sees, with its session; --no-hook
                                                says why none did, for a CLI without hooks or the developer's start
       status                                   Show the checklist
       classify <routine|design> [--risk <kind>]... [--logic-unchanged <kind>]... --reason <why>
@@ -1124,7 +1251,9 @@ public enum TaskCommand {
                                                the task's scope, such as a typo, which flow.sh stopped on. The
                                                reviewer reads it and its diff; after S7, the task goes back to S7.
                                                A change of scope goes back instead: back S1 or back S2, which take it
-      check [<name>]...                      Run the checks on this commit, each or the ones named, and record
+      ticket --path <note> --reason <why>      Point the task and its reviews at its note, moved or renamed in the
+                                               vault, recording the move; the next flow.sh compares the note's text
+      check [<name>]...                    Run the checks on this commit, each or the ones named, and record
                                                whether they passed, for S5
       candidate [--no-ui --reason <why>] [--no-ui-reason <what>] [--no-preview --reason <why>]
                 [--no-changelog-reason <why>] [--no-pages-reason <why>]
@@ -1177,16 +1306,16 @@ public enum TaskCommand {
   /// The project's verify-ui step on a visual candidate: run with the commit and a folder for its captures, which
   /// go into the evidence once the source is still exactly the commit's, since a script that moved HEAD or changed
   /// the worktree captured something else. A skip leaves the agent's own captures as the candidate's.
-  static func verifyUI(commit: String, tree _: String, task: Task, state: inout TaskState, ctx: Context) throws -> JSON
-  {
+  static func verifyUI(commit: String, tree _: String, task: Task, state: TaskState, ctx: Context) throws -> JSON {
     let resolution = Steps.resolve("verify-ui", config: state.config, ctx: ctx)
     switch resolution {
     case .skipped(let reason):
-      state.recordStep(
-        name: "verify-ui", stage: "S6", source: "skip", command: nil, reason: reason, status: "skipped", exit: nil,
-        log: nil, started: nil,
-      )
-      try task.save(state)
+      try task.update {
+        $0.recordStep(
+          name: "verify-ui", stage: "S6", source: "skip", command: nil, reason: reason, status: "skipped", exit: nil,
+          log: nil, started: nil,
+        )
+      }
       Log.info("verify-ui skipped: \(reason). The candidate's captures are the ones kept with evidence.sh add")
       return ["source": "skip", "reason": .string(reason), "status": "skipped"]
 
@@ -1206,11 +1335,12 @@ public enum TaskCommand {
       environment["DEV_FLOW_CANDIDATE"] = commit
       environment["DEV_FLOW_CAPTURES"] = captures
       let code = Steps.run(command, environment: environment, log: log, ctx: ctx)
-      state.recordStep(
-        name: "verify-ui", stage: "S6", source: source, command: command, reason: nil,
-        status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
-      )
-      try task.save(state)
+      let recorded = try task.updated {
+        $0.recordStep(
+          name: "verify-ui", stage: "S6", source: source, command: command, reason: nil,
+          status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
+        )
+      }
       guard code == 0 else {
         Log.write(Steps.tail(log))
         throw Failure(
@@ -1230,7 +1360,7 @@ public enum TaskCommand {
 
       let taken = try EvidenceCommand.take(from: captures, ctx: ctx)
       Log.success("verify-ui passed on \(commit.prefix(7)): \(taken) capture(s) taken in")
-      return state.json["steps"].elements.last ?? .null
+      return recorded.json["steps"].elements.last ?? .null
 
     case .malformed,
       .missing:

@@ -15,27 +15,30 @@ export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
 export HOOK_SESSION=hook-session-1
 
-# A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
-# the tool runs every script from the root of its own checkout. Like a project, it ignores .dev/tasks/ and .dev/.env.
-REPO="$TMP/worktree"
-git init --quiet -b chore/race-screen "$REPO"
-REPO="$(cd "$REPO" && pwd -P)"
-mkdir -p "$REPO/Scripts"
-cp "$SCRIPTS/dev" "$SCRIPTS/review.sh" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" \
-  "$REPO/Scripts/"
+# A stand-in for a ticket's worktree, linked to its main checkout as wt.sh new makes one, with its own copy of the
+# scripts and the configuration, since the tool runs every script from the root of its own checkout. Like a project,
+# it ignores .dev/tasks/ and .dev/.env, which the main checkout keeps for every worktree.
+MAIN="$TMP/main"
+git init --quiet -b main "$MAIN"
+MAIN="$(cd "$MAIN" && pwd -P)"
+mkdir -p "$MAIN/Scripts"
+cp "$SCRIPTS/dev" "$SCRIPTS/flow.sh" "$SCRIPTS/review.sh" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" \
+  "$MAIN/Scripts/"
 # Checks that pass at once, instead of the project's build and tests
-mkdir -p "$REPO/.dev"
-jq '.steps.check |= map(.command = "true")' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
-printf '.dev/tasks/\n.dev/.env\n' > "$REPO/.gitignore"
-echo "struct RaceScreen {}" > "$REPO/RaceScreen.swift"
-git -C "$REPO" add -A
-git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Start"
-BASE="$(git -C "$REPO" rev-parse HEAD)"
+mkdir -p "$MAIN/.dev"
+jq '.steps.check |= map(.command = "true")' "$SCRIPTS/tests/config.json" > "$MAIN/.dev/config.json"
+printf '.dev/tasks/\n.dev/.env\n' > "$MAIN/.gitignore"
+echo "struct RaceScreen {}" > "$MAIN/RaceScreen.swift"
+git -C "$MAIN" add -A
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Start"
+BASE="$(git -C "$MAIN" rev-parse HEAD)"
 # Its origin, a bare repository whose main is that first commit, which the candidate fetches and merges with
 git init --quiet --bare "$TMP/origin.git"
-git -C "$REPO" remote add origin "$TMP/origin.git"
-git -C "$REPO" push --quiet origin HEAD:main
-git -C "$REPO" fetch --quiet origin main
+git -C "$MAIN" remote add origin "$TMP/origin.git"
+git -C "$MAIN" push --quiet origin HEAD:main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet -b chore/race-screen "$TMP/worktree" origin/main
+REPO="$(cd "$TMP/worktree" && pwd -P)"
 echo "struct RaceSplits {}" > "$REPO/RaceSplits.swift"
 mkdir -p "$REPO/SummitTests" && echo "// The splits' tests" > "$REPO/SummitTests/RaceSplitsTests.swift"
 git -C "$REPO" add -A
@@ -156,7 +159,7 @@ hook_sees() {
 # shell after its agents' hook saw the start, and on the branch as wt new left it, at origin/main's head, with the
 # branch's work back on it afterwards, a clean worktree, and reviewers that answer a code review with one Low finding
 reset() {
-  rm -rf "$REPO/.dev/tasks" "$REPO/.dev/.env" "$TMP/calls.log"
+  rm -rf "$REPO/.dev/tasks" "$MAIN/.dev/.env" "$TMP/calls.log"
   git -C "$REPO" checkout --quiet -- .
   git -C "$REPO" clean --quiet -fd
   code_result "[$(code_finding Low)]"
@@ -176,13 +179,14 @@ reset() {
     local work
     work="$(git -C "$REPO" rev-parse HEAD)"
     git -C "$REPO" checkout --quiet -B chore/race-screen origin/main
-    hook_sees "$REPO" "$REPO/Scripts/task.sh" start --model "$1" --effort "$2"
+    local start=("$REPO/Scripts/flow.sh" start --model "$1" --effort "$2" --no-ticket --context "$TMP/ticket.md")
+    hook_sees "$REPO" "${start[@]}"
     if [[ "$1" == claude-* ]]; then
-      env -u CODEX_THREAD_ID CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" PATH="$TMP/bin:$PATH" \
-        "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
+      env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" PATH="$TMP/bin:$PATH" \
+        "${start[@]}" > /dev/null
     else
-      env -u CLAUDECODE CODEX_THREAD_ID=thread-test CODEX_SESSION_ID="$HOOK_SESSION" PATH="$TMP/bin:$PATH" \
-        "$REPO/Scripts/task.sh" start --model "$1" --effort "$2" > /dev/null
+      env -u CLAUDECODE -u CLAUDE_EFFORT CODEX_THREAD_ID=thread-test CODEX_SESSION_ID="$HOOK_SESSION" \
+        PATH="$TMP/bin:$PATH" "${start[@]}" > /dev/null
     fi
     git -C "$REPO" checkout --quiet -B chore/race-screen "$work"
   fi
@@ -362,6 +366,26 @@ expect "Resuming continues the reviewer's session with the updated context" test
   -a "$(state '.reviews[0].runs | length')" = "2" -a "$(state '.reviews | length')" = "1" \
   -a "$(state '.findings | map("\(.id) \(.status) \(.attempts)") | join(", ")')" = "F1 open 0"
 
+# A context file gone from its path, as a scratchpad's after a cleanup, is read from the copy the task kept when it
+# was added, and the review says so. One with no copy, as a task started before 4.0.0 keeps none, is refused
+mv "$TMP/ticket.md" "$TMP/ticket-away.md"
+output="$(review_from claude resume 1)"
+status=$?
+expect "A review whose context file is gone reads the copy the task kept, and says so" test "$status" -eq 0 \
+  -a -n "$(grep -F "The task's context $TMP/ticket.md is gone, so the review reads the copy the task kept when it was added" <<< "$output")" \
+  && cmp -s "$REPO/.dev/tasks/chore-race-screen/context/$(copy_of "$TMP/ticket.md")" \
+    "$REPO/.dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/ticket.md")"
+expect "and hands the reviewer that copy" test $? -eq 0
+mv "$TMP/ticket-away.md" "$TMP/ticket.md"
+jq --arg gone "$TMP/never.md" '.context += [$gone]' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
+  && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(review_from claude resume 1)"
+status=$?
+expect "One with no copy is refused, naming the command that points the task at a moved note" test "$status" -eq 1 \
+  -a -n "$(grep -F "The task's context $TMP/never.md is gone, so the reviewer wouldn't read it: restore it. A ticket's note moved or renamed in the vault is pointed at with task.sh ticket --path <note> --reason <why>" <<< "$output")"
+jq --arg gone "$TMP/never.md" '.context -= [$gone]' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
+  && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+
 # The review covers the candidate only: an uncommitted change, a new file, or a new commit isn't reviewed as it
 rm -f "$TMP/calls.log"
 for change in "edit" "add" "commit"; do
@@ -441,6 +465,9 @@ status=$?
 expect "An architecture review waits for S3 and a recorded design" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "runs while S3 is active" <<< "$output")"
 at_s3
+# With no context saved, as a task task.sh start began before 4.0.0 has none
+jq 'del(.context)' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
+  && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 output="$(review_from claude architecture)"
 status=$?
 expect "An architecture review needs the ticket and decisions" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
@@ -656,7 +683,7 @@ expect "The listing runs in the reviewer's environment, not the owning session's
 # config folder a computer's Codex reads, and nothing else of the session's does
 reset claude-opus-5-5 high
 at_s7
-echo "DEV_FLOW_REVIEWER_ENV=CODEX_HOME" > "$REPO/.dev/.env"
+echo "DEV_FLOW_REVIEWER_ENV=CODEX_HOME" > "$MAIN/.dev/.env"
 output="$(CODEX_HOME="$TMP/owner" review_from claude code --context "$TMP/ticket.md")"
 status=$?
 expect "A variable DEV_FLOW_REVIEWER_ENV names reaches the reviewer's listing, which disables its server" \
@@ -819,6 +846,8 @@ status=$?
 expect "A code review waits for S7 and a recorded candidate" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "runs while S7 is active, on the candidate S6 recorded" <<< "$output")"
 at_s7
+jq 'del(.context)' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
+  && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 output="$(review_from claude code)"
 status=$?
 expect "A code review needs the ticket" test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F "acceptance criteria" <<< "$output")"
@@ -832,7 +861,7 @@ echo "// work in progress" >> "$REPO/RaceScreen.swift"
 git -C "$REPO" checkout --quiet -- .
 printf 'after' > "$TMP/after.png"
 # Git ignores both files, so the worktree stays the candidate
-printf 'Docs/vision.md\n.agents/\n' >> "$REPO/.git/info/exclude"
+printf 'Docs/vision.md\n.agents/\n' >> "$MAIN/.git/info/exclude"
 mkdir -p "$REPO/Docs" "$REPO/.agents/skills/ux-design"
 echo "# Vision" > "$REPO/Docs/vision.md"
 echo "# UX design" > "$REPO/.agents/skills/ux-design/SKILL.md"
@@ -1146,7 +1175,7 @@ expect "A third family's script reviews with the review's inputs, and a failed r
   -a -n "$(sed -n 4p "$TMP/calls.log" | grep -F "You're the independent code reviewer")" \
   -a "$(state '.reviews[0].session')" = "other-7" -a "$(state '.reviews[0].cli')" = "$TMP/bin/review-other --profile \"work account\""
 # The task keeps the command it saved, whatever .dev/.env says later, and the script's session continues
-echo "DEV_FLOW_REVIEW_OTHER=/usr/bin/false" > "$REPO/.dev/.env"
+echo "DEV_FLOW_REVIEW_OTHER=/usr/bin/false" > "$MAIN/.dev/.env"
 fake exit 0
 output="$(review_from claude resume 1 --context "$TMP/ticket.md")"
 status=$?
@@ -1186,7 +1215,7 @@ at_s7
 code_result "[]"
 fake exit 1
 review_from claude code --context "$TMP/ticket.md" > /dev/null
-echo "DEV_FLOW_REVIEW_GPT=$TMP/bin/review-other" > "$REPO/.dev/.env"
+echo "DEV_FLOW_REVIEW_GPT=$TMP/bin/review-other" > "$MAIN/.dev/.env"
 fake exit 0
 output="$(review_from claude resume 1 --context "$TMP/ticket.md")"
 status=$?

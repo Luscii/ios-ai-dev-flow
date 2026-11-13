@@ -157,19 +157,21 @@ public enum PublishCommand {
     }
 
     // An update once the developer's review started returns the task to the PR stage itself, as task.sh back PR would
-    var started = state
-    if started.stageStatus("S9") != "pending", started.stageStatus("S10") == "pending" {
-      try started.back(
-        to: "PR", reason: "publish.sh updates PR #\(pr) with candidate \(candidateID)", fixes: [], by: "",
+    let startPR = { (started: inout TaskState) in
+      if started.stageStatus("S9") != "pending", started.stageStatus("S10") == "pending" {
+        try started.back(
+          to: "PR", reason: "publish.sh updates PR #\(pr) with candidate \(candidateID)", fixes: [], by: "",
+        )
+      }
+      // The PR stage starts only while S8 still passes the candidate the worktree holds
+      try started.setStage(
+        "PR", "active", reason: "", designSha: task.designSha(started), detected: [], head: task.headCommit(),
+        material: task.material(started),
       )
     }
-    // The PR stage starts only while S8 still passes the candidate the worktree holds
-    try started.setStage(
-      "PR", "active", reason: "", designSha: task.designSha(state), detected: [], head: task.headCommit(),
-      material: task.material(state),
-    )
-    // Both on a copy of the state, saved once every refusal below has passed, so a refused publish changes nothing
-    state = started
+    // Both on a copy of the state, and once every refusal below has passed, on the state as it's saved then, so a
+    // refused publish changes nothing
+    try startPR(&state)
 
     // The body: the template's sections, from --body or the PR, and the report of the candidate. A body gh
     // can't read stops the update here, before the push, rather than replace the PR's with the report alone.
@@ -245,8 +247,14 @@ public enum PublishCommand {
         + PublishLint.forbidden(text)
     )
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
+    // The ticket's note as the task took it, compared right before the push, as flow.sh compares it before every step,
+    // so an edit made while publish prepared the PR stops it too
+    var warned = false
+    if let stop = try FlowCommand.checkTicket(task, warned: &warned) {
+      throw Failure("\(stop) Nothing was pushed.")
+    }
     // The PR stage's start, saved right before the push, the first thing that changes
-    try task.save(state)
+    try task.update(startPR)
 
     Log.step("Pushing candidate \(candidateID) (\(commit.prefix(7)))")
     // With a lease: a candidate rebased on main replaces the PR's branch, as long as the branch is where this
@@ -307,7 +315,8 @@ public enum PublishCommand {
     if ticket.isEmpty == false || visual {
       try FileManager.default.createDirectory(atPath: review, withIntermediateDirectories: true)
     }
-    if ticket.isEmpty == false {
+    // A note gone from its path, which the compare warned of before the push, has no copy
+    if ticket.isEmpty == false, ctx.fileExists(ticket) {
       try? FileManager.default.removeItem(atPath: "\(review)/ticket.md")
       try FileManager.default.copyItem(atPath: ticket, toPath: "\(review)/ticket.md")
     }
@@ -362,11 +371,12 @@ public enum PublishCommand {
     the captures named with --screenshot, uploaded to GitHub with their captions, or the text after #, as
     alt text; an update keeps the ones the PR shows of the same candidate unless --screenshot names new
     ones. An update once the developer's review started returns the task to the PR stage itself. Then it ticks
-    the uncounted files as viewed, copies the ticket for the reviewer to .dev/review/<PR number>/, and for a UI
-    candidate writes there the captures' page, every capture with its caption, and prints its path. The page
-    never goes on the PR.
+    the uncounted files as viewed, copies the ticket for the reviewer to .dev/review/<PR number>/, unless it's gone
+    from its path, which it warns of before the push, and for a UI candidate writes there the captures' page,
+    every capture with its caption, and prints its path. The page never goes on the PR.
 
-    It refuses, before anything is pushed, changing nothing in the task: a size past the limit the developer
+    It refuses, before anything is pushed, a ticket's note changed since the task took it, recording the stop as
+    flow.sh does, and, changing nothing in the task: a size past the limit the developer
     hasn't approved, in a pr-size.sh run of theirs; a title with a type prefix (feat:) or a trailing period, the given
     one or the PR's own; a body missing a heading of the PR template, keeping an HTML comment, linking an
     Artifact, or mentioning @claude or @codex; a Size other than pr-size's count; a Ticket that doesn't name

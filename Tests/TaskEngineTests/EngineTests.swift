@@ -710,6 +710,22 @@ struct TimingsTests {
         == "S1 3m, S4 48m, S5 12m; 0 review runs, 0s; 0 check runs, 0s; 10m waiting on the developer; 1h 13m since the start"
     )
   }
+
+  @Test
+  func `the developer's review counts from the publish that completes the PR stage, and a partial one's from none`()
+    throws
+  {
+    var state = try started()
+    state.json["events"] = [
+      ["at": "2026-10-26T10:00:00Z", "event": "stage", "stage": "PR", "status": "active"],
+      ["at": "2026-10-26T10:01:00Z", "event": "published", "complete": false],
+      ["at": "2026-10-26T10:02:00Z", "event": "published", "complete": true],
+    ]
+    let timings = try state.timings(end: #require(Timings.seconds("2026-10-26T10:12:00Z")))
+    #expect(timings.spent["PR"] == 120)
+    #expect(timings.spent["S9"] == 600)
+    #expect(timings.waiting == 600)
+  }
 }
 
 // MARK: - TicketTests
@@ -722,6 +738,71 @@ struct TicketTests {
     #expect(state.ticket == "")
     state.recordTicket("/vault/issues/gates-02-publish.md")
     #expect(state.ticket == "/vault/issues/gates-02-publish.md")
+  }
+
+  @Test
+  func `a moved note is the task's ticket and its reviews' context, with its move recorded and its text not taken`()
+    throws
+  {
+    var state = try started()
+    state.recordTicket("/vault/issues/race-01.md")
+    state.addContext(["/vault/issues/race-01.md", "/vault/specs/race.md"])
+    state.recordTicketScope("a", change: nil)
+    state.moveTicket(to: "/vault/done/race-01.md", reason: "The developer filed it under done")
+    #expect(state.ticket == "/vault/done/race-01.md")
+    #expect(state.json["context"].elements.compactMap(\.string) == ["/vault/done/race-01.md", "/vault/specs/race.md"])
+    #expect(state.json["ticketSha"] == "a")
+    let move = state.json["events"].elements.last ?? .null
+    #expect(move["event"] == "ticket-move" && move["from"] == "/vault/issues/race-01.md")
+    #expect(move["to"] == "/vault/done/race-01.md" && move["reason"] == "The developer filed it under done")
+  }
+
+  @Test func `a stop on the note is recorded once per change, from the version the task took`() throws {
+    var state = try started()
+    let stops = { (state: TaskState) in state.json["events"].elements.count(where: { $0["event"] == "ticket-stop" }) }
+    state.recordTicketScope("a", change: nil)
+    state.recordTicketStop(sha: "b", diff: "1.diff")
+    state.recordTicketStop(sha: "b", diff: "1.diff")
+    #expect(stops(state) == 1)
+    // Taken, changed and taken again, then back to the version b: a change from c, the version the task took
+    state.recordTicketScope("b", change: ("task.sh ticket", "A typo", "1.diff"))
+    state.recordTicketStop(sha: "c", diff: "2.diff")
+    state.recordTicketScope("c", change: ("task.sh ticket", "Another typo", "2.diff"))
+    state.recordTicketStop(sha: "b", diff: "3.diff")
+    #expect(stops(state) == 3)
+    #expect(
+      state.json["events"].elements.last?["from"] == "c" && state.json["events"].elements.last?["diff"] == "3.diff"
+    )
+  }
+}
+
+// MARK: - ReleaseTests
+
+/// A release's own checklist, S11–S12, apart from its tickets
+struct ReleaseTests {
+  static func release() throws -> TaskState {
+    var withRelease = config
+    withRelease["checklists"]["release"] = [
+      ["id": "S11", "title": "Release validation", "owner": "session"],
+      ["id": "S12", "title": "Deploy and monitor", "owner": "developer"],
+    ]
+    return try TaskState.start(
+      task: "release-1.0.0", kind: "release", branch: nil, model: "claude-opus-5-5", effort: "high",
+      config: withRelease, now: "2026-10-26T10:00:00Z",
+    )
+  }
+
+  @Test func `a release's stages go in order, and its validation isn't skipped`() throws {
+    var state = try Self.release()
+    let set = { (state: inout TaskState, id: String, status: String) in
+      try state.setStage(id, status, reason: "No time", designSha: "", detected: [], head: "", material: [])
+    }
+    #expect(throws: TaskError.self) { try set(&state, "S11", "skipped") }
+    #expect(throws: TaskError.self) { try set(&state, "S12", "completed") }
+    #expect(throws: TaskError.self) { try set(&state, "S12", "skipped") }
+    try set(&state, "S11", "completed")
+    try set(&state, "S12", "completed")
+    #expect(state.stageStatus("S12") == "completed")
   }
 }
 

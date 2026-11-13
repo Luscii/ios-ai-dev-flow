@@ -12,13 +12,24 @@ extension TaskState {
   /// completes by publishing the candidate. S5 needs the tree S4 completed on (`tree`), as the candidate does. A
   /// ticket's stages go in order: each takes a status once every stage before it is completed, or skipped as the
   /// flow skips them, S2–S3 by a routine classification and S7 by the developer's decision, the only skip a stage
-  /// takes. S10's completion, the merge merged.sh checks, is exempt.
+  /// takes. S10's completion, the merge merged.sh checks, is exempt. A release's stages go in order too, and its
+  /// validation, S11, is never skipped.
   public func gate(
     _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
     material: [String], tree: String = "", untested: [String] = [], noTests: String = "", changed: [String] = [],
     sharedPR: String = "",
   ) throws {
     guard isTicket else {
+      if id == "S11", status == "skipped" {
+        throw TaskError(
+          "S11 validates what the release ships, so it isn't skipped: complete it, which runs validate-release first"
+        )
+      }
+      if let open = try stages[..<position(id)].first(where: { $0["status"] != "completed" }) {
+        throw TaskError(
+          "\(open["id"].string ?? "") is \(open["status"].string ?? "pending"), before \(id): a release's stages go in order, so complete \(open["id"].string ?? "") first"
+        )
+      }
       return
     }
 
