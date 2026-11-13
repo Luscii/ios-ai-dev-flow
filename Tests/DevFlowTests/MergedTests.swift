@@ -209,6 +209,32 @@ struct MergedTests {
     }
   }
 
+  @Test func `a release's run review goes in bullets under its line, which a run again writes again, keeping the rest`()
+    throws
+  {
+    let unreviewed = "The run's review: not reviewed. Its notes and anomalies:\n\n- 2026-11-04T10:00:00Z · A note"
+    let backlog = "- [ ] Release: 1.7.0 🆔 r-170\n    - Shipped with the splits\n- [ ] Feature: Next\n"
+    let ticked = try #require(
+      Merged.tickRelease(
+        backlog, version: "1.7.0", date: "2026-11-04", release: "released as 1.7.0", review: unreviewed,
+      )
+    )
+    #expect(
+      ticked
+        == "- [x] Release: 1.7.0, released as 1.7.0 🆔 r-170 ✅ 2026-11-04\n    - The run's review: not reviewed. Its notes and anomalies:\n        - 2026-11-04T10:00:00Z · A note\n    - Shipped with the splits\n- [ ] Feature: Next\n"
+    )
+    let again = try #require(
+      Merged.tickRelease(
+        ticked, version: "1.7.0", date: "2026-11-05", release: "released as 1.7.0",
+        review: "The run's review: nothing to log, having looked at the record.",
+      )
+    )
+    #expect(
+      again
+        == "- [x] Release: 1.7.0, released as 1.7.0 🆔 r-170 ✅ 2026-11-04\n    - The run's review: nothing to log, having looked at the record.\n    - Shipped with the splits\n- [ ] Feature: Next\n"
+    )
+  }
+
   @Test func `the estimate is the frontmatter's whole number`() {
     #expect(Merged.estimate(Self.note(estimate: "250")) == 250)
     #expect(Merged.estimate(Self.note(estimate: nil)) == nil)

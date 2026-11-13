@@ -909,6 +909,31 @@ expect "and its run's review in bullets under that line, since it has no ticket'
   '[ "$(head -n 1 <<< "$under")" = "    - The run'"'"'s review: not reviewed. Its notes and anomalies:" ] \
     && tail -n 1 <<< "$under" | grep -qE "^        - [0-9T:-]+Z · Candidate 1 passed with --no-changelog-reason"'
 
+# A release's merge whose worktree git won't remove stops with its line ticked, and the run after it writes the run's
+# review under the line again, as recorded since
+clean
+echo "- [ ] Release: 1.10.1, the fix, as PR #171 🔼 🆔 r-1101" >> "$BACKLOG"
+ready race-release-retry "" 171
+release 1.10.1
+merge
+git -C "$MAIN" worktree lock "$WT"
+output="$(merged)"
+status=$?
+under="$(grep -A1 -F -- "- [x] Release: 1.10.1" "$BACKLOG" | tail -n 1)"
+expect "A release's merge whose worktree git won't remove stops, its line ticked with its run's review under it" \
+  '[ "$status" -eq 1 ] && says "once fixed, run merged.sh again" && [ -d "$WT" ] \
+    && [ "$under" = "    - The run'"'"'s review: not reviewed. Its notes and anomalies:" ]'
+git -C "$MAIN" worktree unlock "$WT"
+run task.sh run-review --nothing-to-log --reason "the release's record"
+output="$(merged)"
+status=$?
+release_line="$(grep -F -- "Release: 1.10.1" "$BACKLOG")"
+under="$(grep -A2 -F -- "- [x] Release: 1.10.1" "$BACKLOG" | tail -n +2)"
+expect "The run after it writes the run's review under the line again, with one stamp on the line" \
+  '[ "$status" -eq 0 ] && gone && [ "$(grep -o "✅" <<< "$release_line" | wc -l | tr -d " ")" = "1" ] \
+    && [ "$(head -n 1 <<< "$under")" = "    - The run'"'"'s review: nothing to log, having looked at the release'"'"'s record." ] \
+    && ! grep -qE "not reviewed|^        - " <<< "$under"'
+
 # With no Release: line of its version, it says so, and the merge is recorded all the same
 clean
 snapshot

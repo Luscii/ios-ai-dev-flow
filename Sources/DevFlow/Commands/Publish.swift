@@ -44,11 +44,6 @@ public enum PublishCommand {
 
     try ctx.requireCommand("gh")
     let task = try Task.current(ctx)
-    // The ticket's note as the task took it, which a change since stops before anything is pushed, as flow.sh does
-    var warned = false
-    if let stop = try FlowCommand.checkTicket(task, warned: &warned) {
-      throw Failure("\(stop) Nothing was pushed.")
-    }
     var state = try task.load()
     let candidate = state.lastCandidate
     let candidateID = candidate["id"].int ?? 0
@@ -252,6 +247,12 @@ public enum PublishCommand {
         + PublishLint.forbidden(text)
     )
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
+    // The ticket's note as the task took it, compared right before the push, as flow.sh compares it before every step,
+    // so an edit made while publish prepared the PR stops it too
+    var warned = false
+    if let stop = try FlowCommand.checkTicket(task, warned: &warned) {
+      throw Failure("\(stop) Nothing was pushed.")
+    }
     // The PR stage's start, saved right before the push, the first thing that changes
     try task.update(startPR)
 

@@ -508,8 +508,8 @@ enum Merged {
   }
 
   /// The backlog with its "Release: <version>" task line ticked, dated at its end, and the release's note before its
-  /// first signifier, which the Tasks plugin reads from the line's end, unless the line has one, with the run's review
-  /// in bullets under it; as it is when the line is ticked already, and nil when no line is the version's
+  /// first signifier, which the Tasks plugin reads from the line's end, unless the line has one, or as it is when the
+  /// line is ticked already, with the run's review in bullets under it either way; nil when no line is the version's
   static func tickRelease(_ backlog: String, version: String, date: String, release: String, review: String = "")
     -> String?
   {
@@ -534,12 +534,21 @@ enum Merged {
         text.insert(contentsOf: ", \(release)", at: signifier)
       }
       lines[index] = "\(line.1)- [x] \(text) ✅ \(date)"
-      // A release's PR has no ticket's note to keep its run's review
-      lines.insert(
-        contentsOf: review.split(separator: "\n").map { "\(line.1)\($0.hasPrefix("- ") ? "        " : "    - ")\($0)" },
-        at: index + 1,
-      )
     }
+    // A release's PR has no ticket's note to keep its run's review, which each run writes again under the line, so a
+    // run after one that stopped leaves the latest
+    let indent = String(lines[index].prefix { $0 == " " || $0 == "\t" })
+    var end = index + 1
+    if lines.indices.contains(end), lines[end].hasPrefix("\(indent)    - \(reviewLead)") {
+      end += 1
+      while lines.indices.contains(end), lines[end].hasPrefix("\(indent)        - ") {
+        end += 1
+      }
+    }
+    lines.replaceSubrange(
+      (index + 1)..<end,
+      with: review.split(separator: "\n").map { "\(indent)\($0.hasPrefix("- ") ? "        " : "    - ")\($0)" },
+    )
     return lines.joined(separator: "\n")
   }
 

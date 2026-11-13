@@ -86,7 +86,11 @@ case "\$*" in
     if [ -e "$TMP/fake/behind" ]; then echo 0000000000000000000000000000000000000000; else git -C "$REPO" rev-parse HEAD; fi
     ;;
   "pr view"*title*) cat "$TMP/fake/title" 2> /dev/null || echo "Publish the review package" ;;
-  "pr list"*) cat "$TMP/fake/open-pr" 2> /dev/null || echo null ;;
+  "pr list"*)
+    # What a case does while publish prepares the PR, such as an edit of the ticket's note
+    [ ! -s "$TMP/fake/during" ] || bash "$TMP/fake/during"
+    cat "$TMP/fake/open-pr" 2> /dev/null || echo null
+    ;;
   "pr view"*) cat "$TMP/fake/body.md" ;;
   "api graphql"*)
     for arg in "\$@"; do case "\$arg" in number=*) echo "\${arg#number=}" >> "$TMP/viewed.log" ;; esac; done
@@ -727,7 +731,12 @@ refused "And takes no --ticket" "started with --no-ticket" --title "Publish the 
 printf -- '---\nstatus: ready-for-agent\nestimate: 200\n---\n\n# Race splits\n\n- [ ] The splits\n' > "$TMP/race-splits-01.md"
 reset "$TMP/race-splits-01.md"
 to_s8 "[]" "[]" --no-ui
-echo "- [ ] The gap too" >> "$TMP/race-splits-01.md"
+{ cat "$TMP/race-splits-01.md" && echo "- [ ] The gap too"; } > "$TMP/race-splits-01-edited.md"
+echo "cp '$TMP/race-splits-01-edited.md' '$TMP/race-splits-01.md'" > "$TMP/fake/during"
+TICKET="[[race-splits-01]]" refused "A note edited while publish prepares the PR, as during its gh calls, stops it before the push" \
+  "The ticket's note changed since the task recorded it: $TMP/race-splits-01.md" \
+  --title "Publish the review package" --body "$TMP/template.md"
+rm "$TMP/fake/during"
 TICKET="[[race-splits-01]]" refused "A ticket's note changed since the task took it stops publish before the push" \
   "The ticket's note changed since the task recorded it: $TMP/race-splits-01.md" \
   --title "Publish the review package" --body "$TMP/template.md"
