@@ -223,9 +223,10 @@ swift test                   # Run the Swift suites; the S5 check
   the `process` skills linked into `.agents/skills` and `.claude/skills` from
   `Skills/process/`, and the agents' hooks, which run the main checkout's tool,
   built from `main`, so a ticket's edits to the guard never guard its own session.
-  The bootstrap, the git hooks, the doc, the templates and this file are the sources
-  themselves. Run it after adding a command or a skill, and commit what it writes;
-  `./Scripts/doctor.sh` and `test-install.sh` check it.
+  The bootstrap, the git hooks, which run the main checkout's tool too, the doc, the
+  templates and this file are the sources themselves. Run it after adding a command
+  or a skill, and commit what it writes; `./Scripts/doctor.sh` and `test-install.sh`
+  check it.
 - The bash suites in `Scripts/tests/` are the acceptance tests: each runs a stand-in
   checkout with copies of the shims against the tool `Scripts/dev engine` builds,
   carrying a sample app's config (`Scripts/tests/config.json`), an iPhone app with a

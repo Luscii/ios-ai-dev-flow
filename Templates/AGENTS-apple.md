@@ -49,7 +49,7 @@
   system app, boots the checkout's simulator with `./Scripts/simulators.sh boot`
   (`--ipad` for its iPad), which waits the same way, never with `simctl boot`.
 - Never build for or deploy to a real device unless the developer explicitly asks.
-- A release archives a clean `main` commit and, after its App Store upload, tags that
-  commit `v<version>` and pushes the tag; the `release-notes` skill starts from the
-  previous tag. S12 is the developer's: the upload, and watching the release once
-  it's out.
+- A release archives a clean `main` commit. After its App Store upload, the developer
+  tags that commit `v<version>` and pushes the tag, since no agent pushes; the
+  `release-notes` skill starts from the previous tag. S12 is the developer's: the
+  upload, and watching the release once it's out.

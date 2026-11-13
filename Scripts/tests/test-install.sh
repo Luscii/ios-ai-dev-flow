@@ -229,7 +229,7 @@ mv "$TMP/settings.kept" "$HOME/.config/dev-flow/settings"
 output="$(git -C "$PROJECT" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m "On main" 2>&1)"
 status=$?
 expect "The set-up project's pre-commit hook refuses a commit on main" \
-  '[ "$status" -eq 1 ] && grep -q "A commit on '"'"'main'"'"' is blocked by the pre-commit hook" <<< "$output"'
+  '[ "$status" -eq 1 ] && grep -q "A commit or merge on '"'"'main'"'"' is blocked by the git hooks" <<< "$output"'
 
 # The agents' configs are the project's, with the flow's entries among its own: its own MCP server, and its own
 # Codex setting above the block, survive install, which then has nothing to change, and doctor passes them

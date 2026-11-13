@@ -130,7 +130,7 @@ enum Framework {
     }
     guard ctx.gitOutput(["push", "--quiet", "origin", version], errorOutput: .terminal).succeeded else {
       throw Failure(
-        "\(version) is tagged here but not pushed: record the merge again, which pushes it, or push it: git push origin \(version)"
+        "\(version) is tagged here but not pushed: record the merge again, which pushes it, or ask the developer to push it, as no agent pushes"
       )
     }
 
