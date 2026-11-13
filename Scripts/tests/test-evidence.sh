@@ -60,6 +60,12 @@ $output"
   fi
 }
 
+# With none kept, the list names how to keep one, its required caption included
+output="$(evidence list)"
+status=$?
+expect "A list with no capture kept names evidence.sh add with its caption" test "$status" -eq 1 \
+  -a -n "$(grep -F "Keep them with: evidence.sh add <preview|simulator> <image>... --caption <what it shows>" <<< "$output")"
+
 # Previews taken of uncommitted changes are kept with the worktree, its HEAD, and the tree they show
 echo "struct RaceSplits {}" > "$REPO/RaceSplits.swift"
 output="$(cd "$TMP/shots" && "$REPO/Scripts/evidence.sh" add preview race-light.png race-dark.png --caption "Race screen" 2>&1)"

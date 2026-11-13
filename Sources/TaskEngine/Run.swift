@@ -181,6 +181,15 @@ extension TaskState {
         add(result["at"], escape)
       }
     }
+    // S3 completed over its review's Medium findings, and S7 skipped, each on a reason
+    for result in (try? stage("S3")).map({ $0["history"].elements + [$0] }) ?? []
+    where result["status"] == "completed" && (result["review"]["medium"].int ?? 0) > 0 {
+      let review = "review \(result["review"]["id"].int ?? 0)'s Medium findings"
+      add(result["at"], "S3 completed over \(review) with --reason: \(result["reason"].string ?? "")")
+    }
+    for result in (try? stage("S7")).map({ $0["history"].elements + [$0] }) ?? [] where result["status"] == "skipped" {
+      add(result["at"], "S7 skipped: \(result["reason"].string ?? "")")
+    }
     if let none = json["hook"]["none"].string {
       add(json["created"], "Started with --no-hook: \(none)")
     }

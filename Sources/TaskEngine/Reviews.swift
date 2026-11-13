@@ -68,6 +68,18 @@ extension TaskState {
     }
   }
 
+  /// The run whose answer the flow refused, as one not in its schema's shape or that loses an earlier finding: two
+  /// in a row start a fresh review, whatever their refusals name
+  public mutating func refuseAnswer(reviewID: Int, run: Int) {
+    updateReview(reviewID) { review in
+      var runs = review["runs"].elements
+      if let index = runs.lastIndex(where: { $0["run"].int == run }) {
+        runs[index]["refused"] = true
+      }
+      review["runs"] = .array(runs)
+    }
+  }
+
   /// The architecture review's result on S3: which design it reviewed, and its outcome
   public mutating func recordArchitectureReview(reviewID: Int, run: Int, design: JSON, outcome: String, medium: Int)
     throws

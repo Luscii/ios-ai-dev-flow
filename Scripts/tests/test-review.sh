@@ -316,6 +316,9 @@ grep -qF "acceptance criteria in the context and the project's vision in the Vis
   && grep -qF "(a module boundary, stored data, or a shared contract)" "$TMP/calls.log" \
   && ! grep -qE "Docs/vision.md|Kit boundaries" "$TMP/calls.log"
 expect "The code review names AGENTS.md's vision and design guidelines, where the project has neither file" test $? -eq 0
+# The process doc is about 37,000 tokens, of which a reviewer used only the S2 checklist
+expect "A review's first run is told to follow AGENTS.md, not the process doc" \
+  test -n "$(grep -F "Follow AGENTS.md." "$TMP/calls.log")" -a -z "$(grep -F "development-process" "$TMP/calls.log")"
 expect "It's told to ask the developer which remedy, when a finding's remedies differ in what the product does" \
   grep -qF "such as a product ambiguity, a scope decision, or the choice between a finding's remedies when they differ in what the product does." "$TMP/calls.log"
 expect "The answer comes back with how the run ended" grep -q "The struct is empty" <<< "$output"
@@ -439,8 +442,11 @@ grep -qF "the approach, module boundaries, data and its storage, shared contract
 expect "It weighs any project's module boundaries, against AGENTS.md's vision where there's no Docs/vision.md" test $? -eq 0
 expect "It's told to ask the developer which remedy too" \
   grep -qF "an approval such as a schema's model design, or the choice between a finding's remedies when they differ in what the product does." "$TMP/calls.log"
+expect "The architecture prompt carries the S2 checklist itself" grep -qF "Check that it answers the S2 checklist: the isolation contract of each actor or @MainActor type (what it hides from synchronous callers, and what crosses its boundary); the lifetime of every piece of state" "$TMP/calls.log"
 output="$(review_from other resume 1)"
 expect "Resuming a claude review resumes its session" test "$(grep -A1 -xF -- --resume "$TMP/calls.log" | tail -1)" = "$SESSION_ID"
+# Only the recheck's own findings decide S3, so one that only says a High finding remains would pass the design
+expect "An architecture recheck lists again, as findings, the earlier ones it leaves unresolved" grep -qF "list again as findings the earlier ones it leaves unresolved, since only this answer's findings count, and any new ones" "$TMP/calls.log"
 
 # A claude run that fails before reaching the model, as on an expired login, leaves no session to resume
 reset gpt-6.1-sol high
@@ -786,6 +792,21 @@ status=$?
 expect "A reviewer past the time limit is stopped, and its run fails as timed out" test "$status" -eq 1 \
   -a "$(state '.reviews[0].runs[0].status')" = "failed" \
   -a -n "$(state '.reviews[0].runs[0].reason' | grep -F "It timed out after 2 seconds, and was stopped")"
+# A claude run that times out keeps its session, as an interrupted one does, and its next run resumes it, told why
+# the last one failed
+reset gpt-6.1-sol high
+at_s7
+fake wait 30
+DEV_FLOW_REVIEW_TIMEOUT=2 review_from other code --context "$TMP/ticket.md" > /dev/null
+: > "$TMP/fake/wait"
+SESSION_ID="$(state '.reviews[0].session')"
+expect "A claude run that times out keeps its session" test "$(state '.reviews[0].runs[0].status')" = "failed" \
+  -a "$SESSION_ID" != "null" -a -n "$SESSION_ID"
+output="$(review_from other resume 1)"
+status=$?
+expect "Its next run resumes it, told why the last one failed" test "$status" -eq 0 \
+  -a "$(grep -A1 -xF -- --resume "$TMP/calls.log" | tail -1)" = "$SESSION_ID" \
+  -a -n "$(grep -F "Your last run failed: It timed out after 2 seconds, and was stopped." "$TMP/calls.log")"
 
 # Codex's MCP listing past the time limit, in a child that holds its output open, is stopped with the child, and
 # the run it was preparing fails as timed out
@@ -955,6 +976,56 @@ expect "A third review that still has findings stops for the developer" test "$s
   -a "$(state '.stages[6].status')" = "blocked" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
   -a -n "$(grep -F "after 2 rounds of fixes, the most without the developer, so the developer decides" <<< "$output")" \
   -a -n "$(grep -F "Review the whole candidate again" "$TMP/calls.log")"
+expect "Its stop names both of the developer's decisions" test -n "$(grep -F "so the developer decides: another round, task.sh decide round --reason <what the developer decided>, or each finding, task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>." <<< "$output")"
+output="$(task decide round --reason "One more round")"
+status=$?
+expect "The round the developer grants sets S7 active again, with no stage S7 active" test "$status" -eq 0 \
+  -a "$(state '.stages[6].status')" = "active" -a "$(state '.grants[0].stage')" = "S7"
+
+# review.sh run as its own command takes the worktree's flow lock, so no second runner reviews the candidate
+reset claude-opus-5-5 high
+at_s7
+perl -MFcntl=:flock -e 'open(my $fh, ">>", $ARGV[0]) or die; flock($fh, LOCK_EX) or die; sleep 30' \
+  "$REPO/.dev/tasks/flow.lock" &
+HOLDER=$!
+sleep 0.5
+output="$(review_from claude code --context "$TMP/ticket.md")"
+status=$?
+kill "$HOLDER"
+wait "$HOLDER" 2> /dev/null
+expect "review.sh is refused while another runner holds the worktree's lock" test "$status" -eq 1 \
+  -a ! -e "$TMP/calls.log" -a "$(state '.reviews // [] | length')" = "0" -a -n "$(grep -F "One runs at a time" <<< "$output")"
+
+# S3 counts its rounds as S7 does: a design sent back after two revisions stops at S2 for the developer, with exit 2
+reset claude-opus-5-5 high
+at_s3
+verdict '[{"severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
+  "expected": "A lightweight migration from 1.3.0", "remedy": "Add Schema_1_4_0 and its stage"}]'
+for version in 1 2 3; do
+  if [ "$version" -eq 1 ]; then
+    output="$(review_from claude architecture --context "$TMP/ticket.md")"
+  else
+    printf '# Design\nRevision %s.\n' "$version" > "$TMP/design.md"
+    task design "$TMP/design.md" > /dev/null
+    task stage S2 completed > /dev/null
+    task stage S3 active > /dev/null
+    output="$(review_from claude resume 1)"
+  fi
+  status=$?
+done
+expect "A design sent back after two revisions stops at S2 for the developer" test "$status" -eq 2 \
+  -a "$(state '.stages[1].status')" = "active" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
+  -a -n "$(grep -F "Design v3 still needs a revision after 2 rounds, the most without the developer, so the developer decides: another round, task.sh decide round --reason <what the developer decided>." <<< "$output")"
+printf '# Design\nRevision 4.\n' > "$TMP/design.md"
+output="$(task design "$TMP/design.md")"
+status=$?
+expect "Its next version waits for the round they grant" test "$status" -eq 1 -a "$(state '.designs | length')" = "3" \
+  -a -n "$(grep -F "Ask the developer for another round: decide round --reason <what the developer decided>" <<< "$output")"
+task decide round --reason "One more revision" > /dev/null
+output="$(task design "$TMP/design.md")"
+status=$?
+expect "which task.sh decide round grants, apart from S7's" test "$status" -eq 0 -a "$(state '.designs | length')" = "4" \
+  -a "$(state '.grants | map(.stage) | join(" ")')" = "S3"
 
 # A recheck may leave out an earlier finding the developer decided, which stays as they decided it
 reset claude-opus-5-5 high
@@ -994,8 +1065,12 @@ for answer in "architecture" "no remedy" "UI findings without UI" "no route" "no
   status=$?
   expect "An answer that isn't a code result fails: $answer" test "$status" -eq 1 \
     -a "$(state '.reviews[0].runs[0].status')" = "failed" -a "$(state '.stages[6].review // "none"')" = "none" \
-    -a -n "$(grep -F "isn't the code review's result" <<< "$output")"
+    -a -n "$(grep -F "isn't the code review's result" <<< "$output")" -a "$(state '.reviews[0].runs[0].refused')" = "true"
 done
+# The resumed reviewer is told why its last answer was refused, so it doesn't answer the same way again
+review_from claude resume 1 > /dev/null
+expect "A resumed reviewer whose last run failed is told why" test "$(state '.reviews[0].runs[1].refused')" = "true" \
+  -a -n "$(grep -F "Your last run failed: Its answer isn't the code review's result: findings with a severity" "$TMP/calls.log")"
 
 # A candidate recorded during the review leaves its answer covering no current candidate
 reset claude-opus-5-5 high

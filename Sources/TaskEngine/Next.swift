@@ -5,6 +5,16 @@ extension TaskState {
   /// task.sh and review.sh, and the session's turn and the developer's stop it, with what to do
   public func next(designSha: String, head: String, tree: String, coverageGiven: Bool, changed: [String]) throws -> JSON
   {
+    try next(
+      designSha: designSha, head: head, tree: tree, coverageGiven: coverageGiven, changed: changed, uncounted: [],
+    )
+  }
+
+  /// As next(designSha:head:tree:coverageGiven:changed:), with the paths changed since the last candidate reviewed
+  /// that the size leaves out, such as a test a fix adds, which never make its recheck full
+  public func next(
+    designSha: String, head: String, tree: String, coverageGiven: Bool, changed: [String], uncounted: [String],
+  ) throws -> JSON {
     func turn(_ actor: String, _ stage: String?, _ say: String) -> JSON {
       ["actor": .string(actor), "stage": stage.map { .string($0) } ?? .null, "say": .string(say)]
     }
@@ -13,19 +23,19 @@ extension TaskState {
     }
     // A review continues the reviewer session of the last one of its type, while the task has the same reviewer and
     // review command.
-    // One whose last two runs failed the same way starts afresh: a resumed reviewer repeats the answer that failed
+    // One whose last two runs failed the same way, or whose last two answers were refused, whatever they named,
+    // starts afresh: a resumed reviewer repeats the answer that failed
     func review(_ stage: String, _ type: String) -> JSON {
       var result = step(stage, "review")
       result["type"] = .string(type)
       let last = json["reviews"].elements.last { $0["type"].string == type }
       let runs = last?["runs"].elements.suffix(2) ?? []
-      let repeated =
-        runs.count == 2 && runs.allSatisfy { $0["status"].string == "failed" }
-        && runs.first?["reason"] == runs.last?["reason"]
-      if let last, repeated {
+      let failed = runs.count == 2 && runs.allSatisfy { $0["status"].string == "failed" }
+      let same = runs.first?["reason"] == runs.last?["reason"]
+      if let last, failed, same || runs.allSatisfy({ $0["refused"].bool == true }) {
         result["resume"] = .null
         result["afresh"] = .string(
-          "review \(last["id"].int ?? 0)'s last two runs failed the same way: \(runs.last?["reason"].string ?? "")"
+          "review \(last["id"].int ?? 0)'s last two \(same ? "runs failed the same way" : "answers were refused"): \(runs.last?["reason"].string ?? "")"
         )
       } else if let last, last["reviewer"] == json["reviewer"], last["session"] != .null,
         json["reviewCommand"] == .null || last["cli"] == json["reviewCommand"]
@@ -104,6 +114,12 @@ extension TaskState {
           "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record their answer, which sets \(id) active again: task.sh answer \(review) --reason <what the developer answered>. Then run flow.sh",
         )
       }
+      if blocked["capped"] == true {
+        return turn(
+          "developer", id,
+          "\(id) is blocked: \(blocked["reason"].string ?? ""). Ask the developer, and record what they decide, which sets \(id) active again: \(Self.roundCap). Then run flow.sh",
+        )
+      }
       return turn(
         "developer", id,
         "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record it, set \(id) active again (task.sh stage \(id) active), and run flow.sh",
@@ -145,6 +161,13 @@ extension TaskState {
       )
 
     case "S2":
+      // S3's rounds, as S7's: past those the developer allows, the next revision is theirs to grant
+      if let cap = designCap {
+        return turn(
+          "developer", "S2",
+          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <what the developer decided>",
+        )
+      }
       // S2 hands its design to review once one is recorded after S2 last became active, so a design sent back,
       // or one a fix returns to, waits for its revision
       let events = json["events"].elements
@@ -223,7 +246,7 @@ extension TaskState {
       }
       return turn(
         "session", "S6",
-        "Record the candidate: task.sh candidate, which runs the project's verify-ui step and takes its captures in, with any kept with evidence.sh add <preview|simulator> <image>...; or task.sh candidate --no-ui --reason <why> when nothing a screen shows changed, with --no-ui-reason <what keeps the screen the same> when the changes match ui.detect",
+        "Record the candidate: task.sh candidate, which runs the project's verify-ui step and takes its captures in, with any kept with evidence.sh add <preview|simulator> <image>... --caption <what it shows>; or task.sh candidate --no-ui --reason <why> when nothing a screen shows changed, with --no-ui-reason <what keeps the screen the same> when the changes match ui.detect",
       )
 
     case "S7":
@@ -243,9 +266,12 @@ extension TaskState {
       if ticket == .null, candidate["directed"] != .null, record == .null || record["commit"] != candidate["commit"] {
         return blocking.isEmpty ? step("S7", "complete") : fix("S7")
       }
-      if ticket == .null, record != .null, record["commit"] == candidate["commit"], (record["questions"].int ?? 0) == 0
+      // A change of the ticket's note taken while the review's findings need action goes to their fix first, whose
+      // review reads it
+      if record != .null, record["commit"] == candidate["commit"], (record["questions"].int ?? 0) == 0,
+        ticket == .null || needsAction.isEmpty == false
       {
-        return blocking.isEmpty ? step("S7", "complete") : fix("S7")
+        return blocking.isEmpty && ticket == .null ? step("S7", "complete") : fix("S7")
       }
       var result = review("S7", "code")
       if ticket != .null, reviewed.last == candidate["id"], coverageGiven == false {
@@ -256,7 +282,20 @@ extension TaskState {
           ),
         ]
       } else if reviewed.isEmpty == false, reviewed.last != candidate["id"], coverageGiven == false, saved == .null {
-        result["coverage"] = defaultCoverage(changed: changed)
+        let last = json["candidates"].elements.first { $0["id"] == reviewed.last } ?? .null
+        // What the size leaves out, such as a test a fix adds, never makes it full
+        let counted = changed.filter { uncounted.contains($0) == false }
+        if last["commit"] == candidate["commit"] {
+          let reason = "Candidate \(candidate["id"].int ?? 0) is candidate \(last["id"].int ?? 0)'s commit"
+          result["coverage"] = ["scope": "targeted", "reason": .string("\(reason), so its code didn't change")]
+        } else if counted.isEmpty, changed.isEmpty == false {
+          let paths = changed.joined(separator: ", ")
+          result["coverage"] = [
+            "scope": "targeted", "reason": .string("The fix changes only what the size leaves out: \(paths)"),
+          ]
+        } else {
+          result["coverage"] = defaultCoverage(changed: counted)
+        }
       } else {
         result["coverage"] = saved
       }

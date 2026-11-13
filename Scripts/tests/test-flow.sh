@@ -358,6 +358,27 @@ status=$?
 expect "The change the developer asked for passes S7 without the reviewer, and the PR is the session's to update" test "$status" -eq 0 \
   -a "$(state '.stages[6].status')" = "completed" -a "$(state '.stages[7].status')" = "completed" \
   -a "$(wc -l < "$TMP/calls.log" | tr -d ' ')" = "$CALLS" -a -n "$(grep -F "Update PR #151" <<< "$output")"
+# It keeps that pass through the flow's own return to S4 after a late commit, which ends no wait the session opened
+body
+(cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh --body "$TMP/template.md" > /dev/null 2>&1)
+task back S4 --by developer --reason "Shorten the title" > /dev/null
+commit "// shortened"
+task stage S4 completed > /dev/null
+flow_from claude > /dev/null
+task wait start --reason "Which title the screen takes" > /dev/null
+commit "// a late note"
+output="$(flow_from claude)"
+status=$?
+expect "The flow's own return after a late commit keeps the developer's direction, and the session's wait" \
+  test "$status" -eq 0 -a "$(state '.stages[5].status')" = "active" -a "$(state '.directed.reason')" = "Shorten the title" \
+  -a "$(state '.waiting.reason')" = "Which title the screen takes" \
+  -a "$(state '[.events[] | select(.event == "back")][-1].by')" = "flow"
+task wait end > /dev/null
+task candidate --no-ui --reason "Only the title changed" > /dev/null
+output="$(flow_from claude)"
+status=$?
+expect "Its candidate passes S7 without the reviewer" test "$status" -eq 0 -a "$(state '.stages[6].status')" = "completed" \
+  -a "$(state '.candidates[-1].directed.reason')" = "Shorten the title" -a "$(wc -l < "$TMP/calls.log" | tr -d ' ')" = "$CALLS"
 
 # A GPT session, GPT-6.1 Sol at high, on a schema change: Opus 5.5 reviews the design, a rejected design goes
 # back to the session, and S4 waits for the developer's approval of the model design
@@ -516,6 +537,40 @@ code_answer "[]"
 output="$(flow_from claude)"
 status=$?
 expect "The full recheck passes the new candidate" test "$status" -eq 0 -a "$(state '.stages[7].status')" = "completed"
+
+# After a merge with origin/main, a recheck reads only the paths the two candidates' own diffs touch, so another PR's
+# changes aren't the fix, and a test the fix adds, which the size leaves out, doesn't make it full
+reset
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+to_s6 claude
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+code_answer "[$(finding High)]"
+flow_from claude > /dev/null
+task back S4 --reason "Fix F1" > /dev/null
+ORIGIN="$(git -C "$MAIN" rev-parse HEAD)"
+echo "struct Other {}" > "$MAIN/Other.swift"
+git -C "$MAIN" add Other.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Another PR"
+git -C "$MAIN" push --quiet origin HEAD:main
+git -C "$REPO" fetch --quiet origin main
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com merge --quiet --no-edit origin/main
+commit "// sorted on load"
+commit_file SummitTests/RaceScreenTests.swift "// sorted once"
+task stage S4 completed > /dev/null
+flow_from claude > /dev/null
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+code_answer "[]" "[]" '[{"id": "F1", "status": "fixed", "note": "Sorted on load"}]'
+output="$(flow_from claude)"
+status=$?
+SINCE="$REPO/.dev/tasks/chore-race-screen/reviews/1/since-candidate-1.diff"
+expect "A recheck after a merge with origin/main covers only the candidates' own paths, less a test the fix adds" \
+  test "$status" -eq 0 -a "$(state '.reviews[0].runs[-1].coverage | "\(.scope) \(.reason)"')" \
+  = "targeted The fix changes only files the findings name: RaceScreen.swift" \
+  -a -n "$(grep -F "+// sorted on load" "$SINCE")" -a -z "$(grep -F "Other" "$SINCE")"
+# origin/main as the other cases have it
+git -C "$MAIN" reset --quiet --hard "$ORIGIN"
+git -C "$MAIN" push --quiet --force origin HEAD:main
+git -C "$REPO" fetch --quiet origin main
 
 # A commit after the checks passed, as a note added at S6, returns the task to S4 by itself, completes it on
 # the new commit, and runs the checks again
