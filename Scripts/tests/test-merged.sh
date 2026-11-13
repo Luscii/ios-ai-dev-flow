@@ -971,6 +971,34 @@ status=$?
 expect "A local commit re-applying one the rebased head reverted keeps its worktree" '[ "$status" -eq 1 ] \
   && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
 
+# A local commit restoring a file the PR deleted, which their common base holds, made after GitHub rebased the head and
+# never pushed, is in no PR either, though a merge of the two would cancel it: replayed on the head, it changes its tree
+clean
+echo "// Kept" > "$MAIN/Kept.swift"
+git -C "$MAIN" add Kept.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Kept"
+git -C "$MAIN" push --quiet origin main
+ready race-restored race-splits-01-screen 174
+git -C "$WT" rm --quiet Kept.swift
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Drop Kept"
+echo "// Rebased onto" > "$MAIN/Rebased.swift"
+git -C "$MAIN" add Rebased.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Main moves on"
+git -C "$MAIN" push --quiet origin main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet --detach "$TMP/rebased" origin/main
+for commit in $(git -C "$WT" rev-list --reverse "$(git -C "$WT" merge-base HEAD origin/main~1)..HEAD"); do
+  git -C "$TMP/rebased" -c user.name=Test -c user.email=test@example.com cherry-pick "$commit" > /dev/null
+done
+rebased="$(git -C "$TMP/rebased" rev-parse HEAD)"
+git -C "$MAIN" worktree remove --force "$TMP/rebased"
+git -C "$WT" -c user.name=Test -c user.email=test@example.com revert --no-edit HEAD > /dev/null
+merge "" "$rebased"
+output="$(merged)"
+status=$?
+expect "A local commit restoring a file the rebased head deleted keeps its worktree" '[ "$status" -eq 1 ] \
+  && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
 # A release rebased onto main, a copy of each of its commits, is tagged on its last, against the version main named
 # before the copies, and said to break the flow's squash merge
 clean

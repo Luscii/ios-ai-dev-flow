@@ -141,12 +141,27 @@ public enum MergedCommand {
     a time per repository: another waits for it.
     """
 
-  /// Whether the head holds everything the branch has past their merge base: the branch replayed on the head, merged
-  /// into it in memory, leaves the head's tree as it is. A commit re-applying one the head reverted changes it,
-  /// though git cherry would take it for the head's patch. A git that fails, or a merge that conflicts, holds nothing
+  /// Whether the head holds everything the branch has past their merge base: the branch's commits replayed on the
+  /// head in memory, one by one, each as its change from its first parent, leave the head's tree as it is. A commit
+  /// that restores what the head deleted, or re-applies one it reverted, changes it, though a merge of the two would
+  /// cancel it and git cherry take it for the head's patch. A git that fails, or a replay that conflicts, holds nothing
   static func holds(_ branch: String, in head: String, _ ctx: Context) -> Bool {
-    let replayed = ctx.gitOutput(["merge-tree", "--write-tree", head, branch])
-    return replayed.succeeded && replayed.lines.first == ctx.git(["rev-parse", "\(head)^{tree}"])
+    guard let original = ctx.git(["rev-parse", "\(head)^{tree}"]),
+      let commits = ctx.git(["rev-list", "--reverse", "--first-parent", "\(head)..\(branch)"])
+    else {
+      return false
+    }
+
+    var tree = original
+    for commit in commits.split(separator: "\n") {
+      let replayed = ctx.gitOutput(["merge-tree", "--write-tree", "--merge-base=\(commit)^", tree, String(commit)])
+      guard replayed.succeeded, let next = replayed.lines.first else {
+        return false
+      }
+
+      tree = next
+    }
+    return tree == original
   }
 
   /// The commit main was at before the PR's: its merge's first parent, past the PR's commits a rebase copied onto
