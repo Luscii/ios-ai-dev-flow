@@ -31,8 +31,8 @@ public enum PreToolUseCommand {
       }
       return
     }
-    // Codex's apply_patch: the files its patch's headers name, from its command or, for a freeform tool, the input
-    // itself. The input's shape is read from Codex's source, not observed, so a patch the hook can't read is denied
+    // Codex's apply_patch: the files its patch's headers name, from its command, as Codex 0.165 gives it, or, for a
+    // freeform tool, the input itself. A patch the hook can't read is denied
     if call?["tool_name"].string == "apply_patch" {
       guard let patch = call?["tool_input"]["command"].string ?? call?["tool_input"].string else {
         throw denied(
@@ -61,7 +61,8 @@ public enum PreToolUseCommand {
       )
     }
 
-    if let reason = denial(of: command, cwd: cwd, home: ctx.home) {
+    // Codex's input, which names its turn, gives its session's folder, not the workdir its shell call may run in
+    if let reason = denial(of: command, cwd: cwd, home: ctx.home, elsewhere: call?["turn_id"].string != nil) {
       throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
     }
     for start in starts(in: command, cwd: cwd, home: ctx.home) {
@@ -82,14 +83,18 @@ public enum PreToolUseCommand {
   /// redirections write, then from a guarded word anywhere in it beside grammar the reader doesn't read, where those
   /// commands may not be what the shell runs. A relative path is read from the folder the command starts in, and
   /// from each one a cd or pushd moves it to
-  static func denial(of command: String, cwd: String = "/", home: String = "") -> String? {
+  static func denial(of command: String, cwd: String = "/", home: String = "", elsewhere: Bool = false) -> String? {
     let shell = ShellCommands(command)
     // The folders the command moves through: the one it starts in, then each one a cd or pushd moves to, past its
-    // options and --, from the one before
-    var folders = [cwd]
-    for words in shell.commands.map(movement) where ["cd", "pushd"].contains(words.first ?? "") {
-      if let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false }) {
-        folders.append(resolve(target, from: folders[folders.count - 1], home: home))
+    // options and --, from the one before. A call that may start elsewhere starts in a folder that doesn't exist
+    // too, so a relative path to a task's record counts wherever it is
+    var folders: [String] = []
+    for start in elsewhere ? [cwd, workdir] : [cwd] {
+      folders.append(start)
+      for words in shell.commands.map(movement) where ["cd", "pushd"].contains(words.first ?? "") {
+        if let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false }) {
+          folders.append(resolve(target, from: folders[folders.count - 1], home: home))
+        }
       }
     }
     if let reason = shell.commands
@@ -316,7 +321,10 @@ public enum PreToolUseCommand {
 
   /// What a denial of a record whose checkout doesn't exist adds, since the hook can't tell a fixture's from it
   private static let unplaced =
-    "The hook can't tell a folder that doesn't exist from a checkout's: for a fixture's, make the folder first in a call of its own, then name it by its path written out."
+    "The hook can't tell a folder that doesn't exist, or the workdir a Codex call runs in, which its input leaves out, from a checkout's: for a fixture's, make the folder first in a call of its own, then name it by its path written out."
+
+  /// The folder a Codex call's workdir stands for, which its hook input leaves out: one that never exists
+  private static let workdir = "/(the workdir the hook input leaves out)"
 
   private static func deny(_ reason: String) -> Exit {
     Log.write("Denied by the flow's guardrails (dev pre-tool-use): \(reason)", to: .stderr)
@@ -611,14 +619,14 @@ public enum PreToolUseCommand {
   }
 
   /// The reason given when one of the paths a command writes or removes is a task's record, a relative one read from
-  /// each folder the command moves through, with what a fixture's needs when the checkout of one doesn't exist
+  /// each folder the command moves through, with what a fixture's needs when no checkout of one exists
   private static func recordDenial(_ reason: String, _ paths: [String], folders: [String], home: String) -> String? {
     let checkouts = paths.flatMap { path in folders.compactMap { checkout(of: resolve(path, from: $0, home: home)) } }
     guard checkouts.isEmpty == false else {
       return nil
     }
 
-    return checkouts.allSatisfy { FileManager.default.fileExists(atPath: $0) } ? reason : "\(reason) \(unplaced)"
+    return checkouts.contains { FileManager.default.fileExists(atPath: $0) } ? reason : "\(reason) \(unplaced)"
   }
 
   /// The checkout whose task's record a resolved path is, under its .dev/tasks/ or that folder itself, or nil. A

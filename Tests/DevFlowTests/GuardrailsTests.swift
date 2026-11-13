@@ -448,6 +448,23 @@ struct GuardrailsTests {
     #expect(record.contains("make the folder first") == false)
   }
 
+  /// Codex's hook input gives its session's folder, not the workdir its shell call runs in, as Codex 0.165 showed
+  @Test func `a Codex call's relative record counts wherever its session's folder is`() throws {
+    let (fixture, _) = AgentsTests.context([:])
+    let session = "\(fixture.root)/home"
+    #expect(PreToolUseCommand.denial(of: "echo x > .dev/tasks/fix-x.json", cwd: session) == nil)
+    let codex = try #require(
+      PreToolUseCommand.denial(of: "echo x > .dev/tasks/fix-x.json", cwd: session, elsewhere: true)
+    )
+    #expect(codex.contains("or the workdir a Codex call runs in, which its input leaves out"))
+    #expect(PreToolUseCommand.denial(of: "cd .dev && cp /tmp/x.json tasks/", cwd: session, elsewhere: true) != nil)
+    // A path written out is placed, and a write elsewhere passes
+    #expect(
+      PreToolUseCommand.denial(of: "echo x > \(session)/.dev/tasks/x.json", cwd: session, elsewhere: true) == nil
+    )
+    #expect(PreToolUseCommand.denial(of: "echo x > notes.txt", cwd: session, elsewhere: true) == nil)
+  }
+
   @Test func `Claude Code's file tools write no task record`() {
     let denied = { (input: JSON) in PreToolUseCommand.fileDenial(input, cwd: "/r", home: "/h") != nil }
     // Write's, Edit's and MultiEdit's file_path, and NotebookEdit's notebook_path

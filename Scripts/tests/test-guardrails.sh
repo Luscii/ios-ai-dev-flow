@@ -134,6 +134,11 @@ check "an rm in a task's records is denied as the developer's" 2 "Removing a tas
   codex "rm -rf .dev/tasks/chore-x"
 check "and so is git clean -x, which removes ignored files" 2 "Removing a task's records" claude "git clean -fdx"
 check "a reader that names rm or tee there passes" 0 - claude "grep -c tee .dev/tasks/chore-x/run.jsonl; rg -n rm .dev/tasks"
+# Codex's input gives its session's folder, not the workdir its call runs in, so its relative record counts anywhere
+mkdir -p "$TMP/session"
+check "Claude's relative write from a folder with no checkout passes" 0 - claude "echo x > .dev/tasks/chore-x.json" "$TMP/session"
+check "Codex's is denied, since its workdir may be a checkout" 2 "or the workdir a Codex call runs in" \
+  codex "echo x > .dev/tasks/chore-x.json" "$TMP/session"
 
 # A start the hook lets through is stamped in the worktree its script's path names, from the folder the command
 # starts in and a cd before it, with its call as the start gets it and the session whose CLI ran the hook. A denied
