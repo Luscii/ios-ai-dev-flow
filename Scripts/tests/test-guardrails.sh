@@ -311,13 +311,17 @@ done
 for write in "gh api repos/{owner}/{repo}/pulls -f title=T -f head=fix/x -f base=main" \
   "gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA==" \
   "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc" "gh api repos/o/r/git/refs -f ref=refs/tags/v2 -f sha=abc" \
-  "gh api graphql -f query='mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'"; do
+  "gh api graphql -f query='mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'" \
+  "gh api -X POST repos/o/r/git/refs --input /tmp/payload.json" "gh api repos/o/r/releases -f tag_name=v2"; do
   check "gh api that could open a PR, write a branch or a tag, or queue a merge is denied: $write" 2 \
     "only publish.sh opens one, and no agent writes a branch, main or master included, or a tag" codex "$write"
 done
+check "a release, which creates its tag, is denied" 2 "A release's tag is merged.sh's" claude "gh release create v2"
 for comment in "gh api repos/o/r/issues/70/comments -f body='Rebased; it merges cleanly now'" \
   "gh api repos/o/r/pulls/70/comments/99/replies -f body='Fixed: merged.sh now tags the merge'" \
-  "gh api repos/o/r/pulls/1/reviews -f event=COMMENT -f body='Please approve after CI passes'"; do
+  "gh api repos/o/r/pulls/1/reviews -f event=COMMENT -f body='Please approve after CI passes'" \
+  "gh api repos/o/r/pulls/1/reviews -f event=COMMENT -fbody=approve" \
+  "gh api repos/o/r/pulls/1/reviews -f event=COMMENT --raw-field=body=approve"; do
   check "a comment, a reply or a review's body passes whatever it names: $comment" 0 - claude "$comment"
 done
 

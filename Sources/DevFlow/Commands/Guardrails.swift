@@ -358,6 +358,13 @@ public enum PreToolUseCommand {
           return
             "Through gh api too, only the developer merges, approves or queues a PR, only publish.sh opens one, and no agent writes a branch, main or master included, or a tag: stop at S9 and tell the developer it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>. A comment or a reply passes whatever it names, and so does a review's body= text."
         }
+        // A release creates its tag or removes it, as the developer decided on 2026-11-13
+        if words[pr] == "release", let action = subcommand(after: pr, in: words, valued: ["-R", "--repo"]),
+          ["create", "new", "delete"].contains(words[action])
+        {
+          return
+            "A release's tag is merged.sh's, on the merge of a release's PR, or the developer's: ask them. Read a release with gh release view or gh release list."
+        }
         guard words[pr] == "pr", let action = subcommand(after: pr, in: words, valued: ["-R", "--repo"]) else {
           continue
         }
@@ -575,20 +582,23 @@ public enum PreToolUseCommand {
   }
 
   /// Whether a gh api call naming a merge, an approval, a merge queued, a PR opened (repos/<owner>/<repo>/pulls,
-  /// createPullRequest), or a branch or a tag written (refs/heads/, refs/tags/, branches/, contents/,
-  /// createCommitOnBranch, a ref's mutation), outside a body= field's text, may make it: any but a plain read, which
+  /// createPullRequest), or a branch or a tag written (refs/heads/, refs/tags/, git/refs, branches/, contents/,
+  /// releases, createCommitOnBranch, a ref's mutation), outside a body field's text, may make it: any but a plain read, which
   /// has no method, field or input option in any spelling, separate, attached, after = or clustered, and isn't
   /// GraphQL, whose reads and writes share one form. A comment or a reply makes none, whatever it names. Failing closed
   /// this way reads none of gh's options or GraphQL, so no spelling of a write gets past it, as the developer chose on
   /// 2026-11-07 ("Fail closed, simpler"), and for the other writes on 2026-11-13
   private static func movesThroughAPI(_ arguments: [String]) -> Bool {
     let lowered = arguments.map { $0.lowercased() }
+    // A ref's or a release's write names its ref only in its payload, which may be a file
     let moves =
-      /merge|approve|enqueue|createpullrequest|createcommitonbranch|(create|update|delete)ref|refs\/(heads|tags)\/|branches\/|\/contents\/|(^|\/)repos\/[^\/]+\/[^\/]+\/pulls\/?$/
+      /merge|approve|enqueue|createpullrequest|createcommitonbranch|(create|update|delete)ref|refs\/(heads|tags)\/|\/git\/refs|branches\/|\/contents\/|(^|\/)repos\/[^\/]+\/[^\/]+\/(pulls\/?$|releases(\/|$))/
+    // A body field, in any spelling of the field options: body=…, -fbody=…, -Fbody=…, --field=body=…
+    let body = /^(-[a-z]*f|--(raw-)?field=)?body=/
     guard
       lowered.contains(where: { $0.wholeMatch(of: /\/?repos\/[^?#]+\/(comments(\/\d+)?|replies)\/?/) != nil })
         == false,
-      lowered.contains(where: { $0.hasPrefix("body=") == false && $0.contains(moves) })
+      lowered.contains(where: { $0.contains(body) == false && $0.contains(moves) })
     else {
       return false
     }

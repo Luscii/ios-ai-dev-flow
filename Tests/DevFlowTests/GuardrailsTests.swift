@@ -183,6 +183,15 @@ struct GuardrailsTests {
     "gh api graphql -f query='mutation { createCommitOnBranch(input: {}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { updateRef(input: {refId: \"x\", oid: \"y\"}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }'",
+    // A ref's or a release's write whose payload names the ref, from a file or a field
+    "gh api -X POST repos/o/r/git/refs --input /tmp/payload.json",
+    "gh api repos/o/r/git/refs -F ref=@ref.txt -f sha=abc",
+    "gh api repos/o/r/releases -f tag_name=v2",
+    "gh api -X PATCH repos/o/r/releases/123 -f tag_name=v3",
+    // A release, which creates its tag or removes it
+    "gh release create v2 --notes 'Release v2'",
+    "gh release new v2",
+    "gh -R o/r release delete v1 --cleanup-tag --yes",
     // time -p before a guarded assignment
     "time -p PR_SIZE_OVERRIDE=approved ./Scripts/pr-size.sh",
     "time -p DEV_FLOW_PUBLISH=1 ./Scripts/publish.sh",
@@ -271,6 +280,15 @@ struct GuardrailsTests {
     "gh api repos/o/r/pulls --jq '.[].number'",
     "gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { isResolved } } }'",
     "gh api -X PUT repos/o/r/pulls/13/update-branch",
+    // A review's body in every spelling of a field option, a read of refs and releases, and a release read
+    "gh api repos/o/r/pulls/13/reviews -f event=COMMENT -fbody='Please approve after CI passes'",
+    "gh api repos/o/r/pulls/13/reviews -f event=COMMENT --raw-field=body=approve",
+    "gh api repos/o/r/pulls/13/reviews -F event=COMMENT --field=body=approve",
+    "gh api repos/o/r/git/refs/tags --jq '.[].ref'",
+    "gh api repos/o/r/releases/latest --jq .tag_name",
+    "gh release view v1",
+    "gh release list --limit 5",
+    "gh release download v1 -p '*.zip'",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
@@ -327,6 +345,7 @@ struct GuardrailsTests {
       )
         == true
     )
+    #expect(PreToolUseCommand.denial(of: "gh release create v2")?.hasPrefix("A release's tag is merged.sh's") == true)
     #expect(
       PreToolUseCommand.denial(of: "git config core.hooksPath x")?.hasPrefix("core.hooksPath is where git runs") == true
     )
