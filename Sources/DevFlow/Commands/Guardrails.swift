@@ -31,10 +31,10 @@ public enum PreToolUseCommand {
       }
       return
     }
-    // Codex's apply_patch: the files its patch's headers name. The input's shape is read from Codex's source, not
-    // observed, so a patch the hook can't read is denied
+    // Codex's apply_patch: the files its patch's headers name, from its command, as Codex 0.165 gives it, or, for a
+    // freeform tool, the input itself. A patch the hook can't read is denied
     if call?["tool_name"].string == "apply_patch" {
-      guard let patch = call?["tool_input"]["command"].string else {
+      guard let patch = call?["tool_input"]["command"].string ?? call?["tool_input"].string else {
         throw denied(
           "the hook couldn't read the patch it was given, so it can't tell whether it writes a task's records. Tell the developer: the agent's hook input may have changed, which a newer dev-flow reads.",
           "apply_patch",
@@ -61,7 +61,8 @@ public enum PreToolUseCommand {
       )
     }
 
-    if let reason = denial(of: command, cwd: cwd, home: ctx.home) {
+    // Codex's input, which names its turn, gives its session's folder, not the workdir its shell call may run in
+    if let reason = denial(of: command, cwd: cwd, home: ctx.home, elsewhere: call?["turn_id"].string != nil) {
       throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
     }
     for start in starts(in: command, cwd: cwd, home: ctx.home) {
@@ -82,25 +83,33 @@ public enum PreToolUseCommand {
   /// redirections write, then from a guarded word anywhere in it beside grammar the reader doesn't read, where those
   /// commands may not be what the shell runs. A relative path is read from the folder the command starts in, and
   /// from each one a cd or pushd moves it to
-  static func denial(of command: String, cwd: String = "/", home: String = "") -> String? {
+  static func denial(of command: String, cwd: String = "/", home: String = "", elsewhere: Bool = false) -> String? {
     let shell = ShellCommands(command)
     // The folders the command moves through: the one it starts in, then each one a cd or pushd moves to, past its
-    // options and --, from the one before
-    var folders = [cwd]
-    for words in shell.commands.map(movement) where ["cd", "pushd"].contains(words.first ?? "") {
-      if let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false }) {
-        folders.append(resolve(target, from: folders[folders.count - 1], home: home))
+    // options and --, from the one before. A call that may start elsewhere starts in a folder that doesn't exist
+    // too, so a relative path to a task's record counts wherever it is
+    var folders: [String] = []
+    for start in elsewhere ? [cwd, workdir] : [cwd] {
+      folders.append(start)
+      for words in shell.commands.map(movement) where ["cd", "pushd"].contains(words.first ?? "") {
+        if let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false }) {
+          folders.append(resolve(target, from: folders[folders.count - 1], home: home))
+        }
       }
     }
-    if let reason = shell.commands.lazy.compactMap({ denial(of: $0, folders: folders, home: home) }).first {
+    if let reason = shell.commands
+      .lazy
+      .compactMap({ denial(of: $0, in: command, folders: folders, home: home) })
+      .first
+    {
       return reason
     }
     if starts(in: command, cwd: cwd, home: home).contains(where: \.held) {
       return
         "The hook can't read which worktree this start runs in, since a variable or a command substitution holds its script's path, or a folder a cd before it moves to, so it can't stamp the start there, and the start would refuse to run. Run the start by its script's path written out, ./Scripts/flow.sh start … from the worktree or its absolute path, with its options as plain words."
     }
-    if writesRecord(shell.writes, folders: folders, home: home) {
-      return records
+    if let reason = recordDenial(records, shell.writes, folders: folders, home: home) {
+      return reason
     }
     let words = Set(command.split { $0.isLetter == false && $0.isNumber == false && $0 != "_" }.map(String.init))
     guard let grammar = (shell.unread + shell.commands.compactMap(program)).first,
@@ -109,27 +118,41 @@ public enum PreToolUseCommand {
       return nil
     }
 
+    // A commit's message of several lines goes in a file, and a variable is only named, as no agent sets it
+    let commits = shell.commands.contains { words in
+      words.indices.contains { index in
+        (words[index] as NSString).lastPathComponent == "git"
+          && subcommand(after: index, in: words, valued: gitOptions).map { words[$0] } == "commit"
+      }
+    }
+    let remedy =
+      grammar.hasPrefix("ANSI-C") && commits
+      ? "write the commit's message to a file and commit with git commit -F <file>"
+      : "\(guarded.variables.contains(word) ? "name" : "run") \(word) in a call of its own"
     return
-      "The hook doesn't read \(grammar), and this command names \(word), so it can't tell whether the command makes a move only the developer or publish.sh makes. Write it without \(grammar), or run \(word) in a call of its own."
+      "The hook doesn't read \(grammar), and this command names \(word), so it can't tell whether the command makes a move only the developer or publish.sh makes. Write it without \(grammar), or \(remedy)."
   }
 
   /// Why a file tool's call is denied: a path under a worktree's .dev/tasks/, from Write's, Edit's or MultiEdit's
   /// file_path or NotebookEdit's notebook_path
   static func fileDenial(_ input: JSON, cwd: String, home: String) -> String? {
     let path = input["file_path"].string ?? input["notebook_path"].string
-    return path.map { isRecord(resolve($0, from: cwd, home: home)) } == true ? records : nil
+    return path.flatMap { recordDenial(records, [$0], folders: [cwd], home: home) }
   }
 
   /// Why a Codex patch is denied: a file under a worktree's .dev/tasks/ that one of its headers adds, updates,
   /// deletes or moves a file to
   static func patchDenial(_ patch: String, cwd: String, home: String) -> String? {
-    patchPaths(patch).contains { isRecord(resolve($0, from: cwd, home: home)) } ? records : nil
+    recordDenial(records, patchPaths(patch), folders: [cwd], home: home)
   }
 
-  /// The files a Codex patch's headers add, update, delete or move a file to
+  /// The files a Codex patch's headers add, update, delete or move a file to: a header in any case, padded or not,
+  /// on a line any line ending ends, as Codex's parser may take it
   static func patchPaths(_ patch: String) -> [String] {
-    patch.split(separator: "\n").compactMap { line in
-      line.firstMatch(of: /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/).map { String($0.1) }
+    patch.split(whereSeparator: \.isNewline).compactMap { line in
+      line.trimmingCharacters(in: .whitespaces)
+        .firstMatch(of: /^\*\*\*\s*(?:Add File|Update File|Delete File|Move to)\s*:\s*(.+)$/.ignoresCase())
+        .map { String($0.1) }
     }
   }
 
@@ -204,7 +227,9 @@ public enum PreToolUseCommand {
         held = holds(target) || held && relative(target)
       }
       places[scope] = (folder, held)
-      // A start's script elsewhere than the word the shell runs, as echo's argument, is only mentioned
+      // A start's script elsewhere than the word the shell runs, as echo's argument, is only mentioned, so a variable
+      // there holds no start. Its stamp may serve the session's next start, which is harmless: the session's CLI ran
+      // the hook
       let runs = executed(words)
       for (index, word) in words.enumerated().dropLast() {
         let name = (word as NSString).lastPathComponent
@@ -255,7 +280,7 @@ public enum PreToolUseCommand {
   }
 
   /// A path as the shell reaches it from a folder: as it is when absolute, from the folder otherwise, and a leading
-  /// ~/ from HOME, with its . and .. read
+  /// ~/ from HOME, with its . and .. read and its doubled slashes as one
   static func resolve(_ path: String, from folder: String, home: String) -> String {
     URL(
       fileURLWithPath: path.hasPrefix("~/") ? home + path.dropFirst() : path,
@@ -263,14 +288,22 @@ public enum PreToolUseCommand {
     )
     .standardized
     .path
+    .replacing(/\/{2,}/, with: "/")
   }
 
   // MARK: Private
 
-  /// The words that can lead a simple command before its assignments and its name
+  /// The words that can lead a simple command before its assignments and its name, time's -p among them
   private static let leading: Set = [
-    "if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "command", "builtin",
+    "if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "-p", "command", "builtin",
   ]
+
+  /// The programs that only read the files they're given, so a tee, cp, mv, rm, sqlite3 or simctl among their
+  /// arguments is a name, not a command
+  private static let readers: Set = ["grep", "rg", "cat", "jq", "head", "tail", "wc", "ls"]
+
+  /// git's own options before its command that take a value
+  private static let gitOptions: Set = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]
 
   /// What makes git config write the setting it names rather than read it
   private static let writes: Set = ["set", "unset", "--add", "--replace-all", "--unset", "--unset-all"]
@@ -282,16 +315,30 @@ public enum PreToolUseCommand {
   private static let records =
     "A task's records in .dev/tasks/ change only through ./Scripts/task.sh and the flow's other scripts, which check each move against its gate: run the command for it (./Scripts/task.sh --help), or ask the developer."
 
+  /// Why an agent's removal of a task's records is denied, which no script makes
+  private static let removal =
+    "Removing a task's records in .dev/tasks/, its reviews and approvals among them, is the developer's, in their own terminal: ask them. An rm there, an mv out of it and git clean with -x or -X remove them; git clean without -x and -X keeps them."
+
+  /// What a denial of a record whose checkout doesn't exist adds, since the hook can't tell a fixture's from it
+  private static let unplaced =
+    "The hook can't tell a folder that doesn't exist, or the workdir a Codex call runs in, which its input leaves out, from a checkout's: for a fixture's, make the folder first in a call of its own, then name it by its path written out."
+
+  /// The folder a Codex call's workdir stands for, which its hook input leaves out: one that never exists
+  private static let workdir = "/(the workdir the hook input leaves out)"
+
   private static func deny(_ reason: String) -> Exit {
     Log.write("Denied by the flow's guardrails (dev pre-tool-use): \(reason)", to: .stderr)
     return Exit(2)
   }
 
-  /// Why the flow denies a simple command, from its words: a tool is any word naming it, so a wrapper such as
-  /// env or xargs doesn't hide it, while a quoted mention is a word of its own, spaces and all. An option's value
-  /// that spells an option counts as that option.
-  private static func denial(of words: [String], folders: [String], home: String) -> String? {
+  /// Why the flow denies a simple command, from its words and the call it's in: a tool is any word naming it, so a
+  /// wrapper such as env, sudo, xargs or find's -exec doesn't hide it, while a quoted mention is a word of its own,
+  /// spaces and all, and a word a reader is given is only a name. An option's value that spells an option counts as
+  /// that option.
+  private static func denial(of words: [String], in call: String, folders: [String], home: String) -> String? {
     let names = assigned(in: words)
+    let runs = executed(words)
+    let reads = runs < words.count && readers.contains((words[runs] as NSString).lastPathComponent)
     if names.contains("PR_SIZE_OVERRIDE") {
       return
         "Only the developer sets PR_SIZE_OVERRIDE, in a size check they run themselves, which records their approval on the task up to its count: show them the count and propose a split, or give them the command to run, PR_SIZE_OVERRIDE=\"<reason>\" ./Scripts/pr-size.sh."
@@ -307,9 +354,16 @@ public enum PreToolUseCommand {
           continue
         }
 
-        if words[pr] == "api", Self.mergesOrApproves(Array(words[(pr + 1)...])) {
+        if words[pr] == "api", Self.movesThroughAPI(Array(words[(pr + 1)...])) {
           return
-            "Only the developer merges or approves a PR, through gh api too: stop at S9 and tell them it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>."
+            "Through gh api too, only the developer merges, approves or queues a PR, only publish.sh opens one, and no agent writes a branch, main or master included, or a tag: stop at S9 and tell the developer it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>. A comment or a reply passes whatever it names, and so does a review's body= text."
+        }
+        // A release creates its tag or removes it, as the developer decided on 2026-11-13
+        if words[pr] == "release", let action = subcommand(after: pr, in: words, valued: ["-R", "--repo"]),
+          ["create", "new", "delete"].contains(words[action])
+        {
+          return
+            "A release's tag is merged.sh's, on the merge of a release's PR, or the developer's: ask them. Read a release with gh release view or gh release list."
         }
         guard words[pr] == "pr", let action = subcommand(after: pr, in: words, valued: ["-R", "--repo"]) else {
           continue
@@ -339,8 +393,7 @@ public enum PreToolUseCommand {
         }
 
       case "git":
-        let global: Set = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]
-        guard let action = subcommand(after: index, in: words, valued: global) else {
+        guard let action = subcommand(after: index, in: words, valued: gitOptions) else {
           continue
         }
 
@@ -357,37 +410,57 @@ public enum PreToolUseCommand {
           return
             "core.hooksPath is where git runs the hooks from, Scripts/hooks as install sets it, and setting it otherwise turns them off: only the developer changes it, and ./Scripts/setup-hooks.sh sets it back."
         }
+        // A push is the tool's, from inside it, publish.sh's of a PR's branch and merged.sh's of a release's tag, or
+        // the developer's, as they decided on 2026-11-13
+        if words[action] == "push" {
+          return
+            "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh a release's tag, both from inside the tool. Open or update the PR with ./Scripts/publish.sh, and leave any other push to the developer."
+        }
         let options = Array(words[(action + 1)...].prefix { $0 != "--" })
         // git takes an unambiguous prefix of a long option, so --no-veri is --no-verify
         let noVerify = options.contains { $0.count >= "--no-veri".count && "--no-verify".hasPrefix($0) }
-        if noVerify && ["commit", "push"].contains(words[action])
+        if noVerify && ["commit", "merge", "pull"].contains(words[action])
           || words[action] == "commit" && clustered("n", in: options, valued: "mFCctSu")
         {
           return
             "--no-verify is the developer's way around the git hooks, not an agent's: fix what the hook refused, or ask the developer."
         }
-
-      case "sqlite3":
-        // A simulator's store in its words, or a relative one in a folder the command moves through
-        if (words[(index + 1)...] + folders).contains(where: { $0.contains("CoreSimulator") || $0.contains("simctl") })
+        // -x and -X remove the ignored files, a task's records among them, and -e takes a value
+        if words[action] == "clean",
+          clustered("x", in: options, valued: "e") || clustered("X", in: options, valued: "e")
         {
+          return removal
+        }
+
+      case "sqlite3" where reads == false:
+        // A simulator's store anywhere in the call, as a variable, a pipe, find's -exec or a heredoc's .open gives it,
+        // or a relative one in a folder the command moves through
+        if ([call] + folders).contains(where: { $0.contains("CoreSimulator") || $0.contains("simctl") }) {
           return
             "A simulator's rows come from the project's datasets or through the app, never from sqlite3 on its store (validate-ui skill)."
         }
 
-      case "tee":
-        // The files it writes: every word after it that isn't an option
-        if writesRecord(words[(index + 1)...].filter { $0.hasPrefix("-") == false }, folders: folders, home: home) {
-          return records
+      case "simctl" where reads == false && words[(index + 1)...].contains("boot"):
+        return
+          "A simulator boots through ./Scripts/run.sh, which installs the app, or ./Scripts/simulators.sh boot for a check with no app to run: both wait for a slot of the Mac's limit on booted simulators, which simctl boot goes around (validate-ui skill)."
+
+      case "tee" where reads == false:
+        if let reason = recordDenial(records, files(after: index, in: words), folders: folders, home: home) {
+          return reason
         }
 
-      case "cp",
-        "mv":
+      case "rm" where reads == false:
+        if let reason = recordDenial(removal, files(after: index, in: words), folders: folders, home: home) {
+          return reason
+        }
+
+      case "cp" where reads == false,
+        "mv" where reads == false:
         // The destination, -t's value or else the last word, as itself and with each source's last component after
-        // it, as they place a source in a folder
+        // it, as they place a source in a folder, up to the end of a command find's -exec runs; and mv's sources
         var operands: [String] = []
         var destination: String?
-        var rest = words[(index + 1)...]
+        var rest = words[(index + 1)...].prefix { $0 != ";" && $0 != "+" }
         while let word = rest.popFirst() {
           if ["-t", "--target-directory"].contains(word) {
             destination = rest.popFirst()
@@ -398,11 +471,15 @@ public enum PreToolUseCommand {
           }
         }
         if let target = destination ?? operands.popLast(),
-          writesRecord(
-            [target] + operands.map { "\(target)/\(($0 as NSString).lastPathComponent)" }, folders: folders, home: home,
+          let reason = recordDenial(
+            records, [target] + operands.map { "\(target)/\(($0 as NSString).lastPathComponent)" }, folders: folders,
+            home: home,
           )
         {
-          return records
+          return reason
+        }
+        if word.hasSuffix("mv"), let reason = recordDenial(removal, operands, folders: folders, home: home) {
+          return reason
         }
 
       default:
@@ -410,6 +487,12 @@ public enum PreToolUseCommand {
       }
     }
     return nil
+  }
+
+  /// The words after the one at the index that aren't options, the files a tee writes or an rm removes, up to the end
+  /// of a command find's -exec runs
+  private static func files(after index: Int, in words: [String]) -> [String] {
+    words[(index + 1)...].prefix { $0 != ";" && $0 != "+" }.filter { $0.hasPrefix("-") == false }
   }
 
   /// The grammar a simple command hands a program it runs to read, which the hook doesn't: eval's arguments, a
@@ -493,18 +576,30 @@ public enum PreToolUseCommand {
     return own
   }
 
-  /// A simple command past the reserved words that can lead it, where a cd or pushd starts
+  /// A simple command past the reserved words and the assignments that can lead it, where a cd or pushd starts
   private static func movement(_ words: [String]) -> [String] {
-    Array(words.drop { leading.contains($0) })
+    Array(words.drop { leading.contains($0) }.drop { name($0) != nil })
   }
 
-  /// Whether a gh api call naming a merge or an approval may make one: any but a plain read, which has no method,
-  /// field or input option in any spelling, separate, attached, after = or clustered, and isn't GraphQL, whose
-  /// reads and writes share one form. Failing closed this way reads none of gh's options or GraphQL, so no
-  /// spelling of a write gets past it, as the developer chose on 2026-11-07 ("Fail closed, simpler")
-  private static func mergesOrApproves(_ arguments: [String]) -> Bool {
+  /// Whether a gh api call naming a merge, an approval, a merge queued, a PR opened (repos/<owner>/<repo>/pulls,
+  /// createPullRequest), or a branch or a tag written (refs/heads/, refs/tags/, git/refs, branches/, contents/,
+  /// releases, createCommitOnBranch, a ref's mutation), outside a body field's text, may make it: any but a plain read, which
+  /// has no method, field or input option in any spelling, separate, attached, after = or clustered, and isn't
+  /// GraphQL, whose reads and writes share one form. A comment or a reply makes none, whatever it names. Failing closed
+  /// this way reads none of gh's options or GraphQL, so no spelling of a write gets past it, as the developer chose on
+  /// 2026-11-07 ("Fail closed, simpler"), and for the other writes on 2026-11-13
+  private static func movesThroughAPI(_ arguments: [String]) -> Bool {
     let lowered = arguments.map { $0.lowercased() }
-    guard lowered.contains(where: { $0.contains(/merge|approve/) }) else {
+    // A ref's or a release's write names its ref only in its payload, which may be a file
+    let moves =
+      /merge|approve|enqueue|createpullrequest|createcommitonbranch|(create|update|delete)ref|refs\/(heads|tags)\/|\/git\/refs|branches\/|\/contents\/|(^|\/)repos\/[^\/]+\/[^\/]+\/(pulls\/?$|releases(\/|$))/
+    // A body field, in any spelling of the field options: body=…, -fbody=…, -Fbody=…, --field=body=…
+    let body = /^(-[a-z]*f|--(raw-)?field=)?body=/
+    guard
+      lowered.contains(where: { $0.wholeMatch(of: /\/?repos\/[^?#]+\/(comments(\/\d+)?|replies)\/?/) != nil })
+        == false,
+      lowered.contains(where: { $0.contains(body) == false && $0.contains(moves) })
+    else {
       return false
     }
 
@@ -533,26 +628,31 @@ public enum PreToolUseCommand {
     word.firstMatch(of: /^([A-Za-z_][A-Za-z0-9_]*)\+?=/).map { String($0.1) }
   }
 
-  /// Whether one of the paths a command writes is a task's record, a relative one read from each folder the command
-  /// moves through
-  private static func writesRecord(_ paths: [String], folders: [String], home: String) -> Bool {
-    paths.contains { path in folders.contains { isRecord(resolve(path, from: $0, home: home)) } }
+  /// The reason given when one of the paths a command writes or removes is a task's record, a relative one read from
+  /// each folder the command moves through, with what a fixture's needs when no checkout of one exists
+  private static func recordDenial(_ reason: String, _ paths: [String], folders: [String], home: String) -> String? {
+    let checkouts = paths.flatMap { path in folders.compactMap { checkout(of: resolve(path, from: $0, home: home)) } }
+    guard checkouts.isEmpty == false else {
+      return nil
+    }
+
+    return checkouts.contains { FileManager.default.fileExists(atPath: $0) } ? reason : "\(reason) \(unplaced)"
   }
 
-  /// Whether a resolved path is a task's record: under a checkout's .dev/tasks/, or that folder itself. A folder
-  /// that exists without a .dev/config.json, such as a fixture's, is no checkout. One that doesn't exist yet can't
-  /// be told apart, so it counts, as the hook fails closed
-  private static func isRecord(_ path: String) -> Bool {
+  /// The checkout whose task's record a resolved path is, under its .dev/tasks/ or that folder itself, or nil. A
+  /// folder that exists without a .dev/config.json, such as a fixture's, is no checkout. One that doesn't exist yet
+  /// can't be told apart, so it counts, as the hook fails closed
+  private static func checkout(of path: String) -> String? {
     guard
       let range = path.range(of: "/\(Task.folder)/")
         ?? (path.hasSuffix("/\(Task.folder)") ? path.range(of: "/\(Task.folder)", options: .backwards) : nil)
     else {
-      return false
+      return nil
     }
 
     let checkout = String(path[..<range.lowerBound])
     return FileManager.default.fileExists(atPath: "\(checkout)/\(Project.configFile)")
-      || FileManager.default.fileExists(atPath: checkout) == false
+      || FileManager.default.fileExists(atPath: checkout) == false ? checkout : nil
   }
 
   /// Whether a short option is among the words, alone or run together with others as getopt reads them: up to
@@ -617,8 +717,9 @@ enum HookStamp {
 
 // MARK: - PreCommitCommand
 
-/// The pre-commit hook: it refuses a commit on a protected branch, which changes only through a merged PR. A
-/// detached HEAD, as in a rebase or a bisect, is on no branch, and passes
+/// The pre-commit hook, which pre-merge-commit runs too: it refuses a commit or a merge commit on a protected
+/// branch, which changes only through a merged PR. A detached HEAD, as in a rebase or a bisect, is on no branch, and
+/// passes
 public enum PreCommitCommand {
   public static func run(_: [String], ctx: Context) throws {
     guard let branch = ctx.git(["symbolic-ref", "--short", "-q", "HEAD"]), PrePushCommand.protected.contains(branch)
@@ -627,10 +728,10 @@ public enum PreCommitCommand {
     }
 
     Log.write(
-      "ERROR: A commit on '\(branch)' is blocked by the pre-commit hook: \(branch) changes only through a merged PR."
+      "ERROR: A commit or merge on '\(branch)' is blocked by the git hooks: \(branch) changes only through a merged PR, which the developer merges on GitHub."
     )
     Log.write(
-      "Make the ticket's worktree with ./Scripts/wt.sh new <type>/<kebab-slug>. --no-verify is the developer's way around this hook, for a commit of their own: an agent stops here and tells them."
+      "Make the ticket's worktree with ./Scripts/wt.sh new <type>/<kebab-slug>. --no-verify is the developer's way around this hook, for a commit or merge of their own: an agent stops here and tells them."
     )
     throw Exit(1)
   }
@@ -648,14 +749,16 @@ public enum PreCommitCommand {
 struct ShellCommands {
   // MARK: Lifecycle
 
+  /// Read by scalar, as the shell reads bytes: a CRLF's \r stays in its word, as the shell keeps it, and its \n ends
+  /// the line
   init(_ command: String) {
-    text = Array(command)
+    text = command.unicodeScalars.map(Character.init)
     parse(until: nil)
   }
 
   /// An unquoted heredoc's body: data, but for the substitutions in it
   private init(expanding body: String) {
-    text = Array(body)
+    text = body.unicodeScalars.map(Character.init)
     var data = ""
     readQuoted(into: &data, closing: nil)
   }

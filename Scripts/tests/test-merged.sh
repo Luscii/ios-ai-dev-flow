@@ -805,10 +805,11 @@ printf '#!/bin/bash\nwhile read -r _ _ ref; do\n  case "$ref" in refs/tags/*) ec
 chmod +x "$TMP/origin.git/hooks/pre-receive"
 output="$(merged)"
 status=$?
-expect "A tag the origin rejects is left here, with the merge recorded, saying the next run pushes it" '[ "$status" -eq 1 ] \
+expect "A tag the origin rejects is left here, with the merge recorded, saying the next run pushes it, and no agent's push" \
+  '[ "$status" -eq 1 ] \
   && [ "$(git -C "$MAIN" rev-parse 1.7.0)" = "$MERGE" ] && [ -z "$(git -C "$TMP/origin.git" tag -l 1.7.0)" ] \
-  && says "1.7.0 is tagged here but not pushed: record the merge again, which pushes it" \
-  && [ "$(stage S10)" = "completed" ] && [ -d "$WT" ]'
+  && says "1.7.0 is tagged here but not pushed: record the merge again, which pushes it, or ask the developer to push it" \
+  && ! says "git push" && [ "$(stage S10)" = "completed" ] && [ -d "$WT" ]'
 rm "$TMP/origin.git/hooks/pre-receive"
 output="$(merged)"
 status=$?

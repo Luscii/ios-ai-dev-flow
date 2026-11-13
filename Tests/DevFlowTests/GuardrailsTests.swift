@@ -146,6 +146,55 @@ struct GuardrailsTests {
     "IFS=$'\\n'; for f in $(git diff --name-only); do echo $f; done",
     "for f in *; do case $f in *.md) git add \"$f\";; esac; done",
     "git commit -m \"$(cat <<'EOF'\nSubject\nEOF)\"",
+    // sqlite3 in a call that names a simulator's store anywhere: a variable, a pipe, find's -exec, a heredoc's .open
+    "DB=$(xcrun simctl get_app_container booted com.example.app data) && sqlite3 \"$DB/Library/default.store\" .tables",
+    "xcrun simctl get_app_container booted com.example.app data | xargs -I{} sqlite3 {}/Library/default.store .tables",
+    "find ~/Library/Developer/CoreSimulator -name '*.store' -exec sqlite3 {} .tables \\;",
+    "sqlite3 <<'EOF'\n.open ~/Library/Developer/CoreSimulator/Devices/X/data/store.sqlite\n.tables\nEOF",
+    // A simulator's boot outside the Mac's limit
+    "xcrun simctl boot 5C0F7E4A",
+    "xcrun simctl --set ~/sims boot X",
+    "/usr/bin/xcrun simctl boot \"iPhone 17\" && open -a Simulator",
+    // --no-verify on a merge and a pull, which skip pre-merge-commit
+    "git merge --no-verify --no-ff -m Merge feat/x",
+    "git pull --no-verify origin main",
+    "git merge --no-veri origin/main",
+    // Every push, whatever it pushes
+    "git push origin HEAD",
+    "git push",
+    "git push --dry-run origin HEAD",
+    "git push --tags",
+    "git push --follow-tags origin HEAD",
+    "git tag v2 && git push origin v2",
+    "git -C /tmp/worktree push origin v1",
+    // A line that a CRLF ends is a line, as the shell runs it
+    "git status\r\ngh pr merge 13",
+    "git add -A\r\ngit commit --no-verify -m x",
+    // gh api's writes that open a PR, write a branch or a tag, or queue a merge
+    "gh api repos/{owner}/{repo}/pulls -f title=T -f head=fix/x -f base=main",
+    "gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA== -f branch=main",
+    "gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA==",
+    "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc -F force=true",
+    "gh api repos/o/r/git/refs -f ref=refs/tags/v2 -f sha=abc",
+    "gh api -X DELETE repos/o/r/git/refs/tags/v1",
+    "gh api -X PUT repos/o/r/branches/main/protection --input protection.json",
+    "gh api graphql -f query='mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { createPullRequest(input: {baseRefName: \"main\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { createCommitOnBranch(input: {}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { updateRef(input: {refId: \"x\", oid: \"y\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }'",
+    // A ref's or a release's write whose payload names the ref, from a file or a field
+    "gh api -X POST repos/o/r/git/refs --input /tmp/payload.json",
+    "gh api repos/o/r/git/refs -F ref=@ref.txt -f sha=abc",
+    "gh api repos/o/r/releases -f tag_name=v2",
+    "gh api -X PATCH repos/o/r/releases/123 -f tag_name=v3",
+    // A release, which creates its tag or removes it
+    "gh release create v2 --notes 'Release v2'",
+    "gh release new v2",
+    "gh -R o/r release delete v1 --cleanup-tag --yes",
+    // time -p before a guarded assignment
+    "time -p PR_SIZE_OVERRIDE=approved ./Scripts/pr-size.sh",
+    "time -p DEV_FLOW_PUBLISH=1 ./Scripts/publish.sh",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -158,8 +207,8 @@ struct GuardrailsTests {
     "gh pr review 13 --comment -b \"gh pr merge is the developer's\"",
     "git commit -m \"Deny gh pr merge, gh pr create and --no-verify\"",
     "git commit -m \"$(cat <<'EOF'\nDeny gh pr merge, PR_SIZE_OVERRIDE=x and git push --no-verify\nEOF\n)\"",
-    "git push origin HEAD",
-    "git push -n origin HEAD",
+    "git merge -n origin/main",
+    "git pull -n --ff-only",
     "git log -n 5 --grep commit",
     "grep -rn \"PR_SIZE_OVERRIDE=\" Sources",
     "grep -rn \"gh pr merge\" Docs",
@@ -181,21 +230,21 @@ struct GuardrailsTests {
     "git commit -mn",
     "gh pr review 13 -ba",
     "gh pr review 13 --approve=false",
-    "git push origin HEAD 2>&1 | tail -3",
+    "git fetch origin 2>&1 | tail -3",
     "echo done > \"gh pr merge\"",
-    "git push --no-v origin HEAD",
-    "PR_SIZE_OVERRIDE_NOTE=x git push",
-    "env -u PR_SIZE_OVERRIDE git push",
+    "git merge --no-v origin/main",
+    "PR_SIZE_OVERRIDE_NOTE=x ./Scripts/pr-size.sh",
+    "env -u PR_SIZE_OVERRIDE ./Scripts/pr-size.sh",
     "cat <<''\ngh pr merge 1\n\necho ok",
     "cat <<'EOF'\nEO\\\nF\ngh pr merge 1\nEOF",
     "echo `echo '\\`gh pr merge\\`'`",
     "git commit -am'--no-verify'",
     "git commit -Sname@example.com -m message",
     "git commit -uno -m message",
-    "env -uPR_SIZE_OVERRIDE git push",
+    "env -uPR_SIZE_OVERRIDE ./Scripts/pr-size.sh",
     "grep -rn DEV_FLOW_PUBLISH Sources",
     "unset DEV_FLOW_PUBLISH",
-    "env -u DEV_FLOW_PUBLISH git push",
+    "env -u DEV_FLOW_PUBLISH ./Scripts/publish.sh",
     "gh pr edit 13 --add-label ready --add-reviewer octo",
     "gh pr comment 13 --body \"Fixed in the next candidate\"",
     "gh api repos/owner/repo/pulls/13/comments",
@@ -213,6 +262,33 @@ struct GuardrailsTests {
     "eval \"$(ssh-agent -s)\"",
     "for f in *; do case $f in *.md) echo \"$f\";; esac; done",
     "IFS=$'\\n' read -r a b <<< x",
+    // A reader's argument that names sqlite3 or simctl, and a simctl command that boots nothing
+    "rg -n sqlite3 Skills; xcrun simctl list devices booted",
+    "grep -rn sqlite3 ~/Library/Developer/CoreSimulator/Devices/X/data",
+    "xcrun simctl bootstatus 5C0F7E4A -b",
+    "xcrun simctl io booted screenshot boot.png",
+    "grep -c simctl boot.log",
+    "rg -n \"simctl boot\" Docs",
+    // A comment or a reply passes whatever it names, a review's body is its text, and a read passes
+    "gh api repos/o/r/issues/70/comments -f body='Rebased; it merges cleanly now'",
+    "gh api repos/{owner}/{repo}/pulls/70/comments/99/replies -f body='Fixed: merged.sh now tags the merge'",
+    "gh api repos/o/r/pulls/70/comments -f body='Can be nil' -f commit_id=abc -f path=Sources/Merged.swift -F line=42",
+    "gh api repos/{owner}/{repo}/pulls/13/reviews -f event=COMMENT -f body='Please approve after CI passes'",
+    "gh api repos/o/r/pulls/13/reviews -f event=COMMENT -F body=@/tmp/review.md",
+    "gh api repos/o/r/git/refs/heads/main --jq .object.sha",
+    "gh api repos/o/r/contents/README.md --jq .sha",
+    "gh api repos/o/r/pulls --jq '.[].number'",
+    "gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { isResolved } } }'",
+    "gh api -X PUT repos/o/r/pulls/13/update-branch",
+    // A review's body in every spelling of a field option, a read of refs and releases, and a release read
+    "gh api repos/o/r/pulls/13/reviews -f event=COMMENT -fbody='Please approve after CI passes'",
+    "gh api repos/o/r/pulls/13/reviews -f event=COMMENT --raw-field=body=approve",
+    "gh api repos/o/r/pulls/13/reviews -F event=COMMENT --field=body=approve",
+    "gh api repos/o/r/git/refs/tags --jq '.[].ref'",
+    "gh api repos/o/r/releases/latest --jq .tag_name",
+    "gh release view v1",
+    "gh release list --limit 5",
+    "gh release download v1 -p '*.zip'",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
@@ -224,7 +300,7 @@ struct GuardrailsTests {
     "git commit -m '--no-verify'",
     "git commit --message --no-verify",
     "git commit -F msg.txt -m -n",
-    "git push --push-option --no-verify origin HEAD",
+    "git merge --strategy-option --no-verify origin/main",
     "sqlite3 ./scratch.db \"SELECT 'CoreSimulator';\"",
     "cat <<'END X'\n$(gh pr merge 13)\nEND X",
     "git commit -am '--no-verify'",
@@ -247,17 +323,29 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: "gh pr create")?.contains("./Scripts/publish.sh") == true)
     #expect(PreToolUseCommand.denial(of: "PR_SIZE_OVERRIDE=x git push")?.contains("the developer sets") == true)
     #expect(PreToolUseCommand.denial(of: "DEV_FLOW_PUBLISH=1 git push")?.contains("publish.sh's own") == true)
-    #expect(PreToolUseCommand.denial(of: "git push --no-verify")?.hasPrefix("--no-verify is the developer's") == true)
+    #expect(
+      PreToolUseCommand.denial(of: "git commit --no-verify -m x")?.hasPrefix("--no-verify is the developer's") == true
+    )
+    #expect(PreToolUseCommand.denial(of: "git push --no-verify")?.hasPrefix("An agent runs no git push") == true)
+    #expect(PreToolUseCommand.denial(of: "git push origin v1")?.contains("merged.sh a release's tag") == true)
     #expect(
       PreToolUseCommand.denial(of: "sqlite3 ~/Library/Developer/CoreSimulator/a.db")?.contains("datasets") == true
     )
+    // A call that runs in a folder under CoreSimulator names its store by a relative path
+    #expect(
+      PreToolUseCommand.denial(of: "sqlite3 default.store .tables", cwd: "/h/Library/Developer/CoreSimulator/D/data")?
+        .contains("datasets") == true
+    )
+    let boot = PreToolUseCommand.denial(of: "xcrun simctl boot X")
+    #expect(boot?.contains("./Scripts/run.sh") == true && boot?.contains("./Scripts/simulators.sh boot") == true)
     #expect(PreToolUseCommand.denial(of: "gh pr edit 1 -t T")?.contains("./Scripts/publish.sh --title") == true)
     #expect(
       PreToolUseCommand.denial(of: "gh api -X PUT repos/o/r/pulls/1/merge")?.hasPrefix(
-        "Only the developer merges or approves"
+        "Through gh api too, only the developer merges, approves or queues a PR, only publish.sh opens one"
       )
         == true
     )
+    #expect(PreToolUseCommand.denial(of: "gh release create v2")?.hasPrefix("A release's tag is merged.sh's") == true)
     #expect(
       PreToolUseCommand.denial(of: "git config core.hooksPath x")?.hasPrefix("core.hooksPath is where git runs") == true
     )
@@ -266,11 +354,29 @@ struct GuardrailsTests {
         == "The hook doesn't read a program for bash, from -c or its stdin, and this command names gh, so it can't tell whether the command makes a move only the developer or publish.sh makes. Write it without a program for bash, from -c or its stdin, or run gh in a call of its own."
     )
     #expect(
-      PreToolUseCommand.denial(of: "env -SPR_SIZE_OVERRIDE=x git push")?.contains("names PR_SIZE_OVERRIDE") == true
+      PreToolUseCommand.denial(of: "env -SPR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh")?.contains("names PR_SIZE_OVERRIDE")
+        == true
     )
     #expect(
       PreToolUseCommand.denial(of: "cp f.json .dev/tasks/x.json", cwd: "/r")?
         .hasPrefix("A task's records in .dev/tasks/ change only through ./Scripts/task.sh") == true
+    )
+    // Each remedy is one the agent can take: a commit's message in a file, only for a commit, and a variable named
+    #expect(
+      PreToolUseCommand.denial(of: "git commit -m $'Subject\\n\\nBody'")?.hasSuffix(
+        "Write it without ANSI-C quotes ($'…'), or write the commit's message to a file and commit with git commit -F <file>."
+      ) == true
+    )
+    #expect(
+      PreToolUseCommand.denial(of: "git log --format=$'%h\\t%s' -5")?.hasSuffix(
+        "Write it without ANSI-C quotes ($'…'), or run git in a call of its own."
+      ) == true
+    )
+    #expect(
+      PreToolUseCommand.denial(
+        of: "for f in *; do case $f in a*) echo \"$f\";; esac; done; grep -rn PR_SIZE_OVERRIDE ."
+      )?
+      .hasSuffix("Write it without a case statement, or name PR_SIZE_OVERRIDE in a call of its own.") == true
     )
   }
 
@@ -287,9 +393,36 @@ struct GuardrailsTests {
     ("cd .dev/tasks && mv /tmp/x.json .", "/r"),
     ("echo \"$(echo {} > .dev/tasks/a.json)\"", "/r"),
     ("echo x > tasks/a.json", "/r/.dev"),
+    ("echo x > .dev//tasks/fix-x.json", "/r"),
+    ("cp -R /tmp/restore/tasks .dev/", "/r"),
+    ("mv /tmp/restore/tasks .dev/", "/r"),
+    ("find /tmp/r -name '*.json' -exec cp {} .dev/tasks/ \\;", "/r"),
+    ("ls /tmp/r/*.json | xargs -I{} cp {} .dev/tasks/", "/r"),
+    ("jq . a.json | sudo tee .dev/tasks/fix-x.json", "/r"),
+    ("CDPATH= cd .dev/tasks && echo '{}' > fix-x.json", "/r"),
   ])
   func `a write into a task's records is denied`(command: String, cwd: String) {
     #expect(PreToolUseCommand.denial(of: command, cwd: cwd, home: "/h")?.contains("change only through") == true)
+  }
+
+  @Test(arguments: [
+    "rm -f .dev/tasks/fix-x.json",
+    "rm -rf .dev/tasks/*",
+    "rm -rf .dev/tasks",
+    "sudo rm -rf /r/.dev/tasks",
+    "find /tmp -name '*.json' -exec rm {} .dev/tasks/fix-x.json \\;",
+    "ls .dev/tasks | xargs -I{} rm .dev/tasks/{}",
+    "mv .dev/tasks .dev/tasks.old",
+    "mv .dev/tasks/fix-x.json /tmp/",
+    "git clean -fdx",
+    "git clean -fdX",
+    "git clean -x -f",
+    "git -C /r clean -ffdx",
+  ])
+  func `a removal of a task's records is denied, as the developer's`(command: String) {
+    #expect(
+      PreToolUseCommand.denial(of: command, cwd: "/r", home: "/h")?.hasPrefix("Removing a task's records") == true
+    )
   }
 
   @Test(arguments: [
@@ -301,9 +434,54 @@ struct GuardrailsTests {
     "echo \"DEV_FLOW_VAULT=~/notes\" >> .dev/.env",
     "echo x > .dev/tasks.log",
     "git commit -m \"cp x .dev/tasks/y\"",
+    // A reader given tee, cp, mv or rm reads them as names
+    "grep -c tee .dev/tasks/fix-x/run.jsonl",
+    "rg -n 'mv' .dev/tasks",
+    "jq '.rm' .dev/tasks/fix-x.json",
+    "cat .dev/tasks/fix-x.json | grep cp",
+    "head -3 tee .dev/tasks/x.json; tail -3 rm .dev/tasks/x.json; wc -l mv .dev/tasks; ls cp .dev/tasks",
+    // A clean that keeps the ignored files, and a removal or a move elsewhere
+    "git clean -fd",
+    "git clean -fde x",
+    "rm -rf build .build",
+    "mv Sources/A.swift Sources/B.swift",
   ])
   func `a read of a task's records, or a write elsewhere, passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command, cwd: "/r", home: "/h") == nil)
+  }
+
+  @Test func `a record whose folder doesn't exist yet counts, and the denial says how a fixture's is written`() throws {
+    let (fixture, _) = AgentsTests.context([:])
+    let made = "\(fixture.root)/made"
+    try FileManager.default.createDirectory(atPath: "\(made)/.dev/tasks", withIntermediateDirectories: true)
+    let unmade = try #require(PreToolUseCommand.denial(of: "echo '{}' > \(fixture.root)/unmade/.dev/tasks/state.json"))
+    #expect(unmade.hasPrefix("A task's records in .dev/tasks/ change only through"))
+    #expect(unmade.contains("make the folder first in a call of its own, then name it by its path written out"))
+    let held = try #require(
+      PreToolUseCommand.denial(of: "rm -rf \"$T/app/.dev/tasks\"", cwd: fixture.root, home: "/h")
+    )
+    #expect(held.hasPrefix("Removing a task's records") && held.contains("make the folder first"))
+    // A folder made in a call of its own, with no config beside it, is a fixture's; a checkout's denial adds nothing
+    #expect(PreToolUseCommand.denial(of: "echo '{}' > \(made)/.dev/tasks/state.json") == nil)
+    let record = try #require(PreToolUseCommand.denial(of: "echo '{}' > \(fixture.root)/.dev/tasks/x.json"))
+    #expect(record.contains("make the folder first") == false)
+  }
+
+  /// Codex's hook input gives its session's folder, not the workdir its shell call runs in, as Codex 0.165 showed
+  @Test func `a Codex call's relative record counts wherever its session's folder is`() throws {
+    let (fixture, _) = AgentsTests.context([:])
+    let session = "\(fixture.root)/home"
+    #expect(PreToolUseCommand.denial(of: "echo x > .dev/tasks/fix-x.json", cwd: session) == nil)
+    let codex = try #require(
+      PreToolUseCommand.denial(of: "echo x > .dev/tasks/fix-x.json", cwd: session, elsewhere: true)
+    )
+    #expect(codex.contains("or the workdir a Codex call runs in, which its input leaves out"))
+    #expect(PreToolUseCommand.denial(of: "cd .dev && cp /tmp/x.json tasks/", cwd: session, elsewhere: true) != nil)
+    // A path written out is placed, and a write elsewhere passes
+    #expect(
+      PreToolUseCommand.denial(of: "echo x > \(session)/.dev/tasks/x.json", cwd: session, elsewhere: true) == nil
+    )
+    #expect(PreToolUseCommand.denial(of: "echo x > notes.txt", cwd: session, elsewhere: true) == nil)
   }
 
   @Test func `Claude Code's file tools write no task record`() {
@@ -332,6 +510,15 @@ struct GuardrailsTests {
     #expect(denied(["*** Add File: Sources/A.swift", "+struct A {}"]) == false)
     // A hunk's line that only names a header is content
     #expect(denied(["*** Add File: notes/patch.md", "+*** Add File: .dev/tasks/x.json"]) == false)
+    // A header padded, in any case, or on a line a CRLF or a CR ends
+    #expect(denied(["  *** Add File: .dev/tasks/x.json  ", "+{}"]))
+    #expect(denied(["*** add file:   .dev/tasks/x.json", "+{}"]))
+    #expect(denied(["*** UPDATE FILE: a.json", "*** move TO: .dev/tasks/x.json"]))
+    let crlf = "*** Begin Patch\r\n*** Add File: .dev/tasks/x.json\r\n+{}\r\n*** End Patch\r\n"
+    #expect(PreToolUseCommand.patchDenial(crlf, cwd: "/r", home: "/h") != nil)
+    #expect(
+      PreToolUseCommand.patchPaths("*** Begin Patch\r*** Delete File: .dev/tasks/x.json\r") == [".dev/tasks/x.json"]
+    )
   }
 
   @Test func `a start's worktree is its script's, from the folder the command starts in and a cd before it`() {
@@ -345,6 +532,7 @@ struct GuardrailsTests {
     #expect(starts("cd /x && ./Scripts/flow.sh start") == ["/x flow start"])
     #expect(starts("cd ../x; Scripts/flow.sh start") == ["/x flow start"])
     #expect(starts("cd ~/x && ./Scripts/flow.sh start") == ["/h/x flow start"])
+    #expect(starts("CDPATH= cd /x && ./Scripts/flow.sh start") == ["/x flow start"])
     #expect(
       starts("/y/.worktrees/a/Scripts/flow.sh start --ticket \"/v/a b.md\"")
         == ["/y/.worktrees/a flow start --ticket /v/a b.md"]
@@ -458,6 +646,8 @@ struct GuardrailsTests {
     #expect(commands.contains(["echo", "$(date)"]))
     #expect(commands.contains(["FOO=a b", "/usr/bin/gh", "pr", "x y", "z w", "$(echo \"$(date)\")"]))
     #expect(ShellCommands("a; b && c | d\ne # f").commands == [["a"], ["b"], ["c"], ["d"], ["e"]])
+    // A CRLF ends the line, its \r staying in the word before it, as the shell keeps it
+    #expect(ShellCommands("a x\r\nb\r\n").commands == [["a", "x\r"], ["b\r"]])
   }
 
   @Test func `install adds the Claude hook once, after the project's own keys and hooks`() {
