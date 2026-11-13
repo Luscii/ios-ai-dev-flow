@@ -91,8 +91,9 @@ enum Framework {
   }
 
   /// Tags the merge merged.sh verified with the version its changelog names, and pushes the tag, once per version:
-  /// the framework's merge step, since only the developer merges and publish can't tag
-  static func tagMerge(_ task: Task, merge commit: String, _ ctx: Context) throws {
+  /// the framework's merge step, since only the developer merges and publish can't tag. Main was at the commit
+  /// given before the merge, past the PR's commits a rebase copied
+  static func tagMerge(_ task: Task, merge commit: String, before: String, _ ctx: Context) throws {
     let version = try version(of: commit, ctx)
     guard let number = try task.load().json["pr"]["number"].int else {
       throw Failure("This task has no PR, so there's no merge to tag")
@@ -100,8 +101,17 @@ enum Framework {
 
     // Only the merge that brought the version in releases it. A PR merged after the release names it too, and
     // recording that merge first would otherwise tag it with the release's version
-    if let before = try? self.version(of: "\(commit)^1", ctx), before == version {
+    if let before = try? self.version(of: before, ctx), before == version {
       Log.info("PR #\(number) releases nothing: its merge's changelog names \(version), as main's did before it")
+      return
+    }
+    // A release that left a changelog file waiting, which a PR merged after it gathered the others, ships without it
+    let folder = ChangesCommand.folder
+    let waiting = ChangesCommand.entries(ctx.paths(["ls-tree", "-r", "-z", "--name-only", commit, "--", "\(folder)/"]))
+    if waiting.isEmpty == false {
+      Log.warning(
+        "PR #\(number)'s merge names \(version), but holds \(waiting.joined(separator: ", ")), which it didn't gather, so \(version) isn't tagged: the next release gathers them"
+      )
       return
     }
 
@@ -124,7 +134,9 @@ enum Framework {
       )
     }
     guard ctx.gitOutput(["fetch", "--quiet", "origin", "main"], errorOutput: .terminal).succeeded,
-      local != nil || ctx.gitOutput(["tag", version, commit], errorOutput: .terminal).succeeded
+      // Unsigned, whatever tag.gpgSign says, so it needs no editor or passphrase
+      local != nil
+        || ctx.gitOutput(["-c", "tag.gpgSign=false", "tag", version, commit], errorOutput: .terminal).succeeded
     else {
       throw Failure("Couldn't tag \(commit) as \(version)")
     }

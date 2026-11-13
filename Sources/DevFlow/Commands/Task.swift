@@ -506,29 +506,38 @@ public struct Task {
   }
 
   /// The counted lines the changes add to each package's Sources/, uncommitted and untracked ones included, as
-  /// pr-size.sh counts the worktree, by the task's saved config, which a branch's own edit doesn't change
+  /// pr-size.sh counts the worktree, by the task's saved config, which a branch's own edit doesn't change, but for a
+  /// moved file, which counts every line in its new package
   func kitLines(_ state: TaskState) throws -> [String: Int] {
     var lines: [String: Int] = [:]
-    for file in try PRSizeCommand.counted(ctx, commit: "", project: Project(json: state.config)) {
-      if let kit = ChangedFiles.package(of: file.path, ctx) {
-        lines[kit, default: 0] += file.added
+    guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
+      throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
+    }
+
+    let project = Project(json: state.config)
+    for (path, added) in try PRSizeCommand.wholeLines(ctx, commit: "", base: base)
+    where CountedFiles.isCounted(path, project: project) {
+      if let kit = ChangedFiles.package(of: path, ctx) {
+        lines[kit, default: 0] += added
       }
     }
     return lines
   }
 
-  /// What follows the merge once S10 records it. The framework's merge is a version a project pins: tagged before
-  /// the cleanup, which a tag that fails stops. Then the project's after-merge step.
-  func afterMerge(merge: String) throws {
+  /// What follows the merge once S10 records it, main having been at the commit before it. The framework's merge is
+  /// a version a project pins: tagged before the cleanup, which a tag that fails stops. Then the project's
+  /// after-merge step.
+  func afterMerge(merge: String, before: String) throws {
     if ctx.isFramework {
-      try Framework.tagMerge(self, merge: merge, ctx)
+      try Framework.tagMerge(self, merge: merge, before: before, ctx)
     }
     try step("after-merge", at: "S10")
   }
 
   /// The changes since origin/main as a pattern of the configuration reads them: the paths changed, untracked ones
   /// included, and the lines changed in Swift sources outside tests, each with its + or -, all outside the folders
-  /// given, each a path from the root that ends in /
+  /// given, each a path from the root that ends in /. A moved or renamed file is its old path's deletion and its new
+  /// one's addition, every line included
   func changes(outside folders: [String] = []) throws -> String {
     guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
       throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
@@ -537,10 +546,11 @@ public struct Task {
     // Pathspecs that only exclude leave out their folders from everything, as no pathspec would list it
     let excluded = folders.map { ":(exclude)\($0)" }
     let sources = ["*.swift", ":(exclude)*Tests/*"] + excluded
-    var changes = ctx.paths(["diff", "--name-only", "-z", base, "--"] + excluded).joined(separator: "\n") + "\n"
+    var changes =
+      ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, "--"] + excluded).joined(separator: "\n") + "\n"
     changes +=
       ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + excluded).joined(separator: "\n") + "\n"
-    let diff = ctx.git(["diff", "--no-ext-diff", base, "--"] + sources) ?? ""
+    let diff = ctx.git(["diff", "--no-ext-diff", "--no-renames", base, "--"] + sources) ?? ""
     // The changed lines, without the headers that name each file's two sides, quoted for a path git quotes
     let headers = ["+++ b/", "--- a/", "+++ \"b/", "--- \"a/", "+++ /dev/null", "--- /dev/null"]
     changes +=

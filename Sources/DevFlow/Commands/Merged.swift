@@ -54,8 +54,8 @@ public enum MergedCommand {
           "PR #\(number)'s head \(head.prefix(7)) isn't the branch's \(current.prefix(7)), and couldn't be fetched to compare them (pull/\(number)/head): run merged.sh again once it fetches"
         )
       } else if ctx.gitOutput(["merge-base", "--is-ancestor", current, head]).succeeded == false,
-        // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of the same patches
-        holdsPatches(of: current, in: head, ctx) == false
+        // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of them
+        holds(current, in: head, ctx) == false
       {
         problems.append(
           "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer what becomes of them"
@@ -84,7 +84,7 @@ public enum MergedCommand {
     }
 
     try task.stage("S10", "completed")
-    try task.afterMerge(merge: merge)
+    try task.afterMerge(merge: merge, before: mainBefore(merge, head: head, pr: number, ctx))
     // The run's record goes with the worktree, so its review goes in the ticket's note, read once the step is done
     try task.reportRun(recordable: false)
     let log = task.runLog()
@@ -141,14 +141,74 @@ public enum MergedCommand {
     a time per repository: another waits for it.
     """
 
-  /// Whether every commit the branch has past its merge base with the head is in the head as the same patch: git
-  /// cherry marks one the head lacks with "+". It leaves merge commits out, whose own changes no patch compares, so
-  /// a branch with a merge the head lacks holds something the PR may not. A git that fails holds nothing
-  static func holdsPatches(of branch: String, in head: String, _ ctx: Context) -> Bool {
-    let merges = ctx.gitOutput(["rev-list", "--merges", "\(head)..\(branch)"])
-    let cherry = ctx.gitOutput(["cherry", head, branch])
-    return merges.succeeded && merges.text.isEmpty && cherry.succeeded
-      && cherry.lines.contains { $0.hasPrefix("+") } == false
+  /// Whether the head holds everything the branch has past their merge base. GitHub's rebase ("Update with rebase")
+  /// copies the branch's commits onto a newer main in their order, each its commit replayed on the copy before it, so
+  /// the head's commits match the branch's in that order, each by the tree its commit's replay on the copy's parent
+  /// gives. The branch's commits past the last match are replayed on the head in memory, one by one, each as its
+  /// change from its first parent, which leaves the head's tree as it is when the head holds them. A commit the head
+  /// dropped, one that restores what it deleted, or one that re-applies a commit it reverted changes the tree, though
+  /// a merge of the two would cancel a restoring one, and git cherry take a re-applying one for the head's copy of the
+  /// commit it repeats. A git that fails, or a replay that conflicts, holds nothing
+  static func holds(_ branch: String, in head: String, _ ctx: Context) -> Bool {
+    guard let original = ctx.git(["rev-parse", "\(head)^{tree}"]),
+      let commits = ctx.git(["rev-list", "--reverse", "--first-parent", branch, "--not", head]),
+      let copies = ctx.git(["rev-list", "--reverse", "--first-parent", head, "--not", branch])
+    else {
+      return false
+    }
+
+    // A commit replayed on a tree, as its change from its first parent, or nil when it conflicts
+    let replay = { (commit: Substring, tree: String) -> String? in
+      let replayed = ctx.gitOutput(["merge-tree", "--write-tree", "--merge-base=\(commit)^", tree, String(commit)])
+      return replayed.succeeded ? replayed.lines.first : nil
+    }
+    var rest = commits.split(separator: "\n")[...]
+    var matching = false
+    for copy in copies.split(separator: "\n") {
+      guard let next = rest.first, let parent = ctx.git(["rev-parse", "\(copy)^^{tree}"]) else {
+        break
+      }
+
+      if let replayed = replay(next, parent), replayed == ctx.git(["rev-parse", "\(copy)^{tree}"]) {
+        rest = rest.dropFirst()
+        matching = true
+      } else if matching {
+        break
+      }
+    }
+    var tree = original
+    for commit in rest {
+      guard let next = replay(commit, tree) else {
+        return false
+      }
+
+      tree = next
+    }
+    return tree == original
+  }
+
+  /// The commit main was at before the PR's: its merge's first parent, past the PR's commits a rebase copied onto
+  /// main, which git cherry marks "-" as patches the head holds. A merge that isn't a squash, which is the flow's
+  /// method, is said, and recorded all the same
+  static func mainBefore(_ merge: String, head: String, pr number: Int, _ ctx: Context) -> String {
+    let copies = Set(
+      ctx.gitOutput(["cherry", head, merge]).lines.filter { $0.hasPrefix("- ") }.map { $0.dropFirst(2) }
+    )
+    var before = merge
+    var steps = 0
+    repeat {
+      before = ctx.git(["rev-parse", "--verify", "--quiet", "\(before)^1"]) ?? ""
+      steps += 1
+    } while copies.contains(Substring(before))
+    let method =
+      ctx.git(["rev-parse", "--verify", "--quiet", "\(merge)^2"]) != nil
+      ? "with a merge commit" : steps > 1 ? "by a rebase of its commits" : nil
+    if let method {
+      Log.warning(
+        "PR #\(number) was merged \(method), not squashed as the flow merges: its merge is recorded all the same"
+      )
+    }
+    return before
   }
 
   // MARK: Private
@@ -269,7 +329,7 @@ public enum MergedCommand {
     let tasks = try contents(of: backlog)
     guard let ticked = Merged.tickRelease(tasks, version: version, date: date, release: note) else {
       Log.info(
-        "No task line in \(backlog) is Release: \(version), so the release isn't written on the backlog: add one, as the writing-tickets skill's release line, and tick it by hand"
+        "No task line in \(backlog) is Release: \(version), so the release isn't written on the backlog: add one, as the roadmap skill's release line, and tick it by hand"
       )
       return
     }

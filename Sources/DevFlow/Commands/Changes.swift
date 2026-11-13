@@ -292,28 +292,38 @@ public enum ChangesCommand {
     return historied
   }
 
-  /// Refuses a candidate of the framework's own checkout whose branch doesn't add its file, or adds one the
-  /// release couldn't read, unless the reason says why it needs none. A release's branch, which deletes files and
-  /// whose merge with origin/main leaves none, needs none
+  /// Refuses a candidate of the framework's own checkout whose branch doesn't add its file, or adds or edits one
+  /// the release couldn't read, unless the reason says why it needs none, and one that deletes a file its base
+  /// holds, a rename included, unless the reason says why it goes, as a revert of that file's PR does. A release's
+  /// branch needs none (requireGathered)
   static func requireEntry(branch: String, base: String, reason: String, ctx: Context) throws {
-    let file = file(of: branch)
-    if ctx.paths(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, "HEAD", "--", file])
-      .isEmpty == false
-    {
-      guard reason.isEmpty else {
-        throw Failure("--no-changelog-reason is for a branch that adds no changelog entry, and this one adds \(file)")
-      }
-
-      _ = try Change.read((try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? "", named: file)
+    if try requireGathered(ctx) {
       return
     }
-    let deleted = entries(
-      ctx.paths(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", base, "HEAD", "--", "\(folder)/"])
-    )
-    let tree = ctx.gitOutput(["merge-tree", "--write-tree", "origin/main", "HEAD"]).lines.first ?? ""
-    if deleted.isEmpty == false, tree.isEmpty == false,
-      entries(ctx.paths(["ls-tree", "-r", "-z", "--name-only", tree, "--", "\(folder)/"])).isEmpty
-    {
+    // Each file the branch changes, after its status, a rename as its old path's deletion and its new one's addition
+    let statuses = ctx.paths(["diff", "--name-status", "-z", "--no-renames", base, "HEAD", "--", "\(folder)/"])
+    let changed = stride(from: 0, to: statuses.count - 1, by: 2)
+      .map { (status: statuses[$0], path: statuses[$0 + 1]) }
+      .filter { entries([$0.path]).isEmpty == false }
+    let deleted = changed.filter { $0.status == "D" }.map(\.path)
+    guard deleted.isEmpty || reason.isEmpty == false else {
+      let what = deleted.count == 1 ? "another PR's entry" : "other PRs' entries"
+      throw Failure(
+        "This branch deletes \(what) waiting for the release, \(deleted.joined(separator: ", ")): git checkout \(base) -- \(deleted.joined(separator: " ")) puts \(deleted.count == 1 ? "it" : "them") back. Or say why, as a revert of that PR does: --no-changelog-reason <why>"
+      )
+    }
+
+    for (_, file) in changed.filter({ $0.status != "D" }) {
+      _ = try Change.read((try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? "", named: file)
+    }
+    let file = file(of: branch)
+    if changed.contains(where: { $0.status == "A" && $0.path == file }) {
+      guard reason.isEmpty || deleted.isEmpty == false else {
+        throw Failure(
+          "--no-changelog-reason is for a branch that adds no changelog entry or deletes another PR's, and this one adds \(file)"
+        )
+      }
+
       return
     }
     // A change to the waiting file of an earlier PR whose branch had this name would lose its entry
@@ -327,6 +337,28 @@ public enum ChangesCommand {
         "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: --no-changelog-reason <why>"
       )
     }
+  }
+
+  /// Whether HEAD is a release's: its CHANGELOG.md names another first version than its merge base with origin/main
+  /// does, as merged.sh tells a release's merge. A release is refused while its merge with origin/main holds a file
+  /// waiting here, which a PR merged after the release gathered the others, with AGENTS.md's remedy
+  @discardableResult
+  static func requireGathered(_ ctx: Context) throws -> Bool {
+    let base = ctx.git(["merge-base", "origin/main", "HEAD"]) ?? "origin/main"
+    let version = { (commit: String) in Framework.version(in: ctx.git(["show", "\(commit):./CHANGELOG.md"]) ?? "") }
+    guard version("HEAD") != version(base) else {
+      return false
+    }
+
+    let tree = ctx.gitOutput(["merge-tree", "--write-tree", "origin/main", "HEAD"]).lines.first ?? ""
+    let waiting = entries(ctx.paths(["ls-tree", "-r", "-z", "--name-only", tree, "--", "\(folder)/"]))
+    guard waiting.isEmpty else {
+      throw Failure(
+        "This release's merge with origin/main holds \(waiting.joined(separator: ", ")), which a PR merged after the release gathered the others. Revert the release's commits, merge origin/main, run ./Scripts/changes.sh release again, then write the version's intro and its pin in Templates/Tool/Package.swift again"
+      )
+    }
+
+    return true
   }
 
   /// Refuses a candidate of the framework's own checkout whose branch adds its changelog entry and changes neither

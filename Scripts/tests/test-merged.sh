@@ -285,8 +285,9 @@ release() {
   git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Release $1"
 }
 
-# merge [squash] [head]: the PR merged on origin's main as GitHub merges it, with a merge commit or squashed, and gh
-# saying so. Its head is the branch's, or the one given, which GitHub keeps as refs/pull/<number>/head
+# merge [squash|rebase] [head]: the PR merged on origin's main as GitHub merges it, with a merge commit, squashed, or
+# rebased, a copy of each of its commits, and gh saying so. Its head is the branch's, or the one given, which GitHub
+# keeps as refs/pull/<number>/head
 merge() {
   local head
   head="${2:-$(git -C "$WT" rev-parse HEAD)}"
@@ -296,6 +297,10 @@ merge() {
   if [ "${1:-}" = squash ]; then
     git -C "$MAIN" merge --quiet --squash "$head" > /dev/null
     git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Splits of $SLUG (#$NUMBER)"
+  elif [ "${1:-}" = rebase ]; then
+    for commit in $(git -C "$MAIN" rev-list --reverse "$(git -C "$MAIN" merge-base HEAD "$head")..$head"); do
+      git -C "$MAIN" -c user.name=Test -c user.email=test@example.com cherry-pick "$commit" > /dev/null
+    done
   else
     git -C "$MAIN" -c user.name=Test -c user.email=test@example.com merge --quiet --no-ff \
       -m "Merge pull request #$NUMBER from summit/feat/$SLUG" "$head"
@@ -466,7 +471,8 @@ run task.sh note "The splits suite needed a second run"
 output="$(merged)"
 status=$?
 expect "The merge is recorded, completing the developer's review, and after-merge runs in the worktree" \
-  '[ "$status" -eq 0 ] && [ "$(jq -r "[.stages[] | select(.id == \"S9\" or .id == \"S10\") | .status] | join(\" \")" \
+  '[ "$status" -eq 0 ] && says "PR #151 was merged with a merge commit, not squashed as the flow merges: its merge is recorded all the same" \
+    && [ "$(jq -r "[.stages[] | select(.id == \"S9\" or .id == \"S10\") | .status] | join(\" \")" \
     "$TMP/after/feat-race-splits.json")" = "completed completed" ] && grep -qxF "after-merge in $WT" "$TMP/after/calls.log"'
 expect "The ticket's task line is ticked with the merge's date, no release in a project, and no other line changes" \
   'ticked race-splits-01-screen && ! grep -q "released as" "$BACKLOG" \
@@ -496,8 +502,9 @@ output="$(merged)"
 status=$?
 mv "$TMP/env.saved" "$MAIN/.dev/.env"
 comment="PR #152, merged as \`${MERGE:0:7}\`: 3 counted lines against the estimate of 250."
-expect "A squash merge counts the size pr-size gave at the PR's head, and its branch is deleted" \
-  '[ "$status" -eq 0 ] && done_with race-splits-01-screen "$comment" && ticked race-splits-01-screen && gone'
+expect "A squash merge counts the size pr-size gave at the PR's head, and its branch is deleted, as the flow merges" \
+  '[ "$status" -eq 0 ] && done_with race-splits-01-screen "$comment" && ticked race-splits-01-screen && gone \
+    && ! says "not squashed"'
 expect "The vault is found as the config's whole path without the file, as configs named it before 1.6.0" \
   'ticked race-splits-01-screen'
 logged="The run's review: logged [[summit-41-hook-variables]]."
@@ -937,6 +944,181 @@ output="$(merged)"
 status=$?
 expect "A branch whose own merge holds an edit the rebased head lacks keeps its worktree" '[ "$status" -eq 1 ] \
   && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
+# A local commit re-applying one the PR reverted, made after GitHub rebased its head and never pushed, is in no PR,
+# though git cherry would take it for the head's patch: the worktree stays
+clean
+ready race-reapplied race-splits-01-screen 170
+echo "// Reverted" > "$WT/Summit/Reverted.swift"
+git -C "$WT" add -A
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Add Reverted"
+git -C "$WT" -c user.name=Test -c user.email=test@example.com revert --no-edit HEAD > /dev/null
+echo "// Later" > "$MAIN/Later.swift"
+git -C "$MAIN" add Later.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Later main"
+git -C "$MAIN" push --quiet origin main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet --detach "$TMP/rebased" origin/main
+for commit in $(git -C "$WT" rev-list --reverse "$(git -C "$WT" merge-base HEAD origin/main~1)..HEAD"); do
+  git -C "$TMP/rebased" -c user.name=Test -c user.email=test@example.com cherry-pick "$commit" > /dev/null
+done
+rebased="$(git -C "$TMP/rebased" rev-parse HEAD)"
+git -C "$MAIN" worktree remove --force "$TMP/rebased"
+git -C "$WT" -c user.name=Test -c user.email=test@example.com cherry-pick "$(git -C "$WT" rev-parse HEAD~1)" > /dev/null
+merge "" "$rebased"
+output="$(merged)"
+status=$?
+expect "A local commit re-applying one the rebased head reverted keeps its worktree" '[ "$status" -eq 1 ] \
+  && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
+# A local commit restoring a file the PR deleted, which their common base holds, made after GitHub rebased the head and
+# never pushed, is in no PR either, though a merge of the two would cancel it: replayed on the head, it changes its tree
+clean
+echo "// Kept" > "$MAIN/Kept.swift"
+git -C "$MAIN" add Kept.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Kept"
+git -C "$MAIN" push --quiet origin main
+ready race-restored race-splits-01-screen 174
+git -C "$WT" rm --quiet Kept.swift
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Drop Kept"
+echo "// Rebased onto" > "$MAIN/Rebased.swift"
+git -C "$MAIN" add Rebased.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Main moves on"
+git -C "$MAIN" push --quiet origin main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet --detach "$TMP/rebased" origin/main
+for commit in $(git -C "$WT" rev-list --reverse "$(git -C "$WT" merge-base HEAD origin/main~1)..HEAD"); do
+  git -C "$TMP/rebased" -c user.name=Test -c user.email=test@example.com cherry-pick "$commit" > /dev/null
+done
+rebased="$(git -C "$TMP/rebased" rev-parse HEAD)"
+git -C "$MAIN" worktree remove --force "$TMP/rebased"
+git -C "$WT" -c user.name=Test -c user.email=test@example.com revert --no-edit HEAD > /dev/null
+merge "" "$rebased"
+output="$(merged)"
+status=$?
+expect "A local commit restoring a file the rebased head deleted keeps its worktree" '[ "$status" -eq 1 ] \
+  && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
+# A head GitHub rebased holds the commits publish.sh pushed as their copies: two of them that edit one line in turn,
+# whose first would conflict with the head if replayed on it again, leave nothing in no PR, so the merge is recorded
+clean
+ready race-edited race-splits-01-screen 175
+for laps in Double Float; do
+  sed -i '' "s/let laps: \[[A-Za-z]*\]/let laps: [$laps]/" "$WT/Summit/race-edited-$CHANGES.swift"
+  git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Laps as $laps"
+done
+# publish.sh's next push of them, as the task records it
+jq --arg commit "$(git -C "$WT" rev-parse HEAD)" '.publications += [{pr: 175, commit: $commit, complete: true}]' \
+  "$(state_file)" > "$TMP/state.json"
+mv "$TMP/state.json" "$(state_file)"
+echo "// Edited onto" > "$MAIN/Edited.swift"
+git -C "$MAIN" add Edited.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Main moves on again"
+git -C "$MAIN" push --quiet origin main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet --detach "$TMP/rebased" origin/main
+for commit in $(git -C "$WT" rev-list --reverse "$(git -C "$WT" merge-base HEAD origin/main~1)..HEAD"); do
+  git -C "$TMP/rebased" -c user.name=Test -c user.email=test@example.com cherry-pick "$commit" > /dev/null
+done
+rebased="$(git -C "$TMP/rebased" rev-parse HEAD)"
+git -C "$MAIN" worktree remove --force "$TMP/rebased"
+merge "" "$rebased"
+output="$(merged)"
+status=$?
+expect "A rebased head holding every pushed commit, two of them editing one line in turn, records the merge" \
+  '[ "$status" -eq 0 ] && ticked race-splits-01-screen && gone'
+
+# A head the developer reset to an earlier candidate doesn't hold the later one publish.sh pushed, though the task
+# records it as pushed: its commit is in no merged PR, so the worktree stays
+clean
+ready race-dropped race-splits-01-screen 176
+earlier="$(git -C "$WT" rev-parse HEAD)"
+echo "// Pushed, then dropped" > "$WT/Summit/Dropped.swift"
+git -C "$WT" add -A
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "A later candidate"
+jq --arg commit "$(git -C "$WT" rev-parse HEAD)" '.publications += [{pr: 176, commit: $commit, complete: true}]' \
+  "$(state_file)" > "$TMP/state.json"
+mv "$TMP/state.json" "$(state_file)"
+merge "" "$earlier"
+output="$(merged)"
+status=$?
+expect "A head reset to an earlier candidate, dropping a later pushed one, keeps its worktree" '[ "$status" -eq 1 ] \
+  && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
+# A branch that added a file, reverted it and added it again, all pushed, whose head GitHub rebased and the developer
+# then dropped the last copy from: git cherry would take the last commit for the copy of the first, which it repeats,
+# but the head's copies match the branch's commits only up to the revert, so the worktree stays
+clean
+ready race-readded race-splits-01-screen 177
+for step in Add Revert Again; do
+  if [ "$step" = Revert ]; then rm "$WT/Summit/Readded.swift"; else echo "// Readded" > "$WT/Summit/Readded.swift"; fi
+  git -C "$WT" add -A
+  git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Readded: $step"
+done
+jq --arg commit "$(git -C "$WT" rev-parse HEAD)" '.publications += [{pr: 177, commit: $commit, complete: true}]' \
+  "$(state_file)" > "$TMP/state.json"
+mv "$TMP/state.json" "$(state_file)"
+echo "// Readded onto" > "$MAIN/Readded.swift"
+git -C "$MAIN" add Readded.swift
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Main moves on once more"
+git -C "$MAIN" push --quiet origin main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet --detach "$TMP/rebased" origin/main
+for commit in $(git -C "$WT" rev-list --reverse "$(git -C "$WT" merge-base HEAD origin/main~1)..HEAD~1"); do
+  git -C "$TMP/rebased" -c user.name=Test -c user.email=test@example.com cherry-pick "$commit" > /dev/null
+done
+rebased="$(git -C "$TMP/rebased" rev-parse HEAD)"
+git -C "$MAIN" worktree remove --force "$TMP/rebased"
+merge "" "$rebased"
+output="$(merged)"
+status=$?
+expect "A rebased head that dropped the copy of a re-applied commit keeps its worktree" '[ "$status" -eq 1 ] \
+  && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
+# A release rebased onto main, a copy of each of its commits, is tagged on its last, against the version main named
+# before the copies, and said to break the flow's squash merge
+clean
+ready race-rebase-release race-splits-01-screen 171
+release 1.12.0
+echo "// The pin" > "$WT/Summit/Pin.swift"
+git -C "$WT" add -A
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The pin"
+merge rebase
+output="$(merged)"
+status=$?
+expect "A release rebased onto main is tagged on its merge, saying the merge isn't the flow's squash" '[ "$status" -eq 0 ] \
+  && says "as 1.12.0 and pushed it" && [ "$(git -C "$TMP/origin.git" rev-parse 1.12.0)" = "$MERGE" ] \
+  && says "PR #171 was merged by a rebase of its commits, not squashed as the flow merges: its merge is recorded all the same" \
+  && gone'
+
+# With the developer's tag.gpgSign, the tag is unsigned, needing no editor or passphrase
+clean
+ready race-signed race-splits-01-screen 172
+release 1.13.0
+merge squash
+git -C "$MAIN" config tag.gpgSign true
+output="$(GIT_EDITOR=false merged)"
+status=$?
+git -C "$MAIN" config --unset tag.gpgSign
+expect "With tag.gpgSign, the tag is made unsigned, with no editor" '[ "$status" -eq 0 ] && says "as 1.13.0 and pushed it" \
+  && [ "$(git -C "$TMP/origin.git" cat-file -t 1.13.0)" = "commit" ] && gone'
+
+# A release whose merge holds a changelog file, which a PR merged after it gathered the others, ships without it: it's
+# left untagged, naming the file, for the next release to gather, and the record and the cleanup finish
+clean
+ready race-ungathered race-splits-01-screen 173
+release 1.14.0
+mkdir -p "$WT/Changes"
+printf 'Kind: patch\n\n- Later\n' > "$WT/Changes/fix-later.md"
+git -C "$WT" add -A
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "A later PR's entry"
+merge squash
+output="$(merged)"
+status=$?
+expect "A merge that holds a changelog file isn't tagged, naming it, and its record finishes" '[ "$status" -eq 0 ] \
+  && says "PR #173'"'"'s merge names 1.14.0, but holds Changes/fix-later.md, which it didn'"'"'t gather, so 1.14.0 isn'"'"'t tagged: the next release gathers them" \
+  && [ -z "$(git -C "$TMP/origin.git" tag -l 1.14.0)" ] && [ -z "$(git -C "$MAIN" tag -l 1.14.0)" ] \
+  && ticked race-splits-01-screen && gone'
 
 echo
 if [ "$failures" -eq 0 ]; then

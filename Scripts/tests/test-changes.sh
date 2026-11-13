@@ -117,7 +117,8 @@ expect "A project's checkout is refused, since it keeps no changelog" \
 
 # Zeta merges first, as a fast-forward, and the release's branch takes it in. Then mid and alpha merge, as merge
 # commits, both from main after zeta, so their files are added side by side: an order other than their names'.
-# Mid's migration is a bare none, and alpha's a step with a command block, which the release lists after the entries
+# Mid's migration is a bare none, and alpha's a step with a command block, which the release lists after the entries.
+# Both merges are signed, as GitHub signs its own, here with an SSH key
 zeta='Kind: minor\n\n- Zeta'"'"'s entry\n\n## History\n\n- **2026-11-07**: zeta'"'"'s decision\n'
 pr feat/zeta ff "$zeta"
 g "$REPO" pull --quiet --ff-only origin main
@@ -132,8 +133,10 @@ printf 'Kind: patch\n\n- Alpha'"'"'s fix\n  - Its detail\n- Migration: run x aft
 g "$GH" add -A
 g "$GH" commit --quiet -m "Add alpha"
 g "$GH" checkout --quiet main
-g "$GH" merge --quiet --no-ff -m "Merge feat/mid" feat/mid
-g "$GH" merge --quiet --no-ff -m "Merge fix/alpha" fix/alpha
+ssh-keygen -q -t ed25519 -N "" -f "$TMP/signing"
+signed=(-c gpg.format=ssh -c user.signingkey="$TMP/signing")
+g "$GH" "${signed[@]}" merge --quiet --no-ff -S -m "Merge feat/mid" feat/mid
+g "$GH" "${signed[@]}" merge --quiet --no-ff -S -m "Merge fix/alpha" fix/alpha
 status=$?
 g "$GH" push --quiet origin main
 expect "Two PRs that each add their file merge into main one after the other with no conflict" \
@@ -197,11 +200,14 @@ expect "and the next run is refused, since the worktree has its changes" \
   test "$status" -eq 1 -a -n "$(grep -F "Commit or discard the changes first" <<< "$output")"
 g "$REPO" checkout --quiet -- CHANGELOG.md Docs/development-process.md
 
+# The developer's git shows a log's signatures, which reads the signed merges' adds as it does without
+g "$REPO" config log.showSignature true
 output="$(release)"
 status=$?
+g "$REPO" config --unset log.showSignature
 expected_changelog="$(printf '# Changelog\n\nThe intro.\n\n## 1.3.0\n\n- Zeta'"'"'s entry\n- Mid'"'"'s entry\n- Alpha'"'"'s fix\n  - Its detail\n\n### Migration\n\n- Run x after the bump:\n\n  ```sh\n  x\n  ```\n\n## 1.2.0\n\n- First')"
 expected_doc="$(printf '# The process\n\n## History\n\nThe intro.\n\n- **2026-11-07**: alpha'"'"'s decision\n- **2026-11-07**: zeta'"'"'s decision\n- **2026-11-06**: mid'"'"'s decision\n  - Its part\n\n- **2026-11-01**: an old decision')"
-expect "The release names the version from the largest kind, and prints it" \
+expect "The release names the version from the largest kind, and prints it, with log.showSignature set" \
   test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "1.3.0"
 expect "Its entries go under the version in the order their PRs merged into origin/main, not their names', with their migrations after them, but a bare none" \
   test "$(cat "$REPO/CHANGELOG.md")" = "$expected_changelog"

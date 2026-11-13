@@ -18,7 +18,7 @@ When `.dev/skills/roadmap.md` exists, read it too: the project's own additions t
 
 ## Reading ("what's next", "what's planned")
 
-- Next release scope: open tasks in `<folder>-tasks.md` above the next `Release X.Y.Z 📅` milestone line — tasks are grouped by release, separated by blank lines.
+- Next release scope: open tasks in `<folder>-tasks.md` above the next `Release: X.Y.Z 📅` milestone line — tasks are grouped by release, separated by blank lines.
 - Overall status: the roadmap note's markers — ✅ shipped, 📋 planned, and any the project's notes add.
 - Don't trust ✅ blindly for recent work — cross-check against recent git log when it matters.
 
@@ -30,10 +30,10 @@ Append to the `## Tasks` section (the source of truth — the `## Open` block is
 - [ ] <Prefix>: <description> <priority emoji> 📅 YYYY-MM-DD
 ```
 
-- Prefixes: the ones the backlog already uses, such as `Feature:`, `UI:`, `Maintenance:`, `Localization:` and `Release`. Add a new one only when none fits.
+- Prefixes: the ones the backlog already uses, such as `Feature:`, `UI:`, `Maintenance:`, `Localization:` and `Release:`. Add a new one only when none fits.
 - Priority emojis: 🔺 highest, ⏫ high, 🔼 medium, 🔽 low, ⏬ lowest — one or none.
 - 📅 dates only for items that must surface in the cross-area dashboards (releases always have one); plain features stay undated, ordered by priority.
-- Place the task in the correct release group (before the matching `Release X.Y.Z` line).
+- Place the task in the correct release group (before the matching `Release: X.Y.Z` line, in that form, which `merged.sh` ticks when a dev-flow release's PR merges).
 - Marking done: check the box and append `✅ YYYY-MM-DD`. The Tasks plugin only stamps boxes ticked inside Obsidian, so a box ticked by editing the file needs the date written out. Never move done items to the archive yourself; that's the developer's weekly review.
 
 ## Updating the roadmap
