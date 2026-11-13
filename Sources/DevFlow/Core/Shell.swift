@@ -421,6 +421,15 @@ public enum Shell {
     return formatter.string(from: Date())
   }
 
+  // MARK: Internal
+
+  /// A word of a command line the developer runs, as the shell gives it back: as it is when the shell would neither
+  /// split nor expand it, and in single quotes otherwise, such as a path with a space
+  static func quoted(_ word: String) -> String {
+    word.allSatisfy { $0.isLetter || $0.isNumber || "/._-+=:@,%".contains($0) }
+      ? word : "'\(word.replacing("'", with: #"'\''"#))'"
+  }
+
   // MARK: Private
 
   /// stream, its tool leading a group of its own when group is set, as one with a time limit has to

@@ -149,7 +149,7 @@ enum StartGates {
     }
 
     // The setup wt new gives a new worktree, as the commands to run in this one
-    let sync = ctx.isLinkedWorktree ? ["sync-worktrees.sh \(ctx.root)"] : []
+    let sync = ctx.isLinkedWorktree ? ["sync-worktrees.sh \(Shell.quoted(ctx.root))"] : []
     let steps = WorktreeCommand.setupSteps(ctx).map { (["\($0.step).sh"] + $0.options).joined(separator: " ") }
     let setup = (sync + steps).map { "./Scripts/\($0), " }.joined()
     return fresh
@@ -170,7 +170,7 @@ enum StartGates {
     }
 
     return
-      "The worktree misses files the config syncs from the main checkout: \(missing.joined(separator: ", ")). Copy them in: ./Scripts/sync-worktrees.sh \(ctx.root)"
+      "The worktree misses files the config syncs from the main checkout: \(missing.joined(separator: ", ")). Copy them in: ./Scripts/sync-worktrees.sh \(Shell.quoted(ctx.root))"
   }
 
   /// Xcode's MCP server doesn't permit the main checkout, when the project's agents use that server. A status

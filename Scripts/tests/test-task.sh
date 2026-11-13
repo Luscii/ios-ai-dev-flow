@@ -1106,6 +1106,20 @@ status=$?
 expect "and S5 refuses one a release's start would refuse, before any check runs" test "$status" -eq 1 \
   -a "$(state '.checks // [] | length')" = "0" \
   -a -n "$(grep -F -- "- .dev/config.json has no release checklist" <<< "$output")"
+cp "$TMP/workflow.json" "$CONFIG"
+configure '.families = {}'
+output="$(task check)"
+status=$?
+expect "and one with no families, which no session's start resolves" test "$status" -eq 1 \
+  -a "$(state '.checks // [] | length')" = "0" \
+  -a -n "$(grep -F -- "- .dev/config.json has no families, so no session's start resolves" <<< "$output")"
+cp "$TMP/workflow.json" "$CONFIG"
+configure '.families.claude.reviewer.effort = "max"'
+output="$(task check)"
+status=$?
+expect "and one whose reviewer a session of its family's start wouldn't resolve, by the start's own rules" \
+  test "$status" -eq 1 -a "$(state '.checks // [] | length')" = "0" \
+  -a -n "$(grep -F -- "- gpt models have no max effort" <<< "$output")"
 echo "{" > "$CONFIG"
 output="$(task check)"
 status=$?
@@ -2499,7 +2513,8 @@ expect "A fetch that fails refuses the start" test "$status" -eq 1 -a ! -e "$STA
 git -C "$REPO" remote set-url origin "$TMP/origin.git"
 
 # A linked worktree misses a file the main checkout has and the config syncs
-LINKED="$TMP/linked"
+# Its path has a space, which the remedies quote
+LINKED="$TMP/linked worktree"
 git -C "$REPO" worktree add --quiet -b chore/linked "$LINKED" origin/main
 cp -R "$REPO/Scripts" "$LINKED/"
 mkdir -p "$LINKED/.dev" && cp "$CONFIG" "$LINKED/.dev/config.json"
@@ -2510,7 +2525,7 @@ output="$(cd "$LINKED" && env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_
 status=$?
 expect "A worktree missing a file the config syncs is refused, naming it and the sync" test "$status" -eq 1 \
   -a ! -e "$LINKED/.dev/tasks/chore-linked.json" \
-  -a -n "$(grep -F "from the main checkout: .env.dev. Copy them in: ./Scripts/sync-worktrees.sh $LINKED" <<< "$output")"
+  -a -n "$(grep -F "from the main checkout: .env.dev. Copy them in: ./Scripts/sync-worktrees.sh '$LINKED'" <<< "$output")"
 cp "$MAIN/.env.dev" "$LINKED/"
 hook_sees "$LINKED" ./Scripts/flow.sh start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md"
 output="$(cd "$LINKED" && env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" ./Scripts/flow.sh start \
@@ -2535,7 +2550,7 @@ output="$(cd "$LINKED" && env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_
 status=$?
 expect "A linked worktree's branch with a commit is refused, with the setup wt new gives as its commands" \
   test "$status" -eq 1 -a ! -e "$LINKED/.dev/tasks/chore-linked.json" \
-  -a -n "$(grep -F "git rebase origin/main, ./Scripts/sync-worktrees.sh $LINKED, ./Scripts/install.sh, ./Scripts/generate.sh --auto, git reset origin/main" <<< "$output")"
+  -a -n "$(grep -F "git rebase origin/main, ./Scripts/sync-worktrees.sh '$LINKED', ./Scripts/install.sh, ./Scripts/generate.sh --auto, git reset origin/main" <<< "$output")"
 git -C "$REPO" worktree remove --force "$LINKED"
 git -C "$REPO" branch --quiet -D chore/linked
 rm -f "$MAIN/.env.dev"

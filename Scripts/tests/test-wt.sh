@@ -151,6 +151,13 @@ status=$?
 expect "and exits 1 for what isn't one of the repository's worktrees, syncing nothing" test "$status" -eq 1 \
   -a -n "$(grep -F "Not a worktree of this repository, so nothing was synced: $TMP, $MAIN/.worktrees/race-nowhere" <<< "$output")" \
   -a ! -e "$TMP/outside/Config"
+mkdir -p "$MAIN/.worktrees/stray"
+output="$(cd "$MAIN" && ./Scripts/dev sync-worktrees 2>&1)"
+status=$?
+expect "With no arguments, it syncs the repository's worktrees under .worktrees/, and not a folder there that isn't one" \
+  test "$status" -eq 0 -a -n "$(grep -F "syncing into race-form" <<< "$output")" -a -z "$(grep -F "stray" <<< "$output")" \
+  -a ! -e "$MAIN/.worktrees/stray/Config"
+rm -rf "$MAIN/.worktrees/stray"
 git -C "$MAIN" worktree remove --force "$TMP/outside"
 cp "$TMP/main-config.json" "$MAIN/.dev/config.json"
 rm -rf "$MAIN/Config"

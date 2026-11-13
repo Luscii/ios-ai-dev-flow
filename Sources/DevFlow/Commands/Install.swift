@@ -441,12 +441,28 @@ struct Setup {
       : "\(Project.configFile)'s project.skills isn't a list of skill sets, such as [\"process\"]. Fix it: nothing was changed"
   }
 
-  /// What a ticket's or a release's start would refuse in a config, by the start's own validation
+  /// What a ticket's or a release's start would refuse in a config, by the start's own validation, and a session's of
+  /// each family, by the start's resolution of its settings and its reviewer's, for a model its prefix names. A start
+  /// resolves only its own session's family
   static func startRefusals(_ config: JSON) -> [String] {
-    var refusals: [String] = []
-    for kind in ["ticket", "release"] {
+    let families = config["families"].fields.keys.sorted()
+    let starts: [() throws -> Void] =
+      ["ticket", "release"].map { kind in { _ = try TaskState.validate(config: config, kind: kind) } }
+      + families.map { family in
+        {
+          guard let prefix = config["families"][family]["modelPrefix"].string, prefix.isEmpty == false else {
+            throw TaskError(
+              "families.\(family) in \(Project.configFile) has no modelPrefix, so no session of it starts"
+            )
+          }
+
+          _ = try TaskState.resolve(model: prefix, effort: nil, in: config)
+        }
+      }
+    var refusals = families.isEmpty ? ["\(Project.configFile) has no families, so no session's start resolves"] : []
+    for start in starts {
       do {
-        _ = try TaskState.validate(config: config, kind: kind)
+        try start()
       } catch {
         refusals += refusals.contains("\(error)") ? [] : ["\(error)"]
       }
@@ -1063,9 +1079,13 @@ public enum DoctorCommand {
       return nil
     }
 
+    // The repository read, by its name and its host, so the command changes it whichever remote gh would take
+    let host = repo["html_url"].string.flatMap { URL(string: $0)?.host }.map {
+      $0 == "github.com" ? "" : "--hostname \($0) "
+    }
     let fields = flow.map { "-F \($0.0)=\($0.1)" }
     return
-      "GitHub allows \(off.map(\.2).joined(separator: ", ")) in this repository, where the flow squashes each PR into one commit of its title and description, and deletes its branch. The developer runs: gh api -X PATCH repos/{owner}/{repo} \(fields.joined(separator: " "))"
+      "GitHub allows \(off.map(\.2).joined(separator: ", ")) in this repository, where the flow squashes each PR into one commit of its title and description, and deletes its branch. The developer runs: gh api \(host ?? "")-X PATCH repos/\(repo["full_name"].string ?? "{owner}/{repo}") \(fields.joined(separator: " "))"
   }
 
   /// What .dev/config.json lacks for the flow to run

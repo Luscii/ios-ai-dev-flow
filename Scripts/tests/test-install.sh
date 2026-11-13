@@ -812,13 +812,13 @@ git -C "$PROJECT" checkout --quiet Scripts/flow.sh
 
 # The repository's GitHub settings: doctor warns of a merge the flow doesn't make, with the command the developer
 # runs, and passes, since they're the repository's
-printf '{"allow_merge_commit": true, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "COMMIT_OR_PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
+printf '{"full_name": "summit/app", "html_url": "https://github.example.com/summit/app", "allow_merge_commit": true, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "COMMIT_OR_PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
   > "$TMP/cli/gh.api"
 output="$(dev_pinned doctor)"
 status=$?
-expect "doctor warns of GitHub settings that allow a merge the flow doesn't make, with the command, and passes" '[ "$status" -eq 0 ] \
+expect "doctor warns of GitHub settings that allow a merge the flow doesn't make, with the command for the repository it read, and passes" '[ "$status" -eq 0 ] \
   && grep -qF "GitHub allows merge commits, a squash commit'"'"'s title other than the PR'"'"'s in this repository" <<< "$output" \
-  && grep -qF "The developer runs: gh api -X PATCH repos/{owner}/{repo} -F allow_merge_commit=false -F allow_rebase_merge=false -F allow_squash_merge=true -F squash_merge_commit_title=PR_TITLE -F squash_merge_commit_message=PR_BODY -F delete_branch_on_merge=true" <<< "$output"'
+  && grep -qF "The developer runs: gh api --hostname github.example.com -X PATCH repos/summit/app -F allow_merge_commit=false -F allow_rebase_merge=false -F allow_squash_merge=true -F squash_merge_commit_title=PR_TITLE -F squash_merge_commit_message=PR_BODY -F delete_branch_on_merge=true" <<< "$output"'
 printf '{"allow_merge_commit": false, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
   > "$TMP/cli/gh.api"
 output="$(dev_pinned doctor)"

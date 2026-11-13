@@ -133,7 +133,7 @@ public enum WorktreeCommand {
     let left = { (first: Int) in
       steps[first...]
         .lazy
-        .map { (["\(path)/Scripts/\($0.step).sh"] + $0.options).joined(separator: " ") }
+        .map { (["\(path)/Scripts/\($0.step).sh"] + $0.options).map(Shell.quoted).joined(separator: " ") }
         .joined(separator: " && ")
     }
     do {
@@ -198,18 +198,16 @@ public enum SyncWorktreesCommand {
     if ctx.environment["DRY_RUN"] == "1" {
       options += ["-n", "-v"]
     }
-    // Each one named by its folder under .worktrees/ or its path, which is one of the repository's worktrees
-    let targets =
-      arguments.isEmpty
-      ? ((try? FileManager.default.contentsOfDirectory(atPath: worktrees)) ?? [])
-        .filter { ctx.directoryExists("\(worktrees)/\($0)") }
-        .sorted()
-        .map { "\(worktrees)/\($0)" }
-      : arguments.map { $0.contains("/") ? WorktreeCommand.physical(ctx.absolute($0)) : "\(worktrees)/\($0)" }
+    // Every one of the repository's worktrees under .worktrees/, git's list's, not each folder there, or each one
+    // named, by its folder there or its path, which must be one of them
     let linked = (ctx.git(["worktree", "list", "--porcelain"]) ?? "").split(separator: "\n").dropFirst().compactMap {
       $0.hasPrefix("worktree ") ? WorktreeCommand.physical(String($0.dropFirst("worktree ".count))) : nil
     }
-    let strays = arguments.isEmpty ? [] : targets.filter { linked.contains(WorktreeCommand.physical($0)) == false }
+    let targets =
+      arguments.isEmpty
+      ? linked.filter { $0.hasPrefix("\(worktrees)/") }.sorted()
+      : arguments.map { $0.contains("/") ? WorktreeCommand.physical(ctx.absolute($0)) : "\(worktrees)/\($0)" }
+    let strays = targets.filter { linked.contains(WorktreeCommand.physical($0)) == false }
     guard strays.isEmpty else {
       throw Failure("Not a worktree of this repository, so nothing was synced: \(strays.joined(separator: ", "))")
     }
