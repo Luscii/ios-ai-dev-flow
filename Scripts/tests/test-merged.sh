@@ -1028,6 +1028,23 @@ status=$?
 expect "A rebased head holding every pushed commit, two of them editing one line in turn, records the merge" \
   '[ "$status" -eq 0 ] && ticked race-splits-01-screen && gone'
 
+# A head the developer reset to an earlier candidate doesn't hold the later one publish.sh pushed, though the task
+# records it as pushed: its commit is in no merged PR, so the worktree stays
+clean
+ready race-dropped race-splits-01-screen 176
+earlier="$(git -C "$WT" rev-parse HEAD)"
+echo "// Pushed, then dropped" > "$WT/Summit/Dropped.swift"
+git -C "$WT" add -A
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "A later candidate"
+jq --arg commit "$(git -C "$WT" rev-parse HEAD)" '.publications += [{pr: 176, commit: $commit, complete: true}]' \
+  "$(state_file)" > "$TMP/state.json"
+mv "$TMP/state.json" "$(state_file)"
+merge "" "$earlier"
+output="$(merged)"
+status=$?
+expect "A head reset to an earlier candidate, dropping a later pushed one, keeps its worktree" '[ "$status" -eq 1 ] \
+  && says "they'"'"'re in no PR, so merged keeps the branch" && [ "$(stage S10)" = "pending" ] && [ -d "$WT" ]'
+
 # A release rebased onto main, a copy of each of its commits, is tagged on its last, against the version main named
 # before the copies, and said to break the flow's squash merge
 clean

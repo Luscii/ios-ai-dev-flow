@@ -143,20 +143,26 @@ public enum MergedCommand {
     """
 
   /// Whether the head holds everything the branch has past their merge base: the branch's commits replayed on the
-  /// head in memory, one by one, each as its change from its first parent, leave the head's tree as it is. Those
-  /// publish.sh pushed are left out, which the head holds as their copies once GitHub rebased it, and replaying them
-  /// again would conflict with a later edit of the same lines. A commit that restores what the head deleted, or
-  /// re-applies one it reverted, changes it, though a merge of the two would cancel it and git cherry take it for the
-  /// head's patch. A git that fails, or a replay that conflicts, holds nothing
+  /// head in memory, one by one, each as its change from its first parent, leave the head's tree as it is. A commit
+  /// publish.sh pushed whose patch the head holds is left out, as the head's copy of it once GitHub rebased it, since
+  /// replaying it again would conflict with a later edit of the same lines. A pushed commit the head dropped, one
+  /// that restores what the head deleted, or one that re-applies a commit it reverted changes the tree, though a
+  /// merge of the two would cancel a restoring one and git cherry take a re-applying one for the head's patch. A git
+  /// that fails, or a replay that conflicts, holds nothing
   static func holds(_ branch: String, in head: String, pushed: [String], _ ctx: Context) -> Bool {
     guard let original = ctx.git(["rev-parse", "\(head)^{tree}"]),
-      let commits = ctx.git(["rev-list", "--reverse", "--first-parent", branch, "--not", head] + pushed)
+      let commits = ctx.git(["rev-list", "--reverse", "--first-parent", branch, "--not", head]),
+      let published = pushed.isEmpty ? "" : ctx.git(["rev-list"] + pushed + ["--not", head]),
+      let cherry = ctx.git(["cherry", head, branch])
     else {
       return false
     }
 
+    // The pushed commits whose patch is in the head, which git cherry marks "-"
+    let copied = Set(published.split(separator: "\n"))
+      .intersection(cherry.split(separator: "\n").filter { $0.hasPrefix("- ") }.map { $0.dropFirst(2) })
     var tree = original
-    for commit in commits.split(separator: "\n") {
+    for commit in commits.split(separator: "\n") where copied.contains(commit) == false {
       let replayed = ctx.gitOutput(["merge-tree", "--write-tree", "--merge-base=\(commit)^", tree, String(commit)])
       guard replayed.succeeded, let next = replayed.lines.first else {
         return false
