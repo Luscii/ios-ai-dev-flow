@@ -46,6 +46,7 @@ git -C "$MAIN" worktree add --quiet -b chore/race "$LINKED" origin/main
 cp -R "$MAIN/Scripts" "$LINKED/"
 mkdir -p "$LINKED/.dev"
 TASK="$LINKED/.dev/tasks/chore-race.json"
+printf '# Chore\n\nThe race screen idles.\n' > "$TMP/chore.md"
 
 pass() {
   echo "ok:   $1"
@@ -87,8 +88,9 @@ begin() {
   rm -rf "$LINKED/.dev/tasks" "$TMP/idle.log"
   git -C "$LINKED" reset --quiet --hard origin/main
   jq "${1:-.}" "$TMP/config.json" > "$LINKED/.dev/config.json"
-  hook_sees "$LINKED" ./Scripts/task.sh start --model claude-opus-5-5 --effort high
-  task start --model claude-opus-5-5 --effort high > /dev/null
+  hook_sees "$LINKED" ./Scripts/flow.sh start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/chore.md"
+  (cd "$LINKED" && env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" ./Scripts/flow.sh start \
+    --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/chore.md" > /dev/null 2>&1)
 }
 
 # state <jq filter>: reads the worktree's saved task
@@ -139,6 +141,14 @@ expect "flow.sh's stop for the developer runs the step, at a blocked stage too" 
 output="$(cd "$LINKED" && ./Scripts/flow.sh 2>&1)"
 status=$?
 expect "Run again at the same stop, it runs the step again" test "$status" -eq 2 -a "$(ran)" = "2"
+# The step records its run on the state as it is once it ran, so what another command records meanwhile stays
+echo "\"$LINKED/Scripts/task.sh\" wait start --reason \"Asked while idle ran\" > /dev/null" > "$TMP/idle"
+output="$(cd "$LINKED" && ./Scripts/flow.sh 2>&1)"
+status=$?
+expect "What another command records while the step runs stays, beside the step's run" test "$status" -eq 2 \
+  -a "$(state '.waiting.reason')" = "Asked while idle ran" -a "$(idles passed)" = "3"
+task wait end > /dev/null
+echo "echo ran >> \"$TMP/idle.log\"" > "$TMP/idle"
 
 # The candidate
 begin

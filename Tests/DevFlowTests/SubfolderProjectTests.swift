@@ -101,17 +101,16 @@ struct SubfolderProjectTests {
     #expect(try task.untestedSources(state).isEmpty)
   }
 
-  @Test func `the start refuses a config the project's HEAD doesn't commit`() throws {
-    let (_, project) = Self.repository()
+  @Test func `the start takes the config the project's HEAD commits, not an edit of it`() throws {
+    let (fixture, project) = Self.repository()
     let committed = try JSONDecoder().decode(JSON.self, from: Data(Fixture.config.utf8))
-    let edited = try JSONDecoder().decode(
-      JSON.self, from: Data(Fixture.config.replacing("\"limit\": 500", with: "\"limit\": 501").utf8),
+    let task = Task(
+      ctx: project, kind: "ticket", name: "feat-test", branch: "feat/test",
+      configPath: "\(project.root)/\(Project.configFile)",
     )
-    #expect(edited != committed)
-    let problems = { (config: JSON) in
-      StartGates.problems(model: "claude-opus-5-5", branch: nil, config: config, ctx: project).problems
-    }
-    #expect(problems(edited).contains { $0.contains("isn't the one HEAD commits") })
-    #expect(problems(committed).contains { $0.contains("isn't the one HEAD commits") } == false)
+    #expect(try task.startConfig() == committed)
+    fixture.write("ios/\(Project.configFile)", Fixture.config.replacing("\"limit\": 500", with: "\"limit\": 501"))
+    #expect(try task.loadConfig() != committed)
+    #expect(try task.startConfig() == committed)
   }
 }

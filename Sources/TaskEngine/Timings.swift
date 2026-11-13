@@ -83,9 +83,10 @@ extension TaskState {
         case "candidate":
           nil
 
-        // A publish that left the PR stage active keeps counting its time there
+        // A publish that left the PR stage active keeps counting its time there, and a complete one starts the
+        // developer's review, whether or not a flow.sh run sets S9 active
         case "published":
-          event["complete"].bool == false ? "PR" : nil
+          event["complete"].bool == false ? "PR" : "S9"
 
         default:
           stage

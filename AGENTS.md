@@ -53,8 +53,9 @@ hard rules:
   breakdown. Bug fixes and chores skip this.
 - Never commit to `main`. Make each ticket's worktree with `./Scripts/wt.sh new
   <type>/<kebab-slug>`, which cuts the branch from `origin/main` under `.worktrees/`,
-  and land it through a PR; `flow.sh start` refuses another branch name or base.
-  Don't stack branches: the next slice starts from `main` after the previous PR merges.
+  and land it through a PR; `flow.sh start` refuses the main checkout, and another
+  branch name or base. Don't stack branches: the next slice starts from `main` after
+  the previous PR merges.
   The one file git doesn't track here, the main checkout's `.dev/.env`, sets the vault
   (`DEV_FLOW_VAULT=<the folder of dev-flow's notes>`), and every worktree reads it
   there, so a new worktree needs no sync. When it's missing, ask the developer for

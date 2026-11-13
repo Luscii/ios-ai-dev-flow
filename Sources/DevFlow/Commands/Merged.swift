@@ -99,7 +99,9 @@ public enum MergedCommand {
         review: review,
       )
     } else if let released {
-      try markReleased(released.version, note: released.note, backlog: backlog, date: date, unset: ctx.vaultUnset)
+      try markReleased(
+        released.version, note: released.note, backlog: backlog, date: date, review: review, unset: ctx.vaultUnset,
+      )
     } else {
       Log.info("No ticket to mark done: the task started without one")
     }
@@ -246,7 +248,9 @@ public enum MergedCommand {
   private static func ticketProblems(_ note: String, backlog: String?, unset: String) -> [String] {
     var problems: [String] = []
     if FileManager.default.isReadableFile(atPath: note) == false {
-      problems.append("The ticket's note can't be read: \(note)")
+      problems.append(
+        "The ticket's note can't be read: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note> --reason <why>"
+      )
     }
     guard let backlog else {
       return problems + [unset]
@@ -255,7 +259,9 @@ public enum MergedCommand {
       return problems + ["The vault's backlog can't be read: \(backlog)"]
     }
 
-    let title = (try? String(contentsOfFile: note, encoding: .utf8)).flatMap(Merged.title)
+    let title = (try? String(contentsOfFile: note, encoding: .utf8)).flatMap {
+      Merged.title($0.replacing("\r\n", with: "\n"))
+    }
     if Merged.taskLine(tasks.components(separatedBy: "\n"), note: Merged.name(note), title: title) == nil {
       problems.append(
         "No task line in \(backlog) has [[\(Merged.name(note))]] as its first link, so the ticket can't be ticked: add the one the writing-tickets skill writes"
@@ -284,12 +290,14 @@ public enum MergedCommand {
   }
 
   /// The ticket done: its task line ticked with the merge date, its note's status done, and the PR's counted size
-  /// against its estimate in its Comments, with the run's review, each file written whole and only when it changes
+  /// against its estimate in its Comments, with the run's review, each file written whole and only when it changes.
+  /// A note saved with "\r\n" line endings reads as one saved with "\n", and keeps its own
   private static func markDone(
     _ note: String, backlog: String, pr number: Int, merge: String, date: String, size: Int, release: String?,
     review: String,
   ) throws {
-    let text = try contents(of: note)
+    let saved = try contents(of: note)
+    let text = saved.replacing("\r\n", with: "\n")
     let tasks = try contents(of: backlog)
     let ticked = Merged.tick(tasks, note: Merged.name(note), title: Merged.title(text), date: date, release: release)
     try save(ticked ?? tasks, over: tasks, to: backlog)
@@ -298,7 +306,8 @@ public enum MergedCommand {
       ?? ". The ticket gives no estimate (`estimate:` in its frontmatter)."
     let marker = "PR #\(number), merged as"
     let comment = "### \(date) — Merged\n\n\(marker) `\(merge.prefix(7))`: \(size) counted lines\(against)"
-    try save(Merged.done(text, comment: comment, marker: marker, review: review), over: text, to: note)
+    let done = Merged.done(text, comment: comment, marker: marker, review: review)
+    try save(saved.contains("\r\n") ? done.replacing("\n", with: "\r\n") : done, over: saved, to: note)
   }
 
   /// The version a framework's merge releases, which its own changelog names and tags it, with its release note:
@@ -316,18 +325,19 @@ public enum MergedCommand {
     return (version, "released as \(version) (tagged \(date) as `\(merge.prefix(7))`, PR #\(number))")
   }
 
-  /// A release's PR, which has no ticket, released: the backlog's "Release: <version>" line ticked with its note,
-  /// written whole and only when it changes. With no backlog or no such line, it says so and changes nothing
-  private static func markReleased(_ version: String, note: String, backlog: String?, date: String, unset: String)
-    throws
-  {
+  /// A release's PR, which has no ticket, released: the backlog's "Release: <version>" line ticked with its note, and
+  /// the run's review under it, written whole and only when it changes. With no backlog or no such line, it says so
+  /// and changes nothing
+  private static func markReleased(
+    _ version: String, note: String, backlog: String?, date: String, review: String, unset: String,
+  ) throws {
     guard let backlog else {
       Log.info("No backlog to write the release on: \(unset)")
       return
     }
 
     let tasks = try contents(of: backlog)
-    guard let ticked = Merged.tickRelease(tasks, version: version, date: date, release: note) else {
+    guard let ticked = Merged.tickRelease(tasks, version: version, date: date, release: note, review: review) else {
       Log.info(
         "No task line in \(backlog) is Release: \(version), so the release isn't written on the backlog: add one, as the roadmap skill's release line, and tick it by hand"
       )
@@ -498,9 +508,11 @@ enum Merged {
   }
 
   /// The backlog with its "Release: <version>" task line ticked, dated at its end, and the release's note before its
-  /// first signifier, which the Tasks plugin reads from the line's end, unless the line has one; as it is when the
-  /// line is ticked already, and nil when no line is the version's
-  static func tickRelease(_ backlog: String, version: String, date: String, release: String) -> String? {
+  /// first signifier, which the Tasks plugin reads from the line's end, unless the line has one, with the run's review
+  /// in bullets under it; as it is when the line is ticked already, and nil when no line is the version's
+  static func tickRelease(_ backlog: String, version: String, date: String, release: String, review: String = "")
+    -> String?
+  {
     var lines = backlog.components(separatedBy: "\n")
     let prefix = "Release: \(version)"
     guard
@@ -522,6 +534,11 @@ enum Merged {
         text.insert(contentsOf: ", \(release)", at: signifier)
       }
       lines[index] = "\(line.1)- [x] \(text) ✅ \(date)"
+      // A release's PR has no ticket's note to keep its run's review
+      lines.insert(
+        contentsOf: review.split(separator: "\n").map { "\(line.1)\($0.hasPrefix("- ") ? "        " : "    - ")\($0)" },
+        at: index + 1,
+      )
     }
     return lines.joined(separator: "\n")
   }

@@ -15,7 +15,7 @@ The hard rules:
 - Never commit to `main`. Make each ticket's worktree with `./Scripts/wt.sh new
   <type>/<kebab-slug>`, which cuts the branch from `origin/main` under `.worktrees/`
   and sets the worktree up, and land it through a PR; `flow.sh start` refuses
-  another branch name or base. A subagent works in the worktree of the agent that started it. Don't stack
+  the main checkout, and another branch name or base. A subagent works in the worktree of the agent that started it. Don't stack
   branches: the next slice starts from `main` after the previous PR merges.
 - The vault, with the specs and tickets, is each clone's: `DEV_FLOW_VAULT=<the
   folder of the project's notes>` in the main checkout's `.dev/.env`, which git

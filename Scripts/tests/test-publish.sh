@@ -31,20 +31,24 @@ unset CODEX_THREAD_ID
 unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
 export HOOK_SESSION=hook-session-1
 
-# A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
-# the tool runs every script from the root of its own checkout, and a bare repository as its origin
-REPO="$TMP/worktree"
-git init --quiet -b chore/race-screen "$REPO"
-REPO="$(cd "$REPO" && pwd -P)"
-git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Start"
+# A stand-in for a ticket's worktree, linked to its main checkout as wt.sh new makes one, with its own copy of the
+# scripts and the configuration, since the tool runs every script from the root of its own checkout, and a bare
+# repository as its origin. The git hooks run the main checkout's tool
+MAIN="$TMP/main"
+git init --quiet -b main "$MAIN"
+MAIN="$(cd "$MAIN" && pwd -P)"
+mkdir -p "$MAIN/Scripts" && cp "$SCRIPTS/dev" "$MAIN/Scripts/"
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Start"
 git init --quiet --bare "$TMP/origin.git"
-git -C "$REPO" remote add origin "$TMP/origin.git"
-git -C "$REPO" push --quiet origin HEAD:main
-git -C "$REPO" fetch --quiet origin main
+git -C "$MAIN" remote add origin "$TMP/origin.git"
+git -C "$MAIN" push --quiet origin HEAD:main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet -b chore/race-screen "$TMP/worktree" origin/main
+REPO="$(cd "$TMP/worktree" && pwd -P)"
 mkdir -p "$REPO/Scripts"
-cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" \
-  "$SCRIPTS/review.sh" "$REPO/Scripts/"
-printf '.dev/\nScripts/\n.github/\n' >> "$REPO/.git/info/exclude"
+cp "$SCRIPTS/dev" "$SCRIPTS/flow.sh" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" \
+  "$SCRIPTS/pr-size.sh" "$SCRIPTS/review.sh" "$REPO/Scripts/"
+printf '.dev/\nScripts/\n.github/\n' >> "$MAIN/.git/info/exclude"
 # The git hooks, as install sets them, so publish's push goes through pre-push with its marker. The pushes to
 # main below stand in for a merge on GitHub, past the hooks
 mkdir -p "$REPO/Scripts/hooks"
@@ -202,17 +206,28 @@ to_s8() {
   task stage S8 completed > /dev/null
 }
 
-# reset: a new routine task at S4, with no PR and nothing published, started from Claude Code, after its agents'
-# hook saw the start, on the branch as wt new left it, at origin/main's head, with the branch's work back on it
-# afterwards
+# reset [note]: a new routine task at S4, a chore's or the note's, with no PR and nothing published, started from
+# Claude Code, after its agents' hook saw the start, on the branch as wt new left it, at origin/main's head, with the
+# branch's work back on it afterwards
 reset() {
-  local branch work
+  local branch work start=("$REPO/Scripts/flow.sh" start --model claude-opus-5-5 --effort high)
   rm -rf "$REPO/.dev/tasks" "$REPO/.dev/review" "$TMP/fake/"* "$TMP/calls.log" "$TMP/attached.log" "$TMP/viewed.log"
   branch="$(git -C "$REPO" branch --show-current)"
   work="$(git -C "$REPO" rev-parse HEAD)"
   git -C "$REPO" checkout --quiet -B "$branch" origin/main
-  hook_sees "$REPO" "$REPO/Scripts/task.sh" start --model claude-opus-5-5 --effort high
-  CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" task start --model claude-opus-5-5 --effort high > /dev/null
+  if [ -n "${1:-}" ]; then
+    start+=(--ticket "$1")
+  else
+    start+=(--no-ticket --context "$TMP/ticket.md")
+  fi
+  hook_sees "$REPO" "${start[@]}"
+  env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" "${start[@]}" > /dev/null 2>&1
+  # Without a note, the task records no ticket at all, as one task.sh start began before 1.2.0, whose PR names it with
+  # publish's --ticket
+  if [ -z "${1:-}" ]; then
+    jq 'del(.ticket)' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
+      && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+  fi
   git -C "$REPO" checkout --quiet -B "$branch" "$work"
   task classify routine --reason "A fix on an established pattern" > /dev/null
   task stage S4 active > /dev/null
@@ -706,6 +721,24 @@ jq '.ticket = ""' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" &
 refused "A task with no ticket names none" "write None" --title "Publish the review package" --body "$TMP/template.md"
 refused "And takes no --ticket" "started with --no-ticket" --title "Publish the review package" --body "$TMP/template.md" \
   --ticket "$TMP/race-splits-01.md"
+
+# publish compares the ticket's note as flow.sh does: a change since the task took it stops it before the push, and
+# a note gone from its path is warned of before the push, which publishes with no copy of the note for the reviewer
+printf -- '---\nstatus: ready-for-agent\nestimate: 200\n---\n\n# Race splits\n\n- [ ] The splits\n' > "$TMP/race-splits-01.md"
+reset "$TMP/race-splits-01.md"
+to_s8 "[]" "[]" --no-ui
+echo "- [ ] The gap too" >> "$TMP/race-splits-01.md"
+TICKET="[[race-splits-01]]" refused "A ticket's note changed since the task took it stops publish before the push" \
+  "The ticket's note changed since the task recorded it: $TMP/race-splits-01.md" \
+  --title "Publish the review package" --body "$TMP/template.md"
+mv "$TMP/race-splits-01.md" "$TMP/race-splits-01-moved.md"
+output="$(TICKET="[[race-splits-01]]" publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A note gone from its path is warned of before the push, naming task.sh ticket --path, with no copy for the reviewer" \
+  test "$status" -eq 0 -a ! -e "$REPO/.dev/review/151/ticket.md" \
+  -a "$(grep -nF "The ticket's note isn't at $TMP/race-splits-01.md any more" <<< "$output" | cut -d: -f1)" \
+    -lt "$(grep -nF "Pushing candidate" <<< "$output" | cut -d: -f1)" \
+  -a -n "$(grep -F "pointed at with task.sh ticket --path <note> --reason <why>" <<< "$output")"
 
 # The captures' page is the flow's, so no agent gives its own
 reset

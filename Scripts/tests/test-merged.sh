@@ -87,7 +87,7 @@ export PATH="$TMP/bin:$PATH"
 MAIN="$TMP/summit-ios"
 git init --quiet -b main "$MAIN"
 mkdir -p "$MAIN/Scripts"
-cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/merged.sh" "$SCRIPTS/pr-size.sh" "$SCRIPTS/review.sh" \
+cp "$SCRIPTS/dev" "$SCRIPTS/flow.sh" "$SCRIPTS/task.sh" "$SCRIPTS/merged.sh" "$SCRIPTS/pr-size.sh" "$SCRIPTS/review.sh" \
   "$SCRIPTS/publish.sh" "$MAIN/Scripts/"
 # Its install.sh stands in for the framework's: it logs where it ran, and on which commit
 cat > "$MAIN/Scripts/install.sh" <<STUB
@@ -203,10 +203,15 @@ hook_sees() {
     "$@" | "$DEV_FLOW_TOOL" pre-tool-use
 }
 
-# t <args...>: the worktree's task.sh, a start after the agents' hook saw it
+# t <args...>: the worktree's task.sh
 t() {
-  [ "$1" != "start" ] || hook_sees "$WT" ./Scripts/task.sh "$@"
   run task.sh "$@"
+}
+
+# start: the worktree's task, a chore's through flow.sh start, after the agents' hook saw it
+start() {
+  hook_sees "$WT" ./Scripts/flow.sh start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/chore.md"
+  run flow.sh start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/chore.md"
 }
 
 # ready <slug> [note] [number]: a ticket's worktree on feat/<slug>, fresh from origin/main as wt new makes it, its
@@ -223,7 +228,7 @@ ready() {
   git -C "$MAIN" worktree add --quiet -b "feat/$1" "$WT" origin/main
   mkdir -p "$WT/.dev" "$WT/Summit" "$WT/SummitTests"
   cp "${CONFIG_FILE:-$TMP/config.json}" "$WT/.dev/config.json"
-  t start --model claude-opus-5-5 --effort high
+  start
   local note="${2-race-splits-01-screen}" context="$TMP/chore.md" ticket="None" size
   [ -z "$note" ] || { context="$TMP/vault/summit/issues/$note.md" && ticket="[[$note]]"; }
   jq --arg note "${note:+$TMP/vault/summit/issues/$note.md}" '.ticket = $note' "$(state_file)" > "$TMP/state.json"
@@ -490,6 +495,22 @@ expect "The worktree and its branch are removed, and the reminder to run /compac
   'gone && says "its ticket is done, and its worktree and branch are removed" \
     && [ "$(tail -n 1 <<< "$output")" = "End your reply by asking the developer to run /compact, so the next ticket starts from a short context." ]'
 
+# A note saved with CRLF line endings reads as one saved with LF, its status, estimate, title and Comments heading,
+# and keeps its own line endings
+clean
+NOTE="$TMP/vault/summit/issues/race-splits-01-screen.md"
+sed -i '' $'s/$/\r/' "$NOTE"
+ready race-crlf race-splits-01-screen 170
+merge
+output="$(merged)"
+status=$?
+status_line="$(grep '^status:' "$NOTE" | tr -d '\r')"
+crlf_lines="$(grep -c $'\r$' "$NOTE")"
+expect "A CRLF note is marked done, with its estimate, under its one Comments heading, keeping its line endings" \
+  '[ "$status" -eq 0 ] && ticked race-splits-01-screen && [ "$status_line" = "status: done" ] \
+    && grep -qF "against the estimate of 250." "$NOTE" && [ "$(grep -c "^## Comments" "$NOTE")" = "1" ] \
+    && [ "$crlf_lines" = "$(wc -l < "$NOTE" | tr -d " ")" ]'
+
 # A squash merge leaves the branch's own commits off main, and counts the same
 clean
 ready race-squash race-splits-01-screen 152
@@ -708,14 +729,20 @@ expect "A main checkout that can't fast-forward is named with the pull and the i
     && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" && gone'
 unbump
 
-# The main checkout has no worktree to remove
+# The main checkout has no worktree to remove, for a task started there before the start refused it: one started in
+# a worktree, whose state the main checkout takes with its branch
 clean
-WT="$MAIN"
+WT="$MAIN/.worktrees/race-main"
 SLUG="race-main"
 NUMBER=155
-git -C "$MAIN" checkout --quiet -b feat/race-main origin/main
+git -C "$MAIN" worktree add --quiet -b feat/race-main "$WT" origin/main
+mkdir -p "$WT/.dev" && cp "$TMP/config.json" "$WT/.dev/config.json"
+start
+mkdir -p "$MAIN/.dev/tasks" && cp "$(state_file)" "$MAIN/.dev/tasks/"
+git -C "$MAIN" worktree remove --force --force "$WT"
+WT="$MAIN"
+git -C "$MAIN" checkout --quiet feat/race-main
 mkdir -p "$MAIN/.dev" && cp "$TMP/config.json" "$MAIN/.dev/config.json"
-t start --model claude-opus-5-5 --effort high
 jq '.pr = {number: 155, url: "https://github.com/summit/summit-ios/pull/155"} | .ticket = ""' "$(state_file)" \
   > "$TMP/state.json" && mv "$TMP/state.json" "$(state_file)"
 answer MERGED "$(git -C "$MAIN" rev-parse origin/main)" "$(git -C "$MAIN" rev-parse HEAD)"
@@ -877,6 +904,10 @@ expect "A release's PR, with no ticket, ticks its version's Release: line with i
   && says "as 1.10.0 and pushed it" && says "Ticked the backlog'"'"'s Release: 1.10.0 line" \
   && grep -qxF -- "- [x] Release: 1.10.0, the splits, as PR #168, released as 1.10.0 (tagged 2026-11-04 as \`${MERGE:0:7}\`, PR #168) 🔼 🆔 r-1100 ✅ 2026-11-04" "$BACKLOG" \
   && ! says "No ticket to mark done" && gone'
+under="$(grep -A2 -F -- "- [x] Release: 1.10.0" "$BACKLOG" | tail -n 2)"
+expect "and its run's review in bullets under that line, since it has no ticket's note to keep it" \
+  '[ "$(head -n 1 <<< "$under")" = "    - The run'"'"'s review: not reviewed. Its notes and anomalies:" ] \
+    && tail -n 1 <<< "$under" | grep -qE "^        - [0-9T:-]+Z · Candidate 1 passed with --no-changelog-reason"'
 
 # With no Release: line of its version, it says so, and the merge is recorded all the same
 clean

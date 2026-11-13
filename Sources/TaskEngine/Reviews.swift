@@ -127,13 +127,27 @@ extension TaskState {
     record(event: taken.merging(["event": "ticket"]) { $1 })
   }
 
-  /// flow.sh's stop on the ticket's note changed to the version that hash names, with its diff, once per version
+  /// flow.sh's stop on the ticket's note changed to the version that hash names, with its diff, once per change: from
+  /// the version the task took, to that one
   public mutating func recordTicketStop(sha: String, diff: String) {
-    if json["events"].elements.contains(where: { $0["event"] == "ticket-stop" && $0["sha"].string == sha }) == false {
+    let from = json["ticketSha"]
+    if json["events"].elements.contains(where: {
+      $0["event"] == "ticket-stop" && $0["sha"].string == sha && $0["from"] == from
+    }) == false {
       record(event: [
-        "event": "ticket-stop", "stage": .string(currentStage), "sha": .string(sha), "diff": .string(diff),
+        "event": "ticket-stop", "stage": .string(currentStage), "sha": .string(sha), "from": from,
+        "diff": .string(diff),
       ])
     }
+  }
+
+  /// The ticket's note moved or renamed in the vault: the task and its reviews read it at its new path, with no change
+  /// of its text taken. Its event, with where it was, is for every handoff and the run's review
+  public mutating func moveTicket(to path: String, reason: String) {
+    let from = json["ticket"]
+    json["ticket"] = .string(path)
+    json["context"] = .array(json["context"].elements.map { $0 == from ? .string(path) : $0 })
+    record(event: ["event": "ticket-move", "from": from, "to": .string(path), "reason": .string(reason)])
   }
 
   /// The context files kept with the task, which every review gets

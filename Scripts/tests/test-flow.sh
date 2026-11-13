@@ -16,20 +16,24 @@ export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
 export HOOK_SESSION=hook-session-1
 
-# A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since the tool
-# runs every script from the root of its own checkout, and a bare repository as its origin
-REPO="$TMP/worktree"
-git init --quiet -b chore/race-screen "$REPO"
-REPO="$(cd "$REPO" && pwd -P)"
-git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Start"
+# A stand-in for a ticket's worktree, linked to its main checkout as wt.sh new makes one, with its own copy of the
+# scripts and the configuration, since the tool runs every script from the root of its own checkout, and a bare
+# repository as its origin. The main checkout's .dev/.env is the one every worktree reads
+MAIN="$TMP/main"
+git init --quiet -b main "$MAIN"
+MAIN="$(cd "$MAIN" && pwd -P)"
+mkdir -p "$MAIN/.dev"
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Start"
 git init --quiet --bare "$TMP/origin.git"
-git -C "$REPO" remote add origin "$TMP/origin.git"
-git -C "$REPO" push --quiet origin HEAD:main
-git -C "$REPO" fetch --quiet origin main
+git -C "$MAIN" remote add origin "$TMP/origin.git"
+git -C "$MAIN" push --quiet origin HEAD:main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet -b chore/race-screen "$TMP/worktree" origin/main
+REPO="$(cd "$TMP/worktree" && pwd -P)"
 mkdir -p "$REPO/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/flow.sh" "$SCRIPTS/task.sh" "$SCRIPTS/review.sh" "$SCRIPTS/evidence.sh" \
   "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" "$REPO/Scripts/"
-printf '.dev/\nScripts/\n.github/\n' >> "$REPO/.git/info/exclude"
+printf '.dev/\nScripts/\n.github/\n' >> "$MAIN/.git/info/exclude"
 mkdir -p "$REPO/.github"
 cp "$SCRIPTS/../Templates/pull_request_template.md" "$REPO/.github/"
 # Checks that log each run and pass, unless a test makes one fail. One that waits sleeps through this run's own
@@ -74,6 +78,8 @@ while [ "\$#" -gt 0 ]; do
 done
 echo '{"type":"thread.started","thread_id":"thread-7"}'
 [ -s "$TMP/fake/wait" ] && exec sleep "\$(cat "$TMP/fake/wait")"
+# What a case does while the review runs, such as an edit of the ticket's note
+[ ! -s "$TMP/fake/during" ] || bash "$TMP/fake/during"
 cat "$TMP/fake/answer" > "\$answer_file"
 exit "\$(cat "$TMP/fake/exit")"
 EOF
@@ -146,8 +152,8 @@ design_answer() {
 
 # reset: no saved task, a clean worktree, and reviewers that accept a code review at once
 reset() {
-  rm -rf "$REPO/.dev/tasks" "$REPO/.dev/.env" "$TMP/calls.log" "$TMP/checks.log" "$TMP/gh.log" "$TMP/fake/fail-"* \
-    "$TMP/fake/wait-"* "$TMP/fake/fork-"*
+  rm -rf "$REPO/.dev/tasks" "$MAIN/.dev/.env" "$TMP/calls.log" "$TMP/checks.log" "$TMP/gh.log" "$TMP/fake/fail-"* \
+    "$TMP/fake/wait-"* "$TMP/fake/fork-"* "$TMP/fake/during"
   git -C "$REPO" checkout --quiet -B chore/race-screen origin/main
   git -C "$REPO" clean --quiet -fd -e Scripts
   # The branch changes a test, so S4's tests gate passes, except where a case takes it out
@@ -657,7 +663,7 @@ to_s6 claude
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake exit 1
 flow_from claude > /dev/null
-echo "DEV_FLOW_REVIEW_GPT=$TMP/bin/review-gpt" > "$REPO/.dev/.env"
+echo "DEV_FLOW_REVIEW_GPT=$TMP/bin/review-gpt" > "$MAIN/.dev/.env"
 task switch --model claude-opus-5-5 --effort max --reason "The developer asked for max" > /dev/null
 fake exit 0
 output="$(flow_from claude)"
@@ -772,7 +778,7 @@ cat > "$TMP/xcode/xcrun" <<EOF
 case "\$*" in
   "--find mcpbridge") echo /usr/bin/mcpbridge ;;
   "mcp-server status --format json")
-    echo '{"openWorkspaces": [], "permission": {"enabled": true, "permittedFolders": [{"id": "A", "subtreeRoot": "$REPO"}]}, "running": true}' ;;
+    echo '{"openWorkspaces": [], "permission": {"enabled": true, "permittedFolders": [{"id": "A", "subtreeRoot": "$MAIN"}]}, "running": true}' ;;
   *) exit 1 ;;
 esac
 EOF
@@ -892,7 +898,8 @@ expect "A change under its Comments passes" test "$status" -eq 0 -a -z "$(grep -
 pace_note "The splits show the pace and the gap"
 output="$(flow_from claude)"
 status=$?
-expect "A change of its text stops the run at S1, with the diff and the classification that takes it" test "$status" -eq 1 \
+expect "A change of its text stops the run at S1, the session's turn, with the diff and the classification that takes it" \
+  test "$status" -eq 0 -a -n "$(grep -F "Then run flow.sh again." <<< "$output")" \
   -a -n "$(grep -F "The ticket's note changed since the task recorded it: $NOTE" <<< "$output")" \
   -a -n "$(grep -Fx -- "+- [ ] The splits show the pace and the gap" <<< "$output")" \
   -a -n "$(grep -F "Classify the task from it as it is now, which records it: task.sh classify" <<< "$output")" \
@@ -914,7 +921,7 @@ pace_note "The splits show the pace and the gap" 220
 output="$(flow_from claude)"
 status=$?
 expect "A change of its frontmatter stops too, offering a routine task the return to S1 or task.sh ticket" \
-  test "$status" -eq 1 -a -n "$(grep -Fx -- "+estimate: 220" <<< "$output")" \
+  test "$status" -eq 0 -a -n "$(grep -Fx -- "+estimate: 220" <<< "$output")" \
   -a -n "$(grep -F "task.sh back S1 --reason <what changed>. One that keeps the scope" <<< "$output")" \
   -a -z "$(grep -F "back S2" <<< "$output")" -a -n "$(grep -F "task.sh ticket --reason" <<< "$output")"
 pace_note "The splits show the pace and the gap"
@@ -925,8 +932,9 @@ expect "A note changed back passes, and its stop stays on the record" test "$sta
 mv "$NOTE" "$NOTE.moved"
 output="$(flow_from claude)"
 status=$?
-expect "A note gone from its path is warned of, and the run goes on" test "$status" -eq 0 \
-  -a -n "$(grep -F "The ticket's note isn't at $NOTE any more, so this run can't tell whether it changed" <<< "$output")"
+expect "A note gone from its path is warned of, naming the command that points the task at it, and the run goes on" \
+  test "$status" -eq 0 -a -n "$(grep -F "The ticket's note isn't at $NOTE any more, so this run can't tell whether it changed" <<< "$output")" \
+  -a -n "$(grep -F "pointed at with task.sh ticket --path <note> --reason <why>" <<< "$output")"
 output="$(task ticket --reason "A typo")"
 status=$?
 expect "and task.sh ticket says no note is there" test "$status" -eq 1 -a -n "$(grep -F "No note is at $NOTE" <<< "$output")"
@@ -966,6 +974,123 @@ output="$(task run-review)"
 expect "The run's review lists the stops and the changes taken, with their diffs" \
   test -n "$(grep -F "flow.sh stopped at S1: the ticket's note changed ($TASK_DIR/ticket-changes/1.diff)" <<< "$output")" \
   -a -n "$(grep -F "The ticket's note changed, taken at PR by task.sh ticket: Names who the gap is between" <<< "$output")"
+
+# The note is compared before every step: one edited while S7's review runs stops the run once its answer is recorded,
+# before S7 completes, and once the change is taken, the same candidate gets the targeted recheck
+reset
+pace_note "The splits show the pace and the gap"
+cp "$NOTE" "$TMP/edited.md"
+pace_note "The splits show the pace"
+flow_from claude start --model claude-opus-5-5 --effort high --ticket "$NOTE" > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+commit "// the splits"
+task stage S4 completed > /dev/null
+flow_from claude > /dev/null
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+echo "cp '$TMP/edited.md' '$NOTE'" > "$TMP/fake/during"
+output="$(flow_from claude)"
+status=$?
+expect "A note edited during S7's review stops the run at the session's turn, keeping the review's answer" \
+  test "$status" -eq 0 -a "$(state '.stages[6].status')" = "active" \
+  -a "$(state '.stages[6].review.commit')" = "$(git -C "$REPO" rev-parse HEAD)" \
+  -a -n "$(grep -F "The ticket's note changed since the task recorded it: $NOTE" <<< "$output")" \
+  -a -n "$(grep -F "Then run flow.sh again." <<< "$output")"
+rm "$TMP/fake/during"
+task ticket --reason "Names the gap the criterion meant" > /dev/null
+output="$(flow_from claude)"
+status=$?
+expect "Once the change is taken, the same candidate gets the targeted recheck, which completes S7" test "$status" -eq 0 \
+  -a "$(state '.reviews[-1].runs[-1].coverage.scope')" = "targeted" -a "$(state '.stages[6].status')" = "completed" \
+  -a "$(state '.candidates | length')" = "1" -a "$(state '.ticketPending')" = "null"
+# A note moved in the vault is warned of once per run, with the command that points the task at it
+mv "$NOTE" "$TMP/race-pace-done.md"
+task back S4 --reason "Another fix" > /dev/null
+commit "// the pace"
+task stage S4 completed > /dev/null
+output="$(flow_from claude)"
+expect "A note gone from its path is warned of once per run" \
+  test "$(grep -c "The ticket's note isn't at $NOTE any more" <<< "$output")" = "1" -a "$(state '.stages[5].status')" = "active"
+output="$(task ticket --path "$TMP/nowhere.md" --reason "Filed under done")"
+status=$?
+expect "task.sh ticket --path refuses a path with no note" test "$status" -eq 1 \
+  -a -n "$(grep -F "No note is at $TMP/nowhere.md" <<< "$output")" -a "$(state '.ticket')" = "$NOTE"
+sha="$(state '.ticketSha')"
+output="$(task ticket --path "$TMP/race-pace-done.md" --reason "The developer filed it under done")"
+status=$?
+expect "task.sh ticket --path points the task and its reviews at the moved note, recording the move" \
+  test "$status" -eq 0 -a "$(state '.ticket')" = "$TMP/race-pace-done.md" \
+  -a "$(state '.context | join(" ")')" = "$TMP/race-pace-done.md" -a "$(state '.ticketSha')" = "$sha" \
+  -a "$(state '.events[-1] | "\(.event) \(.from) \(.to)"')" = "ticket-move $NOTE $TMP/race-pace-done.md"
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+output="$(flow_from claude)"
+status=$?
+expect "The next run compares the note at its new path, and the review's handoff shows the move" test "$status" -eq 0 \
+  -a -z "$(grep -F "isn't at" <<< "$output")" -a "$(state '.stages[6].status')" = "completed" \
+  -a -n "$(grep -F "The ticket's note moved from $NOTE to $TMP/race-pace-done.md, as the session recorded: The developer filed it under done" "$(state '.reviews[-1].runs[-1].handoff')")"
+output="$(task run-review)"
+expect "and the run's review lists it" \
+  test -n "$(grep -F "The ticket's note moved from $NOTE to $TMP/race-pace-done.md: The developer filed it under done" <<< "$output")"
+NOTE="$TMP/race-pace-done.md"
+# A note back at an earlier version stops with the change from the version the task took, and records it
+pace_note "The splits show the pace, the gap and the lap"
+flow_from claude > /dev/null
+task ticket --reason "Adds the lap the criterion meant" > /dev/null
+pace_note "The splits show the pace and the gap"
+output="$(flow_from claude)"
+expect "A note back at an earlier version stops with the change from the version the task took, recorded again" \
+  test -n "$(grep -Fx -- "-- [ ] The splits show the pace, the gap and the lap" <<< "$output")" \
+  -a -n "$(grep -Fx -- "+- [ ] The splits show the pace and the gap" <<< "$output")" \
+  -a "$(state '[.events[] | select(.event == "ticket-stop")] | length')" = "3"
+
+# The --context files a run is given are kept, with a copy of each, though the run stops on the note or the settings
+printf '# Decision\n\nThe gap is in seconds.\n' > "$TMP/decision.md"
+output="$(flow_from claude --context "$TMP/decision.md")"
+expect "A run that stops on the note keeps its --context, with the task's copy" test $? -eq 0 \
+  -a -n "$(grep -F "The ticket's note changed" <<< "$output")" -a "$(state '[.context[] | select(. == "'"$TMP/decision.md"'")] | length')" = "1" \
+  -a -f "$REPO/.dev/tasks/chore-race-screen/context/$(copy_of "$TMP/decision.md")"
+cp "$TMP/decision.md" "$TMP/decision-2.md"
+output="$(flow_from claude --model claude-opus-4-1 --context "$TMP/decision-2.md")"
+expect "and so does one that stops on the session's settings" test $? -eq 2 \
+  -a "$(state '[.context[] | select(. == "'"$TMP/decision-2.md"'")] | length')" = "1"
+
+# At an active S2, the stop names the return to S1: a return to S2 needs a later stage's result, which S3 has once
+# the design is handed to it
+reset
+NOTE="$TMP/race-pace-01.md"
+pace_note "The splits show the pace"
+flow_from claude start --model claude-opus-5-5 --effort high --ticket "$NOTE" > /dev/null
+task classify design --reason "A new store" > /dev/null
+pace_note "The splits show the pace and the gap"
+output="$(flow_from claude)"
+expect "At an active S2, the note's stop names back S1, not back S2" test $? -eq 0 \
+  -a -n "$(grep -F "task.sh back S1 --reason <what changed>. One that keeps the scope" <<< "$output")" \
+  -a -z "$(grep -F "back S2" <<< "$output")"
+task back S1 --reason "The gap is in scope" > /dev/null
+task classify design --reason "A new store" > /dev/null
+printf '# Design\n' > "$TMP/design.md"
+task design "$TMP/design.md" > /dev/null
+design_answer "[]"
+flow_from claude > /dev/null
+pace_note "The splits show the pace, the gap and the lap"
+output="$(flow_from claude)"
+expect "Once S3 has a result, it offers back S2 too" test $? -eq 0 -a "$(state '.stages[2].status')" = "completed" \
+  -a -n "$(grep -F "or to design it, task.sh back S2 --reason <what changed>" <<< "$output")"
+
+# A ticket's task starts only in its own worktree: merged.sh records its merge there, which the main checkout has none of
+reset
+mkdir -p "$MAIN/Scripts" && cp "$REPO/Scripts/"* "$MAIN/Scripts/" && cp "$REPO/.dev/config.json" "$MAIN/.dev/"
+git -C "$MAIN" checkout --quiet -b chore/in-main
+hook_sees "$MAIN" ./Scripts/flow.sh start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md"
+output="$(cd "$MAIN" && env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" \
+  PATH="$TMP/bin:$PATH" ./Scripts/flow.sh start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" 2>&1)"
+status=$?
+expect "A ticket's start in the main checkout is refused, naming wt.sh new" test "$status" -eq 1 \
+  -a ! -e "$MAIN/.dev/tasks/chore-in-main.json" \
+  -a -n "$(grep -F "This is the main checkout, where a ticket's merge can't be recorded" <<< "$output")" \
+  -a -n "$(grep -F "Make it with ./Scripts/wt.sh new <type>/<slug>" <<< "$output")"
+git -C "$MAIN" checkout --quiet main
+git -C "$MAIN" branch --quiet -D chore/in-main
+rm -rf "$MAIN/Scripts" "$MAIN/.dev/config.json" "$MAIN/.dev/tasks"
 
 # A session with no way to read its effort starts without one, and a later run records the one it read
 reset
