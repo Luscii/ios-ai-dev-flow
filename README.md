@@ -69,7 +69,7 @@ The hooks catch an agent's mistake, not an agent set on getting around them. The
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources; the shims, where `./Scripts/<command>.sh` runs `dev <command>`; the git hooks; and the bash suites in `tests/`.
 - `Templates/`: what a project starts from: its `.dev/config.json`, the thin `Tool/` package, the PR template, the dev-flow block of `AGENTS.md`, Codex's guardrails hook, and Xcode's MCP server for both agents of a project with the `apple` skill set, which install merges among the project's own entries.
 - `Skills/`: the generic skills, in two sets a project's config picks from: `process`, for every project, and `apple`, for an Apple app. They read a project's values through `dev config`, and its specifics from its `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`.
-- `Docs/development-process.md`: every rule of the flow with the reason behind it, which every project links as its own `Docs/development-process.md`.
+- `Docs/development-process.md`: every rule of the flow, then the reference of its commands, refusals and checks, which every project links as its own `Docs/development-process.md`.
 - `Docs/development-flow.html`: the flow explained on one page, with a walk through a ticket's stages. Open it in a browser.
 - A clone of this repository, such as a fork, gives its `.dev/config.json` its own `project.name`: its worktrees' simulators are named after it, so two clones of one name would share them.
 - What `dev install` writes here from this repository's sources, and commits: the shims in `Scripts/`, the `process` skills linked into `.agents/skills` and `.claude/skills` from `Skills/process/`, and the agents' hooks in `.claude/settings.json` and `.codex/config.toml`, which run the main checkout's tool, built from `main`.
@@ -115,7 +115,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 ## Learn more
 
 - [`Docs/development-flow.html`](Docs/development-flow.html): the flow explained, one stage at a time.
-- [`Docs/development-process.md`](Docs/development-process.md): every rule, with the reason behind it.
+- [`Docs/development-process.md`](Docs/development-process.md): every rule, then the reference of each command, refusal and check.
 - [`Docs/development-history.md`](Docs/development-history.md): the dated decisions behind the rules, newest first, which only this repository keeps.
 - [`AGENTS.md`](AGENTS.md): the rules coding agents follow in this repository, with the sections of the block every project's AGENTS.md gets, word for word.
 - [`CHANGELOG.md`](CHANGELOG.md): what each version changed, and how to migrate. What the next version will change waits in [`Changes/`](Changes/), one file per PR.
