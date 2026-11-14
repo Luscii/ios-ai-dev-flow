@@ -187,7 +187,7 @@ struct Setup {
       ? []
       : [
         .link(".dev/framework", target: framework),
-        .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\n"),
+        .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\napproved.log\n"),
         .file("Scripts/dev", content: read("Scripts/dev"), executable: true),
         .file("Scripts/hooks/pre-commit", content: read("Scripts/hooks/pre-commit"), executable: true),
         .file("Scripts/hooks/pre-push", content: read("Scripts/hooks/pre-push"), executable: true),
@@ -1085,7 +1085,7 @@ public enum DoctorCommand {
     }
     let fields = flow.map { "-F \($0.0)=\($0.1)" }
     return
-      "GitHub allows \(off.map(\.2).joined(separator: ", ")) in this repository, where the flow squashes each PR into one commit of its title and description, and deletes its branch. The developer runs: gh api \(host ?? "")-X PATCH repos/\(repo["full_name"].string ?? "{owner}/{repo}") \(fields.joined(separator: " "))"
+      "GitHub allows \(off.map(\.2).joined(separator: ", ")) in this repository, where the flow squashes each PR into one commit of its title and description, and deletes its branch. They're the developer's to decide: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- gh api \(host ?? "")-X PATCH repos/\(repo["full_name"].string ?? "{owner}/{repo}") \(fields.joined(separator: " "))"
   }
 
   /// What .dev/config.json lacks for the flow to run

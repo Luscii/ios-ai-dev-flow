@@ -1,0 +1,430 @@
+import Foundation
+import TaskEngine
+
+// MARK: - ApprovedCommand
+
+/// approved.sh: runs a step that's the developer's on their recorded yes, which the agent asked for in the chat. It
+/// records their words with the command, on the worktree's task or in the main checkout's log, runs the command from
+/// inside the tool, where the agents' hook doesn't stand, and records its exit status. It runs only the steps a yes
+/// can allow, each a closed shape read by its own flags, and refuses any other. Tests: Tests/DevFlowTests/
+/// ApprovedTests.swift and Scripts/tests/test-approved.sh
+public enum ApprovedCommand {
+  // MARK: Public
+
+  public static func run(_ arguments: [String], ctx: Context) throws {
+    if Usage.asked(arguments) {
+      throw Usage.show(usage)
+    }
+    guard arguments.count > 3, arguments[0] == "--reason", arguments[2] == "--" else {
+      throw Failure("Give the developer's words and the step: \(form)")
+    }
+
+    let reason = arguments[1].trimmingCharacters(in: .whitespaces)
+    let words = Array(arguments[3...])
+    guard reason.isEmpty == false else {
+      throw Failure("--reason is the developer's words, and it's empty: \(form)")
+    }
+
+    if let refusal = refusal(of: words, from: ctx.callerDirectory, ctx: ctx) {
+      throw Failure(refusal)
+    }
+
+    // The trace comes before the run, so one stopped midway still leaves it: on the worktree's task, or in the main
+    // checkout's log. One that can't be written stops the run before anything runs
+    let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
+    var id = UUID().uuidString
+    if let task {
+      try task.update { id = $0.approve(reason: reason, command: words) }
+    } else {
+      try log(
+        [
+          "id": .string(id), "event": "run", "reason": .string(reason), "command": .array(words.map(JSON.string)),
+          "folder": .string(ctx.callerDirectory),
+        ],
+        ctx,
+      )
+    }
+
+    // The step, with the terminal's input and output, from the folder it was given in. Neither publish's marker nor
+    // a size approval reaches it but the one its words set
+    var environment = ctx.environment
+    environment[PrePushCommand.marker] = nil
+    environment["PR_SIZE_OVERRIDE"] = nil
+    let status = Shell.stream(["/usr/bin/env"] + words, in: ctx.callerDirectory, environment: environment)
+    do {
+      if let task {
+        try task.update { $0.approved(id: id, status: Int(status)) }
+      } else {
+        try log(["id": .string(id), "event": "exit", "status": .int(Int(status))], ctx)
+      }
+    } catch {
+      Log.warning("The step ran, but its exit status couldn't be recorded on \(id): \(error)")
+    }
+    if status != 0 {
+      throw Exit(status)
+    }
+  }
+
+  // MARK: Internal
+
+  /// A flag of a shape: its spellings, whether it takes a value, and whether it may repeat
+  struct Flag {
+    // MARK: Lifecycle
+
+    init(_ names: String..., valued: Bool = false, repeatable: Bool = false) {
+      self.names = names
+      self.valued = valued
+      self.repeatable = repeatable
+    }
+
+    // MARK: Internal
+
+    let names: [String]
+    let valued: Bool
+    let repeatable: Bool
+  }
+
+  /// Words read by a shape's flags: each flag's uses, by its first spelling, with the value each took, and the
+  /// positionals in order
+  struct Parsed {
+    var uses: [String: [String?]] = [:]
+    var positionals: [String] = []
+  }
+
+  /// Why a step's words don't read
+  struct Refusal: Error {
+    // MARK: Lifecycle
+
+    init(_ message: String) {
+      self.message = message
+    }
+
+    // MARK: Internal
+
+    let message: String
+  }
+
+  static let usage = """
+    Usage: approved.sh --reason "<the developer's words>" -- <step>
+
+    Runs a step that's the developer's, on their yes: ask them in the chat first, and give their words. It records
+    them with the step, on the worktree's task, which the checklist, the reviewer and the PR's report show, or, outside
+    a task, in the main checkout's .dev/approved.log. Then it runs the step and records its exit status. It runs only
+    these steps, and refuses any other:
+      PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh [<commit>]       A size past the limit
+      gh api -X PATCH repos/<owner>/<repo> [-F <key>=<value>]...            The repository's settings
+      gh repo edit [<repo>] --<setting>[=<value>]...                         The repository's settings
+      git [-C <folder>] push <remote> --delete <branch>...                   A branch's removal, not main's
+      gh release create <tag> --verify-tag [<flags>] | gh release delete <tag>  A release of a tag that exists
+    Merging, approving or queuing a PR, opening one, pushing to main, a version's tag and a task's records are no
+    step's. A subagent hands the step back to the session that asked the developer.
+    """
+
+  /// What approved.sh runs, for a refusal of anything else
+  static let steps =
+    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), and a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>). Run any other command yourself, as the hook lets it through, or ask the developer."
+
+  /// Why approved.sh won't run the words, or nil: they match one of the steps a yes allows, read by that step's own
+  /// flags, and name nothing under a task's records, as a word or a joined value
+  static func refusal(of words: [String], from folder: String, ctx: Context) -> String? {
+    let shape: String? =
+      switch words.first ?? "" {
+      case let first where first.hasPrefix("PR_SIZE_OVERRIDE="):
+        size(words, from: folder, home: ctx.home)
+      case "gh":
+        gh(Array(words.dropFirst()))
+      case "git":
+        git(Array(words.dropFirst()), from: folder, ctx: ctx)
+      default:
+        steps
+      }
+    if let shape {
+      return shape
+    }
+    for word in words {
+      let named = [word] + word.split(separator: "=", maxSplits: 1).dropFirst().map(String.init)
+      if named.contains(where: {
+        PreToolUseCommand.checkout(of: PreToolUseCommand.resolve($0, from: folder, home: ctx.home)) != nil
+      }) {
+        return
+          "\(word) names a task's records in .dev/tasks/, which change only through ./Scripts/task.sh and the flow's other scripts: approved.sh names none."
+      }
+    }
+    return nil
+  }
+
+  /// Reads words by a shape's flags, left to right: each word a flag it lists, a valued one taking its value as the
+  /// next word or joined, or a positional. Refused: a word no flag spells, a flag repeated that may not, a value given
+  /// to a flag that takes none, --, short flags run together, and a valued flag left without its value. The hints
+  /// say why a flag a shape leaves out is left out
+  static func parse(_ words: [String], _ flags: [Flag], hints: [String: String] = [:]) -> Result<Parsed, Refusal> {
+    var parsed = Parsed()
+    var index = 0
+    while index < words.count {
+      let word = words[index]
+      let long = word.hasPrefix("--")
+      guard word != "--" else {
+        return .failure(Refusal("-- would read the flags after it as positionals: give the step without it"))
+      }
+      guard long || word.hasPrefix("-") && word.count > 1 else {
+        parsed.positionals.append(word)
+        index += 1
+        continue
+      }
+
+      let name = long ? String(word.prefix { $0 != "=" }) : String(word.prefix(2))
+      let rest =
+        long
+        ? word.dropFirst(name.count).first == "=" ? String(word.dropFirst(name.count + 1)) : nil
+        : word.count > 2 ? String(word.dropFirst(2)) : nil
+      guard let flag = flags.first(where: { $0.names.contains(name) }) else {
+        return .failure(Refusal("\(name) isn't a flag of this step\(hints[name].map { ": \($0)" } ?? "")"))
+      }
+
+      var value = rest
+      if flag.valued, value == nil {
+        guard index + 1 < words.count else {
+          return .failure(Refusal("\(name) takes a value"))
+        }
+
+        index += 1
+        value = words[index]
+      } else if flag.valued == false, rest != nil {
+        return .failure(Refusal(long ? "\(name) takes no value: \(word)" : "\(word) runs short flags together"))
+      }
+      parsed.uses[flag.names[0], default: []].append(value)
+      index += 1
+    }
+    if let flag = flags.first(where: { $0.repeatable == false && (parsed.uses[$0.names[0]]?.count ?? 0) > 1 }) {
+      return .failure(Refusal("\(flag.names[0]) is given more than once"))
+    }
+    return .success(parsed)
+  }
+
+  // MARK: Private
+
+  private static let form = #"approved.sh --reason "<the developer's words>" -- <step>"#
+
+  /// PR_SIZE_OVERRIDE=<their words> <checkout>/Scripts/pr-size.sh [<commit>]: the size check run with the developer's
+  /// approval, which pr-size.sh records on that checkout's task up to its count
+  private static func size(_ words: [String], from folder: String, home: String) -> String? {
+    guard words.count == 2 || words.count == 3, words[0].count > "PR_SIZE_OVERRIDE=".count else {
+      return
+        "A size past the limit is PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh [<commit>], with nothing else: \(steps)"
+    }
+
+    let script = PreToolUseCommand.resolve(words[1], from: folder, home: home)
+    let scripts = (script as NSString).deletingLastPathComponent
+    let checkout = (scripts as NSString).deletingLastPathComponent
+    guard (script as NSString).lastPathComponent == "pr-size.sh", (scripts as NSString).lastPathComponent == "Scripts",
+      FileManager.default.fileExists(atPath: "\(checkout)/\(Project.configFile)")
+    else {
+      return
+        "\(words[1]) isn't a checkout's Scripts/pr-size.sh: a size past the limit runs the size check of the worktree it's for."
+    }
+
+    if words.count == 3, words[2].hasPrefix("-") {
+      return "pr-size.sh takes a commit, not \(words[2])."
+    }
+    return nil
+  }
+
+  /// gh's steps: the repository's settings, through the API or repo edit, and a release of a tag that exists
+  private static func gh(_ words: [String]) -> String? {
+    switch (words.first ?? "", words.dropFirst().first ?? "") {
+    case ("api", _):
+      return settings(Array(words.dropFirst()))
+
+    case ("repo", "edit"):
+      // Every flag of gh repo edit is a setting, each given as --name or --name=value, so no word is a bare value
+      // the reading could take for the repository, which comes first when it's given
+      let rest = Array(words.dropFirst(2))
+      let flags = rest.first.map { $0.hasPrefix("-") } == false ? Array(rest.dropFirst()) : rest
+      guard flags.isEmpty == false, flags.allSatisfy({ $0.hasPrefix("--") && $0 != "--" }) else {
+        return "gh repo edit takes the repository first, when it's given, then each setting as --name or --name=value."
+      }
+
+      return nil
+
+    case ("release", "create"):
+      let hints = [
+        "--target": "it makes the tag at a commit, and a version's tag is merged.sh's, made once on the merge"
+      ]
+      let read = parse(
+        Array(words.dropFirst(2)),
+        [
+          Flag("--verify-tag"), Flag("--title", "-t", valued: true), Flag("--notes", "-n", valued: true),
+          Flag("--notes-file", "-F", valued: true), Flag("--draft", "-d"), Flag("--prerelease", "-p"),
+          Flag("--generate-notes"), Flag("--repo", "-R", valued: true),
+        ],
+        hints: hints,
+      )
+      guard case .success(let parsed) = read else {
+        return refused(read)
+      }
+      guard parsed.uses["--verify-tag"]?.count == 1 else {
+        return
+          "gh release create takes --verify-tag, so gh refuses a tag that doesn't exist: a version's tag is merged.sh's, made once on the merge."
+      }
+      guard parsed.positionals.count == 1 else {
+        return "gh release create takes its tag alone, with no files to upload."
+      }
+
+      return nil
+
+    case ("release", "delete"):
+      let read = parse(
+        Array(words.dropFirst(2)), [Flag("--yes", "-y"), Flag("--repo", "-R", valued: true)],
+        hints: ["--cleanup-tag": "it deletes the tag, which is merged.sh's"],
+      )
+      guard case .success(let parsed) = read else {
+        return refused(read)
+      }
+      guard parsed.positionals.count == 1 else {
+        return "gh release delete takes its tag alone."
+      }
+
+      return nil
+
+    default:
+      return steps
+    }
+  }
+
+  /// gh api's step: a PATCH of exactly repos/<owner>/<repo>, its fields all in the words
+  private static func settings(_ words: [String]) -> String? {
+    let read = parse(
+      words,
+      [
+        Flag("-X", "--method", valued: true), Flag("-f", "--raw-field", valued: true, repeatable: true),
+        Flag("-F", "--field", valued: true, repeatable: true), Flag("--hostname", valued: true),
+      ],
+      hints: [
+        "--input": "its payload is a file, which approved.sh can't read", "-H": "a header changes the request",
+        "--header": "a header changes the request",
+      ],
+    )
+    guard case .success(let parsed) = read else {
+      return refused(read)
+    }
+    guard let methods = parsed.uses["-X"], methods.count == 1, methods[0]?.uppercased() == "PATCH",
+      parsed.positionals.count == 1, parsed.positionals[0].wholeMatch(of: /\/?repos\/[^\/]+\/[^\/]+/) != nil
+    else {
+      return
+        "approved.sh's API step is the repository's settings: gh api -X PATCH repos/<owner>/<repo> -F <key>=<value>..."
+    }
+
+    let fields = (parsed.uses["-f"] ?? []) + (parsed.uses["-F"] ?? [])
+    if let field = fields.first(where: { $0?.contains("=") != true }) {
+      return "\(field ?? "") isn't a field: give each as <key>=<value>."
+    }
+    if let field = (parsed.uses["-F"] ?? []).compactMap(\.self).first(where: {
+      $0.split(separator: "=", maxSplits: 1).last?.hasPrefix("@") == true
+    }) {
+      return "\(field) reads its value from a file, which approved.sh can't read: give the value in the words."
+    }
+    return nil
+  }
+
+  /// git's step: removing branches from one of the repository's remotes, by name, none of them main or a tag. The
+  /// pre-push hook still runs, and lets a deletion through
+  private static func git(_ words: [String], from start: String, ctx: Context) -> String? {
+    // -C <folder> is git's only global option here, before push
+    var words = words
+    var folder = start
+    if words.first == "-C", words.count > 1 {
+      folder = PreToolUseCommand.resolve(words[1], from: start, home: ctx.home)
+      words.removeFirst(2)
+    }
+    guard words.first == "push" else {
+      return steps
+    }
+
+    let read = parse(
+      Array(words.dropFirst()), [Flag("--delete", "-d"), Flag("--quiet", "-q")],
+      hints: [
+        "--no-verify": "it skips the git hooks", "--tags": "a version's tag is merged.sh's",
+        "--follow-tags": "a version's tag is merged.sh's", "--all": "main changes only through a merged PR",
+        "--mirror": "main changes only through a merged PR",
+        "--receive-pack": "it runs a program of its own", "--exec": "it runs a program of its own",
+      ],
+    )
+    guard case .success(let parsed) = read else {
+      return refused(read)
+    }
+    guard parsed.positionals.count >= 2 else {
+      return "Give the remote and each branch: git push <remote> --delete <branch>..."
+    }
+
+    let remote = parsed.positionals[0]
+    let remotes = ctx.git(["remote"], in: folder)?.split(separator: "\n").map(String.init) ?? []
+    guard remotes.contains(remote) else {
+      return "\(remote) isn't one of the repository's remotes: approved.sh pushes to a remote by its name."
+    }
+
+    let deleting = parsed.uses["--delete"] != nil
+    for refspec in parsed.positionals.dropFirst() {
+      var branch = refspec
+      if deleting == false {
+        guard branch.hasPrefix(":") else {
+          return
+            "A branch push is publish.sh's, after its gate: approved.sh only removes a branch, with --delete or :<branch>."
+        }
+
+        branch.removeFirst()
+      }
+      if branch.hasPrefix("refs/heads/") {
+        branch.removeFirst("refs/heads/".count)
+      } else if branch.hasPrefix("refs/") {
+        return "\(refspec) isn't a branch: approved.sh only removes branches."
+      }
+      guard branch.isEmpty == false, branch.contains(where: { "*:+".contains($0) }) == false else {
+        return "\(refspec) isn't a branch's name: approved.sh removes each branch by its name."
+      }
+      guard ["main", "master", "HEAD"].contains(branch) == false else {
+        return "\(branch) changes only through a merged PR."
+      }
+
+      if ctx.git(["show-ref", "--verify", "--quiet", "refs/tags/\(branch)"], in: folder) != nil {
+        return "\(branch) is a tag, and a version's tag is merged.sh's, made once on the merge."
+      }
+    }
+    return nil
+  }
+
+  private static func refused(_ read: Result<Parsed, Refusal>) -> String? {
+    guard case .failure(let refusal) = read else {
+      return nil
+    }
+
+    return refusal.message.hasSuffix(".") ? refusal.message : "\(refusal.message)."
+  }
+
+  /// Adds one line to the main checkout's log of approved steps, in one write under the log's lock, so the lines of
+  /// runs in every worktree never mix: the main checkout is the parent of git's common directory
+  private static func log(_ entry: [String: JSON], _ ctx: Context) throws {
+    guard let common = ctx.git(["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
+      throw Failure("This checkout isn't in a git repository, so approved.sh can't find the main checkout's log")
+    }
+
+    let folder = "\((common as NSString).deletingLastPathComponent)/\(Project.folder)"
+    let path = "\(folder)/approved.log"
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    let file = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+    guard file >= 0 else {
+      throw Failure("Couldn't open \(path)")
+    }
+
+    defer { close(file) }
+    guard flock(file, LOCK_EX) == 0 else {
+      throw Failure("Couldn't lock \(path)")
+    }
+
+    var entry = entry
+    entry["at"] = .string(Shell.now())
+    let line = Array("\(TaskCommand.compact(.object(entry)))\n".utf8)
+    guard line.withUnsafeBytes({ write(file, $0.baseAddress, $0.count) }) == line.count else {
+      throw Failure("Couldn't write \(path)")
+    }
+  }
+}

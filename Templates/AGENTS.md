@@ -42,6 +42,13 @@ The hard rules:
 - Ask the developer each decision that's theirs as a question with two to four
   options, the recommended first (Claude's `AskUserQuestion`), that stands on its
   own, since the dialog may hide the chat.
+- The developer steps in only to answer your questions, make their decisions, and
+  review and merge the PR at the end, besides a computer's one-time setup and
+  `/compact` after a merge. Never hand them a command to run. A step that's theirs,
+  a size past the limit, the repository's settings, a branch's removal or a release,
+  is a question, and on their yes run it yourself with `./Scripts/approved.sh --reason
+  "<their words>" -- <step>`, which records their words and runs only those steps. A
+  subagent hands such a step back to the session.
 - Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a
   call that changes files: a shell's directory may not carry over to the next call.
   Write a commit message of several lines to a file in the session's scratchpad and
@@ -68,9 +75,10 @@ The hard rules:
   work in the same area rather than leaving small tickets small. A PR can land up
   to {{limit}}, the hard limit. Over {{target}} before any code, or heading past {{limit}}, stop and
   propose a split. Don't squeeze code to fit a number. Past the limit, only the
-  developer approves the size: they run `PR_SIZE_OVERRIDE="<reason>" <worktree>/Scripts/pr-size.sh`
-  themselves, by the worktree's path, which the task records, and its checks and pushes
-  pass up to that count. The agents' hook denies the variable in a command.
+  developer approves the size: ask them, and on their yes run `./Scripts/approved.sh
+  --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh` in
+  the worktree, which the task records, and its checks and pushes pass up to that count.
+  The agents' hook denies the variable in a command of your own.
 - The generic skills and `Docs/development-process.md` are dev-flow's, linked by
   `dev install` through `.dev/framework`: never edit them here, since a change to
   one is a dev-flow PR. This project's own specifics for a skill go in

@@ -61,6 +61,16 @@ public enum PreToolUseCommand {
       )
     }
 
+    // approved.sh runs a step on the developer's yes, which only the session that asked them heard: a subagent's or
+    // an in-process teammate's call, which its input names by agent_id, hands the step back to the session
+    if call?["agent_id"].string.map({ $0.isEmpty == false }) == true,
+      ShellCommands(command).commands.contains(where: { approved($0) != nil })
+    {
+      throw denied(
+        "approved.sh runs only in the session that asked the developer, which heard their yes: hand the step back to it.",
+        command,
+      )
+    }
     // Codex's input, which names its turn, gives its session's folder, not the workdir its shell call may run in
     if let reason = denial(of: command, cwd: cwd, home: ctx.home, elsewhere: call?["turn_id"].string != nil) {
       throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
@@ -99,7 +109,11 @@ public enum PreToolUseCommand {
     }
     if let reason = shell.commands
       .lazy
-      .compactMap({ denial(of: $0, in: command, folders: folders, home: home) })
+      .compactMap({ words in
+        // approved.sh's own call: the words after it are its step, which it reads itself, by stricter rules, so the
+        // rules here read only what leads to it
+        denial(of: approved(words).map { Array(words[...$0]) } ?? words, in: command, folders: folders, home: home)
+      })
       .first
     {
       return reason
@@ -249,6 +263,17 @@ public enum PreToolUseCommand {
     return starts
   }
 
+  /// Where approved.sh is the program a simple command runs, by any path or as dev approved, or nil
+  static func approved(_ words: [String]) -> Int? {
+    let runs = executed(words)
+    guard runs < words.count else {
+      return nil
+    }
+
+    let name = (words[runs] as NSString).lastPathComponent
+    return name == "approved.sh" || name == "dev" && words.dropFirst(runs + 1).first == "approved" ? runs : nil
+  }
+
   /// The index of the word a simple command runs, past the reserved words and the assignments that lead it and the
   /// wrappers that run a program they're given: env, sudo, nohup, exec and a shell given a script, each with its own
   /// arguments. Its count when none is left
@@ -291,6 +316,22 @@ public enum PreToolUseCommand {
     .replacing(/\/{2,}/, with: "/")
   }
 
+  /// The checkout whose task's record a resolved path is, under its .dev/tasks/ or that folder itself, or nil. A
+  /// folder that exists without a .dev/config.json, such as a fixture's, is no checkout. One that doesn't exist yet
+  /// can't be told apart, so it counts, as the hook fails closed
+  static func checkout(of path: String) -> String? {
+    guard
+      let range = path.range(of: "/\(Task.folder)/")
+        ?? (path.hasSuffix("/\(Task.folder)") ? path.range(of: "/\(Task.folder)", options: .backwards) : nil)
+    else {
+      return nil
+    }
+
+    let checkout = String(path[..<range.lowerBound])
+    return FileManager.default.fileExists(atPath: "\(checkout)/\(Project.configFile)")
+      || FileManager.default.fileExists(atPath: checkout) == false ? checkout : nil
+  }
+
   // MARK: Private
 
   /// The words that can lead a simple command before its assignments and its name, time's -p among them
@@ -317,7 +358,7 @@ public enum PreToolUseCommand {
 
   /// Why an agent's removal of a task's records is denied, which no script makes
   private static let removal =
-    "Removing a task's records in .dev/tasks/, its reviews and approvals among them, is the developer's, in their own terminal: ask them. An rm there, an mv out of it and git clean with -x or -X remove them; git clean without -x and -X keeps them."
+    "Removing a task's records in .dev/tasks/, its reviews and approvals among them, is no agent's: merged.sh removes them with the worktree. An rm there, an mv out of it and git clean with -x or -X remove them; git clean without -x and -X keeps them. A task whose records must go sooner is a case the flow's scripts miss: note it with ./Scripts/task.sh note, and ask the developer."
 
   /// What a denial of a record whose checkout doesn't exist adds, since the hook can't tell a fixture's from it
   private static let unplaced =
@@ -341,7 +382,7 @@ public enum PreToolUseCommand {
     let reads = runs < words.count && readers.contains((words[runs] as NSString).lastPathComponent)
     if names.contains("PR_SIZE_OVERRIDE") {
       return
-        "Only the developer sets PR_SIZE_OVERRIDE, in a size check they run themselves, which records their approval on the task up to its count: show them the count and propose a split, or give them the command to run, PR_SIZE_OVERRIDE=\"<reason>\" ./Scripts/pr-size.sh."
+        "A size past the limit is the developer's to approve: show them the count, and propose a split or ask for their yes. On their yes, run the size check with their words, ./Scripts/approved.sh --reason \"<their words>\" -- PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh, which records their approval on the task up to its count."
     }
     if names.contains(PrePushCommand.marker) {
       return
@@ -354,6 +395,15 @@ public enum PreToolUseCommand {
           continue
         }
 
+        // The repository's settings are the developer's to decide, as they decided on 2026-11-14: a change of them
+        // runs through approved.sh, on their yes
+        if words[pr] == "api" && Self.writesSettings(Array(words[(pr + 1)...]))
+          || words[pr] == "repo"
+            && subcommand(after: pr, in: words, valued: ["-R", "--repo"]).map({ words[$0] }) == "edit"
+        {
+          return
+            "The repository's settings are the developer's to decide: ask them, and on their yes run the change with ./Scripts/approved.sh --reason \"<their words>\" -- <the command>, which records their words. Read the settings with gh api repos/<owner>/<repo> or gh repo view."
+        }
         if words[pr] == "api", Self.movesThroughAPI(Array(words[(pr + 1)...])) {
           return
             "Through gh api too, only the developer merges, approves or queues a PR, only publish.sh opens one, and no agent writes a branch, main or master included, or a tag: stop at S9 and tell the developer it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>. A comment or a reply passes whatever it names, and so does a review's body= text."
@@ -363,7 +413,7 @@ public enum PreToolUseCommand {
           ["create", "new", "delete"].contains(words[action])
         {
           return
-            "A release's tag is merged.sh's, on the merge of a release's PR, or the developer's: ask them. Read a release with gh release view or gh release list."
+            "A version's tag is merged.sh's, made once on the merge of a release's PR. A GitHub release of a tag that exists is the developer's to decide: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- gh release create <tag> --verify-tag …, or gh release delete <tag>. Read a release with gh release view or gh release list."
         }
         guard words[pr] == "pr", let action = subcommand(after: pr, in: words, valued: ["-R", "--repo"]) else {
           continue
@@ -414,7 +464,7 @@ public enum PreToolUseCommand {
         // the developer's, as they decided on 2026-11-13
         if words[action] == "push" {
           return
-            "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh a release's tag, both from inside the tool. Open or update the PR with ./Scripts/publish.sh, and leave any other push to the developer."
+            "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh a release's tag, both from inside the tool. Open or update the PR with ./Scripts/publish.sh. A branch's removal is the developer's to decide: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> --delete <branch>."
         }
         let options = Array(words[(action + 1)...].prefix { $0 != "--" })
         // git takes an unambiguous prefix of a long option, so --no-veri is --no-verify
@@ -593,12 +643,24 @@ public enum PreToolUseCommand {
     // A ref's or a release's write names its ref only in its payload, which may be a file
     let moves =
       /merge|approve|enqueue|createpullrequest|createcommitonbranch|(create|update|delete)ref|refs\/(heads|tags)\/|\/git\/refs|branches\/|\/contents\/|(^|\/)repos\/[^\/]+\/[^\/]+\/(pulls\/?$|releases(\/|$))/
-    // A body field, in any spelling of the field options: body=…, -fbody=…, -Fbody=…, --field=body=…
-    let body = /^(-[a-z]*f|--(raw-)?field=)?body=/
+    // A field, in any spelling of the field options, after one or joined to it (-fkey=…, -Fkey=…, --field=key=…), is
+    // read by its value, as gh sends it: a key such as allow_merge_commit names no merge, while a value, such as a
+    // GraphQL query's mutation, still does. A body field passes whatever it names
+    let read = lowered.indices.compactMap { index -> String? in
+      let word = lowered[index]
+      let after = index > 0 && lowered[index - 1].wholeMatch(of: /-[a-z]*f|--(raw-)?field/) != nil
+      guard let field = after ? word : word.wholeMatch(of: /(-[a-z]*?f|--(raw-)?field=)(.+)/).map({ String($0.3) })
+      else {
+        return word
+      }
+
+      let parts = field.split(separator: "=", maxSplits: 1)
+      return parts.count < 2 ? field : parts[0] == "body" ? nil : String(parts[1])
+    }
     guard
       lowered.contains(where: { $0.wholeMatch(of: /\/?repos\/[^?#]+\/(comments(\/\d+)?|replies)\/?/) != nil })
         == false,
-      lowered.contains(where: { $0.contains(body) == false && $0.contains(moves) })
+      read.contains(where: { $0.contains(moves) })
     else {
       return false
     }
@@ -607,6 +669,29 @@ public enum PreToolUseCommand {
       word == "graphql" || word.hasSuffix("/graphql") || word.hasPrefix("--method") || word.hasPrefix("--field")
         || word.hasPrefix("--raw-field") || word.hasPrefix("--input")
         || word.hasPrefix("-") && word.hasPrefix("--") == false && word.dropFirst().contains { "xf".contains($0) }
+    }
+  }
+
+  /// Whether gh api's arguments change the repository's settings: a write, by a method other than GET or by a field
+  /// or an input in any spelling, to exactly repos/<owner>/<repo>
+  private static func writesSettings(_ arguments: [String]) -> Bool {
+    guard arguments.contains(where: { $0.wholeMatch(of: /\/?repos\/[^\/?#]+\/[^\/?#]+\/?/) != nil }) else {
+      return false
+    }
+
+    return arguments.indices.contains { index in
+      let word = arguments[index]
+      let method =
+        ["-X", "--method"].contains(word)
+        ? arguments.dropFirst(index + 1).first
+        : word.hasPrefix("--method=")
+          ? String(word.dropFirst(9))
+          : word.hasPrefix("-X") ? String(word.dropFirst(2)) : nil
+      if let method {
+        return method.uppercased() != "GET"
+      }
+      return word.hasPrefix("--field") || word.hasPrefix("--raw-field") || word.hasPrefix("--input")
+        || word.hasPrefix("-") && word.hasPrefix("--") == false && word.dropFirst().contains { "fF".contains($0) }
     }
   }
 
@@ -637,22 +722,6 @@ public enum PreToolUseCommand {
     }
 
     return checkouts.contains { FileManager.default.fileExists(atPath: $0) } ? reason : "\(reason) \(unplaced)"
-  }
-
-  /// The checkout whose task's record a resolved path is, under its .dev/tasks/ or that folder itself, or nil. A
-  /// folder that exists without a .dev/config.json, such as a fixture's, is no checkout. One that doesn't exist yet
-  /// can't be told apart, so it counts, as the hook fails closed
-  private static func checkout(of path: String) -> String? {
-    guard
-      let range = path.range(of: "/\(Task.folder)/")
-        ?? (path.hasSuffix("/\(Task.folder)") ? path.range(of: "/\(Task.folder)", options: .backwards) : nil)
-    else {
-      return nil
-    }
-
-    let checkout = String(path[..<range.lowerBound])
-    return FileManager.default.fileExists(atPath: "\(checkout)/\(Project.configFile)")
-      || FileManager.default.fileExists(atPath: checkout) == false ? checkout : nil
   }
 
   /// Whether a short option is among the words, alone or run together with others as getopt reads them: up to

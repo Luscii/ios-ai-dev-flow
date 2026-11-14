@@ -78,7 +78,7 @@ check "Claude's gh pr merge is denied, with the guard's name" 2 \
 check "Codex's gh pr merge is denied" 2 "Only the developer merges a PR" codex "gh pr merge 13"
 check "an approval is denied" 2 "Only the developer approves a PR" codex "gh pr review 13 --approve"
 check "a PR outside publish is denied" 2 "A PR opens through ./Scripts/publish.sh" claude "gh pr create --fill"
-check "the size override is denied" 2 "Only the developer sets PR_SIZE_OVERRIDE" \
+check "the size override is denied" 2 "A size past the limit is the developer's to approve" \
   claude 'PR_SIZE_OVERRIDE="approved" ./Scripts/publish.sh --title T'
 check "--no-verify is denied" 2 "--no-verify is the developer's way around the git hooks" codex "git commit --no-verify -m x"
 check "and on a merge, which skips pre-merge-commit" 2 "--no-verify is the developer's" claude "git merge --no-verify feat/x"
@@ -275,7 +275,7 @@ check "a .dev/tasks with no config beside it is no task's, such as a fixture's" 
 check "one whose folder doesn't exist yet counts, saying how a fixture's is made" 2 \
   "for a fixture's, make the folder first in a call of its own, then name it by its path written out" \
   claude "mkdir -p $TMP/new-fixture/.dev/tasks && echo '{}' > $TMP/new-fixture/.dev/tasks/state.json"
-check "time -p before a guarded assignment is read as the shell does" 2 "Only the developer sets PR_SIZE_OVERRIDE" \
+check "time -p before a guarded assignment is read as the shell does" 2 "A size past the limit is the developer's to approve" \
   codex "time -p PR_SIZE_OVERRIDE=approved ./Scripts/pr-size.sh"
 check "and an assignment before a cd" 2 "$records" claude "CDPATH= cd .dev/tasks && echo '{}' > chore-x.json"
 check "arithmetic's << is a shift, not a heredoc" 0 - claude '(( n = 1 << 3 )); git status'
@@ -316,7 +316,7 @@ for write in "gh api repos/{owner}/{repo}/pulls -f title=T -f head=fix/x -f base
   check "gh api that could open a PR, write a branch or a tag, or queue a merge is denied: $write" 2 \
     "only publish.sh opens one, and no agent writes a branch, main or master included, or a tag" codex "$write"
 done
-check "a release, which creates its tag, is denied" 2 "A release's tag is merged.sh's" claude "gh release create v2"
+check "a release, which creates its tag, is denied" 2 "A version's tag is merged.sh's" claude "gh release create v2"
 for comment in "gh api repos/o/r/issues/70/comments -f body='Rebased; it merges cleanly now'" \
   "gh api repos/o/r/pulls/70/comments/99/replies -f body='Fixed: merged.sh now tags the merge'" \
   "gh api repos/o/r/pulls/1/reviews -f event=COMMENT -f body='Please approve after CI passes'" \

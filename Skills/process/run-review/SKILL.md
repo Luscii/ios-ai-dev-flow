@@ -55,7 +55,7 @@ With findings, ask the developer which to log, as one question whose options are
 
 Write each finding the developer chose as a ticket in the backlog that owns it, with `status: needs-triage`, which no agent starts:
 
-- **dev-flow's**: the folder `./Scripts/config.sh frameworkVault` prints. When it exits 1, this computer names none: write the ticket in the project's backlog, marked as dev-flow's, and tell the developer that `DEV_FLOW_FRAMEWORK_VAULT` in `~/.config/dev-flow/settings` names dev-flow's folder.
+- **dev-flow's**: the folder `./Scripts/config.sh frameworkVault` prints. When it exits 1, this computer names none. Ask the developer for the folder of dev-flow's notes, write `DEV_FLOW_FRAMEWORK_VAULT=<that folder>` in `~/.config/dev-flow/settings` yourself, and write the ticket there. If this computer has no folder of dev-flow's notes, write the ticket in the project's backlog, marked as dev-flow's.
 - **The project's**: the folder `./Scripts/config.sh vault` prints.
 
 The note goes in that folder's `issues/`, named as its other tickets are, `<folder>-NN-<slug>.md` with the next number, where `<folder>` is the folder's last component. Filenames must be unique across the vault, since wikilinks resolve by name.
