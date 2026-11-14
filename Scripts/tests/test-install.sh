@@ -188,7 +188,7 @@ expect "The block has the Apple rules, since the project's skills list apple, an
   && grep -qF "results S8 reads: check (\`./Scripts/check.sh\`), build (\`./Scripts/build.sh\`), test (\`./Scripts/test.sh\`)." "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 expect "The runtime state, the framework link and the clone's vault file are ignored" \
-  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env")" ] \
+  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env\napproved.log")" ] \
   && git -C "$PROJECT" check-ignore --quiet .dev/.env'
 
 # A second run changes nothing
@@ -818,7 +818,7 @@ output="$(dev_pinned doctor)"
 status=$?
 expect "doctor warns of GitHub settings that allow a merge the flow doesn't make, with the command for the repository it read, and passes" '[ "$status" -eq 0 ] \
   && grep -qF "GitHub allows merge commits, a squash commit'"'"'s title other than the PR'"'"'s in this repository" <<< "$output" \
-  && grep -qF "The developer runs: gh api --hostname github.example.com -X PATCH repos/summit/app -F allow_merge_commit=false -F allow_rebase_merge=false -F allow_squash_merge=true -F squash_merge_commit_title=PR_TITLE -F squash_merge_commit_message=PR_BODY -F delete_branch_on_merge=true" <<< "$output"'
+  && grep -qF "They'"'"'re the developer'"'"'s to decide: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- gh api --hostname github.example.com -X PATCH repos/summit/app -F allow_merge_commit=false -F allow_rebase_merge=false -F allow_squash_merge=true -F squash_merge_commit_title=PR_TITLE -F squash_merge_commit_message=PR_BODY -F delete_branch_on_merge=true" <<< "$output"'
 printf '{"allow_merge_commit": false, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
   > "$TMP/cli/gh.api"
 output="$(dev_pinned doctor)"

@@ -1,0 +1,123 @@
+@testable import DevFlow
+import Foundation
+import Testing
+
+/// What approved.sh runs and refuses: the steps a developer's yes allows, each read by its own flags, and nothing
+/// that names a task's records. The command itself, with its records and its runs, is in Scripts/tests/
+/// test-approved.sh
+struct ApprovedTests {
+  // MARK: Internal
+
+  @Test(arguments: [
+    "PR_SIZE_OVERRIDE=\"One PR, the developer's choice\" ./Scripts/pr-size.sh",
+    "PR_SIZE_OVERRIDE=yes Scripts/pr-size.sh HEAD",
+    "gh api -X PATCH repos/o/r -F allow_merge_commit=false -F squash_merge_commit_title=PR_TITLE",
+    "gh api --method=PATCH /repos/o/r -f description=x --hostname github.example.com",
+    "gh api -XPATCH repos/o/r --field=delete_branch_on_merge=true",
+    "gh repo edit --enable-merge-commit=false --delete-branch-on-merge",
+    "gh repo edit o/r --description=x",
+    "gh release create v9 --verify-tag --title T --notes n",
+    "gh release create v9 -t T --verify-tag -d",
+    "gh release delete v9 --yes",
+    "git push origin --delete feat/old",
+    "git push -d origin feat/a feat/b",
+    "git push origin :feat/old",
+    "git -C . push origin --delete refs/heads/feat/old",
+    // A branch named like a tag, which runs as refs/heads/<name>, so the tag stays
+    "git push origin --delete v9",
+  ])
+  func `a step a yes allows runs`(step: String) {
+    #expect(refusal(step) == nil)
+  }
+
+  @Test(arguments: [
+    // Any other program, wrapper or assignment
+    "rm -rf .dev", "env git push origin --delete x", "bash -c 'git push origin --delete x'",
+    "DEV_FLOW_PUBLISH=1 git push origin --delete x", "GIT_CONFIG_KEY_0=core.hooksPath git push origin --delete x",
+    "python3 -c 'import os'",
+    // git: only push, a deletion, to a remote by its name, of a branch that's neither main nor a tag
+    "git -c 'alias.x=!gh pr merge 1' x", "git diff --output=.dev/tasks/feat-test.json",
+    "git -c core.hooksPath=/dev/null push origin --delete x", "git push origin HEAD", "git push origin feat/x",
+    "git push origin --delete main", "git push origin :master", "git push --tags origin",
+    "git push origin --delete 'feat/*'", "git push https://example.com/r.git --delete x",
+    "git push --receive-pack=sh origin --delete x", "git push --no-verify origin --delete x", "git push -dq origin x",
+    "git push origin --delete x --force", "git push origin --delete refs/tags/v9", "git push origin", "git clean -fdx",
+    "git worktree remove ../x",
+    // gh: the repository's settings, and a release of a tag that exists
+    "gh pr merge 1", "gh pr review 1 --approve", "gh pr create", "gh alias set x 'pr merge'",
+    "gh api -X PATCH repos/o/r/contents/x -f content=x", "gh api graphql -f query='mutation { x }'",
+    "gh api -X PATCH repos/o/r --input settings.json", "gh api -X PATCH repos/o/r -F a=@file",
+    "gh api -X PATCH repos/o/r -H 'X-HTTP-Method-Override: DELETE'", "gh api -X PATCH -X DELETE repos/o/r",
+    "gh api -X DELETE repos/o/r", "gh api repos/o/r", "gh api -X PATCH repos/o/r -f nofield", "gh repo edit",
+    "gh repo edit --description x", "gh repo delete o/r --yes", "gh release create v9",
+    "gh release create v9 --verify-tag --verify-tag=false", "gh release create v9 --verify-tag=true",
+    "gh release create v9 --verify-tag --verify-tag", "gh release create v9 -t --verify-tag",
+    "gh release create v9 -- --verify-tag", "gh release create v9 --verify-tag --target main",
+    "gh release create v9 --verify-tag ./asset.zip", "gh release delete v9 --cleanup-tag",
+    // A size past the limit: its variable first, then the checkout's own script, and nothing else
+    "PR_SIZE_OVERRIDE= ./Scripts/pr-size.sh", "PR_SIZE_OVERRIDE=x ./Scripts/publish.sh",
+    "PR_SIZE_OVERRIDE=x ./pr-size.sh",
+    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --help", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh HEAD extra",
+    // A word that names a task's records, alone or joined
+    "gh release create v9 --verify-tag -F .dev/tasks/feat-test.json",
+    "gh release create v9 --verify-tag --notes-file=.dev/tasks/feat-test.json",
+  ])
+  func `any other step is refused before it runs`(step: String) {
+    #expect(refusal(step) != nil)
+  }
+
+  @Test func `each refusal says why, and whose the move is`() {
+    #expect(refusal("rm -rf .dev")?.hasPrefix("approved.sh runs only the steps a developer's yes allows") == true)
+    #expect(refusal("git push origin --delete main")?.contains("only through a merged PR") == true)
+    #expect(refusal("git push origin --delete refs/tags/v9")?.contains("isn't a branch") == true)
+    #expect(refusal("git push --tags origin")?.contains("a version's tag is merged.sh's") == true)
+    #expect(refusal("git push origin HEAD")?.contains("publish.sh's") == true)
+    #expect(refusal("git push --no-verify origin --delete x")?.contains("it skips the git hooks") == true)
+    #expect(refusal("gh release create v9 --verify-tag --target main")?.contains("merged.sh's") == true)
+    #expect(refusal("gh release create v9 --verify-tag=false")?.contains("--verify-tag takes no value") == true)
+    #expect(refusal("gh release create v9 -t --verify-tag")?.contains("takes --verify-tag") == true)
+    #expect(refusal("gh api -X PATCH repos/o/r --input f")?.contains("can't read") == true)
+    #expect(
+      refusal("gh release create v9 --verify-tag -F .dev/tasks/feat-test.json")?.contains("a task's records") == true
+    )
+  }
+
+  @Test func `a branch's removal runs as refs/heads, so a tag of its name on the remote never goes`() {
+    #expect(
+      step("git push origin --delete feat/old v9") == [
+        "git", "push", "origin", "--delete", "refs/heads/feat/old", "refs/heads/v9",
+      ]
+    )
+    #expect(
+      step("git -C . push -d origin refs/heads/feat/old") == [
+        "git", "-C", ".", "push", "-d", "origin", "refs/heads/feat/old",
+      ]
+    )
+    #expect(step("git push origin :feat/old") == ["git", "push", "origin", ":refs/heads/feat/old"])
+    #expect(step("gh repo edit --enable-squash-merge") == ["gh", "repo", "edit", "--enable-squash-merge"])
+    #expect(step("git push origin --delete main") == nil)
+  }
+
+  // MARK: Private
+
+  /// A checkout with a remote, origin, and a tag, v9, whose Scripts/pr-size.sh is its size check
+  private let fixture: Fixture = {
+    let fixture = Fixture()
+    fixture.write("Scripts/pr-size.sh", "")
+    fixture.repository()
+    fixture.git(["remote", "add", "origin", "https://example.com/r.git"])
+    fixture.git(["tag", "v9"])
+    return fixture
+  }()
+
+  /// Why approved.sh refuses the step, written as a shell gives its words
+  private func refusal(_ step: String) -> String? {
+    ApprovedCommand.refusal(of: ShellCommands(step).commands.first ?? [], from: fixture.root, ctx: fixture.context)
+  }
+
+  /// The words approved.sh runs for the step, or nil when it refuses it
+  private func step(_ step: String) -> [String]? {
+    try? ApprovedCommand.checked(ShellCommands(step).commands.first ?? [], from: fixture.root, ctx: fixture.context)
+      .get()
+  }
+}

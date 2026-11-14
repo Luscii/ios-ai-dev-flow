@@ -78,6 +78,13 @@ hard rules:
 - Ask the developer each decision that's theirs as a question with two to four
   options, the recommended first (Claude's `AskUserQuestion`), that stands on its
   own, since the dialog may hide the chat.
+- The developer steps in only to answer your questions, make their decisions, and
+  review and merge the PR at the end, besides a computer's one-time setup and
+  `/compact` after a merge. Never hand them a command to run. A step that's theirs,
+  a size past the limit, the repository's settings, a branch's removal or a release,
+  is a question, and on their yes run it yourself with `./Scripts/approved.sh --reason
+  "<their words>" -- <step>`, which records their words and runs only those steps. A
+  subagent hands such a step back to the session.
 - Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a
   call that changes files: a shell's directory may not carry over to the next call.
   Write a commit message of several lines to a file in the session's scratchpad and
@@ -102,9 +109,10 @@ hard rules:
   ticket is one PR, estimated at 150–300 counted
   lines, up to 500, the hard limit. Over 300 before any code, or heading past 500,
   stop and propose a split. Past the limit, only the developer approves the size:
-  they run `PR_SIZE_OVERRIDE="<reason>" <worktree>/Scripts/pr-size.sh` themselves, by
-  the worktree's path, which the task records, and its checks and pushes pass up to
-  that count. The agents' hook denies the variable in a command.
+  ask them, and on their yes run `./Scripts/approved.sh --reason "<their words>" --
+  PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh` in the worktree, which the
+  task records, and its checks and pushes pass up to that count. The agents' hook
+  denies the variable in a command of your own.
 - Nothing here is visual but the flow page, `Docs/development-flow.html`, and no
   candidate takes captures: it's recorded with `task.sh candidate --no-ui --reason
   <why>`, and the reviewer judges the code, the suites and the docs. A candidate
@@ -209,6 +217,7 @@ swift test                   # Run the Swift suites; the S5 check
 bash Scripts/tests/test-names.sh  # The names check; the S5 check right after format, so a name it refuses fails in seconds
 ./Scripts/lint.sh            # SwiftLint on .swiftlint.yml; the S5 check after format
 ./Scripts/pr-size.sh         # Added lines of logic and infrastructure vs the 300-line target (fails above 500); the S5 check after lint
+./Scripts/approved.sh        # Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release
 ./Scripts/flow.sh            # Advance this worktree's task through its stages, with its reviews
 ./Scripts/task.sh            # A task's checklist, checks, candidate, findings and decisions
 ./Scripts/review.sh          # Have the task's reviewer check its design or candidate (flow.sh runs it)

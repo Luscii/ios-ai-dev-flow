@@ -409,6 +409,35 @@ extension TaskState {
     record(event: ["event": "size", "count": .int(count), "reason": .string(reason)])
   }
 
+  // MARK: approved
+
+  /// Records a step the developer said yes to in the chat, before approved.sh runs it: their words, the command, and
+  /// the stage active at the start, under an id that the run's status completes, so two runs never trade theirs
+  public mutating func approve(reason: String, command: [String]) -> String {
+    let id = "A\(json["approved"].elements.count + 1)"
+    json["approved"].append([
+      "id": .string(id), "reason": .string(reason), "command": .array(command.map(JSON.string)),
+      "stage": stages.first { $0["status"].string == "active" }?["id"] ?? .null, "at": .string(now), "status": .null,
+    ])
+    record(event: ["event": "approved", "id": .string(id), "reason": .string(reason)])
+    return id
+  }
+
+  /// Completes an approved step with its command's exit status
+  public mutating func approved(id: String, status: Int) {
+    json["approved"] = .array(
+      json["approved"].elements.map { step in
+        guard step["id"].string == id else {
+          return step
+        }
+
+        var step = step
+        step["status"] = .int(status)
+        return step
+      }
+    )
+  }
+
   // MARK: back
 
   /// Returns to an earlier stage, invalidating the later results. `by` is "developer" for the change they asked for

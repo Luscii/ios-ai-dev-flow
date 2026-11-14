@@ -253,6 +253,11 @@ public struct TaskState {
     json["sizeApprovals"].elements.last ?? .null
   }
 
+  /// The steps approved.sh ran on the developer's yes, each with their words, the command, its stage and its status
+  public var approvedSteps: [JSON] {
+    json["approved"].elements
+  }
+
   // MARK: Settings
 
   /// The family a model belongs to, by its prefix

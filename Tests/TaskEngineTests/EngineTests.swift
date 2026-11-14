@@ -865,6 +865,41 @@ struct SizeApprovalTests {
       )
     )
   }
+
+  @Test func `each approved step keeps its id, its stage, and its own status, whichever run ends first`() throws {
+    var state = try started()
+    let first = state.approve(reason: "Yes, remove it", command: ["git", "push", "origin", "--delete", "feat/old"])
+    let second = state.approve(reason: "Yes, squash only", command: ["gh", "repo", "edit", "--enable-squash-merge"])
+    state.approved(id: second, status: 0)
+    state.approved(id: first, status: 1)
+    #expect(first == "A1" && second == "A2")
+    #expect(
+      state.approvedSteps == [
+        [
+          "id": "A1", "reason": "Yes, remove it", "command": ["git", "push", "origin", "--delete", "feat/old"],
+          "stage": "S1", "at": "2026-10-26T10:00:00Z", "status": 1,
+        ],
+        [
+          "id": "A2", "reason": "Yes, squash only", "command": ["gh", "repo", "edit", "--enable-squash-merge"],
+          "stage": "S1", "at": "2026-10-26T10:00:00Z", "status": 0,
+        ],
+      ]
+    )
+    #expect(
+      state.json["events"].elements.last == [
+        "event": "approved", "id": "A2", "reason": "Yes, squash only", "at": "2026-10-26T10:00:00Z",
+      ]
+    )
+    #expect(
+      state.show().contains(
+        "Ran on the developer's yes at S1: `git push origin --delete feat/old`, exit 1: Yes, remove it"
+      )
+    )
+    #expect(
+      TaskState.approvedLine(["stage": "S4", "command": ["gh", "repo", "edit"], "reason": "Yes", "status": .null])
+        == "Ran on the developer's yes at S4: `gh repo edit`, no exit status recorded: Yes"
+    )
+  }
 }
 
 // MARK: - Design route

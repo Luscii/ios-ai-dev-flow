@@ -778,7 +778,8 @@ BEFORE="$(git -C "$REPO" rev-parse HEAD)"
 for i in $(seq 1 600); do echo "let split$i = $i"; done > "$REPO/Splits.swift"
 to_s8 "[]" "[]" --no-ui
 refused "A candidate past the limit isn't published without the developer's approval" \
-  'PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh' --title "Publish the review package" --body "$TMP/template.md"
+  './Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh' \
+  --title "Publish the review package" --body "$TMP/template.md"
 expect "and nothing changes in the task" test "$(state '(.stages[] | select(.id == "PR")) | .status')" = "pending" \
   -a "$(state '.sizeApprovals // [] | length')" = "0"
 output="$(cd "$REPO" && env PR_SIZE_OVERRIDE="One PR, by the developer's choice" ./Scripts/pr-size.sh 2>&1)"

@@ -59,6 +59,12 @@ public enum Tool {
       name: "pr-size", summary: "Added lines of logic and infrastructure vs the size target (fails above the limit)",
       run: PRSizeCommand.run,
     ),
+    Command(
+      name: "approved",
+      summary:
+        "Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release",
+      run: ApprovedCommand.run,
+    ),
     Command(name: "pre-commit", summary: "The pre-commit hook: no commit on main", run: PreCommitCommand.run),
     Command(
       name: "pre-push", summary: "The pre-push hook: no push to main, a branch pushed only by publish, the size limit",

@@ -450,6 +450,11 @@ public enum PublishCommand {
         "",
       ]
     }
+    // Each step approved.sh ran on the developer's yes, which their review sees as the reviewer did
+    let ran = "Ran on the developer's yes"
+    for step in state.approvedSteps {
+      lines += ["**\(ran)**\(sentence(String(TaskState.approvedLine(step).dropFirst(ran.count))))", ""]
+    }
     lines += ["**Timings**: \(timings).", ""]
     let reviewer = "\(who["model"].string ?? "") at \(who["effort"].string ?? "")"
     if let reason = who["reason"].string {

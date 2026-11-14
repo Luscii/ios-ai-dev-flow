@@ -1,6 +1,15 @@
 import Foundation
 
 extension TaskState {
+  /// A step approved.sh ran on the developer's yes, as the checklist and the PR's report give it: its stage, the
+  /// command, its exit status, and the developer's words
+  public static func approvedLine(_ step: JSON) -> String {
+    let command = step["command"].elements.compactMap(\.string).joined(separator: " ")
+    let status = step["status"].int.map { "exit \($0)" } ?? "no exit status recorded"
+    return
+      "Ran on the developer's yes at \(step["stage"].string ?? "no stage"): `\(command)`, \(status): \(step["reason"].string ?? "")"
+  }
+
   /// The checklist: one line per stage, [x] completed, [>] active, [-] skipped, [!] blocked, [ ] pending, with
   /// who works it, and the findings with what became of each
   public func show() -> String {
@@ -43,6 +52,7 @@ extension TaskState {
         "Size: past the \(sizeApproval["limit"].int ?? 0)-line limit, approved by the developer up to \(sizeApproval["count"].int ?? 0) counted lines: \(sizeApproval["reason"].string ?? "")"
       )
     }
+    lines += approvedSteps.map(Self.approvedLine)
     if json["directed"] != .null {
       lines.append(
         "Next candidate: the change the developer asked for, exactly as asked, which passes S7 without a review: \(json["directed"]["reason"].string ?? "")"

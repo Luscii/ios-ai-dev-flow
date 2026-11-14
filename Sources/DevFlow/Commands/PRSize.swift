@@ -133,9 +133,11 @@ public enum PRSizeCommand {
         "PR size: \(summary), over the \(limit)-line limit\(approved > 0 ? " and past the \(approved) lines the developer approved" : "")"
       )
       Log.info(
-        "Split the work into more PRs, or ask the developer: only they approve a size past the limit, in a size check they run themselves, which the worktree's task records for its later checks and pushes:"
+        "Split the work into more PRs, or ask the developer whether to approve this size. On their yes, run the size check with their words, which the worktree's task records for its later checks and pushes:"
       )
-      Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" ./Scripts/pr-size.sh")
+      Log.info(
+        #"  ./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh"#
+      )
       Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
       throw Exit(1)
     }
@@ -224,9 +226,9 @@ public enum PRSizeCommand {
       -h, --help    Show this help message
 
     Environment:
-      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of a count past the limit, in a run of
-                                   theirs, which the worktree's task records: its later size checks
-                                   and pushes pass up to that count
+      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of a count past the limit, their words, which
+                                   an agent gives through approved.sh on their yes and the worktree's
+                                   task records: its later size checks and pushes pass up to that count
       DEBUG=1                      List the count per file
     """
 

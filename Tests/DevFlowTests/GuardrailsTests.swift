@@ -195,6 +195,31 @@ struct GuardrailsTests {
     // time -p before a guarded assignment
     "time -p PR_SIZE_OVERRIDE=approved ./Scripts/pr-size.sh",
     "time -p DEV_FLOW_PUBLISH=1 ./Scripts/publish.sh",
+    // The repository's settings, the developer's to decide, in each spelling of a write
+    "gh api -X PATCH repos/o/r -F allow_merge_commit=false -F delete_branch_on_merge=true",
+    "gh api --method=PATCH /repos/o/r -f description=x",
+    "gh api repos/o/r -F private=false",
+    "gh api -X DELETE repos/o/r",
+    "gh repo edit --visibility public --accept-visibility-change-consequences",
+    "gh api -X PATCH 'repos/o/r?per_page=1' -F private=false",
+    "gh api -X PATCH https://api.github.com/repos/o/r -F private=false",
+    "gh api --method PATCH https://ghe.example.com/api/v3/repos/o/r/ -f description=x",
+    "gh api -X PATCH '/repos/o/r#settings' -F private=false",
+    // gh reads each valued option's value as that option's, so a method-looking value is no method
+    "gh api -X PATCH repos/o/r -F private=false --template --method=GET",
+    "gh api -X PATCH repos/o/r -F private=false --template -XGET",
+    "gh api -X PATCH repos/o/r -F private=false -t --method=GET",
+    "gh api -X PATCH repos/o/r -F private=false --jq --method=GET",
+    "gh api -X PATCH repos/o/r -F private=false -H --method=GET",
+    "gh api repos/o/r -F private=false --unknown --method=GET",
+    "gh -R o/r repo edit --enable-merge-commit=false",
+    // approved.sh's call is read up to its program: what leads to it, and the commands around it
+    "PR_SIZE_OVERRIDE=x ./Scripts/approved.sh --reason yes -- gh repo edit --x",
+    "./Scripts/approved.sh --reason yes -- gh repo edit --x && git push origin HEAD",
+    "bash -c './Scripts/approved.sh --reason yes -- git push origin --delete x'",
+    // A field read by its value still names a move: a GraphQL mutation, and a merge's own endpoint
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api -X PUT repos/o/r/pulls/1/merge -f merge_method=squash",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -289,6 +314,19 @@ struct GuardrailsTests {
     "gh release view v1",
     "gh release list --limit 5",
     "gh release download v1 -p '*.zip'",
+    // approved.sh's own call, whose step it reads itself, by stricter rules
+    "./Scripts/approved.sh --reason \"Yes, remove it\" -- git push origin --delete feat/old",
+    "/tmp/w/Scripts/approved.sh --reason yes -- PR_SIZE_OVERRIDE=\"One PR\" ./Scripts/pr-size.sh",
+    "./Scripts/dev approved --reason yes -- gh api -X PATCH repos/o/r -F allow_merge_commit=false",
+    // A read of the settings, and a field whose key alone names a move
+    "gh api repos/o/r --jq .allow_merge_commit",
+    "gh api -X GET repos/o/r -f per_page=1",
+    "gh api --method=GET repos/o/r --raw-field per_page=1",
+    "gh api -XGET https://api.github.com/repos/o/r -F per_page=1",
+    "gh api -X GET repos/o/r --template '{{.name}}' --paginate",
+    "gh api -X PATCH repos/o/r --method GET -f per_page=1",
+    "gh repo view o/r --json mergeCommitAllowed",
+    "gh api repos/o/r/labels -f approve_color=00ff00 -f name=ready",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
@@ -321,7 +359,22 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: "gh pr merge 1")?.hasPrefix("Only the developer merges a PR") == true)
     #expect(PreToolUseCommand.denial(of: "gh pr review 1 -a")?.hasPrefix("Only the developer approves") == true)
     #expect(PreToolUseCommand.denial(of: "gh pr create")?.contains("./Scripts/publish.sh") == true)
-    #expect(PreToolUseCommand.denial(of: "PR_SIZE_OVERRIDE=x git push")?.contains("the developer sets") == true)
+    #expect(
+      PreToolUseCommand.denial(of: "PR_SIZE_OVERRIDE=x git push")?.contains(
+        "./Scripts/approved.sh --reason \"<their words>\" -- PR_SIZE_OVERRIDE="
+      ) == true
+    )
+    #expect(
+      PreToolUseCommand.denial(of: "gh api -X PATCH repos/o/r -F allow_merge_commit=false")?.hasPrefix(
+        "The repository's settings are the developer's to decide"
+      ) == true
+    )
+    #expect(
+      PreToolUseCommand.denial(of: "git push origin --delete feat/old")?.contains(
+        "-- git push <remote> --delete <branch>"
+      )
+        == true
+    )
     #expect(PreToolUseCommand.denial(of: "DEV_FLOW_PUBLISH=1 git push")?.contains("publish.sh's own") == true)
     #expect(
       PreToolUseCommand.denial(of: "git commit --no-verify -m x")?.hasPrefix("--no-verify is the developer's") == true
@@ -345,7 +398,7 @@ struct GuardrailsTests {
       )
         == true
     )
-    #expect(PreToolUseCommand.denial(of: "gh release create v2")?.hasPrefix("A release's tag is merged.sh's") == true)
+    #expect(PreToolUseCommand.denial(of: "gh release create v2")?.hasPrefix("A version's tag is merged.sh's") == true)
     #expect(
       PreToolUseCommand.denial(of: "git config core.hooksPath x")?.hasPrefix("core.hooksPath is where git runs") == true
     )
