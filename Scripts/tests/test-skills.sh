@@ -1,8 +1,9 @@
 #!/bin/bash
 # Regression tests for the generic skills and the process doc: the two sets hold the skills they name, each
-# skill is named after its folder and reads the project's notes for it, none carries a project's values or one
-# app architecture's names, one outside its set is named with what to do without it, and every link in them
-# resolves from a project that dev install set up on them
+# skill is named after its folder and reads the project's notes for it, its frontmatter is plain YAML with a short
+# description, none names RocketSim, carries a project's values or one app architecture's names, one outside its
+# set is named with what to do without it, and every link in them resolves from a project that dev install set up
+# on them
 #
 # Usage: ./Scripts/tests/test-skills.sh
 
@@ -61,6 +62,61 @@ for skill in "$REPO"/Skills/*/*/; do
   grep -qF ".dev/skills/$name.md" "$file" || output+="$name: doesn't read .dev/skills/$name.md"$'\n'
 done
 expect "each skill is named after its folder and reads its notes" '[ -z "$output" ]'
+
+# frontmatter <folder of sets>: names each skill whose frontmatter isn't plain YAML, which every loader reads the
+# same: lines of a key and a plain value between two --- lines, with a description that's a sentence of at most
+# 480 characters, since every session carries it on every turn. A quoted value, an indicator first, ": " or " #"
+# inside, or ":" last isn't plain, and a strict loader refuses it or reads it otherwise while Claude Code's takes
+# it. Exits 1 when it names one
+frontmatter() {
+  python3 -I - "$1" <<'PY'
+import glob, os, re, sys
+
+# A plain value: printable, with no space, quote or indicator first, no ": " or " #" inside, and no space or ":"
+# last
+printable = re.compile(r"[^\x00-\x1f\x7f-\x9f  ﻿￾￿]*")
+plain = re.compile(r"[^ \"'#:?,\[\]{}&*!|>%@`-](?:(?!: | #).)*(?<![ :])")
+problems = []
+for path in sorted(glob.glob(os.path.join(sys.argv[1], "*", "*", "SKILL.md"))):
+    skill = os.path.relpath(os.path.dirname(path), sys.argv[1])
+    lines = open(path, encoding="utf-8").read().split("\n")
+    if lines[0] != "---" or "---" not in lines[1:]:
+        problems.append(f"{skill}: its frontmatter isn't between two --- lines")
+        continue
+    keys = []
+    for line in lines[1:lines.index("---", 1)]:
+        key, _, value = line.partition(": ")
+        if not re.fullmatch(r"[a-z][a-z-]*", key) or not printable.fullmatch(value) or not plain.fullmatch(value):
+            problems.append(f"{skill}: its {key} line isn't a key with a plain YAML value")
+        elif key in keys:
+            problems.append(f"{skill}: its {key} is given twice")
+        elif key == "description" and not re.fullmatch(r".* .*\.", value):
+            problems.append(f"{skill}: its description isn't a sentence ending in a period, which YAML reads only as text")
+        elif key == "description" and len(value) > 480:
+            problems.append(f"{skill}: its description has {len(value)} characters, past 480")
+        keys.append(key)
+print("\n".join(problems))
+sys.exit(1 if problems else 0)
+PY
+}
+output="$(frontmatter "$REPO/Skills" 2>&1)"
+status=$?
+expect "each skill's frontmatter is plain YAML, with a description of at most 480 characters" \
+  '[ "$status" -eq 0 ] && [ -z "$output" ]'
+
+# The check refuses a quote left open and a frontmatter with no closing line, which a strict loader refuses too
+mkdir -p "$TMP/skills/set/open-quote" "$TMP/skills/set/no-end"
+printf -- '---\nname: open-quote\ndescription: "Opens a quote it never closes.\n---\n' > "$TMP/skills/set/open-quote/SKILL.md"
+printf -- '---\nname: no-end\ndescription: Never closes its frontmatter.\n' > "$TMP/skills/set/no-end/SKILL.md"
+output="$(frontmatter "$TMP/skills" 2>&1)"
+status=$?
+expect "the frontmatter check refuses a quote left open, and a frontmatter left open" \
+  '[ "$status" -eq 1 ] && grep -q "^set/open-quote: its description line" <<< "$output" \
+  && grep -q "^set/no-end: its frontmatter" <<< "$output"'
+
+# No skill names RocketSim, which the flow no longer uses
+output="$(grep -rn -i 'rocketsim' "$REPO/Skills")"
+expect "no skill names RocketSim" '[ -z "$output" ]'
 
 # The text every project gets: the skills, the process doc, and the AGENTS.md block's templates
 shared=("$REPO/Skills" "$REPO/Docs/development-process.md" "$REPO/Templates/AGENTS.md" "$REPO/Templates/AGENTS-apple.md")
