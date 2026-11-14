@@ -3,10 +3,10 @@ import Foundation
 /// changes.sh: the changelog's entries waiting for a release, one file per PR in Changes/, named after its branch,
 /// so that no PR's merge makes another conflict. A file's first line names its kind, "Kind: patch", "Kind: minor"
 /// or "Kind: major", by the changelog's rule. Its entry for the changelog follows, and under "## History", its
-/// dated entries for the process doc's History. release gathers them: it names the version from the largest kind,
-/// writes the entries under it in CHANGELOG.md in the order their PRs merged into origin/main, with their migrations
-/// after them under the version's "### Migration", puts the History
-/// entries at the top of the doc's, newest first, and deletes the files. Only the framework's own checkout keeps
+/// dated entries for the History, Docs/development-history.md. release gathers them: it names the version from the
+/// largest kind, writes the entries under it in CHANGELOG.md in the order their PRs merged into origin/main, with
+/// their migrations after them under the version's "### Migration", puts the History
+/// entries at the top of the History's, newest first, and deletes the files. Only the framework's own checkout keeps
 /// them, and task.sh candidate requires a branch's there. See "Releases" in Docs/development-process.md.
 /// Tests: ChangesTests, Scripts/tests/test-changes.sh and test-task.sh
 public enum ChangesCommand {
@@ -75,25 +75,25 @@ public enum ChangesCommand {
       throw Failure("CHANGELOG.md names no version to release after (a \"## <major>.<minor>.<patch>\" heading)")
     }
 
-    let docPath = "\(ctx.root)/Docs/development-process.md"
-    let doc = (try? String(contentsOfFile: docPath, encoding: .utf8)) ?? ""
+    let historyPath = "\(ctx.root)/\(history)"
+    let historyText = try? String(contentsOfFile: historyPath, encoding: .utf8)
     let merged = zip(files, changes).sorted { order[$0.0, default: 0] < order[$1.0, default: 0] }.map(\.1)
     let blocks = merged.enumerated().flatMap { merge, change in
       change.history.enumerated().map { Block(dated: $1, merge: merge, index: $0) }
     }
-    guard blocks.isEmpty || historyHeading(in: doc) != nil else {
-      throw Failure("Docs/development-process.md has no \"## History\" heading to put the History entries under")
+    guard blocks.isEmpty || historyText != nil else {
+      throw Failure("\(history) is missing, so the History entries have no file to go in")
     }
 
     let version = next(after: last, kind: changes.map(\.kind).max() ?? .patch)
     try released(changelog, version: version, entries: merged.map(\.entry))
       .write(toFile: changelogPath, atomically: true, encoding: .utf8)
-    if blocks.isEmpty == false {
+    if blocks.isEmpty == false, let historyText {
       do {
-        try historied(doc, blocks: blocks).write(toFile: docPath, atomically: true, encoding: .utf8)
+        try historied(historyText, blocks: blocks).write(toFile: historyPath, atomically: true, encoding: .utf8)
       } catch {
         throw Failure(
-          "CHANGELOG.md has \(version)'s entries, but Docs/development-process.md couldn't be written: \(error.localizedDescription). Restore both before running this again: git checkout -- CHANGELOG.md Docs/development-process.md"
+          "CHANGELOG.md has \(version)'s entries, but \(history) couldn't be written: \(error.localizedDescription). Restore both before running this again: git checkout -- CHANGELOG.md \(history)"
         )
       }
     }
@@ -126,13 +126,13 @@ public enum ChangesCommand {
     }
   }
 
-  /// A dated entry of the process doc's History: its date, and its text, continuation lines included
+  /// A dated entry of the History: its date, and its text, continuation lines included
   struct Dated: Equatable {
     let date: String
     let text: String
   }
 
-  /// A file's kind, its entry for the changelog, and its dated entries for the process doc's History
+  /// A file's kind, its entry for the changelog, and its dated entries for the History
   struct Change: Equatable {
     let kind: Kind
     let entry: String
@@ -186,6 +186,9 @@ public enum ChangesCommand {
   /// The folder of the files waiting for a release
   static let folder = "Changes"
 
+  /// The History, the dated decisions behind the process doc's rules, which only the framework's checkout keeps
+  static let history = "Docs/development-history.md"
+
   /// The pages that describe the flow to its readers, which a change every project sees updates with it
   static let pages = ["README.md", "Docs/development-flow.html"]
 
@@ -196,7 +199,7 @@ public enum ChangesCommand {
     Their rules are in AGENTS.md and Docs/development-process.md's Releases.
 
     Commands:
-      release  Gather the files into the next version on the release's branch: CHANGELOG.md, the doc's History, the files deleted
+      release  Gather the files into the next version on the release's branch: CHANGELOG.md, Docs/development-history.md, the files deleted
     """
 
   /// The file a branch adds: its name with "-" for "/"
@@ -283,21 +286,16 @@ public enum ChangesCommand {
     return (kept, migrations)
   }
 
-  /// The doc with the entries first in its History: newest first, a later merge first on the same date, then in
-  /// their file's order, and a blank line after them, as the doc groups each release's
-  static func historied(_ doc: String, blocks: [Block]) -> String {
-    guard let heading = historyHeading(in: doc) else {
-      return doc
-    }
-
+  /// The History with the entries first, before its newest: newest first, a later merge first on the same date,
+  /// then in their file's order, and a blank line after them, as it groups each release's
+  static func historied(_ history: String, blocks: [Block]) -> String {
     let sorted = blocks.sorted { ($0.dated.date, $0.merge, $1.index) > ($1.dated.date, $1.merge, $0.index) }
     let text = sorted.map(\.dated.text).joined(separator: "\n") + "\n\n"
-    let end = doc[heading.upperBound...].firstRange(of: #/^## /#.anchorsMatchLineEndings())?.lowerBound ?? doc.endIndex
-    let at = doc[heading.upperBound..<end].firstRange(of: #/^- /#.anchorsMatchLineEndings())?.lowerBound ?? end
+    let at = history.firstRange(of: #/^- /#.anchorsMatchLineEndings())?.lowerBound ?? history.endIndex
     // A blank line before them too, where the text before has none
-    let before = doc[..<at]
+    let before = history[..<at]
     let gap = before.hasSuffix("\n\n") ? "" : before.hasSuffix("\n") ? "\n" : "\n\n"
-    var historied = doc
+    var historied = history
     historied.insert(contentsOf: gap + text, at: at)
     return historied
   }
@@ -393,12 +391,5 @@ public enum ChangesCommand {
         "This branch adds its changelog entry, a change every project sees, and changes neither \(names), which describe the flow. Update what they say of what it changed, or say why neither describes it: task.sh candidate --no-pages-reason <why>"
       )
     }
-  }
-
-  // MARK: Private
-
-  /// The History's heading line in the doc
-  private static func historyHeading(in doc: String) -> Range<String.Index>? {
-    doc.firstRange(of: #/^## History[ \t\r]*\n/#.anchorsMatchLineEndings())
   }
 }

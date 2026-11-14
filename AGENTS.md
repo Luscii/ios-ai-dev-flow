@@ -38,7 +38,7 @@ is in the `specs/` of the vault folder `./Scripts/config.sh vault` prints.
 
 ## Development Process
 
-Trunk-based: `main` is always releasable, and every tag is a version a project pins. The rules under the next three headings, and the first under After the merge, are the ones every project's block gives, as `Templates/AGENTS.md` writes them at a size target of 300 and a limit of 500: `test-install.sh` checks they match. `Docs/development-process.md` has each one's details and reasons, with the dated decisions behind them in its History.
+Trunk-based: `main` is always releasable, and every tag is a version a project pins. The rules under the next three headings, and the first under After the merge, are the ones every project's block gives, as `Templates/AGENTS.md` writes them at a size target of 300 and a limit of 500: `test-install.sh` checks they match. `Docs/development-process.md` has each one's details and reasons, and `Docs/development-history.md` the dated decisions behind them.
 
 ### Starting a ticket
 
@@ -85,7 +85,7 @@ Trunk-based: `main` is always releasable, and every tag is a version a project p
 - Every change a project will see goes in its PR's own file, `Changes/<branch, with - for />.md`, never in `CHANGELOG.md`. A PR that replaces what an unreleased entry says edits that entry.
   - Its first line is its kind: `Kind: patch` for a fix that changes no contract; `Kind: minor` for a stricter gate, or an optional config key whose absence keeps the old behavior; `Kind: major` for a change a project must migrate: a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill.
   - Its bullets follow, one of them `- Migration: …`, or `- Migration: none.` when a project has nothing to do. A major change's gives the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
-  - A dated decision goes under a `## History` line, as `- **YYYY-MM-DD**: <the decision>`.
+  - A dated decision goes under a `## History` line, as `- **YYYY-MM-DD**: <the decision>`, which the release moves to `Docs/development-history.md`.
   - `task.sh candidate` refuses a branch that adds no file, unless `--no-changelog-reason <why>`, and one that adds it while changing neither `README.md` nor the flow page, unless `--no-pages-reason <why>`: update what they say of the change.
 - A release's PR runs `./Scripts/changes.sh release` on its branch, then writes the version's intro under its heading in `CHANGELOG.md` and pins the version in `Templates/Tool/Package.swift`. Between the release's candidate and its merge, the developer merges no other PR. If one merges anyway, go back to S4: revert the release's commits, merge `origin/main`, run `changes.sh release` again, and write the intro and the pin again. A release runs no S11–S12: `merged.sh` tags its merge, and its run is reviewed at the merge, as a ticket's is.
 

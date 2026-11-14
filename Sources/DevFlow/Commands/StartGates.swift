@@ -5,7 +5,7 @@ import TaskEngine
 /// whose CLI runs the session's shell, and, for a ticket, a reviewer this computer can run, a linked worktree whose
 /// branch is named `<type>/<kebab-slug>`, fresh from origin/main, with the files the config syncs, and Xcode's
 /// permission for the main checkout when the project's agents use Xcode's MCP server. `wt new` makes such a
-/// worktree. See "Handoffs" in Docs/development-process.md.
+/// worktree. See "What the start refuses" in Docs/development-process.md.
 enum StartGates {
   // MARK: Internal
 

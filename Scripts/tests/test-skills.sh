@@ -65,9 +65,10 @@ expect "each skill is named after its folder and reads its notes" '[ -z "$output
 # The text every project gets: the skills, the process doc, and the AGENTS.md block's templates
 shared=("$REPO/Skills" "$REPO/Docs/development-process.md" "$REPO/Templates/AGENTS.md" "$REPO/Templates/AGENTS-apple.md")
 
-# No project's values: its bundle ids, its vault folder, its checkout, its simulators, its PRs. The doc's
+# No project's values: its bundle ids, its vault folder, its checkout, its simulators, its PRs. dev-flow's own
 # History included, since its decisions are told without the project they were made in
-output="$(grep -rn -i -E 'Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]' "${shared[@]}")"
+history="$REPO/Docs/development-history.md"
+output="$(grep -rn -i -E 'Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]' "${shared[@]}" "$history")"
 expect "no skill, nothing in the doc and nothing in the block names a project's values" '[ -z "$output" ]'
 
 # No app architecture's names, since each project keeps the skills of its own: the Kits, their tests, the types
@@ -76,7 +77,7 @@ kits='(Analytics|Bootstrap|Config|Container|Design|ErrorTracker|FeatureFlag|Loca
 types='AppInitializer|DataStoring|DesignAnimation|DevelopmentFlag|EmptyStateView|LocalDataStore|Registrable|ServiceContainer'
 rules='data_store_outside_services|explicit_kit_import_access|model_context_outside_data_store|service_container_in_tests|singleton_outside_container'
 ids='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
-output="$(grep -rn -E "\b($kits)(Tests)?\b|\b($types)\b|$rules|$ids" "${shared[@]}")"
+output="$(grep -rn -E "\b($kits)(Tests)?\b|\b($types)\b|$rules|$ids" "${shared[@]}" "$history")"
 expect "no skill, nothing in the doc and nothing in the block names one app architecture's Kits, types or lint rules, or a device's id" \
   '[ -z "$output" ]'
 
@@ -111,6 +112,49 @@ expect "a skill names one outside its set only with what to do without it" '[ -z
 output="$(grep -n -w -E '300|500' "$REPO/Templates/AGENTS.md" "$REPO/Templates/pull_request_template.md"
   grep -n -E '\./Scripts/(run|check|build|test)\.sh|validate-ui' "$REPO/Templates/pull_request_template.md")"
 expect "The AGENTS.md block and the PR template give no size or app command of their own" '[ -z "$output" ]'
+
+# Every part of the doc that dev-flow's code, its messages, the README, the templates and the skills cite, wherever
+# a comment or a message wraps it: a section or a phrase by name ("Task progress" in Docs/development-process.md,
+# Docs/development-process.md's Releases, or its Task progress ("Recording a merge")) is a heading of the doc or in
+# one of its bold leads, and an anchor (development-process.md#task-progress) is a heading's
+output="$(python3 -I - "$REPO" <<'PY'
+import os, re, sys
+
+root = sys.argv[1]
+doc = open(os.path.join(root, "Docs/development-process.md"), encoding="utf-8").read()
+headings = set(re.findall(r"^#+ (.+?)\s*$", doc, flags=re.M))
+slugs = {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in headings}
+bold = [b.lower() for b in re.findall(r"\*\*(.+?)\*\*", doc)]
+d = re.escape("Docs/development-process.md")
+cites = [
+    rf'\\?"([^"\\]+)\\?" in \[?`?{d}',
+    rf"(?:{d}`?|the process doc)'s ([A-Z][\w' ]*?)(?= \(|[.,;:]|$)",
+    rf"{d}`?'s [A-Z][\w' ]*? \(\"([^\"]+)\"\)",
+    rf'{d}`? \("([^"]+)"',
+    r"the (S\d checklist) in " + d,
+]
+paths = [os.path.join(root, name) for name in ("README.md", "AGENTS.md", "Docs/development-flow.html")]
+for top in ("Sources", "Templates", "Skills", "Scripts"):
+    for folder, _, names in os.walk(os.path.join(root, top)):
+        if "tests" not in os.path.relpath(folder, root).split(os.sep):
+            paths += [os.path.join(folder, name) for name in names]
+for path in sorted(paths):
+    try:
+        text = open(path, encoding="utf-8").read()
+    except (UnicodeDecodeError, OSError):
+        continue
+    name = os.path.relpath(path, root)
+    # As a reader takes a comment or a message that wraps: one line, with no comment markers or indent
+    flat = re.sub(r"\s*\n\s*(?:///?|#)?\s*", " ", text)
+    for cited in sorted({c for pattern in cites for c in re.findall(pattern, flat)} - headings):
+        if not any(cited.lower() in b for b in bold):
+            print(f'{name}: "{cited}" is no heading or bold lead of the doc')
+    for anchor in sorted(set(re.findall(r"development-process\.md#([\w-]+)", text)) - slugs):
+        print(f"{name}: #{anchor} is no heading of the doc")
+PY
+)"
+expect "every section, phrase and anchor dev-flow's code, messages, README, templates and skills cite is in the doc" \
+  '[ -z "$output" ]'
 
 # A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a
 # project with its own vision and AGENTS.md, set up on it by install
