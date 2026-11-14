@@ -205,6 +205,13 @@ struct GuardrailsTests {
     "gh api -X PATCH https://api.github.com/repos/o/r -F private=false",
     "gh api --method PATCH https://ghe.example.com/api/v3/repos/o/r/ -f description=x",
     "gh api -X PATCH '/repos/o/r#settings' -F private=false",
+    // gh reads each valued option's value as that option's, so a method-looking value is no method
+    "gh api -X PATCH repos/o/r -F private=false --template --method=GET",
+    "gh api -X PATCH repos/o/r -F private=false --template -XGET",
+    "gh api -X PATCH repos/o/r -F private=false -t --method=GET",
+    "gh api -X PATCH repos/o/r -F private=false --jq --method=GET",
+    "gh api -X PATCH repos/o/r -F private=false -H --method=GET",
+    "gh api repos/o/r -F private=false --unknown --method=GET",
     "gh -R o/r repo edit --enable-merge-commit=false",
     // approved.sh's call is read up to its program: what leads to it, and the commands around it
     "PR_SIZE_OVERRIDE=x ./Scripts/approved.sh --reason yes -- gh repo edit --x",
@@ -316,6 +323,8 @@ struct GuardrailsTests {
     "gh api -X GET repos/o/r -f per_page=1",
     "gh api --method=GET repos/o/r --raw-field per_page=1",
     "gh api -XGET https://api.github.com/repos/o/r -F per_page=1",
+    "gh api -X GET repos/o/r --template '{{.name}}' --paginate",
+    "gh api -X PATCH repos/o/r --method GET -f per_page=1",
     "gh repo view o/r --json mergeCommitAllowed",
     "gh api repos/o/r/labels -f approve_color=00ff00 -f name=ready",
   ])

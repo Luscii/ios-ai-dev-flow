@@ -673,27 +673,55 @@ public enum PreToolUseCommand {
   }
 
   /// Whether gh api's arguments change the repository's settings: a write to exactly repos/<owner>/<repo>, however
-  /// its endpoint is spelled. A method given decides, so a GET is a read whatever fields it sends as its query;
-  /// without one, a field or an input in any spelling makes gh send a POST
+  /// its endpoint is spelled. They're read as gh reads them, each valued option taking its value, as the next word
+  /// or joined, so no option's value, such as a --template's, passes for the method. The last method given decides,
+  /// so a GET is a read whatever fields it sends as its query; without one, a field or an input makes gh send a POST.
+  /// An option the hook doesn't know may take a word, so it reads as a write, failing closed
   private static func writesSettings(_ arguments: [String]) -> Bool {
     guard arguments.contains(where: { endpoint($0).wholeMatch(of: /repos\/[^\/]+\/[^\/]+/) != nil }) else {
       return false
     }
 
-    let methods = arguments.indices.compactMap { index -> String? in
+    let valued: Set = [
+      "-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input", "-q", "--jq", "-t",
+      "--template", "--hostname", "-p", "--preview", "--cache",
+    ]
+    let bare: Set = ["-i", "--include", "--paginate", "--silent", "--slurp", "--verbose"]
+    var method: String?
+    var sends = false
+    var index = 0
+    while index < arguments.count, arguments[index] != "--" {
       let word = arguments[index]
-      return ["-X", "--method"].contains(word)
-        ? arguments.dropFirst(index + 1).first
-        : word.hasPrefix("--method=")
-          ? String(word.dropFirst(9)) : word.hasPrefix("-X") ? String(word.dropFirst(2)) : nil
+      index += 1
+      guard word.hasPrefix("-"), word != "-" else {
+        continue
+      }
+
+      let long = word.hasPrefix("--")
+      let name = long ? String(word.prefix { $0 != "=" }) : String(word.prefix(2))
+      guard valued.contains(name) else {
+        // Only a bare option of gh's own, alone, takes no word
+        if bare.contains(word) {
+          continue
+        }
+
+        return true
+      }
+
+      let joined =
+        long
+        ? word.contains("=") ? String(word.drop { $0 != "=" }.dropFirst()) : nil
+        : word.count > 2 ? String(word.dropFirst(2)) : nil
+      let value = joined ?? arguments.dropFirst(index).first
+      if joined == nil {
+        index += 1
+      }
+      if ["-X", "--method"].contains(name) {
+        method = value
+      }
+      sends = sends || ["-f", "--raw-field", "-F", "--field", "--input"].contains(name)
     }
-    if let method = methods.last {
-      return method.uppercased() != "GET"
-    }
-    return arguments.contains { word in
-      word.hasPrefix("--field") || word.hasPrefix("--raw-field") || word.hasPrefix("--input")
-        || word.hasPrefix("-") && word.hasPrefix("--") == false && word.dropFirst().contains { "fF".contains($0) }
-    }
+    return method.map { $0.uppercased() != "GET" } ?? sends
   }
 
   /// gh api's endpoint as the path it requests: a full URL's scheme and host, and a GitHub Enterprise host's /api/v3,
