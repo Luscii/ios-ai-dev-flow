@@ -148,7 +148,7 @@ expect "a step a yes allows runs, and the task records it with the developer's w
   -a "$(state '.approved[0].command | join(" ")')" = "gh release delete v1 --yes" \
   -a "$(tail -1 "$TMP/gh.log")" = "release delete v1 --yes"
 output="$("$REPO/Scripts/task.sh" status 2>&1)"
-expect "the checklist, which the reviewer's handoff carries, shows the step" \
+expect "the checklist shows the step, as the reviewer's handoff does" \
   grep -qF "Ran on the developer's yes at S1: \`gh release delete v1 --yes\`, exit 0: Yes, delete the release" <<< "$output"
 
 output="$(approved "$REPO" --reason "Yes" -- gh release delete fails --yes)"

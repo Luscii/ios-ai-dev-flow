@@ -314,6 +314,16 @@ status=$?
 expect "The report names a reviewer of the session's own family, with the config's reason" test "$status" -eq 0 \
   -a -n "$(grep -F "**Same-family reviewer**, as the config allows: Only Claude is set up here." "$TMP/fake/body.md")"
 
+# A fix beyond the ticket the developer allowed with no finding's id shows in the report, with their words
+reset
+to_s8 "[]" "[]" --no-ui
+jq '.extended = [{reason: "Deny gh release create too", stage: "S7", at: "2026-11-14T10:00:00Z"}]' \
+  "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "The report shows each fix beyond the ticket the developer allowed, with their words" test "$status" -eq 0 \
+  -a -n "$(grep -xF "**Beyond the ticket**, on the developer's word at S7: Deny gh release create too." "$TMP/fake/body.md")"
+
 # A task that started without the agents' hook says so in the report, with the session's reason
 reset
 to_s8 "[]" "[]" --no-ui

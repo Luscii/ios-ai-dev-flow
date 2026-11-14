@@ -1747,7 +1747,17 @@ status=$?
 expect "A fix beyond the ticket waits for the developer" test "$status" -eq 1 -a -n "$(grep -F "Fixing F2 goes beyond the ticket" <<< "$output")"
 output="$(task decide F1 extend --reason "The developer: yes")"
 status=$?
-expect "Only a fix beyond the ticket is extended" test "$status" -eq 1 -a -n "$(grep -F "Fixing F1 is within the ticket" <<< "$output")"
+expect "Only a fix beyond the ticket is extended, and an in-scope finding's refusal names the form with no id" \
+  test "$status" -eq 1 -a -n "$(grep -F "Fixing F1 is within the ticket. A fix beyond it, or one no finding names, is recorded with task.sh decide extend --reason <what the developer decided>" <<< "$output")" \
+  -a "$(state '.findings[0].decision')" = "null"
+# A fix beyond an in-scope finding's own, or one no finding names, is the developer's word with no finding's id
+output="$(task decide extend --reason "The developer: deny gh release create too")"
+status=$?
+expect "decide extend records the developer's word on a fix beyond the ticket, with its stage and time" \
+  test "$status" -eq 0 -a "$(state '.extended[0] | "\(.stage) \(.reason) \(.at | test("^2"))"')" = "S7 The developer: deny gh release create too true" \
+  -a "$(state '[.findings[].decision] | map(select(. != null)) | length')" = "0"
+output="$(task decide extend F1 --reason "Yes")"
+expect "decide extend takes no id after it" test $? -eq 1 -a -n "$(grep -F "decide extend --reason <what the developer decided> for a fix beyond the ticket" <<< "$output")"
 task decide F2 extend --reason "The developer: fix the station names here too" > /dev/null
 output="$(task back S1 --reason "Redesign the splits")"
 status=$?

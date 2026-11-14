@@ -313,8 +313,9 @@ expect "The candidate goes to GPT-6.1 Sol at high, and once accepted S7 and S8 c
 grep -qxF "gpt-6.1-sol" "$TMP/calls.log" && grep -qxF 'model_reasoning_effort="high"' "$TMP/calls.log" \
   && grep -qF "context/$(copy_of "$TMP/ticket.md")" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 expect "The reviewer runs as GPT-6.1 Sol at high and reads the saved context" test $? -eq 0
-says "Handing S7 Independent local review to the reviewer: gpt-6.1-sol at high" && says "Open the PR: publish.sh"
-expect "The handoff is shown, and the first PR is the session's to open" test $? -eq 0
+says "Open the PR: publish.sh" && ! says "S7 Independent local review · reviewer" && ! says "Handing" \
+  && grep -qxF "🔄 S7 Independent local review: codex reviews candidate 1 as gpt-6.1-sol at high (review 1, run 1; log .dev/tasks/chore-race-screen/reviews/1/run-1.log)" <<< "$output"
+expect "The review's start is one line, and the first PR is the session's to open" test $? -eq 0
 expect "No stage the session owns changed its model or effort" \
   test "$(state '[.stages[] | select(.owner == "session" and .by) | "\(.by.model) \(.by.effort)"] | unique | join(",")')" = "claude-opus-5-5 high"
 
@@ -632,7 +633,7 @@ status=$?
 expect "The third run is a new review, which passes the candidate" test "$status" -eq 0 \
   -a "$(state '.reviews | length')" = "2" -a "$(grep -cx "resume" "$TMP/calls.log")" = "1" \
   -a "$(state '.stages[7].status')" = "completed"
-says "in a new review, since review 1's last two runs failed the same way: Its answer isn't the code review's result" \
+says "codex reviews candidate 1 as gpt-6.1-sol at high, in a new review, since review 1's last two runs failed the same way: Its answer isn't the code review's result" \
   && grep -qF "context/$(copy_of "$TMP/ticket.md")" "$REPO/.dev/tasks/chore-race-screen/reviews/2/handoff.md"
 expect "It says why the review starts afresh, and the new review reads the saved context" test $? -eq 0
 
@@ -1206,10 +1207,11 @@ output="$(flow_from other)"
 status=$?
 expect "Medium findings at S3 are the session's turn, and record no wait on the developer" test "$status" -eq 0 \
   -a "$(state '.waiting')" = "null" -a "$(state '[.events[] | select(.event == "wait")] | length')" = "0"
-says "It accepted design v1. Revise it for its Medium findings: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>." \
+says "Review 1 run 1: answered. It accepted design v1, with Medium findings. Its answer:" \
   && says "Next: S3 Independent architecture review · session" \
+  && [ "$(grep -c "task.sh back S2" <<< "$output")" = "1" ] \
   && says "Review 1 has Medium findings. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>. Then run flow.sh again."
-expect "The review's line and the next step put revising the design first, and the developer second" test $? -eq 0
+expect "The review's line gives its outcome, and only the next step what to do: revising the design first, the developer second" test $? -eq 0
 task back S2 --reason "F1 needs the sort on load" > /dev/null
 printf '# Design\nA RaceGoal model, sorted on load.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
@@ -1218,7 +1220,7 @@ output="$(flow_from other)"
 status=$?
 expect "A revised design is reviewed again, still with no wait" test "$status" -eq 0 \
   -a "$(state '[.events[] | select(.event == "wait")] | length')" = "0"
-says "Review 1 (architecture, run 2, by claude-opus-5-5 at high): answered. It accepted design v2. Revise it for its Medium findings"
+says "Review 1 run 2: answered. It accepted design v2, with Medium findings."
 expect "The recheck says so too" test $? -eq 0
 grep -qF "Critical and High send the design back, Medium needs a fix or the developer's decision" "$TMP/calls.log"
 expect "The reviewer's prompt says a Medium finding needs a fix or the developer's decision" test $? -eq 0

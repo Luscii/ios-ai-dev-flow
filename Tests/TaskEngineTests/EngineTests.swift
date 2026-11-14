@@ -947,6 +947,18 @@ struct WaitTests {
     try state.decide("F1", kind: "accept", reason: "The developer accepts the risk")
     #expect(Self.ended(state))
 
+    // A fix beyond the ticket that no finding names is their word with no finding's id, kept with its stage
+    state = try Self.waiting()
+    try state.decide("", kind: "extend", reason: "Deny gh release create too")
+    #expect(Self.ended(state))
+    #expect(
+      state.json["extended"].elements.map { "\($0["stage"].string ?? "") \($0["reason"].string ?? "")" } == [
+        "S4 Deny gh release create too"
+      ]
+    )
+    state.json["findings"] = [["id": "F1", "status": "open", "severity": "Medium", "inScope": true]]
+    #expect(throws: TaskError.self) { try state.decide("F1", kind: "extend", reason: "Yes") }
+
     state = try Self.waiting()
     for status in ["blocked", "active"] {
       try state.setStage(

@@ -303,26 +303,35 @@ at_s7
 output="$(review_from claude code --context "$TMP/spec.md" --context "$TMP/ticket.md")"
 status=$?
 expect "A Claude session's review goes to GPT-6.1 Sol High through codex" test "$status" -eq 0 \
-  -a -n "$(tail -n 1 <<< "$output" | grep -F "The answer is in" | grep -F "run-1.md" | grep -F "run-1.log")" \
+  -a -n "$(tail -n 1 <<< "$output" | grep -F "Its answer: .dev/tasks/chore-race-screen/reviews/1/run-1.md" | grep -vF "run-1.log")" \
   -a "$(head -1 "$TMP/calls.log")" = "codex | dir=$REPO | CLAUDECODE=unset" \
   -a "$(sed -n 2p "$TMP/calls.log")" = "exec"
 [ "$(grep -A1 -xF -- "-m" "$TMP/calls.log" | tail -1)" = "gpt-6.1-sol" ] && called 'model_reasoning_effort="high"' && called 'sandbox_mode="read-only"' && called "--json" \
   && called '--disable' && called 'plugins' && called 'mcp_servers.xcode.enabled=false' && ! called 'mcp_servers.off.enabled=false' \
   && ! grep -qE "claude-opus|xhigh|danger" "$TMP/calls.log"
 expect "Codex gets GPT-6.1 Sol at high, read-only, without Xcode, with none of the session's settings" test $? -eq 0
-# A project with neither Docs/vision.md nor the ux-design skill: AGENTS.md's Vision and the guidelines it names
+# A project with neither Docs/vision.md nor the ux-design skill: AGENTS.md's Vision, once, and with no UI, no
+# guidelines or earlier findings, only the branches that apply
 grep -qF "acceptance criteria in the context and the project's vision in the Vision section of AGENTS.md." "$TMP/calls.log" \
-  && grep -qF "against the design guidelines AGENTS.md names, and the project's vision in the Vision section" "$TMP/calls.log" \
+  && [ "$(grep -oF "the project's vision" "$TMP/calls.log" | wc -l | tr -d ' ')" = "1" ] \
+  && grep -qF "UI/UX doesn't apply: leave ui's findings empty, check the session's reasons the handoff gives against the changes, and report as a code finding one that doesn't hold." "$TMP/calls.log" \
+  && grep -qF -- "- its id: empty, since the handoff lists no earlier finding;" "$TMP/calls.log" \
+  && grep -qxF "Leave earlier empty." "$TMP/calls.log" \
   && grep -qF "(a module boundary, stored data, or a shared contract)" "$TMP/calls.log" \
-  && ! grep -qE "Docs/vision.md|Kit boundaries" "$TMP/calls.log"
-expect "The code review names AGENTS.md's vision and design guidelines, where the project has neither file" test $? -eq 0
+  && ! grep -qE "Docs/vision.md|Kit boundaries|design guidelines|UI/UX applies|when that one remains" "$TMP/calls.log"
+expect "The code review names AGENTS.md's vision once, and only the branches that apply" test $? -eq 0
+expect "It rates severity by impact" grep -qF "Rate each finding's severity by its impact: Critical for data loss, security, or a broken build or flow; High for an acceptance criterion unmet, or a bug users hit; Medium for a defect worth fixing here; Low for polish." "$TMP/calls.log"
+expect "Its start is one line, naming the stage, the reviewer, the candidate and the log" \
+  test "$(grep -c "^🔄" <<< "$output")" = "1" \
+  -a -n "$(grep -xF "🔄 S7 Independent local review: codex reviews candidate 1 as gpt-6.1-sol at high (review 1, run 1; log .dev/tasks/chore-race-screen/reviews/1/run-1.log)" <<< "$output")"
 # The process doc is about 37,000 tokens, of which a reviewer used only the S2 checklist
 expect "A review's first run is told to follow AGENTS.md, not the process doc" \
   test -n "$(grep -F "Follow AGENTS.md." "$TMP/calls.log")" -a -z "$(grep -F "development-process" "$TMP/calls.log")"
 expect "It's told to ask the developer which remedy, when a finding's remedies differ in what the product does" \
   grep -qF "such as a product ambiguity, a scope decision, or the choice between a finding's remedies when they differ in what the product does." "$TMP/calls.log"
 expect "The answer comes back with how the run ended" grep -q "The struct is empty" <<< "$output"
-grep -q "Review 1 (code, run 1, by gpt-6.1-sol at high): answered. Candidate 1: code accepted, UI/UX not-applicable." <<< "$output" \
+grep -qxF "Review 1 run 1: answered. Candidate 1: code accepted, UI/UX not applicable. Its answer: .dev/tasks/chore-race-screen/reviews/1/run-1.md" <<< "$output" \
+  && ! grep -qE "review.sh resume|Read its findings|back to S4" <<< "$output" \
   && called "--output-schema" && called "$REPO/.dev/tasks/chore-race-screen/reviews/1/code-review.schema.json"
 expect "Codex answers in the code result's schema, with an outcome for the code and the UI/UX" test $? -eq 0 \
   -a "$(state '.stages[6].review | "\(.id) \(.candidate) \(.commit) \(.code.outcome) \(.code.low) \(.ui.outcome) \(.questions)"')" \
@@ -340,22 +349,24 @@ expect "The session keeps Opus 5.5 High after the review" test \
   -a "$(state '[.stages[3,4,5,7].by | "\(.model) \(.effort)"] | unique | join(",")')" = "claude-opus-5-5 high" \
   -a "$(state '.stages[6].by | "\(.model) \(.effort)"')" = "gpt-6.1-sol high"
 
-# The handoff carries the worktree, the review type, the candidate, its checks, the checklist, and copies of
-# the context
+# The handoff carries what the reviewer judges by: the review type, the candidate, its checks, the classification in
+# place of the checklist, and copies of the context, and neither the root nor the reviewer's own settings
 HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
-grep -qF "$REPO, on branch chore/race-screen, at commit $CANDIDATE" "$HANDOFF" \
-  && grep -q "^# The code review of chore-race-screen" "$HANDOFF" && grep -q "S1  Requirements" "$HANDOFF" \
+! grep -qF "$REPO" "$HANDOFF" && ! grep -qE "S1  Requirements|gpt-6.1-sol|You review as|project's steps|idle" "$HANDOFF" \
+  && grep -q "^# The code review of chore-race-screen" "$HANDOFF" \
+  && grep -qxF -- "- Classified routine: A fix on an established pattern" "$HANDOFF" \
   && grep -qxF -- "- .dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/spec.md")" "$HANDOFF" \
   && grep -qxF -- "- .dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/ticket.md")" "$HANDOFF" \
   && cmp -s "$TMP/ticket.md" "$REPO/.dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/ticket.md")" \
   && grep -qF "Read .dev/tasks/chore-race-screen/reviews/1/handoff.md first" "$TMP/calls.log" \
   && grep -q "change no file" "$TMP/calls.log" && grep -q "acceptance criteria in the context" "$TMP/calls.log" \
-  && grep -qxF -- "- The candidate to review, candidate 1: commit $CANDIDATE. Any other candidate is history." "$HANDOFF" \
-  && grep -qxF -- "- Its changes, from $BASE where the branch left origin/main: .dev/tasks/chore-race-screen/candidates/1/changes.diff" "$HANDOFF" \
-  && grep -qxF -- "- Its checks passed on that commit: build (.dev/tasks/chore-race-screen/checks/2-build.log), check (.dev/tasks/chore-race-screen/checks/1-check.log), test (.dev/tasks/chore-race-screen/checks/3-test.log)" "$HANDOFF" \
-  && grep -qxF -- "- UI/UX doesn't apply, since nothing a screen shows changed: Only the store changed" "$HANDOFF" \
+  && grep -qxF -- "- The candidate to review, candidate 1: commit $CANDIDATE on chore/race-screen, which the worktree holds. Any other candidate is history." "$HANDOFF" \
+  && grep -qxF -- "- Its changes since origin/main at ${BASE:0:7}: .dev/tasks/chore-race-screen/candidates/1/changes.diff" "$HANDOFF" \
+  && grep -qxF -- "- Its checks passed on it: build (.dev/tasks/chore-race-screen/checks/2-build.log), check (.dev/tasks/chore-race-screen/checks/1-check.log), test (.dev/tasks/chore-race-screen/checks/3-test.log)" "$HANDOFF" \
+  && grep -qxF -- "- UI/UX doesn't apply, as the session said: Only the store changed" "$HANDOFF" \
+  && ! grep -q "nothing a screen shows changed" "$HANDOFF" \
   && grep -q "^+struct RaceSplits {}" "$REPO/.dev/tasks/chore-race-screen/candidates/1/changes.diff"
-expect "The handoff carries the worktree, candidate, checks, checklist, context, and the candidate's diff" test $? -eq 0
+expect "The handoff carries the candidate, checks, classification, context, and the candidate's diff, and nothing else" test $? -eq 0
 
 # Resuming continues the reviewer's own session, rereading the handoff, with a new copy of the ticket
 task back S7 --reason "Recheck with the updated ticket" > /dev/null
@@ -368,6 +379,12 @@ called "resume" && called "thread-7" && grep -qF "Read .dev/tasks/chore-race-scr
 expect "Resuming continues the reviewer's session with the updated context" test $? -eq 0 -a "$status" -eq 0 \
   -a "$(state '.reviews[0].runs | length')" = "2" -a "$(state '.reviews | length')" = "1" \
   -a "$(state '.findings | map("\(.id) \(.status) \(.attempts)") | join(", ")')" = "F1 open 0"
+# The resumed session holds the first run's rules, so the recheck says only what to do now
+grep -qF "Your first prompt's rules still hold. Continue your code review where it stopped, or if you finished it, review the new candidate" "$TMP/calls.log" \
+  && ! grep -qE "Follow AGENTS.md|Rate each finding|UI/UX doesn't apply|only read|the design to review" "$TMP/calls.log"
+expect "A recheck's prompt carries none of the first run's rules, and names the candidate" test $? -eq 0
+expect "Its answer prints a line per finding, under its id, with the reviewer's note on one that remains" \
+  test -n "$(grep -xF -- "- F1 Low, implementation, in scope, at RaceScreen.swift:1: The struct is empty. Expected: The screen shows the race. Remedy: Add its body. Remains: The struct is still empty" <<< "$output")"
 
 # A context file gone from its path, as a scratchpad's after a cleanup, is read from the copy the task kept when it
 # was added, and the review says so. One with no copy, as a task started before 4.0.0 keeps none, is refused
@@ -492,8 +509,9 @@ expect "Codex reviews the recorded design, and answers in the result's schema" t
 expect "A blocking finding returns the task to S2" test "$status" -eq 0 \
   -a "$(state '[.stages[1:4][] | .status] | join(" ")')" = "active pending pending" \
   -a "$(state '.stages[2].history[-1].review | "\(.outcome) \(.design)"')" = "changes-required 1" \
-  -a -n "$(grep -F "sent design v1 back with blocking findings" <<< "$output")" \
-  -a -n "$(grep -F '"remedy": "Add Schema_1_4_0 and its stage"' <<< "$output")"
+  -a -n "$(grep -F "sent design v1 back with blocking findings, so the task is at S2 again." <<< "$output")" \
+  -a -n "$(grep -xF -- "- High, at Storage: RaceGoal has no migration stage. Expected: A lightweight migration from 1.3.0. Remedy: Add Schema_1_4_0 and its stage." <<< "$output")" \
+  -a -z "$(grep -F '"remedy"' <<< "$output")"
 task stage S2 blocked --reason "Waiting" > /dev/null
 output="$(task stage S3 active)"
 status=$?
@@ -756,7 +774,7 @@ status=$?
 expect "A reviewer with questions stops with exit 2, and blocks S7" test "$status" -eq 2 \
   -a "$(state '.reviews[0].runs[0].status')" = "needs-input" \
   -a "$(state '.stages[6] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should the splits show the station names?" \
-  -a "$(grep -c "station names" <<< "$output")" = "2"
+  -a "$(grep -c "station names" <<< "$output")" = "1"
 output="$(task stage S7 active)"
 status=$?
 expect "The question keeps S7 blocked until the developer's answer is recorded" test "$status" -eq 1 \
@@ -853,12 +871,55 @@ status=$?
 output="$(cat "$TMP/interrupted.out")"
 expect "An interrupted review is recorded as interrupted, with its session" test "$status" -eq 130 \
   -a "$(state '.reviews[0] | "\(.runs[0].status) \(.session)"')" = "interrupted thread-7" \
-  -a "$(grep -c "resume 1" <<< "$output")" = "1"
+  -a -n "$(grep -F "Review 1 run 1: interrupted. It stopped before answering." <<< "$output")" \
+  -a -z "$(grep -F "review.sh resume" <<< "$output")"
 : > "$TMP/fake/wait"
 output="$(review_from claude resume 1)"
 status=$?
 called "thread-7"
 expect "An interrupted review resumes" test $? -eq 0 -a "$status" -eq 0 -a "$(state '.reviews[0].runs[1].status')" = "answered"
+
+# A recheck repeats the UI/UX rule when an earlier run of its review was sent the other one, as a first run on a
+# no-UI candidate whose answer was refused, so the resumed session doesn't go on leaving ui's findings empty
+reset claude-opus-5-5 high
+at_s7
+fake answer "Not the result"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+task back S4 --reason "The screen shows the splits too" > /dev/null
+echo "// the splits row" >> "$REPO/RaceScreen.swift"
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Show the splits"
+task stage S4 completed > /dev/null
+task stage S5 active > /dev/null
+task check > /dev/null
+task stage S5 completed > /dev/null
+task stage S6 active > /dev/null
+printf 'after' > "$TMP/after.png"
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/after.png" --caption "The race screen" > /dev/null
+task candidate > /dev/null
+task stage S7 active > /dev/null
+code_result '[]'
+output="$(review_from claude resume 1)"
+status=$?
+grep -qF "Your first prompt's rules still hold" "$TMP/calls.log" \
+  && grep -qF "UI/UX applies: report under ui your findings on the captures the handoff lists, judged against" "$TMP/calls.log"
+expect "A recheck repeats the UI/UX rule when an earlier run of its review, one whose answer was refused, had the other" \
+  test $? -eq 0 -a "$status" -eq 0 -a "$(state '.reviews[0].runs | map(.status) | join(" ")')" = "failed answered"
+git -C "$REPO" reset --quiet --hard "$CANDIDATE"
+# and when the visual candidate is recorded again on the refused run's own commit, which both candidates share
+reset claude-opus-5-5 high
+at_s7
+fake answer "Not the result"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+task back S6 --reason "The screen shows the splits" > /dev/null
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/after.png" --caption "The race screen" > /dev/null
+task candidate > /dev/null
+task stage S7 active > /dev/null
+code_result '[]'
+output="$(review_from claude resume 1)"
+status=$?
+grep -qF "UI/UX applies: report under ui your findings on the captures the handoff lists, judged against" "$TMP/calls.log"
+expect "or on the same commit as the refused run, as a candidate recorded again" test $? -eq 0 -a "$status" -eq 0 \
+  -a "$(state '.candidates | map("\(.commit == "'"$CANDIDATE"'") \(.ui.applies)") | join(", ")')" = "true false, true true"
 
 # A code review waits for S7 and the candidate S6 recorded, and needs the ticket's acceptance criteria
 reset claude-opus-5-5 high
@@ -900,7 +961,11 @@ expect "The reviewer judges the candidate's captures only, against the HIG, and 
 rm -rf "$REPO/Docs" "$REPO/.agents"
 expect "The code and the UI/UX get separate outcomes" test "$status" -eq 0 \
   -a "$(state '.stages[6].review | "\(.code.outcome) \(.ui.outcome) \(.ui.medium)"')" = "changes-required accepted 1" \
-  -a -n "$(grep -F "Candidate 1: code changes-required, UI/UX accepted" <<< "$output")"
+  -a -n "$(grep -F "Candidate 1: code changes required, UI/UX accepted" <<< "$output")" \
+  -a "$(grep -E "^(Code|UI/UX): |^- F[0-9]" <<< "$output")" = "Code: The code
+- F1 High, implementation, in scope, at RaceScreen.swift:1: The splits overlap. Expected: The screen shows the race. Remedy: Add its body.
+UI/UX: The UI
+- F2 Medium, implementation, in scope, at RaceScreen.swift:1: The title is truncated. Expected: The screen shows the race. Remedy: Add its body."
 output="$(task stage S7 completed)"
 status=$?
 expect "A High finding keeps S7 open, even though the reviewer exited normally" test "$status" -eq 1 \
@@ -939,7 +1004,7 @@ code_result '[]' "[$(code_finding Medium "The title still truncates" F2)]" '[]' 
   {"id": "F2", "status": "remains", "note": "The title still truncates"}]'
 output="$(review_from other resume 1 --coverage targeted --reason "Only the splits changed")"
 status=$?
-grep -qxF -- "- The review's coverage, as the session decided: targeted, since Only the splits changed" "$HANDOFF" \
+grep -qxF -- "- Coverage: targeted, since Only the splits changed" "$HANDOFF" \
   && grep -qxF -- "- The changes since candidate 1, the last one reviewed: .dev/tasks/chore-race-screen/reviews/1/since-candidate-1.diff" "$HANDOFF" \
   && grep -q "^+// the fix" "$REPO/.dev/tasks/chore-race-screen/reviews/1/since-candidate-1.diff" \
   && grep -qF -- "- Earlier finding F1, High (code), at RaceScreen.swift:1: The splits overlap" "$HANDOFF" \
@@ -1173,21 +1238,31 @@ expect "A review by the old reviewer isn't resumed after a switch" test "$status
 reset claude-opus-5-5 high
 at_s7
 jq '(.stages[] | select(.id == "S4")).tests = {none: "Only a comment changed", sources: ["RaceSplits.swift"]}
-  | .candidates[-1].ui += {detected: ["+  Text(\"Splits\")"], override: "The splits row of a test target"}
+  | .candidates[-1].ui += {detected: ["+  Text(\"Splits\")"], override: "The flow page names the new step"}
   | .candidates[-1].changelog = {reason: "Only a suite changed"}
-  | .hook = {none: "This CLI runs no hooks"}' \
+  | .hook = {none: "This CLI runs no hooks"}
+  | .sizeApprovals = [{limit: 500, count: 540, reason: "One feature", at: "2026-11-14T10:00:00Z"}]
+  | .approved = [{id: "A1", stage: "S5", command: ["gh", "release", "delete", "v1"], status: 0, reason: "Yes"}]' \
   "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(task decide extend --reason "Deny gh release create too")"
+status=$?
+expect "decide extend, with no finding's id, records a fix beyond the ticket at its stage" test "$status" -eq 0 \
+  -a "$(state '.extended | map("\(.stage) \(.reason)") | join(", ")')" = "S7 Deny gh release create too" \
+  -a "$(state '.events[-1] | "\(.event) \(.kind)"')" = "decide extend"
 code_result "[]"
 review_from claude code --context "$TMP/ticket.md" > /dev/null
 HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 grep -qxF -- "- S4 completed with no test added or changed, though the changes touch Swift outside tests (RaceSplits.swift). The session says why none is needed: Only a comment changed. Check that it holds, and report a finding for a test the change needs." "$HANDOFF" \
-  && grep -qxF -- "- The changes match the project's ui.detect, which names what a screen shows: +  Text(\"Splits\"). The session says what keeps every screen the same: The splits row of a test target. Check that it holds, and report as a code finding anything showing that a screen did change." "$HANDOFF" \
-  && grep -qF "· no tests: Only a comment changed" "$HANDOFF" \
+  && grep -qxF -- "- The changes match the project's ui.detect, which names what a screen shows: +  Text(\"Splits\"). The session said why they need no captures: The flow page names the new step" "$HANDOFF" \
+  && ! grep -qE "keeps every screen the same|a screen did change|· no tests" "$HANDOFF" \
   && grep -qxF -- "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: This CLI runs no hooks. Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes." "$HANDOFF" \
-  && grep -qxF "Started without the agents' hook seeing it: This CLI runs no hooks" "$HANDOFF" \
   && grep -qxF -- "- The branch adds no changelog entry in Changes/. The session says why it needs none: Only a suite changed. Check that it holds, and report a finding for a change a project sees that needs one." "$HANDOFF"
-expect "The handoff shows the no-tests reason, the UI override, the start without the hook and no changelog entry, for the reviewer to check" \
+expect "The handoff shows the no-tests reason, the UI override as the session wrote it, the start without the hook and no changelog entry, for the reviewer to check" \
   test $? -eq 0
+grep -qxF -- "- Size: past the 500-line limit, approved by the developer up to 540 counted lines: One feature" "$HANDOFF" \
+  && grep -qxF -- "- Ran on the developer's yes at S5: \`gh release delete v1\`, exit 0: Yes" "$HANDOFF" \
+  && grep -qxF -- "- The developer extended the ticket at S7: Deny gh release create too. A change it covers is within the ticket." "$HANDOFF"
+expect "and the developer's size approval, a step run on their yes, and a fix beyond the ticket they allowed" test $? -eq 0
 # A branch that adds its changelog entry and changes neither page that describes the flow: the handoff shows why
 reset claude-opus-5-5 high
 at_s7

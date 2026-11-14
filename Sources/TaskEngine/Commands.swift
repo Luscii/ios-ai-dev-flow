@@ -844,6 +844,10 @@ extension TaskState {
       }
 
       json["grants"].append(["reason": .string(reason), "stage": designCap == nil ? "S7" : "S3", "at": stamp])
+    } else if kind == "extend", id.isEmpty {
+      // With no finding's id, a fix beyond the ticket that no out-of-scope finding names, or beyond an in-scope
+      // finding's own fix, which the reviewer's handoff and the PR's report show
+      json["extended"].append(["reason": .string(reason), "stage": .string(currentStage), "at": stamp])
     } else {
       guard let finding = openFindings.first(where: { $0["id"].string == id }) else {
         throw TaskError("No finding \(id) is open")
@@ -855,7 +859,9 @@ extension TaskState {
         )
       }
       if kind == "extend", finding["inScope"].bool == true {
-        throw TaskError("Fixing \(id) is within the ticket")
+        throw TaskError(
+          "Fixing \(id) is within the ticket. A fix beyond it, or one no finding names, is recorded with task.sh decide extend --reason <what the developer decided>"
+        )
       }
       json["findings"] = .array(
         json["findings"].elements.map { finding in

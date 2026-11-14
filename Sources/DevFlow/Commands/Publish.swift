@@ -455,6 +455,13 @@ public enum PublishCommand {
     for step in state.approvedSteps {
       lines += ["**\(ran)**\(sentence(String(TaskState.approvedLine(step).dropFirst(ran.count))))", ""]
     }
+    // Each fix beyond the ticket the developer allowed with no finding's id, as the reviewer's handoff gave it
+    for beyond in state.json["extended"].elements {
+      lines += [
+        "**Beyond the ticket**, on the developer's word at \(beyond["stage"].string ?? ""): \(sentence(beyond["reason"].string ?? ""))",
+        "",
+      ]
+    }
     lines += ["**Timings**: \(timings).", ""]
     let reviewer = "\(who["model"].string ?? "") at \(who["effort"].string ?? "")"
     if let reason = who["reason"].string {

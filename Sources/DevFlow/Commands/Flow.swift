@@ -239,7 +239,10 @@ public enum FlowCommand {
       case "activate":
         do {
           try task.stage(stage, "active")
-          Log.step("\(title(stage, state)) · \(role(stage, state))")
+          // A reviewer's stage is named by its review's first line, which follows
+          if (try? state.stage(stage))?["owner"] != "reviewer" {
+            Log.step("\(title(stage, state)) · \(role(stage, state))")
+          }
         } catch {
           report(error)
           code = 1
@@ -303,15 +306,10 @@ public enum FlowCommand {
         if type == "code", scope.isEmpty == false {
           arguments += ["--coverage", scope, "--reason", scopeWhy]
         }
-        Log.write("")
-        var handing = "Handing \(title(stage, state)) to the \(role(stage, state))"
-        if let resume = next["resume"].int {
-          handing += ", in its review \(resume)"
-        } else if let afresh = next["afresh"].string {
-          handing += ", in a new review, since \(afresh)"
+        // The review's own line names the stage and the reviewer, with why it starts afresh
+        if let afresh = next["afresh"].string {
+          arguments += ["--afresh", afresh]
         }
-
-        Log.step(handing)
         // The review exits 2 when it needs the developer, and blocks its stage, which the next step reports
         do {
           try ReviewCommand.run(arguments, ctx: ctx)
@@ -489,9 +487,6 @@ public enum FlowCommand {
     switch actor {
     case "developer":
       return "developer"
-
-    case "reviewer":
-      return "reviewer: \(Settings(state.json["reviewer"])?.at ?? "")"
 
     default:
       let at = Settings(state.json["session"])?.at ?? ""

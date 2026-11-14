@@ -1139,17 +1139,19 @@ public enum TaskCommand {
     case "decide":
       var state = try task.load()
       let id = positional.first ?? ""
-      let decision = id == "round" ? "round" : (positional.count > 1 ? positional[1] : "")
+      // decide extend alone is a fix beyond the ticket that no finding's id names
+      let beyond = positional == ["extend"]
+      let decision = id == "round" || beyond ? id : (positional.count > 1 ? positional[1] : "")
       let isFinding =
         id.range(of: #"^F[0-9]+$"#, options: .regularExpression) != nil
         && ["accept", "reject", "extend"].contains(decision)
-      guard isFinding || id == "round", reason.isEmpty == false else {
+      guard isFinding || id == "round" || beyond, reason.isEmpty == false else {
         throw Failure(
-          "Record what the developer decided: decide <id> <accept|reject|extend> --reason <what the developer decided>, or decide round --reason <what the developer decided>"
+          "Record what the developer decided: decide <id> <accept|reject|extend> --reason <what the developer decided>, decide extend --reason <what the developer decided> for a fix beyond the ticket that no finding names, or decide round --reason <what the developer decided>"
         )
       }
 
-      try state.decide(id, kind: decision, reason: reason)
+      try state.decide(beyond ? "" : id, kind: decision, reason: reason)
       try task.save(state)
       task.show(state)
 
@@ -1301,6 +1303,9 @@ public enum TaskCommand {
       decide <id> <accept|reject|extend> --reason <what the developer decided>
                                                Record the developer's decision on a finding: accept a Medium one's risk,
                                                reject it as wrong, or extend the ticket to fix it. Only they decide.
+      decide extend --reason <what the developer decided>
+                                               Record the developer's word on a fix beyond the ticket that no
+                                               finding names, or beyond an in-scope finding's own fix
       decide round --reason <what the developer decided>
                                                Record the developer granting a round past the two allowed, of fixes
                                                at S7 or of the design's revisions at S3, which lifts the cap's block
