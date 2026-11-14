@@ -267,7 +267,7 @@
 
   <section aria-labelledby="ride-h">
     <h2 id="ride-h">Ride along with one ticket</h2>
-    <p>Follow a bug fix, <code>fix/keep-event-names</code>, from start to merge. The checklist shows what <code>./Scripts/task.sh status</code> prints at each stop. The agent mostly runs one command, <code>./Scripts/flow.sh</code>: it does every step that needs no one, then stops and names whose turn it is.</p>
+    <p>Follow a bug fix, <code>fix/keep-event-names</code>, from start to merge. The checklist shows what <code>./Scripts/task.sh status</code> prints at each stop, as <code>flow.sh</code> does at its start and after each run that moves the ticket on; any other <code>task.sh</code> command prints one line of what it recorded. The agent mostly runs one command, <code>./Scripts/flow.sh</code>: it does every step that needs no one, then stops and names whose turn it is.</p>
     <div class="controls" id="controls" hidden>
       <div class="kind" role="group" aria-label="Kind of ticket">
         <button type="button" id="kind-routine" aria-pressed="true">Routine ticket</button>
@@ -575,7 +575,8 @@
       ["S9", "The developer's review", "developer"],
       ["S10", "Merge", "developer"]
     ];
-    var who = { session: "session: claude-opus-5-5 at high", reviewer: "reviewer: gpt-6.1-sol at high", developer: "developer" };
+    // Who works a stage shows only when it isn't the session on the settings the header gives
+    var who = { session: "", reviewer: "reviewer", developer: "developer" };
     var captions = {
       start: "Just started: the task saved its settings, and S1 is the session's.",
       s1: "The session classifies the ticket.",
@@ -614,7 +615,7 @@
       if (id === "release") {
         lines.push("2.4.0 (release, started 2026-11-21T10:02:11Z)");
         lines.push('<span class="dim">Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high.</span>');
-        lines.push('<span class="row-a">  <span class="m-a">[&gt;]</span> S11 Release validation · ' + who.session + "</span>");
+        lines.push('<span class="row-a">  <span class="m-a">[&gt;]</span> S11 Release validation</span>');
         lines.push("  <span>[ ]</span> S12 Deploy and monitor · developer");
         return lines.join("\n");
       }
@@ -625,11 +626,11 @@
       stages.forEach(function (s, i) {
         var mark, tail, row = "";
         var skipped = !risky && (s[0] === "S2" || s[0] === "S3") && at > 0;
-        if (skipped) { mark = '<span class="m-s">[-]</span>'; tail = "skipped: Routine: A fix on the form's existing validation"; }
+        if (skipped) { mark = '<span class="m-s">[-]</span>'; tail = "skipped: routine"; }
         else if (i < at) { mark = '<span class="m-x">[x]</span>'; tail = who[s[2]]; }
         else if (i === at) { mark = '<span class="m-a">[&gt;]</span>'; tail = who[s[2]]; row = "row-a"; }
-        else { mark = "<span>[ ]</span>"; tail = s[2]; }
-        var text = "  " + mark + " " + pad(s[0]) + esc(s[1]) + " · " + esc(tail);
+        else { mark = "<span>[ ]</span>"; tail = who[s[2]]; }
+        var text = "  " + mark + " " + pad(s[0]) + esc(s[1]) + (tail ? " · " + esc(tail) : "");
         lines.push(row ? '<span class="' + row + '">' + text + "</span>" : text);
       });
       return lines.join("\n");

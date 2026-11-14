@@ -273,7 +273,7 @@ public struct Task {
       let log = "\(directory)/checks/\(state.json["checks"].elements.count + 1)-\(name).log"
       let relativeLog = ctx.relative(log)
       try? FileManager.default.createDirectory(atPath: "\(directory)/checks", withIntermediateDirectories: true)
-      Log.step("\(name) on \(commit.prefix(7)): \(runCommand). The log is in \(relativeLog).")
+      Log.step("\(name) on \(commit.prefix(7)): \(runCommand)")
       let started = Shell.now()
       let code = Shell.logged(runCommand, in: ctx.root, environment: ctx.environment, to: log)
       // A check that changes the sources, as formatting and generated files can, checked a commit that's no
@@ -306,7 +306,7 @@ public struct Task {
         Log.write(lines.suffix(20).joined(separator: "\n"))
         throw Failure("\(name) on \(commit.prefix(7)): \(result). \(why ?? ""). Its log: \(relativeLog)")
       }
-      Log.success("\(name) passed on \(commit.prefix(7))")
+      Log.success("\(name) passed")
     }
     return state
   }
@@ -682,6 +682,12 @@ public struct Task {
   func show(_ state: TaskState) {
     Log.write(state.show())
   }
+
+  /// What a command recorded, in one line. A ticket's task goes on with flow.sh, which prints the checklist once it
+  /// advances the task, as task.sh status does
+  func recorded(_ what: String, then next: String = "run flow.sh again") {
+    Log.write(kind == "ticket" && next.isEmpty == false ? "\(what). Then \(next)." : "\(what).")
+  }
 }
 
 // MARK: - TaskCommand
@@ -884,7 +890,7 @@ public enum TaskCommand {
         try task.step("validate-release", at: "S11")
       }
       try task.stage(id, status, reason: reason, noTests: noTests ? reason : "", sharedPR: sharedPR)
-      try task.show(task.load())
+      task.recorded("\(id) \(status == "active" ? "is active" : status)\(reason.isEmpty ? "" : ": \(reason)")")
       // A release's run is reviewed once its last stage completes, from its record, which no worktree takes with it
       if task.kind == "release", id == "S12", status == "completed" {
         try task.reportRun(recordable: true)
@@ -898,13 +904,16 @@ public enum TaskCommand {
 
       try state.amendClassification(reason: reason)
       try task.save(state)
-      task.show(state)
+      task.recorded("The classification's reason is amended, keeping the one it replaces")
 
     case "wait":
       var state = try task.load()
       try state.wait(positional.first ?? "", reason: reason)
       try task.save(state)
-      task.show(state)
+      let waiting = state.json["waiting"] != .null
+      task.recorded(
+        "The wait on the developer's answer \(waiting ? "is recorded" : "ended")", then: waiting ? "ask them" : "",
+      )
 
     case "classify":
       var state = try task.load()
@@ -917,7 +926,8 @@ public enum TaskCommand {
       _ = try task.takeTicketChange(&state, by: "classify", reason: reason)
       try state.classify(as: kindGiven, risks: risks, unchanged: unchanged, reason: reason, detected: detected)
       try task.save(state)
-      task.show(state)
+      let what = risks.isEmpty ? kindGiven : "\(kindGiven), for \(risks.joined(separator: ", "))"
+      task.recorded("S1 completed: \(what)\(kindGiven == "routine" ? ", so S2 and S3 are skipped" : "")")
 
     case "design":
       var state = try task.load()
@@ -941,7 +951,7 @@ public enum TaskCommand {
         try FileManager.default.removeItem(atPath: copy)
       }
       try FileManager.default.copyItem(atPath: file, toPath: copy)
-      task.show(state)
+      task.recorded("Design v\(version) recorded")
 
     case "approve":
       var state = try task.load()
@@ -951,7 +961,7 @@ public enum TaskCommand {
 
       try state.approve(risk: risk, reason: reason, designSha: task.designSha(state))
       try task.save(state)
-      task.show(state)
+      task.recorded("The developer's approval of \(risk) is recorded, for design v\(state.design["version"].int ?? 0)")
 
     case "back":
       var state = try task.load()
@@ -970,7 +980,8 @@ public enum TaskCommand {
         _ = try task.takeTicketChange(&state, by: "back \(id)", reason: reason)
       }
       try task.save(state)
-      task.show(state)
+      let fixing = fixes.isEmpty ? "" : ", fixing \(fixes.joined(separator: ", "))"
+      task.recorded("Back at \(id)\(fixing): its results and every later stage's are invalidated")
 
     case "ticket":
       var state = try task.load()
@@ -994,7 +1005,7 @@ public enum TaskCommand {
         state.moveTicket(to: note, reason: reason)
         try task.keepContext([note])
         try task.save(state)
-        task.show(state)
+        task.recorded("The ticket's note is now \(note)")
         return
       }
       guard state.json["ticketSha"] != .null else {
@@ -1008,7 +1019,8 @@ public enum TaskCommand {
       }
 
       // After S7's review, the task goes back to it, so the reviewer reads the change before the PR
-      if state.stageStatus("S7") == "completed" {
+      let reviewed = state.stageStatus("S7") == "completed"
+      if reviewed {
         let why = "The ticket's note changed after the review, which reads it: \(reason)"
         do {
           try state.back(to: "S7", reason: why, fixes: [], by: "")
@@ -1020,11 +1032,13 @@ public enum TaskCommand {
         }
       }
       try task.save(state)
-      task.show(state)
+      task.recorded(
+        "The ticket's change is taken\(reviewed ? ", and S7 is active again, so the reviewer reads it" : "")"
+      )
 
     case "check":
-      let state = try task.check(positional, state: task.load())
-      task.show(state)
+      _ = try task.check(positional, state: task.load())
+      task.recorded("The checks' results are recorded")
 
     case "candidate":
       var state = try task.load()
@@ -1133,7 +1147,9 @@ public enum TaskCommand {
       state.recordPagesReason(noPagesReason)
       try task.save(state)
       task.unlock()
-      task.show(state)
+      task.recorded(
+        "Candidate \(id) recorded: \(commit.prefix(7)), \(noUI ? "without UI" : "with \(copied.count) capture(s)")"
+      )
       task.idle()
 
     case "decide":
@@ -1153,7 +1169,13 @@ public enum TaskCommand {
 
       try state.decide(beyond ? "" : id, kind: decision, reason: reason)
       try task.save(state)
-      task.show(state)
+      task.recorded(
+        id == "round"
+          ? "Another round of fixes is recorded, on the developer's word"
+          : beyond
+            ? "The fix beyond the ticket is recorded, on the developer's word"
+            : "The developer's decision on \(id) is recorded: \(decision)"
+      )
 
     case "answer":
       var state = try task.load()
@@ -1166,7 +1188,7 @@ public enum TaskCommand {
       let id = try state.answer(review: review, reason: reason)
       try task.save(state)
       try task.stage(id, "active", reason: "")
-      try task.show(task.load())
+      task.recorded("The developer's answer to review \(review) is recorded, and \(id) is active again")
 
     case "rootcause":
       var state = try task.load()
@@ -1180,7 +1202,7 @@ public enum TaskCommand {
 
       try state.rootCause(id, reason: reason)
       try task.save(state)
-      task.show(state)
+      task.recorded("\(id)'s root cause is recorded")
 
     case "switch":
       var state = try task.load()
@@ -1195,7 +1217,9 @@ public enum TaskCommand {
       // The developer's answer, which flow.sh's own record of an effort the session read isn't
       state.answered()
       try task.save(state)
-      task.show(state)
+      task.recorded(
+        "The session runs as \(Settings(state.json["session"])?.at ?? "") from \(state.currentStage) on, and the reviewer is \(Settings(state.json["reviewer"])?.at ?? "")"
+      )
 
     case "next":
       // Internal, for the flow command. next covered: the session decided what a recheck covers.

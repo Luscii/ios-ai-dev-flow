@@ -345,6 +345,9 @@ output="$(publish --title "Publish the review package" --body "$TMP/template.md"
 status=$?
 expect "A candidate whose review the developer skipped is published" test "$status" -eq 0 \
   -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(state '.pr.number')" = "151"
+expect "The publish says the developer reviews it next, leaving the checklist to flow.sh" \
+  test -n "$(grep -F "Candidate 1 is PR #151: " <<< "$output" | grep -F ". Run flow.sh: the developer reviews it next (S9).")" \
+  -a -z "$(grep -F "[x] S8" <<< "$output")"
 expect "The report says the review was skipped, and why" \
   has "**Independent review**: skipped by the developer's decision. The developer skipped the review for this PR." "$TMP/fake/body.md"
 expect "The report has no review outcomes to give" test -z "$(grep -F -- "- Code:" "$TMP/fake/body.md")" \

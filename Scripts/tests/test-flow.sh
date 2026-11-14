@@ -275,9 +275,10 @@ reset
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md")"
 status=$?
 expect "Start shows the checklist and stops at S1, the session's" test "$status" -eq 0
-says "[>] S1  Requirements and risk assessment · session: claude-opus-5-5 at high" \
-  && says "Next: S1 Requirements and risk assessment · session: claude-opus-5-5 at high" && says "task.sh classify"
-expect "Start says who works the active stage, and what's next" test $? -eq 0
+says "Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high." && says "[>] S1  Requirements and risk assessment" \
+  && ! says "[>] S1  Requirements and risk assessment ·" && says "Next: S1 Requirements and risk assessment · session" \
+  && ! says "· session:" && ! says "delegates" && says "task.sh classify"
+expect "Start says the session's settings once, in the header, who works the active stage, and what's next" test $? -eq 0
 ! says "MCP" && ! says "attach screenshots"
 expect "Start warns of nothing Xcode's MCP server needs, since the project's agents don't use it" test $? -eq 0
 expect "Start keeps the context for every review" test "$(state '.context[0]')" = "$TMP/ticket.md"
@@ -286,8 +287,9 @@ task classify routine --reason "A fix on an established pattern" > /dev/null
 output="$(flow_from claude)"
 status=$?
 expect "A routine task goes straight to S4, the session's turn" test "$status" -eq 0 -a "$(state '.stages[3].status')" = "active"
-says "Anything it delegates, UI validation included, runs as claude-opus-5-5 at high too"
-expect "Work the session delegates, UI validation included, keeps its model and effort" test $? -eq 0
+says "Next: S4 Implementation and tests · session, claude-opus-5-5 at high, as is all work it delegates, UI validation included" \
+  && says "🔄 S4 Implementation and tests" && ! says "🔄 S4 Implementation and tests ·"
+expect "S4's next step says that work the session delegates, UI validation included, keeps its model and effort" test $? -eq 0
 
 commit "// the splits"
 task stage S4 completed > /dev/null
@@ -296,8 +298,8 @@ status=$?
 expect "After S4 the checks run once each, S5 completes, and S6 is the session's turn" test "$status" -eq 0 \
   -a "$(runs check)$(runs build)$(runs test)" = "111" -a "$(state '.stages[4].status')" = "completed" \
   -a "$(state '.stages[5].status')" = "active"
-says "task.sh candidate"
-expect "S6 says how to record the candidate, with its captures or why there are none" test $? -eq 0
+says "task.sh candidate" && says "Next: S6 Review candidate snapshot · session, claude-opus-5-5 at high, as is all work it delegates"
+expect "S6 says how to record the candidate, with its captures or why there are none, and what it delegates runs on" test $? -eq 0
 output="$(flow_from claude)"
 status=$?
 expect "Running again repeats no check that passed on the commit" test "$status" -eq 0 -a "$(runs test)" = "1"
@@ -314,6 +316,8 @@ grep -qxF "gpt-6.1-sol" "$TMP/calls.log" && grep -qxF 'model_reasoning_effort="h
   && grep -qF "context/$(copy_of "$TMP/ticket.md")" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 expect "The reviewer runs as GPT-6.1 Sol at high and reads the saved context" test $? -eq 0
 says "Open the PR: publish.sh" && ! says "S7 Independent local review · reviewer" && ! says "Handing" \
+  && says "Next: PR Open or update the PR · session" && ! says "delegates" && says "[x] S7  Independent local review · reviewer · review 1" \
+  && says "[--screenshot <capture id>]... Then run flow.sh again." \
   && grep -qxF "🔄 S7 Independent local review: codex reviews candidate 1 as gpt-6.1-sol at high (review 1, run 1; log .dev/tasks/chore-race-screen/reviews/1/run-1.log)" <<< "$output"
 expect "The review's start is one line, and the first PR is the session's to open" test $? -eq 0
 expect "No stage the session owns changed its model or effort" \
@@ -338,8 +342,8 @@ output="$(flow_from claude)"
 status=$?
 expect "Once the PR is open, S9 is active and flow.sh waits on the developer" test "$status" -eq 2 \
   -a "$(state '.stages[] | select(.id == "S9") | .status')" = "active" -a "$(state '.stages[] | select(.id == "S10") | .status')" = "pending"
-says "The developer reviews PR #151" && says "Only the developer merges"
-expect "S9 says the developer reviews the PR, and only the developer merges" test $? -eq 0
+says "The developer reviews PR #151" && says "only they merge" && says "[>] S9  The developer's review · developer"
+expect "S9 shows the checklist, and says the developer reviews the PR, and only the developer merges" test $? -eq 0
 expect "Their review records no wait on them, since S9 counts as their time already" test "$(state '.waiting')" = "null"
 output="$(flow_from claude)"
 status=$?
@@ -1001,9 +1005,10 @@ output="$(task classify routine --reason "Again")"
 status=$?
 expect "A classification refused at S4 takes nothing" test "$status" -eq 1 \
   -a "$(state '[.events[] | select(.event == "ticket")] | length')" = "1"
-task ticket --reason "Says the unit the criterion meant" > /dev/null
+output="$(task ticket --reason "Says the unit the criterion meant")"
 expect "and the change taken next has its edit in its diff" \
   test -n "$(grep -Fx -- "+- [ ] The splits show the pace and the gap, in seconds" "$(state '.events[-1].diff')")" \
+  -a "$output" = "The ticket's change is taken. Then run flow.sh again." \
   -a "$(state '.events[-1].by')" = "task.sh ticket" -a "$(state '.stages[3].status')" = "active"
 commit "// the splits"
 task stage S4 completed > /dev/null
@@ -1017,6 +1022,7 @@ pace_note "The splits show the pace and the gap, in seconds, between runners"
 output="$(task ticket --reason "Names who the gap is between, as the criterion meant")"
 status=$?
 expect "task.sh ticket after S7's review takes the change and returns to S7, clearing S8" test "$status" -eq 0 \
+  -a "$output" = "The ticket's change is taken, and S7 is active again, so the reviewer reads it. Then run flow.sh again." \
   -a "$(state '.stages[6].status')" = "active" -a "$(state '.stages[7].status')" = "pending" \
   -a "$(state '.ticketPending.revision')" = "3"
 output="$(flow_from claude)"
@@ -1153,7 +1159,7 @@ reset
 output="$(flow_from claude start --model claude-opus-5-5 --no-ticket --context "$TMP/ticket.md")"
 status=$?
 expect "A task starts without an effort" test "$status" -eq 0 -a "$(state '.session.effort')" = "null" \
-  -a -n "$(grep -F "session: claude-opus-5-5, effort unknown" <<< "$output")"
+  -a -n "$(grep -F "Session: claude-opus-5-5, effort unknown." <<< "$output")"
 task wait start --reason "Which name the Splits section takes" > /dev/null
 output="$(flow_from claude --effort high)"
 status=$?

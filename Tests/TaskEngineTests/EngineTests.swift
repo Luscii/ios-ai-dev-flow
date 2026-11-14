@@ -119,6 +119,31 @@ struct SettingsTests {
   }
 }
 
+// MARK: - ChecklistTests
+
+/// The checklist gives the settings once, in its header, and a stage's worker only when that isn't the session on
+/// them: the reviewer and the developer by role, and a stage done before a switch with the settings it ran on
+struct ChecklistTests {
+  @Test func `the session's settings show once, a stage done before a switch with its own, and a commit short`()
+    throws
+  {
+    var state = try CandidateGateTests.atS6()
+    try CandidateGateTests.record(&state, noUI: true)
+    var shown = state.show()
+    #expect(shown.components(separatedBy: "claude-opus-5-5 at high").count == 2)
+    #expect(shown.contains("Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high.\n"))
+    #expect(shown.contains("[x] S4  Implementation and tests\n"))
+    #expect(shown.contains("[x] S6  Review candidate snapshot · abc1234\n"))
+    #expect(shown.contains("[ ] S7  Independent local review · reviewer\n"))
+    #expect(shown.contains("[ ] PR  Open or update the PR\n"))
+    #expect(shown.contains("[ ] S10 Merge · developer"))
+    try state.switchSettings(model: "claude-opus-5-5", effort: "max", reason: "The developer raised the effort")
+    shown = state.show()
+    #expect(shown.contains("Session: claude-opus-5-5 at max. Reviewer: gpt-6.1-sol at high.\n"))
+    #expect(shown.contains("[x] S4  Implementation and tests · session: claude-opus-5-5 at high\n"))
+  }
+}
+
 // MARK: - ReviewCommandTests
 
 /// A review continues its reviewer's session only through the command the task keeps, and a task started before
@@ -258,7 +283,9 @@ struct GateTests {
     try state.classify(as: "routine", risks: [], reason: "A fix on an established pattern", detected: [])
     #expect(state.stageStatus("S2") == "skipped")
     #expect(state.stageStatus("S3") == "skipped")
-    #expect(state.show().contains("[-] S2  Technical design · skipped: Routine: A fix on an established pattern"))
+    // The reason shows once, on the classification's line
+    #expect(state.show().contains("[-] S2  Technical design · skipped: routine\n"))
+    #expect(state.show().components(separatedBy: "A fix on an established pattern").count == 2)
   }
 
   @Test func `a detected risk cannot be left out`() throws {
@@ -434,7 +461,7 @@ struct CandidateGateTests {
     )
     #expect(
       state.show().contains(
-        "[x] S4  Implementation and tests · session: claude-opus-5-5 at high · no tests: Dead code removed"
+        "[x] S4  Implementation and tests · no tests: Dead code removed"
       )
     )
     // A return to S4 decides it again, keeping the earlier reason in its history
@@ -1176,7 +1203,7 @@ struct OwnPRTests {
     )
     #expect(
       state.show().contains(
-        "[x] S4  Implementation and tests · session: claude-opus-5-5 at high · shared PR: The view reads the new field"
+        "[x] S4  Implementation and tests · shared PR: The view reads the new field"
       )
     )
     // A return keeps it in S4's history

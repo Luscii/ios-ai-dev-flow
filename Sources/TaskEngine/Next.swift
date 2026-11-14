@@ -99,7 +99,7 @@ extension TaskState {
     // The PR to open, while the task has none: at the PR stage's turn, or after a first publish that stopped
     let opening = turn(
       "session", "PR",
-      "Open the PR: publish.sh --title <title> --body <filled-in template> [--screenshot <capture id>]... [--ticket <note's path>]",
+      "Open the PR: publish.sh --title <title> --body <the filled-in PR template> [--screenshot <capture id>]...",
     )
 
     guard isTicket else {
@@ -210,7 +210,7 @@ extension TaskState {
     case "S4":
       return turn(
         "session", "S4",
-        "Implement the ticket with its tests, commit it, and complete S4: task.sh stage S4 completed, or with --no-tests --reason <why> when the change needs no test",
+        "Implement the ticket with its tests, commit, and complete S4: task.sh stage S4 completed [--no-tests --reason <why the change needs none>]",
       )
 
     case "S5":
@@ -246,7 +246,7 @@ extension TaskState {
       }
       return turn(
         "session", "S6",
-        "Record the candidate: task.sh candidate, which runs the project's verify-ui step and takes its captures in, with any kept with evidence.sh add <preview|simulator> <image>... --caption <what it shows>; or task.sh candidate --no-ui --reason <why> when nothing a screen shows changed, with --no-ui-reason <what keeps the screen the same> when the changes match ui.detect",
+        "Record the candidate: task.sh candidate, which takes verify-ui's captures and those kept with evidence.sh add <preview|simulator> <image>... --caption <what it shows>. When nothing a screen shows changed: task.sh candidate --no-ui --reason <why>, plus --no-ui-reason <what keeps every screen the same> if the changes match ui.detect",
       )
 
     case "S7":
@@ -320,7 +320,7 @@ extension TaskState {
     case "S9":
       return turn(
         "developer", "S9",
-        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""): the UI, the code, and the outcome. A change they ask for starts from S4: task.sh back S4 --by developer --reason <what the developer asked> when the fix is exactly what they asked, which passes S7 without a review, and task.sh back S4 --reason <why> when it goes further, so the reviewer rechecks it. Only the developer merges",
+        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""); only they merge. A change they ask for, exactly as asked: task.sh back S4 --by developer --reason <what they asked>, whose candidate passes S7 without a review. One that goes further: task.sh back S4 --reason <why>",
       )
 
     case let id:

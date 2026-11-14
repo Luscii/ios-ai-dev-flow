@@ -343,15 +343,12 @@ public enum PublishCommand {
         "PR #\(pr) is published\(page.isEmpty ? "" : ", with its captures' page at \(page)"), but its uncounted files aren't ticked as viewed. Once GitHub shows the push, tick them: ./Scripts/mark-viewed.sh \(pr)"
       )
     }
-    Log.success(
-      "Candidate \(candidateID) is PR #\(pr): \(url). The developer reviews it next (S9), and only the developer merges."
-    )
+    Log.success("Candidate \(candidateID) is PR #\(pr): \(url). Run flow.sh: the developer reviews it next (S9).")
     if page.isEmpty == false {
       Log.info(
         "Its captures' page: \(page). Present it to the developer as an Artifact, or open it locally and give them its path. It never goes on the PR."
       )
     }
-    try Log.write(task.load().show())
   }
 
   // MARK: Internal

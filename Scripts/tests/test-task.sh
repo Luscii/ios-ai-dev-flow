@@ -319,7 +319,8 @@ expect "A session with no way to read its effort starts without one" test "$stat
   -a -n "$(grep -F "Session: claude-opus-5-5, effort unknown. Reviewer: gpt-6.1-sol at high." <<< "$output")"
 output="$(task switch --model claude-opus-5-5 --effort high --reason "The session read its effort")"
 status=$?
-expect "The effort is recorded once the session reads it" test "$status" -eq 0 -a "$(state '.session.effort')" = "high"
+expect "The effort is recorded once the session reads it" test "$status" -eq 0 -a "$(state '.session.effort')" = "high" \
+  -a "$output" = "The session runs as claude-opus-5-5 at high from S1 on, and the reviewer is gpt-6.1-sol at high. Then run flow.sh again."
 reset
 refused "A model in no family is refused" "model gemini-3 is in no family" --model gemini-3 --effort high
 refused "An effort the family lacks is refused" "gpt models have no max effort" --model gpt-6.1-sol --effort max
@@ -444,29 +445,33 @@ expect "Starting a task twice is refused and changes nothing" test "$status" -eq
 expect "Each branch's task has its own state" test -f "$REPO/.dev/tasks/chore-other.json" \
   -a "$(task path)" = "$REPO/.dev/tasks/chore-race-screen.json"
 
-# The checklist shows every stage's status, who works it, and why a stage is skipped or blocked
+# The checklist shows every stage's status, who works it when that isn't the session on the header's settings, and
+# why a stage is skipped or blocked, a routine skip's reason on the classification's line. A change prints one line.
 reset
 task start --model claude-opus-5-5 --effort high > /dev/null
-task classify routine --reason "A fix on an established pattern" > /dev/null
+output="$(task classify routine --reason "A fix on an established pattern")"
+expect "A classification prints one line of what it recorded" \
+  test "$output" = "S1 completed: routine, so S2 and S3 are skipped. Then run flow.sh again."
 task stage S4 active > /dev/null
 output="$(task stage S4 blocked --reason "Waiting for the developer's answer")"
 status=$?
 expected="chore-race-screen (ticket, started $(state .created))
 Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high.
 Classification: routine: A fix on an established pattern
-  [x] S1  Requirements and risk assessment · session: claude-opus-5-5 at high
-  [-] S2  Technical design · skipped: Routine: A fix on an established pattern
-  [-] S3  Independent architecture review · skipped: Routine: A fix on an established pattern
+  [x] S1  Requirements and risk assessment
+  [-] S2  Technical design · skipped: routine
+  [-] S3  Independent architecture review · skipped: routine
   [!] S4  Implementation and tests · blocked: Waiting for the developer's answer
-  [ ] S5  Local automated checks · session
-  [ ] S6  Review candidate snapshot · session
+  [ ] S5  Local automated checks
+  [ ] S6  Review candidate snapshot
   [ ] S7  Independent local review · reviewer
-  [ ] S8  Final local gate · session
-  [ ] PR  Open or update the PR · session
+  [ ] S8  Final local gate
+  [ ] PR  Open or update the PR
   [ ] S9  The developer's review · developer
   [ ] S10 Merge · developer"
-expect "The checklist renders every stage" test "$status" -eq 0 -a "$output" = "$expected"
-expect "Status renders the same checklist after a restart" test "$(task status)" = "$expected"
+expect "A stage change prints one line of what it recorded" test "$status" -eq 0 \
+  -a "$output" = "S4 blocked: Waiting for the developer's answer. Then run flow.sh again."
+expect "Status renders the checklist" test "$(task status)" = "$expected"
 
 output="$(task stage S5 skipped)"
 status=$?
@@ -498,12 +503,14 @@ output="$(task back S4 --reason "S5's checks failed")"
 status=$?
 expect "Going back reopens the stage and resets the later ones" test "$status" -eq 0 \
   -a "$(state '[.stages[] | "\(.id)=\(.status)"] | .[3:7] | join(" ")')" = "S4=active S5=pending S6=pending S7=pending" \
-  -a -n "$(grep -F "[>] S4  Implementation and tests · session: claude-opus-5-5 at high · earlier results invalidated: 1" <<< "$output")"
+  -a "$output" = "Back at S4: its results and every later stage's are invalidated. Then run flow.sh again." \
+  -a -n "$(task status | grep -F "[>] S4  Implementation and tests · earlier results invalidated: 1")"
 expect "Old results stay as history, marked invalidated, and never current" \
   test "$(state '.stages[3].history[0] | "\(.status) \(.tree != null) \(.invalidated)"')" = "completed true S5's checks failed" \
   -a "$(state '.stages[3].tree // "none"')" = "none" \
   -a "$(state '.stages[4].history[0].status + " " + (.stages[5].history[0].status)')" = "completed active" \
   -a "$(state '[.stages[0:3][] | .history | length] | add')" = "0"
+output="$(task status)"
 expect "The checklist counts a result the return invalidated, and not a stage it found active" \
   test -n "$(grep -E '\] S5 .*earlier results invalidated: 1' <<< "$output")" \
   -a -z "$(grep -E '\] S6 .*earlier results invalidated' <<< "$output")"
@@ -583,7 +590,7 @@ output="$(task classify routine --logic-unchanged schema --reason "A formatter's
 status=$?
 expect "A risk whose logic the changes keep is routine, and the checklist names it for the reviewer" test "$status" -eq 0 \
   -a "$(state '.classification.unchanged | join(",")')" = "schema" \
-  -a -n "$(grep -F "Logic unchanged in the paths of a SwiftData schema or migration change: the reviewer checks" <<< "$output")"
+  -a -n "$(task status | grep -F "Logic unchanged in the paths of a SwiftData schema or migration change: the reviewer checks")"
 task stage S4 active > /dev/null
 change SyncKit/Sources/SyncKit/SyncEngine.swift "final class SyncEngine {}"
 output="$(task stage S4 completed)"
@@ -615,7 +622,8 @@ output="$(task classify design --risk sync --risk boundaries --reason "A new syn
 status=$?
 expect "A design task goes to S2, by the session" test "$status" -eq 0 \
   -a "$(state '.stages[1] | "\(.status) \(.by.model) \(.by.effort)"')" = "active claude-opus-5-5 high" \
-  -a -n "$(grep -F "Classification: design, for sync, boundaries: A new sync dependency" <<< "$output")"
+  -a "$output" = "S1 completed: design, for sync, boundaries. Then run flow.sh again." \
+  -a -n "$(task status | grep -F "Classification: design, for sync, boundaries: A new sync dependency")"
 git -C "$REPO" rm --quiet -f .dev/kit-dependencies.txt
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Restore the layer rules"
 rm -r "$REPO/SyncKit" "$REPO/ModelKit" "$REPO/Project.swift"
@@ -631,7 +639,7 @@ printf '# Design\nTwo engines.\n' > "$TMP/design.md"
 output="$(task design "$TMP/design.md")"
 expect "Each design is recorded as a new version, with a copy of what was recorded" \
   test "$(state '[.designs[].version] | join(",")')" = "1,2" -a "$(cat "$REPO/.dev/tasks/chore-race-screen/designs/v1.md" | tail -1)" = "One engine." \
-  -a -n "$(grep -E "^Design: v2, from /.*/design.md$" <<< "$output")"
+  -a "$output" = "Design v2 recorded. Then run flow.sh again." -a -n "$(task status | grep -E "^Design: v2, from /.*/design.md$")"
 echo "Three engines." >> "$TMP/design.md"
 output="$(task stage S2 completed)"
 status=$?
@@ -699,8 +707,9 @@ expect "A stage blocked across a switch records the new settings when it complet
 before="$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
 output="$(task start --release 1.23.0 --model claude-opus-5-5 --effort high)"
 status=$?
-expect "A release saves its own S11–S12 checklist" test "$status" -eq 0 \
+expect "A release saves its own S11–S12 checklist, and its start prints it" test "$status" -eq 0 \
   -a "$(jq -r '[.stages[].id] | join(" ")' "$REPO/.dev/tasks/release-1.23.0.json")" = "S11 S12" \
+  -a -n "$(grep -F "[>] S11 Release validation" <<< "$output")" -a -n "$(grep -F "[ ] S12 Deploy and monitor · developer" <<< "$output")" \
   -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
 output="$(task status --release 1.23)"
 status=$?
@@ -723,8 +732,9 @@ task stage S11 completed --release 1.23.0 > /dev/null
 task stage S12 active --release 1.23.0 > /dev/null
 output="$(task back S11 --release 1.23.0 --reason "Release validation needs another pass")"
 status=$?
-expect "A release returns to S11" test "$status" -eq 0 \
-  -a "$(jq -r '[.stages[].status] | join(" ")' "$REPO/.dev/tasks/release-1.23.0.json")" = "active pending"
+expect "A release returns to S11, and says so in one line, naming no flow.sh, which doesn't run a release" \
+  test "$status" -eq 0 -a "$(jq -r '[.stages[].status] | join(" ")' "$REPO/.dev/tasks/release-1.23.0.json")" = "active pending" \
+  -a "$output" = "Back at S11: its results and every later stage's are invalidated."
 
 # S11 completes only after the project's validate-release step: none is refused, a failure leaves S11 active,
 # a pass completes it, and the skip above was recorded with its reason
@@ -748,7 +758,7 @@ configure '.steps["validate-release"] = "true"'
 task start --release 1.26.0 --model claude-opus-5-5 --effort high > /dev/null
 output="$(task stage S11 completed --release 1.26.0)"
 status=$?
-expect "A validate-release that passes completes S11" test "$status" -eq 0 \
+expect "A validate-release that passes completes S11" test "$status" -eq 0 -a "$(tail -n 1 <<< "$output")" = "S11 completed." \
   -a "$(jq -r '.stages[0].status' "$REPO/.dev/tasks/release-1.26.0.json")" = "completed" \
   -a "$(jq -r '.steps[-1] | "\(.name) \(.stage) \(.status)"' "$REPO/.dev/tasks/release-1.26.0.json")" = "validate-release S11 passed"
 # A release's stages go in order, its validation isn't skipped, and validate-release runs once nothing else keeps S11
@@ -918,7 +928,9 @@ status=$?
 expect "A failing check stops the checks, with its log and exit code" test "$status" -eq 1 \
   -a "$(state '[.checks[] | "\(.name)=\(.status)"] | join(" ")')" = "check=passed build=failed" \
   -a "$(state '.checks[1] | "\(.commit) \(.reason)"')" = "$HEAD_COMMIT It exited with 4" \
-  -a -n "$(grep -F "the build log" <<< "$output")" -a "$(cat "$(state '.checks[1].log')")" = "the build log"
+  -a -n "$(grep -F "the build log" <<< "$output")" -a "$(cat "$(state '.checks[1].log')")" = "the build log" \
+  -a -n "$(grep -F "Its log: .dev/tasks/chore-race-screen/checks/2-build.log" <<< "$output")" \
+  -a -n "$(grep -x "✅ check passed" <<< "$output")" -a -z "$(grep -F "The log is in" <<< "$output")"
 output="$(task stage S5 completed)"
 status=$?
 expect "S5 can't complete with a check that didn't pass on the commit" test "$status" -eq 1 \
@@ -927,7 +939,9 @@ echo "true" > "$TMP/checks/build"
 output="$(task check build test)"
 status=$?
 expect "The checks named run again, and S5 completes on their last results" test "$status" -eq 0 \
-  -a "$(state '.checks | length')" = "4" -a -n "$(task stage S5 completed | grep -F "[x] S5")"
+  -a "$(state '.checks | length')" = "4" -a "$(grep -c "passed$" <<< "$output")" = "2" \
+  -a "$(tail -n 1 <<< "$output")" = "The checks' results are recorded. Then run flow.sh again." \
+  -a "$(task stage S5 completed)" = "S5 completed. Then run flow.sh again." -a -n "$(task status | grep -F "[x] S5")"
 
 # A check that changes the sources, as a formatter does, didn't check the commit to review
 task back S5 --reason "Format the screen" > /dev/null
@@ -1009,7 +1023,8 @@ expect "The candidate records the commit, its base, its checks, and its diff" te
   -a "$(state '.candidates[0] | "\(.id) \(.commit) \(.base) \(.ui.applies) \([.checks[].name] | join(","))"')" \
   = "1 $CANDIDATE $(git -C "$REPO" merge-base origin/main HEAD) false build,check,test" \
   -a "$(state '.stages[5] | "\(.status) \(.candidate)"')" = "completed $CANDIDATE" \
-  -a -n "$(grep -F "[x] S6  Review candidate snapshot · session: claude-opus-5-5 at high · $CANDIDATE" <<< "$output")" \
+  -a "$output" = "Candidate 1 recorded: ${CANDIDATE:0:7}, without UI. Then run flow.sh again." \
+  -a -n "$(task status | grep -F "[x] S6  Review candidate snapshot · ${CANDIDATE:0:7}")" \
   -a -n "$(grep "^+struct RaceScreen {}" "$(state '.candidates[0].diff')")"
 expect "A project's candidate records no changelog reason, since only the framework keeps changelog files" \
   test "$(state '.candidates[0].changelog')" = "null"
@@ -1516,7 +1531,7 @@ git -C "$REPO" checkout --quiet -- .
 output="$(task stage S7 completed)"
 status=$?
 expect "An accepted review of the candidate completes S7" test "$status" -eq 0 \
-  -a -n "$(grep -F "[x] S7  Independent local review · reviewer: gpt-6.1-sol at high · review 1: code accepted, UI/UX not-applicable" <<< "$output")"
+  -a -n "$(task status | grep -F "[x] S7  Independent local review · reviewer · review 1: code accepted, UI/UX not applicable")"
 
 # A review's answer recorded by hand is refused, and S7 still needs a review: only review.sh records one, and only
 # publish.sh a PR
@@ -1557,7 +1572,7 @@ answer "[$(finding High)]" > /dev/null
 output="$(task back S4 --reason "Fix F1")"
 expect "The checklist counts a review the return invalidated, though its stage was still active" \
   test "$(state '.stages[6].history[0].status')" = "active" \
-  -a -n "$(grep -E '\] S7 .*earlier results invalidated: 1' <<< "$output")"
+  -a -n "$(task status | grep -E '\] S7 .*earlier results invalidated: 1')"
 next_candidate
 output="$(answer '[]' '[]' "[$(earlier F7 fixed)]")"
 status=$?
@@ -1644,9 +1659,9 @@ cp "$TMP/diff.saved" "$DIFF_FILE"
 output="$(task stage S8 completed)"
 status=$?
 expect "S8 passes a current review with every finding fixed, decided, or Low and deferred" test "$status" -eq 0 \
-  -a -n "$(grep -F "[x] S8  Final local gate" <<< "$output")" \
-  -a -n "$(grep -F "  F3 Medium code · RaceScreen.swift:1 · accept by the developer: The developer, in the chat: the re-sort is fine for 1.23" <<< "$output")" \
-  -a -n "$(grep -F "  F2 Low code · RaceScreen.swift:1 · deferred" <<< "$output")"
+  -a "$output" = "S8 completed. Then run flow.sh again." -a -n "$(task status | grep -F "[x] S8  Final local gate")" \
+  -a -n "$(task status | grep -F "  F3 Medium code · RaceScreen.swift:1 · accept by the developer: The developer, in the chat: the re-sort is fine for 1.23")" \
+  -a -n "$(task status | grep -F "  F2 Low code · RaceScreen.swift:1 · deferred")"
 
 # A change the developer asks for on the PR, exactly as asked, passes S7 without a review and adds no round of fixes
 output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
@@ -1676,7 +1691,7 @@ status=$?
 expect "A change the developer asks for is recorded for the next candidate" \
   test "$status" -eq 0 -a "$(state '.directed.reason')" = "The developer: sort the splits by station" \
   -a "$(state '[.events[] | select(.event == "back")][-1].by')" = "developer" \
-  -a -n "$(grep -F "Next candidate: the change the developer asked for" <<< "$output")"
+  -a -n "$(task status | grep -F "Next candidate: the change the developer asked for")"
 task stage S4 completed > /dev/null
 task stage S5 completed > /dev/null
 task stage S6 active > /dev/null
@@ -1693,11 +1708,11 @@ status=$?
 expect "The candidate passes S7 without a review, and adds no round of fixes" test "$status" -eq 0 \
   -a "$(state '.candidates[-1].directed.reason')" = "The developer: sort the splits by station" -a "$(state '.directed')" = "null" \
   -a "$(state '.reviewed | length')" = "2" \
-  -a -n "$(grep -F "[x] S7  Independent local review · reviewer: gpt-6.1-sol at high · candidate 3: the change the developer asked for, not independently reviewed" <<< "$output")"
+  -a -n "$(task status | grep -F "[x] S7  Independent local review · reviewer · candidate 3: the change the developer asked for, not independently reviewed")"
 task stage S8 active > /dev/null
 output="$(task stage S8 completed)"
 status=$?
-expect "S8 passes it on its checks" test "$status" -eq 0 -a -n "$(grep -F "[x] S8  Final local gate" <<< "$output")"
+expect "S8 passes it on its checks" test "$status" -eq 0 -a -n "$(task status | grep -F "[x] S8  Final local gate")"
 
 # Only merged.sh records the merge, once it checks GitHub and origin/main: task.sh refuses S9's completion and S10
 for change in "S9 completed" "S10 completed" "S10 active"; do
@@ -1895,7 +1910,8 @@ expect "An amendment keeps the reason it replaces, and the skipped stages give t
   -a "$(state '.classification.reason')" = "Tiles and rows" \
   -a "$(state '.classification.amendments[0].reason')" = "Tiles, rows, and a toolbar button inset" \
   -a "$(state '.stages[1].reason')" = "Routine: Tiles and rows" \
-  -a -n "$(grep -F "Classification: routine (amended): Tiles and rows" <<< "$output")"
+  -a "$output" = "The classification's reason is amended, keeping the one it replaces. Then run flow.sh again." \
+  -a -n "$(task status | grep -F "Classification: routine (amended): Tiles and rows")"
 
 # A wait on the developer's answer in the chat shows on the checklist, and the timings count it as waiting on them
 output="$(task wait end)"
@@ -1907,7 +1923,8 @@ expect "A wait says what the developer is asked" test "$status" -eq 1
 output="$(task wait start --reason "Leave the Start button over Duration?")"
 status=$?
 expect "A wait shows on the checklist" test "$status" -eq 0 \
-  -a -n "$(grep -F "Waiting on the developer in the chat: Leave the Start button over Duration?" <<< "$output")"
+  -a "$output" = "The wait on the developer's answer is recorded. Then ask them." \
+  -a -n "$(task status | grep -F "Waiting on the developer in the chat: Leave the Start button over Duration?")"
 output="$(task wait start --reason "Another question")"
 status=$?
 expect "One wait at a time" test "$status" -eq 1
@@ -1996,7 +2013,7 @@ output="$(task stage S4 completed --shared-pr "The view reads the new field, so 
 status=$?
 expect "--shared-pr records why on S4, with the risk and the paths, and the checklist shows it" test "$status" -eq 0 \
   -a "$(state '.stages[3].sharedPR | "\(.risks | join(",")) \(.paths | index("RaceKit/Sources/RaceKit/RaceView.swift"))"')" = "schema 0" \
-  -a -n "$(grep -F "· shared PR: The view reads the new field, so it can't compile without it" <<< "$output")"
+  -a -n "$(task status | grep -F "· shared PR: The view reads the new field, so it can't compile without it")"
 
 # A risk whose logic the changes keep shares its PR, as a formatter's pass over the models and a view does
 reset
@@ -2214,7 +2231,7 @@ output="$(task stage S4 completed --no-tests --reason "Dead code removed")"
 status=$?
 expect "--no-tests records why on S4, with the sources it covers" test "$status" -eq 0 \
   -a "$(gstate '.stages[3].tests | "\(.none) \(.sources | join(","))"')" = "Dead code removed SummitKit/Sources/SummitKit/Models/Race.swift" \
-  -a -n "$(grep -F "[x] S4  Implementation and tests · session: claude-opus-5-5 at high · no tests: Dead code removed" <<< "$output")"
+  -a -n "$(task status | grep -F "[x] S4  Implementation and tests · no tests: Dead code removed")"
 task stage S5 active > /dev/null
 task back S4 --reason "Its tests go too" > /dev/null
 git -C "$REPO" rm --quiet SummitKit/Tests/SummitKitTests/RaceTests.swift

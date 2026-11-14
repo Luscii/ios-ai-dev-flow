@@ -11,18 +11,21 @@ extension TaskState {
   }
 
   /// The checklist: one line per stage, [x] completed, [>] active, [-] skipped, [!] blocked, [ ] pending, with
-  /// who works it, and the findings with what became of each
+  /// who works it when that isn't the session on the settings the header gives, and the findings with what became
+  /// of each
   public func show() -> String {
     var lines: [String] = []
     let session = Settings(json["session"])?.at ?? ""
     let reviewer = Settings(json["reviewer"])?.at ?? ""
+    // A routine task's skips of S2 and S3 give its classification's reason, which its own line gives once
+    let classification = json["classification"]
+    let routine = classification["design"] == false ? "Routine: \(classification["reason"].string ?? "")" : nil
     lines.append("\(json["task"].string ?? "") (\(kind), started \(json["created"].string ?? ""))")
     let reason = json["reviewer"]["reason"].string.map { ", of the session's own family: \($0)" } ?? ""
     lines.append("Session: \(session). Reviewer: \(reviewer)\(reason).")
     if let none = json["hook"]["none"].string {
       lines.append("Started without the agents' hook seeing it: \(none)")
     }
-    let classification = json["classification"]
     if classification != .null {
       var line = "Classification: \(classification["design"].bool == true ? "design" : "routine")"
       let risks = classification["risks"].elements.compactMap(\.string)
@@ -63,14 +66,15 @@ extension TaskState {
       let id = stage["id"].string ?? ""
       let status = stage["status"].string ?? "pending"
       var line =
-        "  \(marks[status] ?? "[ ]") \(id)\(String(repeating: " ", count: max(4 - id.count, 0)))\(stage["title"].string ?? "") · "
+        "  \(marks[status] ?? "[ ]") \(id)\(String(repeating: " ", count: max(4 - id.count, 0)))\(stage["title"].string ?? "")"
       if status == "skipped" || status == "blocked" {
-        line += "\(status): \(stage["reason"].string ?? "")"
-      } else {
-        line += who(stage)
+        let why = stage["reason"].string ?? ""
+        line += " · \(status): \(status == "skipped" && why == routine ? "routine" : why)"
+      } else if let who = who(stage, session: session, reviewer: reviewer) {
+        line += " · \(who)"
       }
       if let candidate = stage["candidate"].string {
-        line += " · \(candidate)"
+        line += " · \(candidate.prefix(7))"
       }
       if let none = stage["tests"]["none"].string {
         line += " · no tests: \(none)"
@@ -81,10 +85,10 @@ extension TaskState {
       let review = stage["review"]
       if review["design"] != .null {
         line +=
-          " · review \(review["id"].int ?? 0): \(review["outcome"].string ?? ""), design v\(review["design"].int ?? 0)"
+          " · review \(review["id"].int ?? 0): \((review["outcome"].string ?? "").replacing("-", with: " ")), design v\(review["design"].int ?? 0)"
       } else if review != .null {
-        line +=
-          " · review \(review["id"].int ?? 0): code \(review["code"]["outcome"].string ?? ""), UI/UX \(review["ui"]["outcome"].string ?? "")"
+        let outcome = { (part: String) in (review[part]["outcome"].string ?? "").replacing("-", with: " ") }
+        line += " · review \(review["id"].int ?? 0): code \(outcome("code")), UI/UX \(outcome("ui"))"
       } else if stage["directed"] != .null {
         line +=
           " · candidate \(stage["directed"]["candidate"].int ?? 0): the change the developer asked for, not independently reviewed"
@@ -125,12 +129,13 @@ extension TaskState {
     return lines.joined(separator: "\n")
   }
 
-  /// Who works a stage, with the model and effort the task saved
-  private func who(_ stage: JSON) -> String {
-    guard stage["by"] != .null, let by = Settings(stage["by"]) else {
-      return stage["owner"].string ?? ""
+  /// Who works a stage, unless it's the session on the settings the header gives: the reviewer and the developer by
+  /// role, and a stage worked on other settings than its worker's now, as one done before a switch, with those
+  private func who(_ stage: JSON, session: String, reviewer: String) -> String? {
+    let owner = stage["owner"].string ?? ""
+    if let by = Settings(stage["by"])?.at, by != (owner == "reviewer" ? reviewer : session) {
+      return "\(owner): \(by)"
     }
-
-    return "\(stage["owner"].string ?? ""): \(by.at)"
+    return owner == "session" ? nil : owner
   }
 }

@@ -782,7 +782,8 @@ expect "The question keeps S7 blocked until the developer's answer is recorded" 
 output="$(task answer 1 --reason "Yes, under each split")"
 status=$?
 expect "The developer's answer is recorded as theirs, and sets S7 active again" test "$status" -eq 0 \
-  -a "$(state '.stages[6].status')" = "active" -a -n "$(grep -F "[>] S7" <<< "$output")" \
+  -a "$(state '.stages[6].status')" = "active" \
+  -a "$output" = "The developer's answer to review 1 is recorded, and S7 is active again. Then run flow.sh again." \
   -a "$(state '.answers[0] | "\(.review) \(.stage) \(.by): \(.answer)"')" = "1 S7 developer: Yes, under each split"
 code_result '[]'
 review_from claude resume 1 > /dev/null

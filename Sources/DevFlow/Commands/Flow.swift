@@ -205,12 +205,12 @@ public enum FlowCommand {
         }
         Log.write("")
         if stage.isEmpty == false {
-          Log.write("Next: \(title(stage, state)) · \(who(actor, state))")
+          Log.write("Next: \(title(stage, state)) · \(who(actor, at: stage, state))")
         }
         if actor == "developer" {
           Log.write("\(next["say"].string ?? "").")
           var waiting =
-            "Waiting on the developer. Ask them in the chat, and let nothing that depends on their answer go ahead."
+            "Waiting on the developer: ask them in the chat, and start nothing that depends on their answer."
           // Their answer is waited on from here, unless the timings count the stage as theirs: blocked, or their
           // own. A wait already open is kept.
           let record = (try? state.stage(stage)) ?? .null
@@ -226,7 +226,9 @@ public enum FlowCommand {
           task.idle()
           throw Exit(2)
         }
-        Log.write("\(next["say"].string ?? ""). Then run flow.sh again.")
+        // A step that ends with an option's ellipsis takes no period of its own
+        let say = next["say"].string ?? ""
+        Log.write("\(say)\(say.hasSuffix(".") ? "" : ".") Then run flow.sh again.")
         return
       }
 
@@ -241,7 +243,7 @@ public enum FlowCommand {
           try task.stage(stage, "active")
           // A reviewer's stage is named by its review's first line, which follows
           if (try? state.stage(stage))?["owner"] != "reviewer" {
-            Log.step("\(title(stage, state)) · \(role(stage, state))")
+            Log.step(title(stage, state))
           }
         } catch {
           report(error)
@@ -482,21 +484,16 @@ public enum FlowCommand {
     return nil
   }
 
-  /// Who that is, and for the session, the settings any work it delegates runs with
-  static func who(_ actor: String, _ state: TaskState) -> String {
-    switch actor {
-    case "developer":
+  /// Who that is, and at S4 and S6, where the session delegates work, such as UI validation, the settings it runs with
+  static func who(_ actor: String, at stage: String, _ state: TaskState) -> String {
+    guard actor != "developer" else {
       return "developer"
-
-    default:
-      let at = Settings(state.json["session"])?.at ?? ""
-      return "session: \(at). Anything it delegates, UI validation included, runs as \(at) too"
     }
-  }
+    guard ["S4", "S6"].contains(stage) else {
+      return "session"
+    }
 
-  /// Who works the stage
-  static func role(_ stage: String, _ state: TaskState) -> String {
-    who((try? state.stage(stage))?["owner"].string ?? "", state)
+    return "session, \(Settings(state.json["session"])?.at ?? ""), as is all work it delegates, UI validation included"
   }
 
   static func title(_ stage: String, _ state: TaskState) -> String {

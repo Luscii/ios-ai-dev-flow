@@ -36,8 +36,9 @@ The hard rules:
   no agents' hook saw is refused with exit 2: run it again by its script's path, with its
   options as plain words, and if that's refused too, ask the developer, and pass `--no-hook
   --reason <what they said>` only on their word. Show the developer the checklist
-  it prints at the start and whenever a stage changes, and run `flow.sh` again once
-  the step it stopped at is done. A resumed session runs `flow.sh` in the worktree
+  it prints at the start and after a run that moves the task on, and run `flow.sh`
+  again once the step it stopped at is done: any other `task.sh` change prints one
+  line of what it recorded. A resumed session runs `flow.sh` in the worktree
   and goes on from its checklist.
 - Ask the developer each decision that's theirs as a question with two to four
   options, the recommended first (Claude's `AskUserQuestion`), that stands on its
