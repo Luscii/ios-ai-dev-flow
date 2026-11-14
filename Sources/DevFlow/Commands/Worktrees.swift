@@ -83,18 +83,15 @@ public enum WorktreeCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: wt.sh [worktree]
+    Usage: wt.sh [<worktree>]
            wt.sh new <type>/<slug>
 
-    Pick a worktree under .worktrees/, name the session, and start it there: `claude --name <name>`, or the
-    command DEV_FLOW_SESSION=<command> gives in the main checkout's .dev/.env, run with bash -c and the name in
-    DEV_FLOW_SESSION_NAME, such as codex. Claude Code shows the name in its session picker and terminal title.
-    Exit the session to return to where you were.
+    Commands:
+      [<worktree>]       Pick a worktree under .worktrees/, and start a session named after it there
+      new <type>/<slug>  Make a ticket's worktree on a new branch from origin/main, and print its path: the type is feat, fix, chore, refactor, docs or test, the slug kebab-case
 
-    new makes a ticket's worktree, from any checkout: it fetches origin/main, adds .worktrees/<slug> on a new
-    branch <type>/<slug> from it, copies in the files the config's sync lists, runs the worktree's install.sh
-    in a project and its generate.sh --auto when it has them, and prints the worktree's path last. The type is
-    feat, fix, chore, refactor, docs or test, and the slug is kebab-case.
+    Environment, in the main checkout's .dev/.env:
+      DEV_FLOW_SESSION=<command>  The session's command instead of claude --name <name>, run with bash -c and the name in DEV_FLOW_SESSION_NAME
     """
 
   /// wt.sh new <type>/<slug>: a ticket's worktree, fresh from origin/main, set up as its own checkout: the files
@@ -250,11 +247,13 @@ public enum SyncWorktreesCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: sync-worktrees.sh [worktree...]
+    Usage: sync-worktrees.sh [<worktree>...]
 
-    Copy the gitignored-but-needed files from the main checkout into every linked worktree under
-    .worktrees/, or only the ones named, each by its folder there or its path. One that isn't a worktree of
-    the repository exits 1, with nothing synced. DRY_RUN=1 previews the copy without copying anything.
+    Copies the files the config's sync lists, which git doesn't track, from the main checkout into every worktree under
+    .worktrees/, or into those named, each by its folder there or its path.
+
+    Environment:
+      DRY_RUN=1  Preview the copy without copying anything
     """
 
   /// The paths to sync, relative to the main checkout, globs allowed, from the project's config. Build and

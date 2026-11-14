@@ -10,8 +10,10 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 failures=0
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 # The session a start's agents' hook and its shell share (hook_sees), never the one that runs this suite
 unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
 export HOOK_SESSION=hook-session-1
@@ -894,7 +896,12 @@ printf -- '---\nstatus: ready-for-agent\n---\n\n# Race export\n\nestimate: 250\n
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md")"
 status=$?
 expect "A start that names no ticket is refused, and saves nothing" test "$status" -eq 1 \
-  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F -- "--ticket <note's path>, or --no-ticket" <<< "$output")"
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -F "Name the task's ticket: flow.sh start … --ticket <note's path>, or --no-ticket" <<< "$output")"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --no-ticket)"
+status=$?
+expect "A chore's start without its note is refused, naming flow.sh start's --context" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "flow.sh start … --no-ticket --context <file>" <<< "$output")"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-splits-01.md" --no-ticket)"
 status=$?
 expect "A start with a ticket and --no-ticket is refused" test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json"
@@ -1301,7 +1308,7 @@ reset
 output="$(hookless=1 flow_from claude "${START[@]}")"
 status=$?
 expect "A start no agents' hook saw is the developer's, and saves nothing" test "$status" -eq 2 \
-  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "No agents' hook saw this call of the start" <<< "$output")" \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "No agents' hook saw this start" <<< "$output")" \
   -a -n "$(grep -F -- "--no-hook --reason <what the developer said>" <<< "$output")"
 hook_sees "$REPO" ./Scripts/flow.sh start --model claude-opus-5-5 --effort low --no-ticket --context "$TMP/ticket.md"
 output="$(hookless=1 flow_from claude "${START[@]}")"
@@ -1327,7 +1334,7 @@ output="$(HOOK_SESSION=hook-session-2 hookless=1 flow_from claude "${START[@]}")
 status=$?
 expect "A stamp a hooked command left without running the start doesn't start another session's" test "$status" -eq 2 \
   -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a ! -e "$REPO/.dev/tasks/hook-stamp.json" \
-  -a -n "$(grep -F "No agents' hook saw this call of the start in this session" <<< "$output")"
+  -a -n "$(grep -F "No agents' hook saw this start" <<< "$output")"
 # The hook sees the start, which doesn't run, as when the developer denies its permission prompt, and they run it
 # again from a shell that gives no session
 hook_sees "$REPO" ./Scripts/flow.sh "${START[@]}"

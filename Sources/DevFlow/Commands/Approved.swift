@@ -105,17 +105,19 @@ public enum ApprovedCommand {
   static let usage = """
     Usage: approved.sh --reason "<the developer's words>" -- <step>
 
-    Runs a step that's the developer's, on their yes: ask them in the chat first, and give their words. It records
-    them with the step, on the worktree's task, which the checklist, the reviewer and the PR's report show, or, outside
-    a task, in the main checkout's .dev/approved.log. Then it runs the step and records its exit status. It runs only
-    these steps, and refuses any other:
-      PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh [<commit>]       A size past the limit
-      gh api -X PATCH repos/<owner>/<repo> [-F <key>=<value>]...            The repository's settings
-      gh repo edit [<repo>] --<setting>[=<value>]...                         The repository's settings
-      git [-C <folder>] push <remote> --delete <branch>...                   A branch's removal, not main's
+    Runs a step that's the developer's, on their yes in the chat, with their words recorded on the worktree's task, or
+    in the main checkout's .dev/approved.log. Its rules are in Docs/development-process.md's Working with the developer.
+
+    Steps:
+      PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh [<commit>]          A size past the limit
+      gh api -X PATCH repos/<owner>/<repo> [-F <key>=<value>]...                The repository's settings
+      gh repo edit [<repo>] --<setting>[=<value>]...                            The repository's settings
+      git [-C <folder>] push <remote> --delete <branch>...                      A branch's removal, not main's
       gh release create <tag> --verify-tag [<flags>] | gh release delete <tag>  A release of a tag that exists
-    Merging, approving or queuing a PR, opening one, pushing to main, a version's tag and a task's records are no
-    step's. A subagent hands the step back to the session that asked the developer.
+
+    Options:
+      --reason "<the developer's words>"  What the developer said yes with
+      -h, --help                          Show this help message
     """
 
   /// What approved.sh runs, for a refusal of anything else

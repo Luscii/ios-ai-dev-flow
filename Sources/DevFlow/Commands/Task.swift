@@ -506,7 +506,7 @@ public struct Task {
     Log.info("The run's review: \(log.outcome)")
     if recordable, log.reviewed == false {
       Log.write(
-        "Record it once reviewed: task.sh run-review --logged <ticket note>, once for each note, or --nothing-to-log --reason <what it looked at>"
+        "Record it once reviewed: task.sh run-review --logged <ticket note>, once for each note, or task.sh run-review --nothing-to-log --reason <what it looked at>"
       )
     }
   }
@@ -526,7 +526,7 @@ public struct Task {
     }
     if model.isEmpty {
       throw Failure(
-        "Give the session's exact model: --model <id>, and its effort with --effort <level> when the session can read it. Claude in the desktop app reads both from get_session self, and Codex from its config. Never guess them from a settings file."
+        "Give the session's exact model, and its effort when the session can read it: \(kind == "release" ? "task.sh start --release <version>" : "flow.sh start") --model <id> [--effort <level>] …. Claude in the desktop app reads both from get_session self, and Codex from its config. Never guess them from a settings file."
       )
     }
     // The session and the worktree are as a task needs them, every problem at once, before anything is saved
@@ -544,7 +544,7 @@ public struct Task {
     // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
     if hooked == false, noHook.isEmpty {
       gates.problems.append(
-        "No agents' hook saw this call of the start in this session: either this session's CLI runs no hook (dev pre-tool-use), or the hook didn't read the call, as with a start a script or bash -c runs. Run the start again by its script's path, with its options as plain words. If that's refused too, ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or a start they run themselves, starts with --no-hook --reason <what the developer said>"
+        "No agents' hook saw this start. Run it again by its script's path, \(kind == "release" ? "./Scripts/task.sh start --release" : "./Scripts/flow.sh start") …, with its options as plain words, not from a script or bash -c. If that's refused too, ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or their own start, takes --no-hook --reason <what the developer said>"
       )
       gates.developer = true
     }
@@ -709,7 +709,7 @@ public enum TaskCommand {
         "  \(risk.key)\(String(repeating: " ", count: max(12 - risk.key.count, 1)))\(risk.value["title"].string ?? "")"
       }
       throw Usage.show(
-        usage + (risks.isEmpty ? "" : "\nRisks, for classify --risk <kind>:\n" + risks.joined(separator: "\n"))
+        usage + (risks.isEmpty ? "" : "\n\nRisks, for classify --risk <kind>:\n" + risks.joined(separator: "\n"))
       )
     }
 
@@ -818,17 +818,19 @@ public enum TaskCommand {
 
     if noHook, command != "start" || reason.isEmpty {
       throw Failure(
-        "--no-hook starts a task, saying why no agents' hook sees the start: start --no-hook --reason <why>"
+        "--no-hook starts a task, saying why no agents' hook sees the start: task.sh start --no-hook --reason <why>"
       )
     }
     if logged.isEmpty == false || nothingToLog, command != "run-review" {
       throw Failure(
-        "--logged and --nothing-to-log record the run's review: run-review --logged <note>, once for each note, or run-review --nothing-to-log --reason <what it looked at>"
+        "--logged and --nothing-to-log record the run's review: task.sh run-review --logged <note>, once for each note, or task.sh run-review --nothing-to-log --reason <what it looked at>"
       )
     }
     // A note after another's --logged would go unrecorded, and the review is recorded once
     if command == "run-review", let stray = positional.first {
-      throw Failure("Give each note its own --logged, which \(stray) lacks: run-review --logged <note> --logged <note>")
+      throw Failure(
+        "Give each note its own --logged, which \(stray) lacks: task.sh run-review --logged <note> --logged <note>"
+      )
     }
     let task = try Task.current(release: release, ctx)
     // A command holds the task's lock from its load to its save. The checks, the candidate and a release's S11 take
@@ -848,7 +850,7 @@ public enum TaskCommand {
       // A ticket's task starts with flow.sh, which records its ticket
       guard task.kind == "release" else {
         throw Failure(
-          "task.sh start starts a release's task: start --release <version> --model <id> [--effort <level>]. A ticket's starts with its ticket: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>"
+          "task.sh start starts a release's task: task.sh start --release <version> --model <id> [--effort <level>]. A ticket's starts with its ticket: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>"
         )
       }
 
@@ -859,7 +861,7 @@ public enum TaskCommand {
 
     case "stage":
       guard positional.count >= 2, ["active", "completed", "skipped", "blocked"].contains(positional[1]) else {
-        throw Failure("Give a stage and its status: stage <id> <active|completed|skipped|blocked>")
+        throw Failure("Give a stage and its status: task.sh stage <id> <active|completed|skipped|blocked>")
       }
 
       let id = positional[0]
@@ -871,16 +873,16 @@ public enum TaskCommand {
         )
       }
       if ["skipped", "blocked"].contains(status), reason.isEmpty {
-        throw Failure("Say why \(id) is \(status): --reason <why>")
+        throw Failure("Say why \(id) is \(status): task.sh stage \(id) \(status) --reason <why>")
       }
       if noTests, id != "S4" || status != "completed" || reason.isEmpty {
         throw Failure(
-          "--no-tests completes S4, saying why the change needs no test: stage S4 completed --no-tests --reason <why>"
+          "--no-tests completes S4, saying why the change needs no test: task.sh stage S4 completed --no-tests --reason <why>"
         )
       }
       if sharedPR.isEmpty == false, id != "S4" || status != "completed" {
         throw Failure(
-          "--shared-pr completes S4, saying why a risk's own PR shares other paths: stage S4 completed --shared-pr <why>"
+          "--shared-pr completes S4, saying why a risk's own PR shares other paths: task.sh stage S4 completed --shared-pr <why>"
         )
       }
       // A release is validated before S11 completes, once nothing else keeps S11 from completing
@@ -899,7 +901,7 @@ public enum TaskCommand {
     case "classify" where amend:
       var state = try task.load()
       guard positional.isEmpty, risks.isEmpty, unchanged.isEmpty, reason.isEmpty == false else {
-        throw Failure("Give the corrected reason alone: classify --amend --reason <why>")
+        throw Failure("Give the corrected reason alone: task.sh classify --amend --reason <why>")
       }
 
       try state.amendClassification(reason: reason)
@@ -918,7 +920,9 @@ public enum TaskCommand {
     case "classify":
       var state = try task.load()
       guard let kindGiven = positional.first, ["routine", "design"].contains(kindGiven), reason.isEmpty == false else {
-        throw Failure("Classify the task and say why: classify <routine|design> [--risk <kind>]... --reason <why>")
+        throw Failure(
+          "Classify the task and say why: task.sh classify <routine|design> [--risk <kind>]... --reason <why>"
+        )
       }
 
       let detected = state.isTicket ? try task.detectedRisks(state) : []
@@ -933,7 +937,7 @@ public enum TaskCommand {
       var state = try task.load()
       // From the folder the script runs in, as the other scripts read a file
       guard let given = positional.first.map(ctx.absolute), FileManager.default.fileExists(atPath: given) else {
-        throw Failure("Give the design's file: design <file>")
+        throw Failure("Give the design's file: task.sh design <file>")
       }
 
       let file = URL(fileURLWithPath: given).standardizedFileURL.resolvingSymlinksInPath().path
@@ -941,7 +945,7 @@ public enum TaskCommand {
       // The copy is what the reviewer reads, so a later edit to the file can't change a reviewed design
       let copy = "\(task.directory)/designs/v\(version).md"
       guard let sha = Shell.sha256(of: file) else {
-        throw Failure("Give the design's file: design <file>")
+        throw Failure("Give the design's file: task.sh design <file>")
       }
 
       _ = try state.recordDesign(file: file, copy: copy, sha: sha)
@@ -956,7 +960,7 @@ public enum TaskCommand {
     case "approve":
       var state = try task.load()
       guard let risk = positional.first, reason.isEmpty == false else {
-        throw Failure("Give the risk and what the developer approved, and where: approve <risk> --reason <why>")
+        throw Failure("Give the risk and what the developer approved, and where: task.sh approve <risk> --reason <why>")
       }
 
       try state.approve(risk: risk, reason: reason, designSha: task.designSha(state))
@@ -966,12 +970,12 @@ public enum TaskCommand {
     case "back":
       var state = try task.load()
       guard let id = positional.first, reason.isEmpty == false else {
-        throw Failure("Give the stage and why: back <id> --reason <why>")
+        throw Failure("Give the stage and why: task.sh back <id> --reason <why>")
       }
 
       if by.isEmpty == false, by != "developer" || fixes.isEmpty == false {
         throw Failure(
-          "Only the developer directs a change, and it fixes no finding, since the reviewer rechecks a fix: back <id> --by developer --reason <what the developer asked>"
+          "Only the developer directs a change, and it fixes no finding, since the reviewer rechecks a fix: task.sh back <id> --by developer --reason <what the developer asked>"
         )
       }
       try state.back(to: id, reason: reason, fixes: fixes, by: by)
@@ -987,7 +991,7 @@ public enum TaskCommand {
       var state = try task.load()
       guard reason.isEmpty == false else {
         throw Failure(
-          "Say why the change keeps the task's scope: ticket --reason <why>, or why the note moved: ticket --path <note> --reason <why>"
+          "Say why the change keeps the task's scope: task.sh ticket --reason <why>, or why the note moved: task.sh ticket --path <note> --reason <why>"
         )
       }
       guard let path = state.ticket, path.isEmpty == false else {
@@ -1046,16 +1050,16 @@ public enum TaskCommand {
         throw Failure("Commit the changes first: the candidate is a commit")
       }
       if noUI, reason.isEmpty, noUIReason.isEmpty {
-        throw Failure("Say why nothing a screen shows changed: --no-ui --reason <why>")
+        throw Failure("Say why nothing a screen shows changed: task.sh candidate --no-ui --reason <why>")
       }
       if noUI == false, noUIReason.isEmpty == false {
         throw Failure(
-          "--no-ui-reason says what keeps the screen the same for a candidate without UI: --no-ui --no-ui-reason <what>"
+          "--no-ui-reason says what keeps the screen the same for a candidate without UI: task.sh candidate --no-ui --reason <why> --no-ui-reason <what>"
         )
       }
       if noPreview, noUI || reason.isEmpty {
         throw Failure(
-          "--no-preview is for a visual candidate, and says why its previews can't show the change: --no-preview --reason <why>"
+          "--no-preview is for a visual candidate, and says why its previews can't show the change: task.sh candidate --no-preview --reason <why>"
         )
       }
       // A candidate is of a branch that merges cleanly into origin/main as it is now
@@ -1113,7 +1117,7 @@ public enum TaskCommand {
       }
       if noUI == false, captures.isEmpty {
         throw Failure(
-          "No UI capture shows \(commit.prefix(7)). Take this commit's previews and screenshots, and keep them: evidence.sh add <preview|simulator> <image>... --caption <what it shows>. If nothing a screen shows changed: --no-ui --reason <why>"
+          "No UI capture shows \(commit.prefix(7)). Take this commit's previews and screenshots, and keep them: evidence.sh add <preview|simulator> <image>... --caption <what it shows>. If nothing a screen shows changed: task.sh candidate --no-ui --reason <why>"
         )
       }
       // The reviewer reads copies, written before S6 completes, and review.sh checks they still have the hashes
@@ -1163,7 +1167,7 @@ public enum TaskCommand {
         && ["accept", "reject", "extend"].contains(decision)
       guard isFinding || id == "round" || beyond, reason.isEmpty == false else {
         throw Failure(
-          "Record what the developer decided: decide <id> <accept|reject|extend> --reason <what the developer decided>, decide extend --reason <what the developer decided> for a fix beyond the ticket that no finding names, or decide round --reason <what the developer decided>"
+          "Record what the developer decided: task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>, task.sh decide extend --reason <what the developer decided> for a fix beyond the ticket that no finding names, or task.sh decide round --reason <what the developer decided>"
         )
       }
 
@@ -1181,7 +1185,7 @@ public enum TaskCommand {
       var state = try task.load()
       guard positional.count == 1, let review = Int(positional[0]), reason.isEmpty == false else {
         throw Failure(
-          "Record the developer's answer to a review's questions: answer <review id> --reason <what the developer answered>"
+          "Record the developer's answer to a review's questions: task.sh answer <review id> --reason <what the developer answered>"
         )
       }
 
@@ -1196,7 +1200,7 @@ public enum TaskCommand {
         reason.isEmpty == false
       else {
         throw Failure(
-          "Give the finding and what investigating its root cause found: rootcause <id> --reason <what you found>"
+          "Give the finding and what investigating its root cause found: task.sh rootcause <id> --reason <what you found>"
         )
       }
 
@@ -1208,7 +1212,7 @@ public enum TaskCommand {
       var state = try task.load()
       if model.isEmpty || reason.isEmpty {
         throw Failure(
-          "Give the new settings and what the developer asked, or that the session read its effort: switch --model <id> [--effort <level>] --reason <why>"
+          "Give the new settings and what the developer asked, or that the session read its effort: task.sh switch --model <id> [--effort <level>] --reason <why>"
         )
       }
       try state.switchSettings(model: model, effort: effort, reason: reason)
@@ -1250,7 +1254,9 @@ public enum TaskCommand {
     case "run-review":
       _ = try task.load()
       if nothingToLog, reason.isEmpty {
-        throw Failure("Say what the run's review looked at: run-review --nothing-to-log --reason <what it looked at>")
+        throw Failure(
+          "Say what the run's review looked at: task.sh run-review --nothing-to-log --reason <what it looked at>"
+        )
       }
       let notes = logged.map(ctx.absolute)
       if let missing = notes.first(where: { FileManager.default.isReadableFile(atPath: $0) == false }) {
@@ -1271,96 +1277,55 @@ public enum TaskCommand {
   static let usage = """
     Usage: task.sh <command> [--release <version>] [options]
 
-    Commands:
-      start --release <version> --model <id> [--effort <level>] [--no-hook --reason <why>]
-                                               Start a release's S11–S12, saving the session's settings, the
-                                               reviewer's, and the checklist; a ticket's task starts with flow.sh
-                                               start. The effort is left out when the session has no way to read it.
-                                               The agents' hook stamps the start it sees, with its session; --no-hook
-                                               says why none did, for a CLI without hooks or the developer's start
-      status                                   Show the checklist
-      classify <routine|design> [--risk <kind>]... [--logic-unchanged <kind>]... --reason <why>
-                                               Complete S1: a design task goes through S2–S3, a routine one skips them.
-                                               A task with any of the risks below needs a design. --logic-unchanged
-                                               names a risk whose paths the changes touch without changing their
-                                               logic, such as a formatter's pass, for the reviewer to check
-      classify --amend --reason <why>          Correct the classification's reason while S4 is active, keeping the
-                                               one it replaces. Changing the kind or the risks goes back to S1
-      design <file>                            Record the next version of the design, while S2 is active
-      approve <risk> --reason <what the developer approved, and where>
-                                               Record the developer's approval of the current design, as its risk needs
-      stage <id> <active|completed|skipped|blocked> [--reason <why>]
-                                               Set a stage's status, in order; skipped and blocked need a reason.
-                                               Only S7 is skipped, by the developer's decision, and only merged.sh
-                                               records S9's completion and S10.
-                                               S4 completes with a test for a change to Swift outside tests,
-                                               or with --no-tests --reason <why the change needs none>, and
-                                               with changes only on the paths a risk the changes show may
-                                               touch in its own PR (ownPR), or --shared-pr <why the others land>
-      back <id> --reason <why> [--fix <id>]... Return to an earlier stage, invalidating the later results. A fix
-                                               addresses every finding that needs action, and the Low ones named
-      back <S4|S5|S6> --by developer --reason <what the developer asked>
-                                               Return for a change the developer asked for on the PR, exactly as asked,
-                                               whose candidate passes S7 without the independent review
-      ticket --reason <why the change keeps the task's scope>
-                                               Take a change of the ticket's note, outside its Comments, that keeps
-                                               the task's scope, such as a typo, which flow.sh stopped on. The
-                                               reviewer reads it and its diff; after S7, the task goes back to S7.
-                                               A change of scope goes back instead: back S1 or back S2, which take it
-      ticket --path <note> --reason <why>      Point the task and its reviews at its note, moved or renamed in the
-                                               vault, recording the move; the next flow.sh compares the note's text
-      check [<name>]...                    Run the checks on this commit, each or the ones named, and record
-                                               whether they passed, for S5
-      candidate [--no-ui --reason <why>] [--no-ui-reason <what>] [--no-preview --reason <why>]
-                [--no-changelog-reason <why>] [--no-pages-reason <why>]
-                                               Complete S6: record this commit as the review candidate, with its
-                                               diff, its checks, and the UI captures that show it, once the branch
-                                               merges cleanly into origin/main, fetched. --no-ui-reason says what
-                                               keeps every screen the same when the changes match ui.detect. A
-                                               visual candidate has a preview capture naming each changed Swift
-                                               file with a line starting with #Preview as a source, or --no-preview
-                                               says why it can't. In dev-flow's own checkout, the branch adds its
-                                               changelog entry, Changes/<branch>.md, or --no-changelog-reason says
-                                               why it needs none. A branch that adds it changes README.md or
-                                               Docs/development-flow.html, or --no-pages-reason says why neither
-                                               describes what it changed
-      decide <id> <accept|reject|extend> --reason <what the developer decided>
-                                               Record the developer's decision on a finding: accept a Medium one's risk,
-                                               reject it as wrong, or extend the ticket to fix it. Only they decide.
-      decide extend --reason <what the developer decided>
-                                               Record the developer's word on a fix beyond the ticket that no
-                                               finding names, or beyond an in-scope finding's own fix
-      decide round --reason <what the developer decided>
-                                               Record the developer granting a round past the two allowed, of fixes
-                                               at S7 or of the design's revisions at S3, which lifts the cap's block
-      answer <review id> --reason <what the developer answered>
-                                               Record the developer's answer to a review's questions, which every
-                                               later review reads, and set the stage they blocked active again
-      rootcause <id> --reason <what you found> Record the root cause of a finding that survived two fixes
-      wait start --reason <what's asked>       Record asking the developer in the chat, until they answer: wait end. The
-      wait end                                 timings count it as waiting on them. flow.sh records its own stops
-                                               for their answer, and the command that records it ends the wait
-      switch --model <id> [--effort <level>] --reason <why>
-                                               Record a change of the session's model or effort in the middle of a
-                                               task, at once: the developer's own change, or one after a usage limit
-                                               they said to go on from. The stage the task is at runs on the new
-                                               settings, and the stages done keep theirs. Or record the effort once
-                                               the session reads it
-      timings [--summary]                      Where the task's time went: each stage, the reviews, the checks, and
-                                               waiting on the developer, replayed from its events. --summary is one line
-      note "<what happened>"                   Note at once what broke or needed a workaround, for the run's review
-      run-review [--logged <note> [--logged <note>]... | --nothing-to-log --reason <what it looked at>]
-                                               List the run's notes and anomalies, or record its review once: the
-                                               tickets it logged, a --logged for each note, or none. merged.sh writes
-                                               it in the ticket's note
-      path                                     Print where the task's state is saved
-      reviewer                                 Print the reviewer the saved settings choose, for review.sh
+    This worktree's task, or with --release <version> a release's S11–S12, saved in .dev/tasks/, which git ignores.
+    Each command's rules are in Docs/development-process.md's Task progress.
 
-    The task is this worktree's branch, or with --release <version>, that release's S11–S12 checklist.
-    Its state is saved in .dev/tasks/ of this worktree, which git ignores.
+    Commands:
+      start --release <version> --model <id>    Start a release's task; a ticket's starts with flow.sh start
+        --effort <level>                        The session's effort, when it can read it
+        --no-hook --reason <why>                Why no agents' hook saw the start: a CLI without hooks, or the developer's own start
+      status                                    Show the checklist
+      classify <routine|design> --reason <why>  Complete S1: a design task goes through S2–S3, a routine one skips them
+        --risk <kind>                           Each risk the task has, of those below
+        --logic-unchanged <kind>                Each risk whose paths the changes touch without changing their logic
+      classify --amend --reason <why>           Correct the classification's reason while S4 is active
+      design <file>                             Record the design's next version, while S2 is active
+      approve <risk> --reason <what the developer approved, and where>  Record the developer's approval of the design
+      stage <id> <active|completed|skipped|blocked> [--reason <why>]  Set a stage's status, in order
+        --no-tests --reason <why>               Complete S4 with no test, saying why the change needs none
+        --shared-pr <why>                       Complete S4 with paths a risk's own PR leaves out, saying why they land together
+      back <id> --reason <why>                  Return to an earlier stage, invalidating the later results
+        --fix <id>                              Each Low finding the fix addresses too
+        --by developer --reason <what the developer asked>  To S4, S5 or S6, for a change the developer asked for on the PR, exactly as asked
+      ticket --reason <why the change keeps the task's scope>  Take a change of the ticket's note that flow.sh stopped on
+      ticket --path <note> --reason <why>       Point the task at its note, moved or renamed in the vault
+      check [<name>]...                         Run S5's checks on this commit, or the ones named
+      candidate                                 Complete S6: record this commit as the review candidate
+        --no-ui --reason <why>                  Nothing a screen shows changed
+        --no-ui-reason <what>                   What keeps every screen the same, when the changes match ui.detect
+        --no-preview --reason <why>             Why a visual candidate's previews can't show the change
+        --no-changelog-reason <why>             Why the branch adds no Changes/ file, in dev-flow's own checkout
+        --no-pages-reason <why>                 Why neither README.md nor the flow page describes the change, in dev-flow's own checkout
+      decide <id> <accept|reject|extend> --reason <what the developer decided>  Record the developer's decision on a finding
+      decide extend --reason <what the developer decided>  Record the developer's word on a fix beyond the ticket that no finding names
+      decide round --reason <what the developer decided>  Record the developer granting a round of fixes past the two allowed
+      answer <review id> --reason <what the developer answered>  Record the developer's answer to a review's questions
+      rootcause <id> --reason <what you found>  Record the root cause of a finding that survived two fixes
+      wait start --reason <what's asked>        Record asking the developer in the chat
+      wait end                                  Record that they answered
+      switch --model <id> [--effort <level>] --reason <why>  Record at once a change of the session's model or effort: the developer's, or after a usage limit
+      timings                                   Show where the task's time went
+        --summary                               In one line
+      note "<what happened>"                    Note at once what broke or needed a workaround, for the run's review
+      run-review                                List the run's notes and anomalies
+        --logged <note>                         Record the run's review: each ticket it logged
+        --nothing-to-log --reason <what it looked at>  Record the run's review: nothing to log
+      path                                      Print where the task's state is saved
+      reviewer                                  Print the reviewer the saved settings choose
 
     Options:
-      -h, --help    Show this help message
+      --release <version>  A release's task, in the main checkout
+      -h, --help           Show this help message
     """
 
   /// The project's verify-ui step on a visual candidate: run with the commit and a folder for its captures, which

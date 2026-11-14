@@ -12,8 +12,10 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 TMP="$(cd "$TMP" && pwd -P)"
 failures=0
-# The tool the stand-in's copy of the scripts runs, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copy of the scripts runs, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 
 # A stand-in project with its own copy of the scripts, no bash suites of its own, and a swift stand-in that
 # logs the package it was asked to test

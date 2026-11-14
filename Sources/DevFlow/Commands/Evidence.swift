@@ -64,7 +64,9 @@ public enum EvidenceCommand {
         throw Failure("Give the images to keep")
       }
       guard caption.isEmpty == false else {
-        throw Failure("Give what the images show: --caption <text>, their label on the captures' page")
+        throw Failure(
+          "Give what the images show: evidence.sh add … --caption <text>, their label on the captures' page"
+        )
       }
 
       let images = positional.dropFirst().map(ctx.absolute)
@@ -169,23 +171,14 @@ public enum EvidenceCommand {
   static let usage = """
     Usage: evidence.sh <command> [options]
 
-    Commands:
-      add <preview|simulator> <image>... --caption <text> [--sources <path>...]
-                                     Keep captures of this worktree as it is now, right after taking them,
-                                     as PNG, JPEG, GIF or WebP, with what they show, their label on the
-                                     captures' page, and the files or folders whose source renders it,
-                                     from the worktree's root
-      list [--candidate <commit>]    List the captures, each current or exploratory for the candidate
-                                     (the worktree as it is now by default), or dropped; exits 1 when none
-                                     is current
-      drop <id>... --reason <why>    Leave captures out of every candidate recorded from now on, such as one
-                                     an earlier version kept without a caption or in a format a browser
-                                     doesn't show, keeping each with its id, its image and why, which the
-                                     reviewer sees
+    Keeps a task's UI captures in .dev/tasks/. Their rules are in Docs/development-process.md's Task progress.
 
-    A capture is current when the source it shows, uncommitted changes included, is the candidate's, or
-    when it names its sources and none of them changed between the two.
-    They're kept in .dev/tasks/ of this worktree, which git ignores.
+    Commands:
+      add <preview|simulator> <image>... --caption <text>  Keep captures of the worktree as it is now, right after taking them
+        --sources <path>...        The files or folders whose source renders them, from the worktree's root
+      list                         List the captures, current or exploratory for the candidate, or dropped
+        --candidate <commit>       The candidate's commit, the worktree as it is now by default
+      drop <id>... --reason <why>  Leave captures out of every candidate recorded from now on
 
     Options:
       -h, --help    Show this help message

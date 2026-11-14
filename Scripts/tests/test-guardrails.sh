@@ -10,8 +10,10 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 failures=0
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 
 # A stand-in checkout: the bootstrap and the sample app's config
 REPO="$TMP/app"
@@ -114,7 +116,7 @@ check "a guarded word in another shell's program is denied" 2 "The hook doesn't 
 
 # A task's records change only through the flow's scripts: Claude Code's file tools, Codex's patches and a shell's
 # writes into .dev/tasks/ are denied, and a patch the hook can't read is too
-records="change only through ./Scripts/task.sh"
+records="change only through the flow's scripts"
 check "Claude's Write into a task's records is denied" 2 "$records" given "$(jq -nc --arg repo "$REPO" \
   '{tool_name: "Write", cwd: $repo, tool_input: {file_path: "\($repo)/.dev/tasks/chore-x.json", content: "{}"}}')"
 check "Codex's cp into them is denied" 2 "$records" codex "cp /tmp/forged.json .dev/tasks/chore-x.json"
@@ -165,7 +167,7 @@ check "leaves no stamp, nor does a folder with no .dev" 0 - find "$REPO/.dev" "$
 # A variable or a substitution that holds the start's script's path, set earlier in the same command, leaves the hook
 # unable to tell which worktree to stamp, so it denies the start with the fix; one that holds an option is the
 # stamp's to take
-check "a start whose script's path a variable holds is denied" 2 "The hook can't read which worktree this start runs in" \
+check "a start whose script's path a variable holds is denied" 2 "The hook can't tell which worktree this start runs in" \
   claude "W=$REPO && \"\$W/Scripts/flow.sh\" start --model claude-opus-5-5 2>&1 | tail -50"
 check "and leaves no stamp" 0 - find "$REPO/.dev" -name hook-stamp.json
 claude "./Scripts/flow.sh start --model claude-opus-5-5 --ticket \"\$NOTE\"" > /dev/null

@@ -9,8 +9,10 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 failures=0
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 # The session a start's agents' hook and its shell share (hook_sees), never the one that runs this suite
 unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
 export HOOK_SESSION=hook-session-1
@@ -994,7 +996,7 @@ task stage S7 active > /dev/null
 output="$(review_from other resume 1)"
 status=$?
 expect "A recheck of a fix says what it covers" test "$status" -eq 1 -a "$(state '.reviews[0].runs | length')" = "1" \
-  -a -n "$(grep -F "Say what the review covers, and why" <<< "$output")"
+  -a -n "$(grep -F "Say what the review covers, and why: review.sh … --coverage <targeted|full> --reason <why>" <<< "$output")"
 code_result '[]' '[]' '[]' '[{"id": "F1", "status": "fixed", "note": "The splits stack"},
   {"id": "F2", "status": "remains", "note": "The title still truncates"}]'
 output="$(review_from other resume 1 --coverage targeted --reason "Only the splits changed")"
@@ -1086,7 +1088,7 @@ printf '# Design\nRevision 4.\n' > "$TMP/design.md"
 output="$(task design "$TMP/design.md")"
 status=$?
 expect "Its next version waits for the round they grant" test "$status" -eq 1 -a "$(state '.designs | length')" = "3" \
-  -a -n "$(grep -F "Ask the developer for another round: decide round --reason <what the developer decided>" <<< "$output")"
+  -a -n "$(grep -F "Ask the developer for another round: task.sh decide round --reason <what the developer decided>" <<< "$output")"
 task decide round --reason "One more revision" > /dev/null
 output="$(task design "$TMP/design.md")"
 status=$?

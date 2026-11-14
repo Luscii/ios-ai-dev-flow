@@ -203,32 +203,17 @@ public enum PRSizeCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: pr-size.sh [COMMIT]
+    Usage: pr-size.sh [<commit>]
 
-    Count the added lines of logic and infrastructure since the branch left
-    origin/main against the PR size target (size.target in .dev/config.json, 300
-    unless it says), and fail above the limit (size.limit, 500 unless it says),
-    unless the developer approved the count. Without COMMIT, counts the working
-    tree, including uncommitted and untracked files.
-
-    In a worktree with a task, the count uses the size rules the task started
-    with, as every gate does. When the checkout's .dev/config.json has others, it
-    also prints what they count, which decides nothing.
-
-    Counted: hand-written Swift, scripts, build and tool config, and the
-    development process. Not counted: tests, demo fixtures, generated files,
-    frozen model snapshots, localizations, other docs, assets, deleted lines, and
-    unchanged lines of a file moved or renamed between two counted paths. One
-    moved into a counted path from one that isn't, such as out of Tests/, counts
-    every line.
+    Counts the added lines of logic and infrastructure since the branch left origin/main against size.target, and fails
+    above size.limit unless the developer approved the count. What counts is in Docs/development-process.md's Size limit.
 
     Options:
-      -h, --help    Show this help message
+      <commit>    Count that commit, rather than the working tree with its uncommitted and untracked files
+      -h, --help  Show this help message
 
     Environment:
-      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of a count past the limit, their words, which
-                                   an agent gives through approved.sh on their yes and the worktree's
-                                   task records: its later size checks and pushes pass up to that count
+      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of a count past the limit, in their words, through approved.sh
       DEBUG=1                      List the count per file
     """
 

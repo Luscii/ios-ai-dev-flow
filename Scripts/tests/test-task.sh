@@ -9,8 +9,10 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 failures=0
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 # Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell.
 # codex is the reviewer review.sh runs, answering as codex does: its thread on stdout, and $TMP/fake/answer in its -o
 # file
@@ -307,7 +309,7 @@ wedged() {
 
 reset
 refused "A missing model is refused, not guessed" "Never guess them from a settings file" --effort high
-refused "--no-hook needs its reason" "flow.sh start, saying why no agents' hook sees it: --no-hook --reason <why>" \
+refused "--no-hook needs its reason" "flow.sh start, saying why no agents' hook sees it: flow.sh start … --no-hook --reason <why>" \
   --model claude-opus-5-5 --effort high --no-hook
 output="$(task status --no-hook --reason "No hooks here")"
 status=$?
@@ -485,7 +487,8 @@ expect "An unknown stage is refused" test "$status" -eq 1 -a -n "$(grep -F "no s
 task stage S4 active > /dev/null
 output="$(task stage S5 active)"
 status=$?
-expect "Only one stage is active at a time" test "$status" -eq 1 -a -n "$(grep -F "S4 is still active" <<< "$output")"
+expect "Only one stage is active at a time, and the refusal names flow.sh" test "$status" -eq 1 \
+  -a -n "$(grep -F "S4 is still active. Complete, skip, or block it first: flow.sh names its step" <<< "$output")"
 
 # Returning to an earlier stage invalidates the later results, and keeps them as history
 task stage S4 completed > /dev/null
@@ -541,8 +544,8 @@ expect "A switch is recorded, and the reviewer comes from the other family" test
 output="$(task --help)"
 status=$?
 expect "The help names switch for a change of the session's model in the middle of a task, a usage limit's too" \
-  test "$status" -eq 0 -a -n "$(grep -F "Record a change of the session's model or effort in the middle of a" <<< "$output")" \
-  -a -n "$(grep -F "task, at once: the developer's own change, or one after a usage limit" <<< "$output")"
+  test "$status" -eq 0 -a -n "$(grep -F "switch --model <id> [--effort <level>] --reason <why>" <<< "$output")" \
+  -a -n "$(grep -F "Record at once a change of the session's model or effort: the developer's, or after a usage limit" <<< "$output")"
 
 # change <file> <lines>: an uncommitted change on the ticket's branch
 change() {
@@ -585,7 +588,7 @@ change ModelKit/Sources/ModelKit/Models/Goals/RaceGoal.swift '    @Attribute(.un
 output="$(task classify routine --reason "One line")"
 status=$?
 expect "A one-line schema change is detected and can't be routine" test "$status" -eq 1 \
-  -a -n "$(grep -F "The changes show a SwiftData schema or migration change, so classify with: --risk schema" <<< "$output")"
+  -a -n "$(grep -F "The changes show a SwiftData schema or migration change, so classify with: task.sh classify design --risk schema" <<< "$output")"
 output="$(task classify routine --logic-unchanged schema --reason "A formatter's pass")"
 status=$?
 expect "A risk whose logic the changes keep is routine, and the checklist names it for the reviewer" test "$status" -eq 0 \
@@ -766,11 +769,11 @@ expect "A validate-release that passes completes S11" test "$status" -eq 0 -a "$
 output="$(task stage S11 skipped --release 1.25.0 --reason "No time")"
 status=$?
 expect "A release's S11 isn't skipped" test "$status" -eq 1 \
-  -a -n "$(grep -F "S11 validates what the release ships, so it isn't skipped" <<< "$output")"
+  -a -n "$(grep -F "S11 validates what the release ships, so it isn't skipped: complete it, task.sh stage S11 completed --release <version>" <<< "$output")"
 output="$(task stage S12 completed --release 1.25.0)"
 status=$?
 expect "and its S12 waits for S11" test "$status" -eq 1 \
-  -a -n "$(grep -F "S11 is active, before S12: a release's stages go in order" <<< "$output")"
+  -a -n "$(grep -F "S11 is active, before S12: a release's stages go in order, so complete S11 first: task.sh stage S11 completed --release <version>" <<< "$output")"
 task stage S12 active --release 1.26.0 > /dev/null
 steps="$(jq -r '.steps | length' "$REPO/.dev/tasks/release-1.26.0.json")"
 output="$(task stage S11 completed --release 1.26.0)"
@@ -815,7 +818,8 @@ expect "A note is logged as one line with the stage, and leaves the state as it 
   -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" -a -n "$(grep -F "Noted at S1" <<< "$output")"
 output="$(task note " ")"
 status=$?
-expect "An empty note is refused" test "$status" -eq 1 -a -n "$(grep -F "Say what broke or needed a workaround" <<< "$output")"
+expect "An empty note is refused, naming task.sh note" test "$status" -eq 1 \
+  -a -n "$(grep -F 'Say what broke or needed a workaround: task.sh note "<what happened>"' <<< "$output")"
 hook_sees "$REPO" git push --no-verify > /dev/null 2>&1
 from=$?
 hook_sees "$TMP" git -C "$REPO" commit --no-verify -m Splits > /dev/null 2>&1
@@ -1004,7 +1008,7 @@ at_s6
 CANDIDATE="$(git -C "$REPO" rev-parse HEAD)"
 output="$(task stage S6 completed)"
 status=$?
-expect "S6 completes only by recording the candidate" test "$status" -eq 1 -a -n "$(grep -F "recording the candidate: candidate" <<< "$output")"
+expect "S6 completes only by recording the candidate" test "$status" -eq 1 -a -n "$(grep -F "recording the candidate: task.sh candidate" <<< "$output")"
 task stage S6 blocked --reason "Waiting for the captures" > /dev/null
 output="$(task stage S7 active)"
 status=$?
@@ -1245,7 +1249,7 @@ status=$?
 expect "A branch that renames another PR's waiting file is refused with its own entry, naming the checkout that puts it back" \
   test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
   -a -n "$(grep -F "This branch deletes another PR's entry waiting for the release, Changes/feat-other.md: git checkout $(git -C "$REPO" rev-parse origin/main) -- Changes/feat-other.md puts it back" <<< "$output")" \
-  -a -n "$(grep -F -- "Or say why, as a revert of that PR does: --no-changelog-reason <why>" <<< "$output")"
+  -a -n "$(grep -F -- "Or say why, as a revert of that PR does: task.sh candidate --no-changelog-reason <why>" <<< "$output")"
 output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "It reverts feat/other")"
 status=$?
 expect "--no-changelog-reason says why it goes, beside the branch's own entry, and the candidate records it" \
@@ -1394,7 +1398,7 @@ output="$(task candidate)"
 status=$?
 expect "A candidate its own gates refuse runs no verify-ui, so no capture is taken in" test "$status" -eq 1 \
   -a ! -e "$TMP/steps/candidate" -a "$(state '[.steps[]? | select(.name == "verify-ui")] | length')" = "0" \
-  -a -n "$(grep -F "didn't pass on $(git -C "$REPO" rev-parse --short=7 HEAD). Run: check" <<< "$output")"
+  -a -n "$(grep -F "didn't pass on $(git -C "$REPO" rev-parse --short=7 HEAD). Run: task.sh check" <<< "$output")"
 with_verify_ui '"echo done > $DEV_FLOW_CAPTURES/simulator/output.txt"'
 output="$(task candidate)"
 status=$?
@@ -1605,14 +1609,14 @@ status=$?
 expect "A review with a blocking finding doesn't pass S8" test "$status" -eq 1 -a -n "$(grep -F "S8 passes the candidate S7 reviewed" <<< "$output")"
 output="$(task decide F1 accept --reason "The developer: fine for now")"
 status=$?
-expect "The developer accepts the risk of a Medium finding only" test "$status" -eq 1 -a -n "$(grep -F "Medium finding only. F1 is High" <<< "$output")" \
+expect "The developer accepts the risk of a Medium finding only" test "$status" -eq 1 -a -n "$(grep -F "Medium finding only. F1 is High: it gets fixed, task.sh back S4 --reason <why>, unless the developer rejects it as wrong, task.sh decide F1 reject --reason <what the developer decided>" <<< "$output")" \
   -a "$(state '.findings[0].decision')" = "null"
 output="$(task decide F1 reject)"
 status=$?
 expect "A decision records what the developer decided" test "$status" -eq 1 -a "$(state '.findings[0].decision')" = "null"
 output="$(task decide F7 reject --reason "The developer: wrong")"
 status=$?
-expect "A decision needs an open finding" test "$status" -eq 1 -a -n "$(grep -F "No finding F7 is open" <<< "$output")"
+expect "A decision needs an open finding" test "$status" -eq 1 -a -n "$(grep -F "No finding F7 is open: task.sh status lists the findings" <<< "$output")"
 task back S4 --reason "Fix F1" > /dev/null
 next_candidate
 output="$(answer "[$(finding Medium)]")"
@@ -1684,7 +1688,7 @@ for stage in S2 S3; do
   output="$(task back "$stage" --reason "Another store")"
   status=$?
   expect "A routine task's back $stage is refused, naming back S1" test "$status" -eq 1 \
-    -a -n "$(grep -F "A routine task skips S2 and S3. To design it: back S1 --reason <why>, then classify design" <<< "$output")"
+    -a -n "$(grep -F "A routine task skips S2 and S3. To design it: task.sh back S1 --reason <why>, then task.sh classify design" <<< "$output")"
 done
 output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
 status=$?
@@ -1756,7 +1760,7 @@ answer "[$(finding Medium "" design), $(finding Medium "" implementation false)]
 output="$(task back S4 --reason "Fix them")"
 status=$?
 expect "A design finding isn't fixed in S4" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "completed" \
-  -a -n "$(grep -F "F1 change the design, so the fix starts from S1: back S1 --reason <why>, then classify design" <<< "$output")"
+  -a -n "$(grep -F "F1 change the design, so the fix starts from S1: task.sh back S1 --reason <why>, then task.sh classify design" <<< "$output")"
 output="$(task back S1 --reason "Redesign the splits")"
 status=$?
 expect "A fix beyond the ticket waits for the developer" test "$status" -eq 1 -a -n "$(grep -F "Fixing F2 goes beyond the ticket" <<< "$output")"
@@ -1790,7 +1794,7 @@ task stage S7 active > /dev/null
 answer "[$(finding Low "" implementation false)]" > /dev/null
 output="$(task back S4 --reason "Fix the station names" --fix F2)"
 status=$?
-expect "A fix names open findings only" test "$status" -eq 1 -a -n "$(grep -F "No finding F2 is open" <<< "$output")"
+expect "A fix names open findings only" test "$status" -eq 1 -a -n "$(grep -F "No finding F2 is open: task.sh status lists the findings" <<< "$output")"
 output="$(task back S4 --reason "Fix the station names" --fix F1)"
 status=$?
 expect "Fixing a Low finding beyond the ticket needs the developer" test "$status" -eq 1 -a -n "$(grep -F "Fixing F1 goes beyond the ticket" <<< "$output")"
@@ -2004,7 +2008,7 @@ status=$?
 expect "A schema change lands in its own PR: S4 names the paths outside it, and the escape" test "$status" -eq 1 \
   -a "$(state '.stages[3].status')" = "active" \
   -a -n "$(grep -F "A PR with a SwiftData schema or migration change touches only its own paths, and these changes also touch RaceKit/Sources/RaceKit/RaceView.swift, RaceScreen.swift" <<< "$output")" \
-  -a -n "$(grep -F "Move them to another ticket, or say why they land together: stage S4 completed --shared-pr <why>" <<< "$output")"
+  -a -n "$(grep -F "Move them to another ticket, or say why they land together: task.sh stage S4 completed --shared-pr <why>" <<< "$output")"
 output="$(task stage S4 active --shared-pr "Its view")"
 status=$?
 expect "--shared-pr completes S4 only" test "$status" -eq 1 \
@@ -2048,7 +2052,7 @@ change BetaKit/Sources/BetaKit/Beta.swift "$(printf 'let beta%s = 1\n' 1 2 3 4)"
 output="$(task classify routine --reason "Two Kits")"
 status=$?
 expect "Four lines in each of two Kits are" test "$status" -eq 1 \
-  -a -n "$(grep -F "The changes show a substantial change across several Kits, so classify with: --risk kits" <<< "$output")"
+  -a -n "$(grep -F "The changes show a substantial change across several Kits, so classify with: task.sh classify design --risk kits" <<< "$output")"
 output="$(task classify routine --logic-unchanged kits --reason "A rename across two Kits")"
 status=$?
 expect "--logic-unchanged applies to the Kits' detector" test "$status" -eq 0 \
@@ -2142,7 +2146,7 @@ task back S1 --reason "It's public" > /dev/null
 output="$(task classify routine --reason "A public protocol")"
 status=$?
 expect "Classifying it routine names the risk" test "$status" -eq 1 \
-  -a -n "$(grep -F "The changes show a change to a shared service contract, so classify with: --risk contracts" <<< "$output")"
+  -a -n "$(grep -F "The changes show a change to a shared service contract, so classify with: task.sh classify design --risk contracts" <<< "$output")"
 output="$(task classify routine --logic-unchanged contracts --reason "Its doc comments only")"
 status=$?
 expect "--logic-unchanged applies to the protocols' detector" test "$status" -eq 0
@@ -2175,7 +2179,7 @@ git -C "$REPO" rm --quiet -r LedgerKit
 output="$(task classify routine --reason "The ledger goes")"
 status=$?
 expect "Deleting a package with its public protocol is a shared contract" test "$status" -eq 1 \
-  -a -n "$(grep -F "The changes show a change to a shared service contract, so classify with: --risk contracts" <<< "$output")"
+  -a -n "$(grep -F "The changes show a change to a shared service contract, so classify with: task.sh classify design --risk contracts" <<< "$output")"
 rm -rf "$REPO/.dev/tasks/chore-drop-ledger.json" "$REPO/.dev/tasks/chore-drop-ledger"
 git -C "$REPO" reset --quiet --hard
 git -C "$REPO" checkout --quiet chore/race-screen
@@ -2351,7 +2355,7 @@ expect "A change ui.detect matches refuses a candidate without UI, naming what m
   -a "$(gstate '.candidates // [] | length')" = "0" \
   -a -n "$(grep -F "The changes match ui.detect, so a screen may show them: SummitKit/Sources/SummitKit/Views/RaceRow.swift; -  var body" <<< "$output")" \
   -a -n "$(grep -F "; +  var body: some View { Text(\"Races\") }. Take this commit's captures" <<< "$output")" \
-  -a -n "$(grep -F -- "--no-ui --no-ui-reason <what>" <<< "$output")"
+  -a -n "$(grep -F -- "task.sh candidate --no-ui --reason <why> --no-ui-reason <what>" <<< "$output")"
 output="$(task candidate --no-ui-reason "The title's wording only")"
 status=$?
 expect "--no-ui-reason is for a candidate without UI" test "$status" -eq 1 -a -n "$(grep -F -- "--no-ui-reason says what keeps the screen the same" <<< "$output")"

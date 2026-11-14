@@ -94,19 +94,15 @@ public enum MarkViewedCommand {
   static let usage = """
     Usage: mark-viewed.sh <PR number>
 
-    Tick the PR's files that pr-size.sh doesn't count as viewed on GitHub: tests,
-    demo fixtures, generated files, localizations, other docs, assets, and other
-    resources. Run it from the PR's worktree once the PR is open, and again after
-    every push, since GitHub unticks a file whenever a push changes it. It waits
-    until GitHub has this worktree's last commit, and never unticks a file. A call
-    GitHub answers with a 502, 503 or 504 is tried again, up to three times in all.
+    Ticks as viewed on GitHub the PR's files that pr-size.sh doesn't count, once GitHub has this worktree's last commit,
+    as publish.sh does after each push. Its rules are in Docs/development-process.md's Viewed files.
 
     Options:
       -h, --help    Show this help message
 
     Environment:
-      DEBUG=1                 List each file it ticks
-      DEV_FLOW_POLL_INTERVAL=<s> Seconds between its checks that GitHub has the last commit (2)
+      DEBUG=1                     List each file it ticks
+      DEV_FLOW_POLL_INTERVAL=<s>  Seconds between its checks that GitHub has the last commit (2)
     """
 
   static let filesQuery = """

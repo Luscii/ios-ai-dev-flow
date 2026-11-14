@@ -87,9 +87,8 @@ public enum SuitesCommand {
   static let usage = """
     Usage: suites.sh
 
-    Run the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests,
-    Scripts/Tool's: a Scripts/Tool with no Tests has none to run. In the dev-flow repository, four suites run at
-    once, each to its own log, and the package's Swift tests are left to its test check, swift test.
+    Runs the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests, Scripts/Tool's.
+    In dev-flow's own checkout, four suites run at once, each to its own log, and swift test runs the Swift tests.
 
     Options:
       -h, --help    Show this help message

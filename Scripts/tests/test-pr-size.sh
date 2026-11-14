@@ -9,9 +9,11 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 ZERO_SHA="0000000000000000000000000000000000000000"
 failures=0
 repos=()
-trap 'rm -rf "${repos[@]}"' EXIT
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+trap 'rm -rf ${repos[@]+"${repos[@]}"}' EXIT
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 
 lines() {
   for i in $(seq 1 "$1"); do echo "let value$i = $i"; done

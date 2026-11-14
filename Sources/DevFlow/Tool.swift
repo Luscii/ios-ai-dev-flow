@@ -174,10 +174,8 @@ public enum Tool {
     return """
       Usage: dev <command> [options]
 
-      The project's command-line tool, which every script in Scripts/ runs: ./Scripts/<command>.sh is
-      dev <command>. The git hooks run pre-commit and pre-push, the agents' hook pre-tool-use, and the
-      sync-worktrees skill sync-worktrees.
-      Each command takes -h for its options, and DEBUG=1 for verbose output.
+      The project's command-line tool: ./Scripts/<command>.sh is dev <command>. Each command takes -h for its
+      options, and DEBUG=1 for verbose output.
 
       Commands:
       \(listing.joined(separator: "\n"))

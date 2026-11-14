@@ -124,23 +124,9 @@ public enum MergedCommand {
   static let usage = """
     Usage: merged.sh
 
-    Once the developer merged this worktree's PR, records the merge and cleans up after it. It first checks, changing
-    nothing and naming every problem at once, that GitHub shows the PR merged with its merge commit on
-    origin/main, that the PR's head holds every commit of the branch, with no change uncommitted, that the ticket's task
-    line is in the vault's backlog, and that Xcode doesn't have the worktree's workspace open. Then it records
-    S10, which tags the framework's merge in its own repository with the version its merge commit's changelog
-    names, and runs the project's after-merge step, prints the run's notes and anomalies, ticks
-    the ticket's task line with the merge date, sets its note's status to done with the PR's counted size against
-    its estimate in its Comments, then the run's review: the tickets it logged, nothing to log, or not reviewed,
-    with the run's notes and anomalies, written again on each run. It removes the worktree and its branch from the
-    main checkout, pulls the main checkout's main from origin/main when the checkout has main checked out, then
-    runs the main checkout's install.sh when the merge changed Scripts/Tool/Package.swift, the thin package's
-    pin, and reminds you to ask the developer to run /compact. A main checkout on another branch, or whose main
-    can't fast-forward, is a warning with the commands to run. In the framework's own repository, the task line
-    of a merge that tags a version says it's released as that version: the ticket's, or for a release's PR, which
-    has no ticket, the backlog's "Release: X.Y.Z" line, which it ticks. The ticket's task line is the first whose
-    first link is its note and that carries the note's title, or the first whose first link is its note. One run at
-    a time per repository: another waits for it.
+    Records this worktree's PR once the developer merged it: S10, its ticket done in the vault, the worktree and its
+    branch removed, and the main checkout's main pulled. Its rules are in Docs/development-process.md's Task progress
+    ("Recording a merge").
     """
 
   /// Whether the head holds everything the branch has past their merge base. GitHub's rebase ("Update with rebase")

@@ -189,6 +189,16 @@ public enum ChangesCommand {
   /// The pages that describe the flow to its readers, which a change every project sees updates with it
   static let pages = ["README.md", "Docs/development-flow.html"]
 
+  static let usage = """
+    Usage: changes.sh release
+
+    The changelog's entries waiting for a release, one file per PR in Changes/<branch>.md, in dev-flow's own checkout.
+    Their rules are in AGENTS.md and Docs/development-process.md's Releases.
+
+    Commands:
+      release  Gather the files into the next version on the release's branch: CHANGELOG.md, the doc's History, the files deleted
+    """
+
   /// The file a branch adds: its name with "-" for "/"
   static func file(of branch: String) -> String {
     "\(folder)/\(branch.replacing("/", with: "-")).md"
@@ -309,7 +319,7 @@ public enum ChangesCommand {
     guard deleted.isEmpty || reason.isEmpty == false else {
       let what = deleted.count == 1 ? "another PR's entry" : "other PRs' entries"
       throw Failure(
-        "This branch deletes \(what) waiting for the release, \(deleted.joined(separator: ", ")): git checkout \(base) -- \(deleted.joined(separator: " ")) puts \(deleted.count == 1 ? "it" : "them") back. Or say why, as a revert of that PR does: --no-changelog-reason <why>"
+        "This branch deletes \(what) waiting for the release, \(deleted.joined(separator: ", ")): git checkout \(base) -- \(deleted.joined(separator: " ")) puts \(deleted.count == 1 ? "it" : "them") back. Or say why, as a revert of that PR does: task.sh candidate --no-changelog-reason <why>"
       )
     }
 
@@ -334,7 +344,7 @@ public enum ChangesCommand {
     }
     guard reason.isEmpty == false else {
       throw Failure(
-        "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: --no-changelog-reason <why>"
+        "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: task.sh candidate --no-changelog-reason <why>"
       )
     }
   }
@@ -380,31 +390,12 @@ public enum ChangesCommand {
     }
     guard reason.isEmpty == false else {
       throw Failure(
-        "This branch adds its changelog entry, a change every project sees, and changes neither \(names), which describe the flow. Update what they say of what it changed, or say why neither describes it: --no-pages-reason <why>"
+        "This branch adds its changelog entry, a change every project sees, and changes neither \(names), which describe the flow. Update what they say of what it changed, or say why neither describes it: task.sh candidate --no-pages-reason <why>"
       )
     }
   }
 
   // MARK: Private
-
-  private static let usage = """
-    Usage: changes.sh release
-
-    The changelog's entries waiting for a release, one file per PR in Changes/<branch>.md, its branch's name
-    with "-" for "/". A file's first line names its kind, by the changelog's rule: Kind: patch, Kind: minor or
-    Kind: major. Its entry for the changelog follows, and under "## History", its dated entries for the process
-    doc's History, each starting - **YYYY-MM-DD**:, when it has them. task.sh candidate requires a branch's.
-
-      release   Gather the files into a version, on the release's branch with a clean worktree: name it from
-                the largest kind over the changelog's last version, write the entries under it in CHANGELOG.md
-                in the order their PRs merged into origin/main, fetched, and their "- Migration:" bullets after
-                them under the version's "### Migration", leaving out a bare "Migration: none.", put the History
-                entries at the top of Docs/development-process.md's History, newest first, and delete the files.
-                It commits nothing:
-                write the version's intro under its heading, pin it in Templates/Tool/Package.swift, and commit.
-
-    Only dev-flow's own checkout keeps these files, since a project keeps no changelog.
-    """
 
   /// The History's heading line in the doc
   private static func historyHeading(in doc: String) -> Range<String.Index>? {

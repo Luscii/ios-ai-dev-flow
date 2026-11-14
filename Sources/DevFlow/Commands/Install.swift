@@ -815,19 +815,11 @@ public enum InstallCommand {
   static let usage = """
     Usage: install.sh
 
-    Sets the project up on the framework its thin package pins, or on the folder DEV_FLOW_PATH names: the
-    link .dev/framework to the framework's files, the bootstrap and the shims in Scripts/, the git hooks, the
-    skills of the configured sets into .agents/skills and .claude/skills, where it removes its links to any
-    skill they no longer hold, Docs/development-process.md, the PR template, the dev-flow block of AGENTS.md
-    between its markers, and the flow's entries among the project's own: the agents' guardrails hook in
-    .claude/settings.json and in the dev-flow block of .codex/config.toml, and, when project.skills lists
-    apple, Xcode's MCP server in .mcp.json and in that block.
-    Everything outside the markers and those entries is the project's. Running it again changes nothing.
-    In the framework's own checkout, whose bootstrap, git hooks, doc, templates and AGENTS.md are its sources,
-    it writes the shims, the configured sets' skills linked from its own Skills/, and the agents' hooks, which
-    run the main checkout's tool. A project's own file where a link or a shim goes stops it before anything is
-    written, and so do a project in a subfolder of its repository and a config that doesn't parse or whose
-    project.skills isn't a list.
+    Sets the project up on the framework its thin package pins: the shims, git hooks, skills, doc, PR template, AGENTS.md
+    block, and the agents' hooks. Running it again changes nothing.
+
+    Environment:
+      DEV_FLOW_PATH=<folder>  Set it up on a folder of dev-flow's sources instead, to try a change before it's tagged
     """
 
   /// The framework's files to set the project up on: the override, this checkout when it's the framework, or
@@ -935,29 +927,8 @@ public enum DoctorCommand {
   static let usage = """
     Usage: doctor.sh
 
-    Checks the project's setup against the framework version it runs on, and exits 1 naming each problem, and
-    install for those it fixes: a missing shim, hooks not installed, an invalid or incomplete config, one a
-    ticket's or a release's start would refuse, .worktrees/ or Scripts/Tool/.build/ that git doesn't ignore, a
-    framework link to a folder that's gone or one an earlier DEV_FLOW_PATH left, a UI-test scheme it names that the
-    workspace or the Xcode project lacks, a missing or dangling skill or doc link,
-    a link to a skill no configured set holds, an AGENTS.md block missing or of another version, a PR template
-    differing from the version's, Claude's settings without the guardrails' hook, a .codex/config.toml without
-    the version's block or with the flow's entries outside it, and, for the apple set, a .mcp.json without
-    Xcode's MCP server. A pinned checkout behind its pin, as a pull of a bump without install leaves it, is
-    the one problem it names, before anything reads the version before's files, and so are a project in a
-    subfolder of its repository, whose git hooks never run, and a config that doesn't parse or whose
-    project.skills isn't a list. It warns of GitHub settings that allow a merge other than the flow's squash of
-    a PR's title and description, with its branch deleted, naming the gh api command that changes them.
-    It reports the version against the latest tag, and a path override in use. It warns of what this computer
-    lacks for the flow: mise, gh, the review command of each family the reviewers are of, signed in for codex and
-    claude where a reviewer runs, in the environment DEV_FLOW_REVIEWER_ENV adds to, the vault the main
-    checkout's .dev/.env sets and its folder, Xcode's permission when the project's agents use its MCP
-    server, and, for a project the apple set ships on the Mac, the terminal's Screen Recording, Accessibility
-    and Automation of System Events, which validate-ui's steps there need, read without asking for any, with
-    System Events launched hidden to answer. It also warns of a project.vault in the config, which .dev/.env
-    holds now, and notes when this computer names no dev-flow vault, DEV_FLOW_FRAMEWORK_VAULT in
-    ~/.config/dev-flow/settings, or one that isn't a folder.
-    In the framework's own checkout, it checks what install writes there.
+    Checks the project's setup against the framework version it runs on, and exits 1 naming each problem, and install.sh
+    for those it fixes. It also warns of what this computer lacks for the flow.
     """
 
   /// What this computer lacks for the flow that doctor can check, as the README's "A new computer" lists it:
@@ -1316,15 +1287,14 @@ public enum ConfigCommand {
   static let usage = """
     Usage: config.sh <key>
 
-    Prints a value of .dev/config.json: a key of the project (name, bundleID, platforms, vault, skills...),
-    or a path into the file (size.target). A list prints one value per line, and a path that starts with ~
-    prints with the home folder in its place. checks prints the checks S5 runs, steps.check, one line of
-    name: command each. scheme, configuration, testScheme and devBundleID print the build names the Apple
-    commands use: the config's, or Xcode's defaults (the app's name, Debug, the scheme, and bundleID). The
-    vault prints as this clone's folder: DEV_FLOW_VAULT in the main checkout's .dev/.env, or else a whole path
-    the config names. frameworkVault prints dev-flow's own vault folder on this computer, where a run's review logs
-    dev-flow's findings: DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings. A key the file leaves to the
-    engine prints the engine's default: size.target, size.limit, sync, platforms, environmentPrefix and
-    kitDependencies. Exits 1 for another key the file lacks, and for either vault when nothing sets it.
+    Prints a value of .dev/config.json, one per line for a list: a key of the project, such as name or platforms, or a
+    path into the file, such as size.target. Exits 1 for a key the file lacks and the engine gives no default for.
+
+    Keys besides the file's:
+      checks                                          The checks S5 runs, one "name: command" per line
+      vault                                           This clone's vault folder: DEV_FLOW_VAULT in the main checkout's .dev/.env
+      frameworkVault                                  dev-flow's vault folder on this computer: DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings
+      scheme, configuration, testScheme, devBundleID  The build names the Apple commands use: the config's, or Xcode's defaults
+      size.target, size.limit, sync, platforms, environmentPrefix, kitDependencies  The engine's default, when the file leaves one out
     """
 }

@@ -412,7 +412,7 @@ struct GuardrailsTests {
     )
     #expect(
       PreToolUseCommand.denial(of: "cp f.json .dev/tasks/x.json", cwd: "/r")?
-        .hasPrefix("A task's records in .dev/tasks/ change only through ./Scripts/task.sh") == true
+        .hasPrefix("A task's records in .dev/tasks/ change only through the flow's scripts") == true
     )
     // Each remedy is one the agent can take: a commit's message in a file, only for a commit, and a variable named
     #expect(
@@ -431,6 +431,33 @@ struct GuardrailsTests {
       )?
       .hasSuffix("Write it without a case statement, or name PR_SIZE_OVERRIDE in a call of its own.") == true
     )
+    // A scratch repository's own bare origin is filled by a fetch, since every agent push is denied
+    #expect(
+      PreToolUseCommand.denial(of: "git push origin main")?.hasSuffix(
+        "A scratch repository's own bare origin takes a fetch instead: git --git-dir=<origin> fetch <checkout> <branch>:<branch>."
+      ) == true
+    )
+  }
+
+  @Test func `a guarded tool is a word of its own or a path's last part, and git a path into a .git folder too`() {
+    let names = ["git status", "/usr/bin/git status", "\"git\" status", "$(command -v git) push", "x=git; $x push"]
+    for command in names {
+      #expect(PreToolUseCommand.named(in: command).contains("git"), "\(command)")
+    }
+    // A write there moves a ref or changes a remote without git, and a path that climbs out of the cache is one too
+    for command in ["echo x > r/.git/refs/heads/main", "cat ~/r/.git", "cat /r/.git/dev-flow-tool/../config"] {
+      #expect(PreToolUseCommand.named(in: command).contains("git"), "\(command)")
+    }
+    #expect(PreToolUseCommand.named(in: "/usr/bin/sqlite3 a.db").contains("sqlite3"))
+    #expect(PreToolUseCommand.named(in: "gh-pages ~/bin/gh").contains("gh"))
+    for command in ["echo gh-pages", "cat .git-blame-ignore-revs", "touch ~/r/.git/dev-flow-tool/x", "cp a.sqlite3 b"] {
+      #expect(PreToolUseCommand.named(in: command).isDisjoint(with: ["gh", "git", "sqlite3"]), "\(command)")
+    }
+    // dev-flow-132's sandbox probe, which writes only to the engine's cache and runs no git
+    let probe =
+      "P='(version 1)(allow default)(deny file-write* (subpath \"/h\"))(allow file-write* (subpath \"/h/r/.git/dev-flow-tool\"))'; sandbox-exec -p \"$P\" /bin/bash -c 'touch /h/r/.git/dev-flow-tool && echo ok'"
+    #expect(PreToolUseCommand.denial(of: probe) == nil)
+    #expect(PreToolUseCommand.denial(of: "bash -c 'git -C /h/r push'")?.contains("this command names git") == true)
   }
 
   @Test(arguments: [
@@ -626,7 +653,7 @@ struct GuardrailsTests {
   ])
   func `a start whose worktree a variable holds is denied with the fix`(command: String) throws {
     let reason = try #require(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h"))
-    #expect(reason.hasPrefix("The hook can't read which worktree this start runs in"))
+    #expect(reason.hasPrefix("The hook can't tell which worktree this start runs in"))
     #expect(reason.contains("Run the start by its script's path written out"))
   }
 

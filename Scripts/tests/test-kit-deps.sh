@@ -8,9 +8,11 @@ set -uo pipefail
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 failures=0
 trees=()
-trap 'rm -rf "${trees[@]}"' EXIT
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+trap 'rm -rf ${trees[@]+"${trees[@]}"}' EXIT
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 # Stand-ins first on the PATH: mise runs what follows its --, and pins Tuist while the stand-in tuist runs, which
 # prints the evaluated manifest TUIST_DUMP names, or fails as on a manifest that doesn't compile
 BIN="$(mktemp -d)"

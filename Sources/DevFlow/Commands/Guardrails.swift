@@ -120,14 +120,14 @@ public enum PreToolUseCommand {
     }
     if starts(in: command, cwd: cwd, home: home).contains(where: \.held) {
       return
-        "The hook can't read which worktree this start runs in, since a variable or a command substitution holds its script's path, or a folder a cd before it moves to, so it can't stamp the start there, and the start would refuse to run. Run the start by its script's path written out, ./Scripts/flow.sh start … from the worktree or its absolute path, with its options as plain words."
+        "The hook can't tell which worktree this start runs in: a variable, a command substitution or a cd before it names the folder. Run the start by its script's path written out, ./Scripts/flow.sh start … from the worktree or its absolute path, with its options as plain words."
     }
     if let reason = recordDenial(records, shell.writes, folders: folders, home: home) {
       return reason
     }
-    let words = Set(command.split { $0.isLetter == false && $0.isNumber == false && $0 != "_" }.map(String.init))
+    let tools = named(in: command)
     guard let grammar = (shell.unread + shell.commands.compactMap(program)).first,
-      let word = guarded.variables.first(where: command.contains) ?? guarded.tools.first(where: words.contains)
+      let word = guarded.variables.first(where: command.contains) ?? guarded.tools.first(where: tools.contains)
     else {
       return nil
     }
@@ -168,6 +168,25 @@ public enum PreToolUseCommand {
         .firstMatch(of: /^\*\*\*\s*(?:Add File|Update File|Delete File|Move to)\s*:\s*(.+)$/.ignoresCase())
         .map { String($0.1) }
     }
+  }
+
+  /// The words a command names the guarded tools by: a word of its own or a path's last part, as /usr/bin/git and
+  /// "git" are, not a part of a longer name, as gh is of gh-pages; and git for a path into a .git folder, whose write
+  /// moves a ref or changes a remote without git, but for the engine's cache in it, .git/dev-flow-tool
+  static func named(in command: String) -> Set<String> {
+    var names = Set<String>()
+    for word in command.split(whereSeparator: { ($0.isLetter || $0.isNumber || "_-./~".contains($0)) == false }) {
+      let parts = word.split(separator: "/", omittingEmptySubsequences: false)
+      names.insert(String(parts.last ?? ""))
+      // A path into the engine's cache that doesn't climb out of it
+      let cached = { (git: Int) in
+        parts.dropFirst(git + 1).first == "dev-flow-tool" && parts[git...].contains("..") == false
+      }
+      if parts.indices.contains(where: { parts[$0] == ".git" && cached($0) == false }) {
+        names.insert("git")
+      }
+    }
+    return names
   }
 
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
@@ -354,7 +373,7 @@ public enum PreToolUseCommand {
 
   /// Why an agent's write of a task's records is denied, whichever tool makes it
   private static let records =
-    "A task's records in .dev/tasks/ change only through ./Scripts/task.sh and the flow's other scripts, which check each move against its gate: run the command for it (./Scripts/task.sh --help), or ask the developer."
+    "A task's records in .dev/tasks/ change only through the flow's scripts: run the task.sh command for the move (./Scripts/task.sh --help), or ask the developer."
 
   /// Why an agent's removal of a task's records is denied, which no script makes
   private static let removal =
@@ -464,7 +483,7 @@ public enum PreToolUseCommand {
         // the developer's, as they decided on 2026-11-13
         if words[action] == "push" {
           return
-            "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh a release's tag, both from inside the tool. Open or update the PR with ./Scripts/publish.sh. A branch's removal is the developer's to decide: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> --delete <branch>."
+            "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh a release's tag. A branch's removal is the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> --delete <branch>. A scratch repository's own bare origin takes a fetch instead: git --git-dir=<origin> fetch <checkout> <branch>:<branch>."
         }
         let options = Array(words[(action + 1)...].prefix { $0 != "--" })
         // git takes an unambiguous prefix of a long option, so --no-veri is --no-verify

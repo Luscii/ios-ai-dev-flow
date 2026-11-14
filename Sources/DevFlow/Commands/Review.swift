@@ -85,22 +85,21 @@ public enum ReviewCommand {
     Usage: review.sh <architecture|code> [--context <file>]... [--coverage <targeted|full> --reason <why>]
            review.sh resume <review id> [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
-    Starts the reviewer that this worktree's task saved, through the review command it saved for its
-    family, in this worktree, and waits for its answer, which it prints a line per finding. The reviewer
-    reads a handoff with what it judges the task by, and copies of the context the task saved, its ticket
-    included, and of each --context file: the spec, decisions, earlier findings. It changes nothing.
-    A code review covers the candidate that task.sh candidate recorded, while S7 is active, and the
-    worktree has to hold exactly that commit.
-    resume continues an interrupted review in the reviewer's own session, or rechecks it after fixes. It holds
-    the worktree's lock, as flow.sh does, unless flow.sh runs it.
-    A code review of a fix says what it covers, and why: targeted rechecks the earlier findings and the
-    changes since the last candidate reviewed, for a limited fix, and full reviews the whole candidate again.
+    Has the task's reviewer review its design or candidate, as flow.sh does at S3 and S7, and prints its answer.
+    Its rules are in Docs/development-process.md's Task progress.
 
-    Exits 0 when the reviewer answered, which doesn't mean the review passed: read its findings.
-    Exits 2 when it needs something from the developer or the session, 130 when interrupted, and 1 on failure.
+    Commands:
+      architecture        Review the design's last version, while S3 is active
+      code                Review the last candidate, while S7 is active
+      resume <review id>  Continue an interrupted review in the reviewer's own session, or recheck it after fixes
 
     Options:
-      -h, --help    Show this help message
+      --context <file>                           A file the reviewer reads too, such as the spec or a decision
+      --coverage <targeted|full> --reason <why>  What a fix's code review covers, and why
+      -h, --help                                 Show this help message
+
+    Exits 0 when the reviewer answered, which doesn't mean the review passed, 2 when it needs the developer or the
+    session, 130 when interrupted, and 1 on failure.
     """
 }
 
@@ -190,7 +189,7 @@ struct Review {
       reviewed = earlier ?? .null
       if reviewed != .null, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
         throw Failure(
-          "Candidate \(reviewed["id"].int ?? 0) was reviewed before this one. Say what the review covers, and why: --coverage targeted for a limited fix, or full when its impact is broader, --reason <why>"
+          "Candidate \(reviewed["id"].int ?? 0) was reviewed before this one. Say what the review covers, and why: review.sh … --coverage <targeted|full> --reason <why>, targeted for a limited fix, or full when its impact is broader"
         )
       }
       if reviewed == .null {
@@ -229,7 +228,7 @@ struct Review {
     self.context = all
     if given == nil, all.isEmpty {
       throw Failure(
-        "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: --context <file>"
+        "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: review.sh <architecture|code> --context <file>"
       )
     }
 
@@ -364,7 +363,7 @@ struct Review {
       try FileManager.default.copyItem(atPath: design["copy"].string ?? "", toPath: designCopy)
       if Shell.sha256(of: designCopy) != design["sha"].string {
         throw Failure(
-          "The saved copy of design v\(design["version"].int ?? 0) isn't what was recorded. Record the design again from S2."
+          "The saved copy of design v\(design["version"].int ?? 0) isn't what was recorded. Record the design again from S2: task.sh back S2 --reason <why>, then task.sh design <file>."
         )
       }
     }

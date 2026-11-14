@@ -47,7 +47,7 @@ public struct RunLog: Equatable {
       .filter { $0.isEmpty == false }
       .joined(separator: " ")
     guard line.isEmpty == false else {
-      throw TaskError("Say what broke or needed a workaround: note \"<what happened>\"")
+      throw TaskError("Say what broke or needed a workaround: task.sh note \"<what happened>\"")
     }
 
     return ["kind": "note", "text": .string(line), "stage": .string(stage), "at": .string(at)]
@@ -71,7 +71,7 @@ public struct RunLog: Equatable {
     }
     if logged.isEmpty == nothing.isEmpty {
       throw TaskError(
-        "Record the tickets the run's review logged, or that it logged none and what it looked at: run-review --logged <note>, once for each note, or run-review --nothing-to-log --reason <what it looked at>"
+        "Record the tickets the run's review logged, or that it logged none and what it looked at: task.sh run-review --logged <note>, once for each note, or task.sh run-review --nothing-to-log --reason <what it looked at>"
       )
     }
 

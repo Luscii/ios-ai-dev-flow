@@ -22,12 +22,12 @@ extension TaskState {
     guard isTicket else {
       if id == "S11", status == "skipped" {
         throw TaskError(
-          "S11 validates what the release ships, so it isn't skipped: complete it, which runs validate-release first"
+          "S11 validates what the release ships, so it isn't skipped: complete it, task.sh stage S11 completed --release <version>, which runs validate-release first"
         )
       }
       if let open = try stages[..<position(id)].first(where: { $0["status"] != "completed" }) {
         throw TaskError(
-          "\(open["id"].string ?? "") is \(open["status"].string ?? "pending"), before \(id): a release's stages go in order, so complete \(open["id"].string ?? "") first"
+          "\(open["id"].string ?? "") is \(open["status"].string ?? "pending"), before \(id): a release's stages go in order, so complete \(open["id"].string ?? "") first: task.sh stage \(open["id"].string ?? "") completed --release <version>"
         )
       }
       return
@@ -36,15 +36,17 @@ extension TaskState {
     switch (id, status) {
     case ("S1", "completed"),
       ("S1", "skipped"):
-      throw TaskError("Complete S1 by classifying the task: classify <routine|design> --reason <why>")
+      throw TaskError("Complete S1 by classifying the task: task.sh classify <routine|design> --reason <why>")
 
     case ("S2", "skipped"),
       ("S3", "skipped"):
-      throw TaskError("Only a routine classification skips \(id): back S1 --reason <why>, then classify routine")
+      throw TaskError(
+        "Only a routine classification skips \(id): task.sh back S1 --reason <why>, then task.sh classify routine"
+      )
 
     case (_, "skipped") where id != "S7":
       throw TaskError(
-        "\(id) isn't skipped: a ticket skips only S2 and S3, by a routine classification, and S7, by the developer's decision. Complete \(id) through its gate"
+        "\(id) isn't skipped: a ticket skips only S2 and S3, by a routine classification, and S7, by the developer's decision. Complete \(id) through its gate: flow.sh names its step"
       )
 
     case ("S2", "completed"):
@@ -54,14 +56,14 @@ extension TaskState {
       }
       if sentBack {
         throw TaskError(
-          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: design <file>"
+          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: task.sh design <file>"
         )
       }
 
     case ("S3", "active"),
       ("S3", "completed"):
       if stageStatus("S2") != "completed" {
-        throw TaskError("S3 reviews the design S2 completed. Complete S2 first: stage S2 completed")
+        throw TaskError("S3 reviews the design S2 completed. Complete S2 first: task.sh stage S2 completed")
       }
       if status == "completed" {
         try currentDesign(sha: designSha)
@@ -73,7 +75,7 @@ extension TaskState {
         }
         if (review["medium"].int ?? 0) > 0, reason.isEmpty {
           throw TaskError(
-            "Review \(review["id"].int ?? 0) has Medium findings. Revise the design (back S2 --reason <why>), or give the developer's decision: --reason <what the developer decided>"
+            "Review \(review["id"].int ?? 0) has Medium findings. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision: task.sh stage S3 completed --reason <what the developer decided>"
           )
         }
       }
@@ -81,13 +83,13 @@ extension TaskState {
     case ("S4", "active"),
       ("S4", "completed"):
       if stageStatus("S1") != "completed" {
-        throw TaskError("Classify the task before S4: classify <routine|design> --reason <why>")
+        throw TaskError("Classify the task before S4: task.sh classify <routine|design> --reason <why>")
       } else if isDesignTask == false {
         if stageStatus("S2") != "skipped" || stageStatus("S3") != "skipped" {
           throw TaskError("A routine task skips S2 and S3")
         }
       } else if stageStatus("S3") != "completed" {
-        throw TaskError("S4 waits for S3 to accept the design")
+        throw TaskError("S4 waits for S3 to accept the design: flow.sh has the reviewer review it")
       } else {
         try currentDesign(sha: designSha)
         let version = design["version"]
@@ -98,7 +100,7 @@ extension TaskState {
         if let first = missing.first {
           let approvals = missing.compactMap { config["risks"][$0]["approval"].string }.joined(separator: "; ")
           throw TaskError(
-            "An architecture review doesn't replace the developer's approval: \(approvals), for design v\(version.int ?? 0). Ask the developer, then: approve \(first) --reason <what the developer approved, and where>"
+            "An architecture review doesn't replace the developer's approval: \(approvals), for design v\(version.int ?? 0). Ask the developer, then: task.sh approve \(first) --reason <what the developer approved, and where>"
           )
         }
       }
@@ -107,38 +109,38 @@ extension TaskState {
         let leftOut = detected.filter { classifiedRisks.contains($0) == false && unchanged.contains($0) == false }
         if leftOut.isEmpty == false {
           throw TaskError(
-            "The changes show \(titles(of: leftOut)), which the classification left out. Classify again: back S1 --reason <why>"
+            "The changes show \(titles(of: leftOut)), which the classification left out. Classify again: task.sh back S1 --reason <why>"
           )
         }
         if untested.isEmpty == false, noTests.isEmpty {
           throw TaskError(
-            "The changes touch Swift outside tests (\(untested.prefix(5).joined(separator: ", "))) and no test. Add the tests the change needs, or say why it needs none: stage S4 completed --no-tests --reason <why>"
+            "The changes touch Swift outside tests (\(untested.prefix(5).joined(separator: ", "))) and no test. Add the tests the change needs, or say why it needs none: task.sh stage S4 completed --no-tests --reason <why>"
           )
         }
         let shared = strays(detected: detected, changed: changed)
         if shared.paths.isEmpty == false, sharedPR.isEmpty {
           throw TaskError(
-            "A PR with \(titles(of: shared.risks)) touches only its own paths, and these changes also touch \(shared.paths.prefix(5).joined(separator: ", ")). Move them to another ticket, or say why they land together: stage S4 completed --shared-pr <why>"
+            "A PR with \(titles(of: shared.risks)) touches only its own paths, and these changes also touch \(shared.paths.prefix(5).joined(separator: ", ")). Move them to another ticket, or say why they land together: task.sh stage S4 completed --shared-pr <why>"
           )
         }
       }
 
     case ("S5", "completed"):
       if head == "dirty" {
-        throw TaskError("Commit the changes, then check that commit: check")
+        throw TaskError("Commit the changes, then check that commit: task.sh check")
       }
       try seenByS4(tree: tree, commit: head)
       let missing = try unchecked(head)
       if missing.isEmpty == false {
-        throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(head.prefix(7)). Run: check")
+        throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(head.prefix(7)). Run: task.sh check")
       }
 
     case ("S6", "completed"):
-      throw TaskError("Complete S6 by recording the candidate: candidate")
+      throw TaskError("Complete S6 by recording the candidate: task.sh candidate")
 
     case ("S7", "active"):
       if stageStatus("S6") != "completed" {
-        throw TaskError("S7 reviews the candidate S6 recorded. Record it first: candidate")
+        throw TaskError("S7 reviews the candidate S6 recorded. Record it first: task.sh candidate")
       }
 
     case ("S7", "completed"):
@@ -158,27 +160,27 @@ extension TaskState {
       {
         if head != candidate["commit"].string {
           throw TaskError(
-            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: back S5 --reason <why>\(Self.directedBack)"
+            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>\(Self.directedBack)"
           )
         }
         if blocking.isEmpty == false {
           throw TaskError(
-            "\(Self.ids(blocking)) block the candidate. Fix them (back S4 --reason <why>), unless the developer rejects them: decide <id> reject --reason <what the developer decided>"
+            "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <what the developer decided>"
           )
         }
       } else if review == .null || review["commit"] != recorded {
         throw TaskError("No review covers the candidate. Have it reviewed: review.sh code")
       } else if head != review["commit"].string {
         throw TaskError(
-          "The worktree isn't candidate \(review["candidate"].int ?? 0) anymore. Go back to S5 to check the change: back S5 --reason <why>"
+          "The worktree isn't candidate \(review["candidate"].int ?? 0) anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>"
         )
       } else if (review["questions"].int ?? 0) > 0 {
         throw TaskError(
-          "Review \(review["id"].int ?? 0) asks the developer questions. Once answered, record their answer, and flow.sh has it rechecked: answer \(review["id"].int ?? 0) --reason <what the developer answered>"
+          "Review \(review["id"].int ?? 0) asks the developer questions. Once answered, record their answer, and flow.sh has it rechecked: task.sh answer \(review["id"].int ?? 0) --reason <what the developer answered>"
         )
       } else if blocking.isEmpty == false {
         throw TaskError(
-          "\(Self.ids(blocking)) block the candidate. Fix them (back S4 --reason <why>), unless the developer rejects them: decide <id> reject --reason <what the developer decided>"
+          "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <what the developer decided>"
         )
       }
 
@@ -187,7 +189,9 @@ extension TaskState {
 
     case ("PR", "active"):
       if stageStatus("S8") != "completed" {
-        throw TaskError("The PR opens or updates after the final local gate. Complete S8 first: stage S8 completed")
+        throw TaskError(
+          "The PR opens or updates after the final local gate. Complete S8 first: task.sh stage S8 completed"
+        )
       }
       try finalGate(designSha: designSha, head: head, material: material)
 
@@ -206,14 +210,14 @@ extension TaskState {
     }
     if let open, let earlier = open["id"].string {
       throw TaskError(
-        "\(earlier) is \(open["status"].string ?? "pending"), before \(id): a ticket's stages go in order, so complete \(earlier) first"
+        "\(earlier) is \(open["status"].string ?? "pending"), before \(id): a ticket's stages go in order, so complete \(earlier) first: flow.sh names its step"
       )
     }
   }
 
   /// A directed candidate's way back after a later commit, beside the session's own
   static let directedBack =
-    ", or for a change the developer asked for, exactly as asked: back S5 --by developer --reason <what the developer asked>"
+    ", or for a change the developer asked for, exactly as asked: task.sh back S5 --by developer --reason <what the developer asked>"
 
   /// S4's rules read the worktree's tree it completed on, so S5 and the candidate refuse another, which goes back
   /// through them
@@ -221,7 +225,7 @@ extension TaskState {
     let s4 = try stage("S4")
     if s4["status"] == "completed", s4["tree"].string != tree {
       throw TaskError(
-        "S4 completed on another tree than \(commit.prefix(7))'s, so its rules haven't seen this commit. Complete S4 on it: back S4 --reason <why>, then stage S4 completed"
+        "S4 completed on another tree than \(commit.prefix(7))'s, so its rules haven't seen this commit. Complete S4 on it: task.sh back S4 --reason <why>, then task.sh stage S4 completed"
       )
     }
   }
@@ -239,7 +243,7 @@ extension TaskState {
     // A skipped review is the developer's decision, recorded with its reason, on the candidate S6 recorded
     let skipped = s7["status"].string == "skipped"
     if (reviewed || skipped) == false || recorded != commit {
-      throw TaskError("S8 passes the candidate S7 reviewed. Complete S7 first: stage S7 completed")
+      throw TaskError("S8 passes the candidate S7 reviewed. Complete S7 first: task.sh stage S7 completed")
     }
     let ticket = json["ticketPending"]
     if ticket != .null, skipped == false {
@@ -252,28 +256,30 @@ extension TaskState {
       let after = reviewCovers ? "review \(review["id"].int ?? 0) of" : "candidate \(candidate["id"].int ?? 0),"
       let directed = candidate["directed"] != .null ? Self.directedBack : ""
       throw TaskError(
-        "The worktree changed after \(after) \(short). Check the change from S5: back S5 --reason <why>\(directed)"
+        "The worktree changed after \(after) \(short). Check the change from S5: task.sh back S5 --reason <why>\(directed)"
       )
     }
     let missing = try unchecked(commit.string ?? "")
     if missing.isEmpty == false {
-      throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(short). Run: check")
+      throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(short). Run: task.sh check")
     }
     let recordedMaterial = [candidate["diffSha"]] + candidate["ui"]["captures"].elements.map { $0["sha"] }
     if material.map(JSON.string) != recordedMaterial {
       throw TaskError(
-        "Candidate \(candidate["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record it again: back S6 --reason <why>"
+        "Candidate \(candidate["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>"
       )
     }
     if isDesignTask {
       try currentDesign(sha: designSha)
       if try stage("S3")["review"]["sha"] != design["sha"] {
-        throw TaskError("The design changed after S3 accepted it. Have it reviewed from S2: back S2 --reason <why>")
+        throw TaskError(
+          "The design changed after S3 accepted it. Have it reviewed from S2: task.sh back S2 --reason <why>"
+        )
       }
     }
     if needsAction.isEmpty == false {
       throw TaskError(
-        "\(Self.ids(needsAction)) still need action: a fix (back S4 --reason <why>), or the developer's decision: decide <id> <accept|reject> --reason <what the developer decided>"
+        "\(Self.ids(needsAction)) still need action: a fix (task.sh back S4 --reason <why>), or the developer's decision: task.sh decide <id> <accept|reject> --reason <what the developer decided>"
       )
     }
   }

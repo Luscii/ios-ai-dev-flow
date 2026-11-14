@@ -72,10 +72,12 @@ public enum FlowCommand {
       }
     }
     if noHook, starting == false || why.isEmpty {
-      throw Failure("--no-hook goes with flow.sh start, saying why no agents' hook sees it: --no-hook --reason <why>")
+      throw Failure(
+        "--no-hook goes with flow.sh start, saying why no agents' hook sees it: flow.sh start … --no-hook --reason <why>"
+      )
     }
     if coverage.isEmpty == false, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
-      throw Failure("Say what the recheck covers, and why: --coverage <targeted|full> --reason <why>")
+      throw Failure("Say what the recheck covers, and why: flow.sh --coverage <targeted|full> --reason <why>")
     }
 
     try lock(ctx, as: "flow.sh")
@@ -83,7 +85,9 @@ public enum FlowCommand {
     if starting {
       // The ticket the task works, ready for an agent, or a chore's word that it has none, before anything is saved
       guard (ticket != nil) != noTicket else {
-        throw Failure("Name the task's ticket: --ticket <note's path>, or --no-ticket for a chore that has none")
+        throw Failure(
+          "Name the task's ticket: flow.sh start … --ticket <note's path>, or --no-ticket for a chore that has none"
+        )
       }
 
       if let ticket {
@@ -106,7 +110,7 @@ public enum FlowCommand {
         }
       } else if context.isEmpty {
         throw Failure(
-          "Give the reviewers a chore's short note with its why and what done looks like: --context <file>"
+          "Give the reviewers a chore's short note with its why and what done looks like: flow.sh start … --no-ticket --context <file>"
         )
       }
       // The effort the session's CLI gives in its shell (Agents), so a start without --effort needn't remember it
@@ -351,31 +355,20 @@ public enum FlowCommand {
                          [--no-hook --reason <why>]
            flow.sh [--model <id>] [--effort <level>] [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
-    start saves the task with task.sh start, records its ticket, a note whose status is ready-for-agent and
-    whose estimate: gives its counted lines, or --no-ticket for a chore with none, with its why and what done looks like in a --context file outside the worktree,
-    keeps the ticket and the --context files (the spec, decisions) for every review, with a copy of each that a
-    review reads once the file is gone, and checks the tools the stages need, never in the main checkout. It
-    needs the agents' hook of this session's CLI to have stamped its call, or --no-hook to say
-    why none did: a CLI without hooks, or the developer's own start. Then, and on every later run, it takes each step
-    that needs no one: it activates the next stage, runs the checks that haven't passed on this commit,
-    completes a stage whose gate passes, and has the reviewer review the design at S3 and the
-    candidate at S7, or continues a review that was interrupted. It stops at the session's turn, such as
-    the implementation, the candidate, publishing, or a change of the ticket's note, which it compares with the one
-    the task took before every step, and at what only the developer decides, and says what's next.
-    --model and --effort, when given, have to be the settings the task saved. The effort is given when the
-    session can read it, Codex from its config. Claude Code sets CLAUDE_EFFORT, which start reads when
-    --effort isn't given. A later run records one the task started without. A fix's recheck covers what the
-    fix changed, of the paths the candidates' own diffs touch: targeted when it changes only files the
-    findings name and what the size leaves out, or is the commit the last review covered, and full otherwise, unless
-    --coverage says what it covers, as review.sh takes it. It never merges, and never publishes. The checklist is shown on start, and after
-    a run that advanced the task; otherwise only what's next. A stop for the developer's answer records the wait on
-    them (task.sh wait), unless its stage is blocked or their own, S9 and S10, which the timings count already,
-    and the command that records their answer ends it. A task two days old without a PR is warned of.
-
-    Exits 0 at the session's turn, 2 at the developer's, 130 when interrupted, and 1 on failure.
+    Starts the ticket's task (start), and advances it: it takes each step that needs no one, and stops at the turn of
+    whoever is next, naming the step. Its rules are in Docs/development-process.md's Task progress.
 
     Options:
-      -h, --help    Show this help message
+      --model <id>                               The session's exact model: start saves it, and a later run must match it
+      --effort <level>                           The session's effort, when it can read it, or else Claude Code's CLAUDE_EFFORT
+      --ticket <note's path>                     start: the ticket's note, ready-for-agent, with its estimate:
+      --no-ticket                                start: a chore with no ticket, whose --context file gives its why and what done looks like
+      --context <file>                           A file outside the worktree that every review reads, such as the spec
+      --no-hook --reason <why>                   start: why no agents' hook saw it, a CLI without hooks or the developer's own start
+      --coverage <targeted|full> --reason <why>  What a fix's recheck covers, when you know better than the flow
+      -h, --help                                 Show this help message
+
+    Exits 0 at the session's turn, 2 at the developer's, 130 when interrupted, and 1 on failure.
     """
 
   /// One runner per worktree at a time, flow.sh or a review.sh run as its own command, from before a task starts, so

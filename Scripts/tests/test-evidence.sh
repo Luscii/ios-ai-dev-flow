@@ -9,8 +9,10 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 failures=0
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts, since the tool runs every script
 # from the root of its own checkout. Like the repository, it ignores .dev/tasks/.
@@ -80,7 +82,7 @@ expect "Keeping them leaves git's index untouched" test -z "$(git -C "$REPO" dif
 output="$(evidence add simulator "$TMP/shots/race-dark.png")"
 status=$?
 expect "A capture without a caption is refused, and nothing is kept" test "$status" -ne 0 \
-  -a "$(jq length "$EVIDENCE/evidence.json")" -eq 2 -a -n "$(grep -F "Give what the images show: --caption <text>" <<< "$output")"
+  -a "$(jq length "$EVIDENCE/evidence.json")" -eq 2 -a -n "$(grep -F "Give what the images show: evidence.sh add … --caption <text>" <<< "$output")"
 printf 'heic' > "$TMP/shots/race.heic"
 output="$(evidence add simulator "$TMP/shots/race.heic" --caption "Race screen")"
 status=$?
