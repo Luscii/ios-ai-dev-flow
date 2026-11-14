@@ -201,6 +201,10 @@ struct GuardrailsTests {
     "gh api repos/o/r -F private=false",
     "gh api -X DELETE repos/o/r",
     "gh repo edit --visibility public --accept-visibility-change-consequences",
+    "gh api -X PATCH 'repos/o/r?per_page=1' -F private=false",
+    "gh api -X PATCH https://api.github.com/repos/o/r -F private=false",
+    "gh api --method PATCH https://ghe.example.com/api/v3/repos/o/r/ -f description=x",
+    "gh api -X PATCH '/repos/o/r#settings' -F private=false",
     "gh -R o/r repo edit --enable-merge-commit=false",
     // approved.sh's call is read up to its program: what leads to it, and the commands around it
     "PR_SIZE_OVERRIDE=x ./Scripts/approved.sh --reason yes -- gh repo edit --x",
@@ -309,6 +313,9 @@ struct GuardrailsTests {
     "./Scripts/dev approved --reason yes -- gh api -X PATCH repos/o/r -F allow_merge_commit=false",
     // A read of the settings, and a field whose key alone names a move
     "gh api repos/o/r --jq .allow_merge_commit",
+    "gh api -X GET repos/o/r -f per_page=1",
+    "gh api --method=GET repos/o/r --raw-field per_page=1",
+    "gh api -XGET https://api.github.com/repos/o/r -F per_page=1",
     "gh repo view o/r --json mergeCommitAllowed",
     "gh api repos/o/r/labels -f approve_color=00ff00 -f name=ready",
   ])

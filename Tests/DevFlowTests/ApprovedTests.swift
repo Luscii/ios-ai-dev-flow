@@ -23,6 +23,8 @@ struct ApprovedTests {
     "git push -d origin feat/a feat/b",
     "git push origin :feat/old",
     "git -C . push origin --delete refs/heads/feat/old",
+    // A branch named like a tag, which runs as refs/heads/<name>, so the tag stays
+    "git push origin --delete v9",
   ])
   func `a step a yes allows runs`(step: String) {
     #expect(refusal(step) == nil)
@@ -36,7 +38,7 @@ struct ApprovedTests {
     // git: only push, a deletion, to a remote by its name, of a branch that's neither main nor a tag
     "git -c 'alias.x=!gh pr merge 1' x", "git diff --output=.dev/tasks/feat-test.json",
     "git -c core.hooksPath=/dev/null push origin --delete x", "git push origin HEAD", "git push origin feat/x",
-    "git push origin --delete main", "git push origin :master", "git push --tags origin", "git push origin --delete v9",
+    "git push origin --delete main", "git push origin :master", "git push --tags origin",
     "git push origin --delete 'feat/*'", "git push https://example.com/r.git --delete x",
     "git push --receive-pack=sh origin --delete x", "git push --no-verify origin --delete x", "git push -dq origin x",
     "git push origin --delete x --force", "git push origin --delete refs/tags/v9", "git push origin", "git clean -fdx",
@@ -67,7 +69,8 @@ struct ApprovedTests {
   @Test func `each refusal says why, and whose the move is`() {
     #expect(refusal("rm -rf .dev")?.hasPrefix("approved.sh runs only the steps a developer's yes allows") == true)
     #expect(refusal("git push origin --delete main")?.contains("only through a merged PR") == true)
-    #expect(refusal("git push origin --delete v9")?.contains("a version's tag is merged.sh's") == true)
+    #expect(refusal("git push origin --delete refs/tags/v9")?.contains("isn't a branch") == true)
+    #expect(refusal("git push --tags origin")?.contains("a version's tag is merged.sh's") == true)
     #expect(refusal("git push origin HEAD")?.contains("publish.sh's") == true)
     #expect(refusal("git push --no-verify origin --delete x")?.contains("it skips the git hooks") == true)
     #expect(refusal("gh release create v9 --verify-tag --target main")?.contains("merged.sh's") == true)
@@ -77,6 +80,22 @@ struct ApprovedTests {
     #expect(
       refusal("gh release create v9 --verify-tag -F .dev/tasks/feat-test.json")?.contains("a task's records") == true
     )
+  }
+
+  @Test func `a branch's removal runs as refs/heads, so a tag of its name on the remote never goes`() {
+    #expect(
+      step("git push origin --delete feat/old v9") == [
+        "git", "push", "origin", "--delete", "refs/heads/feat/old", "refs/heads/v9",
+      ]
+    )
+    #expect(
+      step("git -C . push -d origin refs/heads/feat/old") == [
+        "git", "-C", ".", "push", "-d", "origin", "refs/heads/feat/old",
+      ]
+    )
+    #expect(step("git push origin :feat/old") == ["git", "push", "origin", ":refs/heads/feat/old"])
+    #expect(step("gh repo edit --enable-squash-merge") == ["gh", "repo", "edit", "--enable-squash-merge"])
+    #expect(step("git push origin --delete main") == nil)
   }
 
   // MARK: Private
@@ -94,5 +113,11 @@ struct ApprovedTests {
   /// Why approved.sh refuses the step, written as a shell gives its words
   private func refusal(_ step: String) -> String? {
     ApprovedCommand.refusal(of: ShellCommands(step).commands.first ?? [], from: fixture.root, ctx: fixture.context)
+  }
+
+  /// The words approved.sh runs for the step, or nil when it refuses it
+  private func step(_ step: String) -> [String]? {
+    try? ApprovedCommand.checked(ShellCommands(step).commands.first ?? [], from: fixture.root, ctx: fixture.context)
+      .get()
   }
 }

@@ -672,27 +672,35 @@ public enum PreToolUseCommand {
     }
   }
 
-  /// Whether gh api's arguments change the repository's settings: a write, by a method other than GET or by a field
-  /// or an input in any spelling, to exactly repos/<owner>/<repo>
+  /// Whether gh api's arguments change the repository's settings: a write to exactly repos/<owner>/<repo>, however
+  /// its endpoint is spelled. A method given decides, so a GET is a read whatever fields it sends as its query;
+  /// without one, a field or an input in any spelling makes gh send a POST
   private static func writesSettings(_ arguments: [String]) -> Bool {
-    guard arguments.contains(where: { $0.wholeMatch(of: /\/?repos\/[^\/?#]+\/[^\/?#]+\/?/) != nil }) else {
+    guard arguments.contains(where: { endpoint($0).wholeMatch(of: /repos\/[^\/]+\/[^\/]+/) != nil }) else {
       return false
     }
 
-    return arguments.indices.contains { index in
+    let methods = arguments.indices.compactMap { index -> String? in
       let word = arguments[index]
-      let method =
-        ["-X", "--method"].contains(word)
+      return ["-X", "--method"].contains(word)
         ? arguments.dropFirst(index + 1).first
         : word.hasPrefix("--method=")
-          ? String(word.dropFirst(9))
-          : word.hasPrefix("-X") ? String(word.dropFirst(2)) : nil
-      if let method {
-        return method.uppercased() != "GET"
-      }
-      return word.hasPrefix("--field") || word.hasPrefix("--raw-field") || word.hasPrefix("--input")
+          ? String(word.dropFirst(9)) : word.hasPrefix("-X") ? String(word.dropFirst(2)) : nil
+    }
+    if let method = methods.last {
+      return method.uppercased() != "GET"
+    }
+    return arguments.contains { word in
+      word.hasPrefix("--field") || word.hasPrefix("--raw-field") || word.hasPrefix("--input")
         || word.hasPrefix("-") && word.hasPrefix("--") == false && word.dropFirst().contains { "fF".contains($0) }
     }
+  }
+
+  /// gh api's endpoint as the path it requests: a full URL's scheme and host, and a GitHub Enterprise host's /api/v3,
+  /// dropped, and its query, its fragment, and the slashes at either end
+  private static func endpoint(_ word: String) -> String {
+    let path = word.replacing(/^https?:\/\/[^\/]+/, with: "").replacing(/^\/api\/v3(?=\/)/, with: "")
+    return String(path.prefix { $0 != "?" && $0 != "#" }).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
   }
 
   /// env's own arguments, up to the command it runs: its options, with the values -u, -C and -P take, and its

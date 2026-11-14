@@ -181,6 +181,23 @@ status=$?
 expect "main's removal is refused, and main stays" \
   test "$status" -eq 1 -a -n "$(git --git-dir="$TMP/origin.git" rev-parse --verify --quiet refs/heads/main)"
 
+# A branch goes as refs/heads/<name>, so a tag of its name stays, and so does a tag only the remote holds
+sha="$(git -C "$MAIN" rev-parse HEAD)"
+git --git-dir="$TMP/origin.git" update-ref refs/heads/v9 "$sha"
+git --git-dir="$TMP/origin.git" update-ref refs/tags/v9 "$sha"
+git --git-dir="$TMP/origin.git" update-ref refs/tags/v8 "$sha"
+output="$(approved "$REPO" --reason "Yes, remove the branch v9" -- git push origin --delete v9)"
+status=$?
+expect "a branch named like a tag goes, and the tag of its name stays" \
+  test "$status" -eq 0 -a -z "$(git --git-dir="$TMP/origin.git" branch --list v9)" \
+  -a -n "$(git --git-dir="$TMP/origin.git" tag --list v9)" \
+  -a "$(state '.approved[-1].command | join(" ")')" = "git push origin --delete refs/heads/v9"
+output="$(approved "$REPO" --reason "Yes" -- git push origin --delete v8)"
+status=$?
+expect "a tag only the remote holds stays, since its name is no branch there, which git reads as nothing to delete" \
+  test -n "$(git --git-dir="$TMP/origin.git" tag --list v8)" \
+  -a "$(state '.approved[-1].command | join(" ")')" = "git push origin --delete refs/heads/v8"
+
 # A size past the limit: the size check run with the developer's words, which records their approval up to its count
 mkdir -p "$REPO/Kit/Sources/Kit"
 for i in $(seq 1 600); do echo "let value$i = $i"; done > "$REPO/Kit/Sources/Kit/Big.swift"

@@ -20,25 +20,23 @@ public enum ApprovedCommand {
     }
 
     let reason = arguments[1].trimmingCharacters(in: .whitespaces)
-    let words = Array(arguments[3...])
     guard reason.isEmpty == false else {
       throw Failure("--reason is the developer's words, and it's empty: \(form)")
     }
 
-    if let refusal = refusal(of: words, from: ctx.callerDirectory, ctx: ctx) {
-      throw Failure(refusal)
-    }
+    // The words that run, which the record keeps as they run
+    let step = try checked(Array(arguments[3...]), from: ctx.callerDirectory, ctx: ctx).get()
 
     // The trace comes before the run, so one stopped midway still leaves it: on the worktree's task, or in the main
     // checkout's log. One that can't be written stops the run before anything runs
     let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
     var id = UUID().uuidString
     if let task {
-      try task.update { id = $0.approve(reason: reason, command: words) }
+      try task.update { id = $0.approve(reason: reason, command: step) }
     } else {
       try log(
         [
-          "id": .string(id), "event": "run", "reason": .string(reason), "command": .array(words.map(JSON.string)),
+          "id": .string(id), "event": "run", "reason": .string(reason), "command": .array(step.map(JSON.string)),
           "folder": .string(ctx.callerDirectory),
         ],
         ctx,
@@ -50,7 +48,7 @@ public enum ApprovedCommand {
     var environment = ctx.environment
     environment[PrePushCommand.marker] = nil
     environment["PR_SIZE_OVERRIDE"] = nil
-    let status = Shell.stream(["/usr/bin/env"] + words, in: ctx.callerDirectory, environment: environment)
+    let status = Shell.stream(["/usr/bin/env"] + step, in: ctx.callerDirectory, environment: environment)
     do {
       if let task {
         try task.update { $0.approved(id: id, status: Int(status)) }
@@ -123,6 +121,38 @@ public enum ApprovedCommand {
   /// What approved.sh runs, for a refusal of anything else
   static let steps =
     "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), and a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>). Run any other command yourself, as the hook lets it through, or ask the developer."
+
+  /// The words approved.sh runs for the step, or why it won't: as given, but a branch's removal names each branch as
+  /// refs/heads/<name>, so a tag of the same name on the remote, which this clone may not hold, is never what goes
+  static func checked(_ words: [String], from folder: String, ctx: Context) -> Result<[String], Failure> {
+    if let refusal = refusal(of: words, from: folder, ctx: ctx) {
+      return .failure(Failure(refusal))
+    }
+    guard words.first == "git" else {
+      return .success(words)
+    }
+
+    // The refspecs come after the remote, the first word past push that isn't a flag, since none of push's flags
+    // here takes a value
+    let push = words.dropFirst().first == "-C" ? 3 : 1
+    var remote = true
+    return .success(
+      words.indices.map { index in
+        let word = words[index]
+        guard index > push, word.hasPrefix("-") == false else {
+          return word
+        }
+        guard remote == false else {
+          remote = false
+          return word
+        }
+
+        let deleted = word.hasPrefix(":")
+        let branch = deleted ? String(word.dropFirst()) : word
+        return (deleted ? ":" : "") + (branch.hasPrefix("refs/heads/") ? branch : "refs/heads/\(branch)")
+      }
+    )
+  }
 
   /// Why approved.sh won't run the words, or nil: they match one of the steps a yes allows, read by that step's own
   /// flags, and name nothing under a task's records, as a word or a joined value
@@ -326,8 +356,8 @@ public enum ApprovedCommand {
     return nil
   }
 
-  /// git's step: removing branches from one of the repository's remotes, by name, none of them main or a tag. The
-  /// pre-push hook still runs, and lets a deletion through
+  /// git's step: removing branches from one of the repository's remotes, by name, none of them main, each run as
+  /// refs/heads/<name>, so never a tag. The pre-push hook still runs, and lets a deletion through
   private static func git(_ words: [String], from start: String, ctx: Context) -> String? {
     // -C <folder> is git's only global option here, before push
     var words = words
@@ -383,10 +413,6 @@ public enum ApprovedCommand {
       }
       guard ["main", "master", "HEAD"].contains(branch) == false else {
         return "\(branch) changes only through a merged PR."
-      }
-
-      if ctx.git(["show-ref", "--verify", "--quiet", "refs/tags/\(branch)"], in: folder) != nil {
-        return "\(branch) is a tag, and a version's tag is merged.sh's, made once on the merge."
       }
     }
     return nil
