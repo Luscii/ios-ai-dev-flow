@@ -62,6 +62,27 @@ struct SimulatorCheckTests {
     #expect(Simulators.resolveDevice(nil, ctx) == Self.device)
   }
 
+  @Test func `a device is found by its exact UDID, whatever its name, and never by a part of it or an offline one`() {
+    let fixture = Fixture()
+    fixture.fakeTool(
+      "xcrun",
+      """
+      echo "== Devices =="
+      echo "Sam's Mac (89EA46FE-3CEF-59DE-8970-20EB376178FA)"
+      echo "Sam's Phone (27.2) (00008150-000A1B2C3D4E5F60)"
+      echo ""
+      echo "== Devices Offline =="
+      echo "Old iPhone (27.2) (00008140-000204A82290801E)"
+      """,
+    )
+    let ctx = fixture.context
+    #expect(Simulators.resolveDevice("00008150-000A1B2C3D4E5F60", ctx) == "00008150-000A1B2C3D4E5F60")
+    #expect(Simulators.resolveDevice("000A1B2C3D4E5F60", ctx) == nil)
+    #expect(Simulators.resolveDevice("Sam's Phone", ctx) == nil)
+    #expect(Simulators.resolveDevice("00008140-000204A82290801E", ctx) == nil)
+    #expect(Simulators.connectedDevices(ctx).isEmpty)
+  }
+
   @Test func `a scheme listed early is found`() {
     let (_, ctx) = Self.context()
     #expect(Xcode.checkScheme("Summit Dev", ctx))
@@ -305,6 +326,26 @@ struct DerivedDataTests {
     try FileManager.default.createDirectory(atPath: products, withIntermediateDirectories: true)
     #expect(try Xcode.removeGate(ctx))
     #expect(ctx.directoryExists(Xcode.configurationsFolder(ctx)) == false)
+  }
+
+  @Test func `a lock's waiter names each holder that still holds it, and no shared holder that released it`() throws {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let lock = "\(Xcode.gateFolder(ctx)).lock"
+    try Xcode.withGateLock(ctx, shared: true) {
+      // A second shared holder takes the lock after the first, and releases it first
+      try Xcode.withGateLock(ctx, shared: true) {
+        #expect(Xcode.holders(of: lock).components(separatedBy: "; ").count == 2)
+      }
+      #expect(Xcode.holders(of: lock).hasPrefix(", held by process \(getpid()), "))
+      #expect(Xcode.holders(of: lock).contains(";") == false)
+      // A record whose process ended, which the system released the lock of, is left out and removed
+      let ended = "\(lock).holders/999999-3"
+      FileManager.default.createFile(atPath: ended, contents: Data("process 999999".utf8))
+      #expect(Xcode.holders(of: lock).contains("999999") == false)
+      #expect(FileManager.default.fileExists(atPath: ended) == false)
+    }
+    #expect(Xcode.holders(of: lock).isEmpty)
   }
 
   @Test func `the cleanup waits for a gate build that holds the lock, and deletes what it made under it`() throws {

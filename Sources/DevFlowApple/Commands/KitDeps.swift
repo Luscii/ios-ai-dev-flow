@@ -326,7 +326,7 @@ public struct KitDependencies {
   /// One import fact per module the Swift files under the folders import
   mutating func readImports(of target: Target, under folders: [String]) {
     let pattern =
-      #"^\s*(@[A-Za-z]+\s+)*((public|package|internal|fileprivate|private)\s+)?import\s+((struct|class|enum|protocol|typealias|func|var|let)\s+)?([A-Za-z0-9_]+)"#
+      #"^\s*(@[A-Za-z_]+(?:\([^)]*\))?\s+)*((public|package|internal|fileprivate|private)\s+)?import\s+((struct|class|enum|protocol|typealias|func|var|let)\s+)?([A-Za-z0-9_]+)"#
     guard let regex = try? NSRegularExpression(pattern: pattern) else {
       return
     }

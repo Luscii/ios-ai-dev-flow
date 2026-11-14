@@ -440,9 +440,9 @@ mkdir -p "$TMP/home/.config/dev-flow"
 echo $((32 * GB)) > "$TMP/memory"
 printf '%s\n' "Summit race|$RACE|$PHONE_TYPE|$IOS" "Summit climb|$CLIMB|$PHONE_TYPE|$IOS" \
   "Summit Tests|$TESTS|$PHONE_TYPE|$IOS" >> "$TMP/devices"
-# waiting [<variable>=<value>...]: simulators.sh wait in the main checkout
+# waiting [<variable>=<value>...]: simulators.sh wait in the main checkout, or in $CHECKOUT
 waiting() {
-  (cd "$MAIN" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
+  (cd "${CHECKOUT:-$MAIN}" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
     DEV_FLOW_SLOT_REPORT=0.6 "$@" ./Scripts/simulators.sh wait 2>&1)
 }
 booted "$SUMMIT_UDID" "$RACE" "$CLIMB"
@@ -462,9 +462,13 @@ ASK="Note it on the task (./Scripts/task.sh note) and ask the developer: never b
 expect "With every slot taken it says at once, and again, which simulators hold them, and fails at its limit" \
   test "$status" -eq 1 -a "$(grep -c -F "Waiting for a free simulator slot: $HELD" <<< "$output")" -ge 2 \
   -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD." <<< "$output")" -a "$((SECONDS - started))" -lt 20
-expect "It names the checkout's own among them, with the command that frees them, and its failure says to run it" \
-  test "$(grep -c -x -F "ℹ️  Waiting for a free simulator slot: $HELD. $OWN: Summit, Summit Tests" <<< "$output")" -ge 2 \
-  -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD. $OWN: Summit, Summit Tests. Shut those down and run this again: never boot one with simctl boot around the limit." <<< "$output")" \
+expect "In the main checkout it names none of them its own, since they're the developer's, and its failure asks" \
+  test -z "$(grep -F "simulators.sh shutdown" <<< "$output")" -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD. $ASK" <<< "$output")"
+output="$(CHECKOUT="$WORKTREE" waiting)"
+status=$?
+expect "A worktree's wait names its own among them, with the command that frees them, and its failure says to run it" \
+  test "$(grep -c -x -F "ℹ️  Waiting for a free simulator slot: $HELD. $OWN: Summit race" <<< "$output")" -ge 2 \
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD. $OWN: Summit race. Shut those down and run this again: never boot one with simctl boot around the limit." <<< "$output")" \
   -a "$(calls shutdown)" = "0"
 (sleep 1; booted "$SUMMIT_UDID" "$RACE" "$TESTS") &
 output="$(waiting DEV_FLOW_SLOT_TIMEOUT=20)"
@@ -511,10 +515,12 @@ expect "One without lastUsedAt reads as it did, and isn't shut down" test "$stat
   -a -n "$(grep -F "Clone 1 of Summit Tests (a test clone), iPhone 18 Pro (a preview)" <<< "$output")" \
   -a -z "$(grep -F "(a preview, booted" <<< "$output")" -a "$(calls "--set previews shutdown")" = "0"
 
-# The wait shuts down a preview no session has rendered changed code on for an hour: its newest preview agent,
-# which Xcode starts at such a render, started over an hour ago, or none runs and it booted over an hour ago
+# The wait shuts down a preview no session has rendered changed code on for an hour: its newest process under its
+# app containers, XCPreviewAgent or an app target's own, which Xcode starts again at such a render, started over an
+# hour ago, or none runs and it booted over an hour ago
 PREVIEW_UDID="DDDDDDDD-0000-4000-8000-000000000001"
-AGENT="$TMP/home/Library/Developer/Xcode/UserData/Previews/Simulator Devices/$PREVIEW_UDID/data/Containers/Bundle/Application/A1/XCPreviewAgent.app/XCPreviewAgent"
+PREVIEW_DATA="$TMP/home/Library/Developer/Xcode/UserData/Previews/Simulator Devices/$PREVIEW_UDID/data"
+AGENT="$PREVIEW_DATA/Containers/Bundle/Application/A1/XCPreviewAgent.app/XCPreviewAgent"
 # preview_booting: the preview booting again in its set's listing, as a shutdown leaves it shut down
 preview_booting() {
   printf '%s\n' '== Devices ==' '-- iOS 27.0 --' "    iPhone 18 Pro ($PREVIEW_UDID) (Booting) " > "$TMP/set-previews"
@@ -529,7 +535,7 @@ output="$(waiting)"
 status=$?
 expect "A preview whose newest agent started over an hour ago is shut down, and the wait goes on in its slot" \
   test "$status" -eq 0 -a "$(shutdowns)" -eq $((before + 1)) \
-  -a -n "$(grep -F "Shut down iPhone 18 Pro (a preview, booted 3 hours ago), which no session has rendered changed code on for an hour: its preview agent started 2 hours ago" <<< "$output")" \
+  -a -n "$(grep -F "Shut down iPhone 18 Pro (a preview, booted 3 hours ago), which no session has rendered changed code on for an hour: its newest preview process started 2 hours ago" <<< "$output")" \
   -a -n "$(grep -F "A simulator slot is free: 3 of 4 booted" <<< "$output")"
 preview_booting
 printf '%s\n' "   05:00 $AGENT" "02:00:00 $AGENT" > "$TMP/ps-output"
@@ -538,6 +544,18 @@ output="$(waiting)"
 status=$?
 expect "One whose newest agent started 5 minutes ago is left, though it booted 3 hours ago" test "$status" -eq 1 \
   -a "$(shutdowns)" -eq "$before" -a -z "$(grep -F "Shut down" <<< "$output")"
+printf '%s\n' "   05:00 $PREVIEW_DATA/Containers/Bundle/Application/B2/Lantern.app/Lantern" "02:00:00 $AGENT" > "$TMP/ps-output"
+output="$(waiting)"
+status=$?
+expect "So is one whose app's own process started 5 minutes ago, an app target's render" test "$status" -eq 1 \
+  -a "$(shutdowns)" -eq "$before" -a -z "$(grep -F "Shut down" <<< "$output")"
+printf '%s\n' "   05:00 launchd_sim $PREVIEW_DATA/var/run/launchd_bootstrap.plist" "02:00:00 $AGENT" > "$TMP/ps-output"
+output="$(waiting)"
+status=$?
+expect "but not for a process of its own outside the app containers, which no render starts" test "$status" -eq 0 \
+  -a "$(shutdowns)" -eq $((before + 1)) -a -n "$(grep -F "its newest preview process started 2 hours ago" <<< "$output")"
+preview_booting
+before="$(shutdowns)"
 rm "$TMP/ps-output"
 booted_ago 120
 before="$(shutdowns)"
@@ -545,7 +563,7 @@ output="$(waiting)"
 status=$?
 expect "One that runs no agent and booted over an hour ago is shut down" test "$status" -eq 0 \
   -a "$(shutdowns)" -eq $((before + 1)) \
-  -a -n "$(grep -F "Shut down iPhone 18 Pro (a preview, booted 2 hours ago), which no session has rendered changed code on for an hour: it booted 2 hours ago and runs no preview agent" <<< "$output")"
+  -a -n "$(grep -F "Shut down iPhone 18 Pro (a preview, booted 2 hours ago), which no session has rendered changed code on for an hour: it booted 2 hours ago and runs no preview process" <<< "$output")"
 preview_booting
 booted_ago 50
 before="$(shutdowns)"
@@ -581,9 +599,11 @@ UNLISTED="simctl doesn't list every booted one, only Summit, Summit race, Clone 
 expect "With its folder there, the previews set it can't list leaves the count unknown, which is no free slot" \
   test "$status" -eq 1 -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $UNLISTED" <<< "$output")" \
   -a -n "$(grep -F "No simulator slot freed in 2 seconds: this Mac takes 4 booted simulators, and $UNLISTED." <<< "$output")"
-expect "It still names the checkout's own of those it lists, and its failure still says to ask the developer" \
-  test -n "$(grep -x -F "ℹ️  Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $UNLISTED. $OWN: Summit" <<< "$output")" \
-  -a -n "$(grep -F "and $UNLISTED. $OWN: Summit. $ASK" <<< "$output")"
+output="$(CHECKOUT="$WORKTREE" waiting)"
+status=$?
+expect "A worktree's still names its own of those it lists, and its failure still says to ask the developer" \
+  test -n "$(grep -x -F "ℹ️  Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $UNLISTED. $OWN: Summit race" <<< "$output")" \
+  -a -n "$(grep -F "and $UNLISTED. $OWN: Summit race. $ASK" <<< "$output")"
 rm -r "$TMP/home/Library/Developer/Xcode" "$TMP/set-testing"
 mkdir -p "$TMP/home/Library/Developer/XCTestDevices"
 output="$(waiting)"
@@ -653,7 +673,7 @@ status=$?
 expect "Once the holder ends, however it ends, the lock is free" test "$status" -eq 0
 
 # boot: the checkout's phone, or its iPad, booted in a free slot of the Mac's limit as run.sh boots before it
-# installs, for a check with no app to run
+# installs
 # booting [<argument>...]: simulators.sh boot in the worktree, waiting up to $TIMEOUT seconds for a slot, 2 by
 # default, and $MARGIN seconds after its own boot, none by default
 booting() {
@@ -694,6 +714,36 @@ wait
 expect "With every slot taken, boot waits, saying what holds them, and boots once one frees" test "$status" -eq 0 \
   -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 2 booted simulators, and these hold them: Summit, Summit climb" <<< "$output")" \
   -a "$(calls "boot $RACE")" = "2" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")"
+# boot --watch: the worktree's phone and its Watch, made and paired as watch makes them, booted in one turn of the
+# Mac's lock once two slots are free, and refused at once on a Mac whose limit is 1
+booted "$SUMMIT_UDID"
+phone_boots="$(calls "boot $RACE")"
+(sleep 1; : > "$TMP/booted") &
+output="$(TIMEOUT=20 booting --watch)"
+status=$?
+wait
+RACE_WATCH="$(udid_of "Summit race Watch")"
+expect "boot --watch waits for two slots, saying so, then boots the phone and its new paired Watch" \
+  test "$status" -eq 0 -a -n "$RACE_WATCH" -a "$(calls "boot $RACE")" = "$((phone_boots + 1))" \
+  -a -n "$(grep -F "Waiting for 2 free simulator slots: this Mac takes 2 booted simulators, and these hold them: Summit" <<< "$output")" \
+  -a -n "$(grep -xF "xcrun simctl pair $RACE_WATCH $RACE" "$TMP/calls.log")" -a "$(calls "boot $RACE_WATCH")" = "1" \
+  -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")" \
+  -a -n "$(grep -F "Booted the Summit race Watch simulator" <<< "$output")"
+booted "$RACE"
+output="$(booting --watch)"
+status=$?
+expect "With the phone booted, it boots the Watch alone, in the one slot it needs, and pairs it no more" \
+  test "$status" -eq 0 -a "$(calls "boot $RACE")" = "$((phone_boots + 1))" -a "$(calls "boot $RACE_WATCH")" = "2" \
+  -a "$(calls pair)" = "1" -a -n "$(grep -F "The Summit race simulator was booted already, and is left as it is" <<< "$output")" \
+  -a -n "$(grep -F "Booted the Summit race Watch simulator" <<< "$output")"
+echo "DEV_FLOW_SIMULATORS=1" > "$SETTINGS"
+: > "$TMP/calls.log"
+output="$(booting --watch)"
+status=$?
+rm "$SETTINGS"
+expect "A Mac whose limit is 1 refuses boot --watch at once, naming DEV_FLOW_SIMULATORS, with nothing made or booted" \
+  test "$status" -eq 1 -a ! -s "$TMP/calls.log" \
+  -a -n "$(grep -F "which takes 2 simulator slots, and this Mac takes 1: DEV_FLOW_SIMULATORS=<n> in $SETTINGS" <<< "$output")"
 echo $((32 * GB)) > "$TMP/memory"
 output="$(simulators "$WORKTREE" shutdown --ipad)"
 status=$?
@@ -703,7 +753,11 @@ output="$(simulators "$MAIN" --help)"
 status=$?
 expect "The help says wait is for a project's own scripts, put before them in a check step" test "$status" -eq 0 \
   -a -n "$(grep -F "wait is for a project whose checks are its own scripts, put before" <<< "$output")"
-expect "and boot is for a check with no app to run" test -n "$(grep -F "for a check with no app to run" <<< "$output")"
+expect "and that boot --watch boots the phone with its Watch, which a Mac whose limit is 1 can't" \
+  test -n "$(grep -F "simulators.sh boot [--ipad | --watch]" <<< "$output")" \
+  -a -n "$(grep -F "which a Mac whose limit is 1 never has" <<< "$output")"
+expect "and that the wait shuts an idle preview simulator down" \
+  test -n "$(grep -F "a preview simulator no session has rendered changed code on for an hour" <<< "$output")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

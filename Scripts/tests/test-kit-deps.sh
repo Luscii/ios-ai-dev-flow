@@ -167,6 +167,12 @@ new_tree
 echo "internal import Mixpanel" >> BKit/Sources/BKit/BKit.swift
 check "a vendor module imported outside its wrapper fails" 1 "BKit imports Mixpanel, but only CoreKit may"
 
+for attribute in "@_exported" "@_spi(Internal)"; do
+  new_tree
+  echo "$attribute import Mixpanel" >> BKit/Sources/BKit/BKit.swift
+  check "a vendor module imported with $attribute is read too" 1 "BKit imports Mixpanel, but only CoreKit may"
+done
+
 new_tree
 sed -i '' 's/"CoreKit",/.product(name: "CoreKit", package: "CoreKit"),/' SharedKit/Package.swift
 check "a Kit declared with .product counts as a Kit dependency" 0 "follow the layer rules"

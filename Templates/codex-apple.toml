@@ -3,7 +3,7 @@
 command = "xcrun"
 args = ["mcpbridge"]
 
-# What a preview check calls runs without asking; every other Xcode tool still asks
+# What a preview check and a simulator check call runs without asking; every other Xcode tool still asks
 [mcp_servers.xcode.tools.XcodeListWorkspaces]
 approval_mode = "approve"
 
@@ -20,4 +20,14 @@ approval_mode = "approve"
 approval_mode = "approve"
 
 [mcp_servers.xcode.tools.RenderPreview]
+approval_mode = "approve"
+
+# A simulator check's DeviceInteraction calls (the validate-ui skill)
+[mcp_servers.xcode.tools.DeviceInteractionStartSession]
+approval_mode = "approve"
+
+[mcp_servers.xcode.tools.DeviceInteractionSynthesize]
+approval_mode = "approve"
+
+[mcp_servers.xcode.tools.DeviceInteractionEndSession]
 approval_mode = "approve"

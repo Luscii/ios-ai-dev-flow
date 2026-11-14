@@ -189,7 +189,8 @@ public enum TestCommand {
     type and runtime of the simulator the other scripts default to. A run takes one simulator, with none
     of xcodebuild's clones, waits for another run on it to end, and shuts down the one it booted. It
     boots it itself, once the Mac has a free slot of its limit on booted simulators, which it waits for,
-    up to 30 minutes.
+    up to 30 minutes, shutting down meanwhile a preview simulator no session has rendered changed code on
+    for an hour.
 
     --ui runs the UI tests the same way, of the scheme project.uiTestScheme names, and runs a failed test
     once more: one that passes on its retry passes the run, which names it and notes it on the checkout's
@@ -277,11 +278,7 @@ public enum TestCommand {
     let onSimulator = target.useDevice == false && target.useMac == false
     let own = run.watch ? Simulators.testWatchName(ctx) : TestOptions.simulator(ctx)
     let lock = onSimulator ? try Xcode.holdTestLock(target.simulator ?? own, ctx) : nil
-    defer {
-      if let lock {
-        close(lock)
-      }
-    }
+    defer { lock?.release() }
     // Tests run on their own simulator unless another destination is given
     if onSimulator, target.simulator == nil {
       guard let simulator = run.watch ? TestOptions.resolveTestWatch(ctx) : TestOptions.resolveTestSimulator(ctx)
@@ -427,7 +424,7 @@ public enum TestCommand {
       }
       Interrupts.shared.pop(cleanup)
     }
-    try SimulatorSlots.boot(udid: udid, ctx) { owned = true }
+    try SimulatorSlots.boot(udids: [udid], ctx) { owned = true }
     return tests()
   }
 }

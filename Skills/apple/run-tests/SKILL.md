@@ -36,7 +36,7 @@ When the config names a UI-test scheme (`./Scripts/config.sh uiTestScheme`), `--
 ./Scripts/test.sh --ui --only <target>/<class>/<test>   # only that test (repeatable), the first scheme alone
 ./Scripts/test.sh --ui --skip <target>/<class>          # all but that (repeatable), given to both schemes
 ./Scripts/test.sh --ui --watch                          # only the Watch's UI tests
-./Scripts/test.sh --ui --simulator "<name> iPad"        # the UI tests alone, on another simulator
+./Scripts/test.sh --ui --simulator "$(./Scripts/simulators.sh ipad)"   # the UI tests alone, on the checkout's iPad
 ```
 
 - **A failed test runs once more.** One that passes on its retry passes the run, which prints "Passed only on its retry, so it may be flaky" with its name and notes it on the task, so the run's review lists it. Leave the note: the review is where a flaky test gets its fix. A test that fails twice fails the run, with each repetition's failure under "Why the tests failed".

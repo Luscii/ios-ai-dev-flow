@@ -481,6 +481,20 @@ expect "A test that fails twice fails the run with each repetition's line, after
   && grep -qxF "  LampUITests/testOil(), First Run: Dry" "$TMP/output" \
   && grep -qxF "  LampUITests/testOil(), Retry 1: Still dry" "$TMP/output" \
   && grep -qE "result bundle: $UI_BUNDLE" "$TMP/output" && grep -qF "Tests failed (exit code: 65)" "$TMP/output"'
+CONFIGURED='{"nodeType": "Test Case", "name": "testGlows()", "nodeIdentifier": "LampUITests/testGlows()", "result": "Passed",
+  "children": [{"nodeType": "Test Plan Configuration", "name": "Dark", "result": "Passed", "children": [
+    {"nodeType": "Repetition", "name": "First Run", "result": "Failed", "children": [{"nodeType": "Failure Message", "name": "Dim"}]},
+    {"nodeType": "Repetition", "name": "Retry 1", "result": "Passed"}]}]}'
+CONFIGURED_TWICE='{"nodeType": "Test Case", "name": "testWick()", "nodeIdentifier": "LampUITests/testWick()", "result": "Failed",
+  "children": [{"nodeType": "Test Plan Configuration", "name": "Light", "result": "Failed", "children": [
+    {"nodeType": "Repetition", "name": "First Run", "result": "Failed", "children": [{"nodeType": "Failure Message", "name": "Wet"}]},
+    {"nodeType": "Repetition", "name": "Retry 1", "result": "Failed", "children": [{"nodeType": "Failure Message", "name": "Still wet"}]}]}]}'
+ui_tree LanternUITests "$CONFIGURED, $CONFIGURED_TWICE"
+run test.sh --ui
+expect "Under a test plan's configuration, a test that passed on its retry is named, and each failure names its configuration" \
+  '[ "$status" -eq 65 ] && grep -qF "Passed only on its retry, so it may be flaky: LampUITests/testGlows()" "$TMP/output" \
+  && grep -qxF "  LampUITests/testWick(), Light, First Run: Wet" "$TMP/output" \
+  && grep -qxF "  LampUITests/testWick(), Light, Retry 1: Still wet" "$TMP/output"'
 rm "$TMP/ui/LanternUITests.fails" "$TMP/ui/LanternUITests.summary.json" "$TMP/ui/LanternUITests.tests.json"
 run test.sh --ui
 expect "A passing run whose tree can't be read fails, naming its bundle" '[ "$status" -eq 1 ] \
@@ -833,8 +847,8 @@ done
 (cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
 status=$?
 wait "$FIRST"
-expect "A second run on the simulator waits for the first, then runs and shuts it down" '[ "$status" -eq 0 ] \
-  && grep -qF "Waiting for another test run on this simulator to finish" "$TMP/output" \
+expect "A second run on the simulator waits for the first, naming it, then runs and shuts it down" '[ "$status" -eq 0 ] \
+  && grep -qE "Waiting for another test run on this simulator to finish, held by process [0-9]+, test\.sh, in .*, since " "$TMP/output" \
   && called "xcrun simctl shutdown $TESTS" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
 
 # A run interrupted while it shuts its simulator down, after xcodebuild, still shuts it down
@@ -955,6 +969,9 @@ expect "Two runs started together with one slot free boot one simulator, and the
   && [ "$(state_of "$TESTS")" = "Shutdown" ] && [ "$(state_of "$MINI")" = "Shutdown" ]'
 
 # run.sh, on the app a gate build left: it boots the checkout's simulator in a slot, and one that's booted needs none
+run run.sh
+expect "With no app built, run.sh fails before it boots, holding no slot" '[ "$status" -eq 1 ] \
+  && grep -qF "not found in this checkout" "$TMP/output" && ! grep -qE "^xcrun simctl boot(status)? " "$TMP/calls.log"'
 APP="$GATE/Build/Products/Debug-iphonesimulator/Lantern.app"
 mkdir -p "$APP"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
@@ -971,8 +988,9 @@ after_margin() {
 }
 : > "$TMP/times"
 DEV_FLOW_BOOT_MARGIN=1 run run.sh
-expect "run.sh boots its simulator in a free slot, then installs and launches the app" '[ "$status" -eq 0 ] \
-  && called "xcrun simctl boot $LANTERN" && called "xcrun simctl install Lantern .*/Lantern\.app" \
+expect "run.sh boots its simulator in a free slot, then installs and launches the app by its UDID" '[ "$status" -eq 0 ] \
+  && called "xcrun simctl boot $LANTERN" && called "xcrun simctl install $LANTERN .*/Lantern\.app" \
+  && called "xcrun simctl uninstall $LANTERN com\.example\.lantern" && called "xcrun simctl launch $LANTERN com\.example\.lantern" \
   && grep -qF "App launched successfully" "$TMP/output" && [ "$(state_of "$LANTERN")" = "Booted" ]'
 expect "It installs only once simctl bootstatus says the boot finished, and the margin after a boot it made" \
   '[ "$(booting_order)" = "boot bootstatus uninstall install" ] && called "xcrun simctl bootstatus $LANTERN" \
@@ -980,7 +998,7 @@ expect "It installs only once simctl bootstatus says the boot finished, and the 
 DEV_FLOW_BOOT_MARGIN=1 run run.sh
 expect "With its simulator booted it waits for no slot and boots nothing, on a full Mac" '[ "$status" -eq 0 ] \
   && ! grep -q "^xcrun simctl boot " "$TMP/calls.log" && ! grep -qF "simulator slot" "$TMP/output" \
-  && called "xcrun simctl install Lantern .*/Lantern\.app"'
+  && called "xcrun simctl install $LANTERN .*/Lantern\.app"'
 expect "and asks bootstatus, which waits for nothing more, and no margin, before it installs" \
   '! grep -qF "s more for the system to finish starting" "$TMP/output" && [ "$(booting_order)" = "bootstatus uninstall install" ]'
 touch "$TMP/bootstatus-fails"
@@ -1001,6 +1019,15 @@ run run.sh --simulator MiniLantern
 expect "For another simulator it waits, says which holds the slot, and fails with nothing installed" '[ "$status" -eq 1 ] \
   && grep -qF "Waiting for a free simulator slot: this Mac takes 1 booted simulator, and these hold them: Lantern" "$TMP/output" \
   && grep -qF "No simulator slot freed in 1 seconds" "$TMP/output" && ! grep -qE "^xcrun simctl (boot|install)" "$TMP/calls.log"'
+python3 -c 'import fcntl, sys, time; f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(5)' \
+  "$GATE.lock" "$TMP/gate-held" &
+holder=$!
+while [ ! -e "$TMP/gate-held" ]; do sleep 0.1; done
+run run.sh --simulator MiniLantern
+kill "$holder" 2> /dev/null
+wait "$holder" 2> /dev/null
+expect "It waits for the slot without the build gate's lock, which another build holds meanwhile" '[ "$status" -eq 1 ] \
+  && grep -qF "No simulator slot freed in 1 seconds" "$TMP/output" && ! grep -qF "build gate run, build or launch" "$TMP/output"'
 mark "$LANTERN" Shutdown
 touch "$TMP/boot-slow"
 : > "$TMP/calls.log"

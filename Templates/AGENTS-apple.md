@@ -42,12 +42,13 @@
 - `run.sh` and `test.sh` may wait for a simulator: the Mac takes a set number of
   booted ones across every project's sessions, and a script boots one only once a
   slot is free, saying meanwhile which simulators hold them. Let it wait, unless it
-  names this checkout's own among them: free those with `./Scripts/simulators.sh
-  shutdown` once no check here is using them. When a wait fails, after 30 minutes,
+  names this checkout's own among them: the session frees those with
+  `./Scripts/simulators.sh shutdown` once no check here is running, and a subagent
+  returns the wait to it, shutting none down. When a wait fails, after 30 minutes,
   note it on the task (`task.sh note`) and take it to the developer: never work
-  around it with `simctl boot`. A check with no app to run, such as one of a
-  system app, boots the checkout's simulator with `./Scripts/simulators.sh boot`
-  (`--ipad` for its iPad), which waits the same way, never with `simctl boot`.
+  around it with `simctl boot`. `./Scripts/simulators.sh boot` boots the
+  checkout's simulator, `--ipad` its iPad and `--watch` the phone with its paired
+  Watch, waiting the same way, as an install that keeps the app's data needs.
 - Never build for or deploy to a real device unless the developer explicitly asks.
 - A release archives a clean `main` commit. After its App Store upload, the developer
   tags that commit `v<version>` and pushes the tag, since no agent pushes; the

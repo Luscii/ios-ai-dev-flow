@@ -224,30 +224,21 @@ public enum Simulators {
 
   /// The iPhones xctrace lists as connected devices
   public static func connectedDevices(_ ctx: Context) -> [String] {
-    let listing = ctx.capture(["xcrun", "xctrace", "list", "devices"], errorOutput: .merge).lines
-    guard let start = listing.firstIndex(of: "== Devices ==") else {
-      return []
-    }
-
-    // Up to the next section, "== Devices Offline ==" or "== Simulators ==", so an offline iPhone isn't taken
-    let rest = listing[start...]
-    let end = rest.dropFirst().firstIndex { $0.hasPrefix("==") } ?? rest.endIndex
-    return rest[..<end].filter {
-      $0.hasPrefix("==") == false && $0.isEmpty == false && $0.lowercased().contains("iphone")
-    }
+    devices(ctx).filter { $0.lowercased().contains("iphone") }
   }
 
-  /// The UDID of the device given, when it's connected, or of the first connected iPhone
+  /// The UDID of the device given, by its exact UDID among xctrace's connected devices, whatever its name, or of the
+  /// first connected iPhone
   public static func resolveDevice(_ identifier: String?, _ ctx: Context) -> String? {
-    let devices = connectedDevices(ctx)
     if let identifier, identifier.isEmpty == false {
-      guard devices.contains(where: { $0.contains(identifier) }) else {
+      let listed = devices(ctx)
+      guard listed.contains(where: { $0.hasSuffix("(\(identifier))") }) else {
         Log.error("Device '\(identifier)' not connected")
         Log.info("Connected devices:")
-        if devices.isEmpty {
+        if listed.isEmpty {
           Log.write("  (none)")
         }
-        for device in devices {
+        for device in listed {
           Log.write("  \(device)")
         }
         return nil
@@ -255,7 +246,7 @@ public enum Simulators {
 
       return identifier
     }
-    guard let first = devices.first else {
+    guard let first = connectedDevices(ctx).first else {
       Log.error("No connected iOS devices found")
       Log.info("Connect a device via USB or enable wireless development in Xcode")
       return nil
@@ -314,19 +305,19 @@ public enum Simulators {
 
   // MARK: Internal
 
-  /// Boots the simulator in a free slot of the Mac's limit, waiting for one, unless a listing shows it booted or
+  /// A simulator by its name and its UDID
+  typealias Simulator = (name: String, udid: String)
+
+  /// Boots each simulator in a free slot of the Mac's limit, waiting for them, unless a listing shows it booted or
   /// booting, opens the Simulator app when Xcode has one, and waits until simctl bootstatus says it finished
   /// booting, and a margin more after a boot it made, outside the Mac's lock and under the simulator's own, which
-  /// another script on it waits for. Whether it booted it. The simulator's helpers keep their output on the
+  /// another script on it waits for. Those it booted, by UDID. The simulator's helpers keep their output on the
   /// terminal, or in /dev/null: none of them is read through a pipe, which a helper that outlives it would hold open
-  static func boot(_ name: String, _ ctx: Context) throws -> Bool {
-    guard let udid = udid(of: name, ctx) else {
-      throw Exit(1)
-    }
-
-    let lock = try Xcode.holdBootLock(udid, ctx)
-    defer { close(lock) }
-    let booted = try SimulatorSlots.boot(udid: udid, ctx)
+  static func boot(_ simulators: [Simulator], _ ctx: Context) throws -> [String] {
+    // Taken in the order of their UDIDs, so two scripts booting the same pair never hold one each
+    let locks = try simulators.map(\.udid).sorted().map { try Xcode.holdBootLock($0, ctx) }
+    defer { locks.forEach { $0.release() } }
+    let booted = try SimulatorSlots.boot(udids: simulators.map(\.udid), ctx)
     // Some Xcode installs ship without the Simulator app; the simulator still runs without its window.
     if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
       Log.info("Simulator app not found; the simulator runs without a window")
@@ -334,20 +325,22 @@ public enum Simulators {
     // The listing says Booted long before the system has started, and an app installed then is never registered for
     // notifications (iOS 27.2). DEV_FLOW_BOOT_TIMEOUT gives the limit in seconds for the suites
     let limit = Double(ctx.environment["DEV_FLOW_BOOT_TIMEOUT"] ?? "") ?? 180
-    let wait = Shell.stream(["xcrun", "simctl", "bootstatus", udid], environment: ctx.environment, timeout: limit)
-    guard wait.status == 0, wait.timedOut == false else {
-      throw Failure(
-        wait.timedOut
-          ? "The \(name) simulator didn't finish booting in \(Int(limit)) seconds: xcrun simctl bootstatus \(udid)"
-          : "Couldn't tell whether the \(name) simulator finished booting: xcrun simctl bootstatus \(udid) exited with \(wait.status)"
-      )
+    for (name, udid) in simulators {
+      let wait = Shell.stream(["xcrun", "simctl", "bootstatus", udid], environment: ctx.environment, timeout: limit)
+      guard wait.status == 0, wait.timedOut == false else {
+        throw Failure(
+          wait.timedOut
+            ? "The \(name) simulator didn't finish booting in \(Int(limit)) seconds: xcrun simctl bootstatus \(udid)"
+            : "Couldn't tell whether the \(name) simulator finished booting: xcrun simctl bootstatus \(udid) exited with \(wait.status)"
+        )
+      }
     }
 
     // bootstatus comes back about 2 s into a cold boot. On iOS 27.2 an app installed 5 s in got no notifications (2 of
     // 2), and one installed 10 s in did (3 of 3), so a boot made here waits 5 s more (the developer, 2026-11-12).
     // DEV_FLOW_BOOT_MARGIN gives it in seconds for the suites
     let margin = Double(ctx.environment["DEV_FLOW_BOOT_MARGIN"] ?? "") ?? 5
-    if booted, margin > 0 {
+    if booted.isEmpty == false, margin > 0 {
       Log.info(
         "Waiting \(Int(margin)) s more for the system to finish starting, past bootstatus: an app installed in a boot's first seconds gets no notifications"
       )
@@ -396,6 +389,18 @@ public enum Simulators {
       }
     }
     return nil
+  }
+
+  /// The devices xctrace lists as connected, each line ending with its UDID in parentheses: up to the next section,
+  /// "== Devices Offline ==" or "== Simulators ==", so an offline one isn't taken
+  static func devices(_ ctx: Context) -> [String] {
+    let listing = ctx.capture(["xcrun", "xctrace", "list", "devices"], errorOutput: .merge).lines
+    guard let start = listing.firstIndex(of: "== Devices ==") else {
+      return []
+    }
+
+    let rest = listing[start...].dropFirst()
+    return rest.prefix { $0.hasPrefix("==") == false }.filter { $0.isEmpty == false }
   }
 
   /// The simulators simctl lists as available

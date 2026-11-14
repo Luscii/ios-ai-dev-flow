@@ -18,13 +18,19 @@ public enum SimulatorsCommand {
       wantsUDID = true
       rest.removeFirst()
     }
-    var wantsIPad = false
-    if command == "boot", rest.first == "--ipad" {
-      wantsIPad = true
+    var boots: String?
+    if command == "boot", let option = rest.first, ["--ipad", "--watch"].contains(option) {
+      boots = option
       rest.removeFirst()
     }
     if let extra = rest.first {
       throw Failure("Unknown option: \(extra)")
+    }
+    // The phone and its Watch take a slot each, which a Mac whose limit is 1 never has
+    if boots == "--watch", try SimulatorSlots.limit(ctx) < 2 {
+      throw Failure(
+        "boot --watch boots the phone and its Watch together, which takes 2 simulator slots, and this Mac takes 1: DEV_FLOW_SIMULATORS=<n> in \(ctx.settingsFile) sets how many it takes"
+      )
     }
 
     switch command {
@@ -43,7 +49,8 @@ public enum SimulatorsCommand {
         Log.write(name)
       }
 
-    case "watch":
+    case "watch",
+      "boot" where boots == "--watch":
       guard let phone = Simulators.resolveDefault(ctx) else {
         throw Exit(1)
       }
@@ -70,6 +77,10 @@ public enum SimulatorsCommand {
           throw Exit(1)
         }
       }
+      if command == "boot" {
+        try boot([(phone, phoneUDID), (name, watchUDID)], ctx)
+        return
+      }
       Log.write(wantsUDID ? watchUDID : name)
 
     case "ipad":
@@ -81,16 +92,13 @@ public enum SimulatorsCommand {
       Log.write(wantsUDID ? udid : name)
 
     case "boot":
-      // For a check with no app to run, booted as run.sh boots before it installs
-      guard let name = try wantsIPad ? iPad(ctx) : Simulators.resolveDefault(ctx) else {
+      guard let name = try boots == "--ipad" ? iPad(ctx) : Simulators.resolveDefault(ctx),
+        let udid = Simulators.udid(of: name, ctx)
+      else {
         throw Exit(1)
       }
 
-      if try Simulators.boot(name, ctx) {
-        Log.success("Booted the \(name) simulator")
-      } else {
-        Log.success("The \(name) simulator was booted already, and is left as it is")
-      }
+      try boot([(name, udid)], ctx)
 
     case "delete":
       // Only the main checkout's Git directory is the one its worktrees share
@@ -142,7 +150,7 @@ public enum SimulatorsCommand {
       }
 
     case "wait":
-      try SimulatorSlots.admit(nil, ctx) { running, limit in
+      try SimulatorSlots.admit([], ctx) { running, limit, _ in
         Log.success("A simulator slot is free: \(running) of \(limit) booted")
       }
 
@@ -157,7 +165,7 @@ public enum SimulatorsCommand {
     Usage: simulators.sh phone [--udid]
            simulators.sh watch [--udid]
            simulators.sh ipad [--udid]
-           simulators.sh boot [--ipad]
+           simulators.sh boot [--ipad | --watch]
            simulators.sh shutdown
            simulators.sh delete
            simulators.sh wait
@@ -170,10 +178,11 @@ public enum SimulatorsCommand {
     Apple Watch Series the newest watchOS runtime supports, and paired with the phone. ipad prints its
     iPad simulator, "<name> iPad" or "<name> <worktree> iPad", created on first use as the newest iOS
     runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. boot boots the phone,
-    or with --ipad the iPad, each created on first use as above, in a free slot of the Mac's limit, waiting
-    for one as run.sh does, and leaves one booted already as it is, returning once simctl bootstatus says it
-    finished booting, and 5 s more after its own boot: for a check with no app to run, such as one in dev-flow's own checkout or one of a
-    system app, which never boots with simctl boot. shutdown shuts down
+    with --ipad the iPad, or with --watch the phone and its Watch, made as watch makes it, each created on
+    first use as above, in a free slot of the Mac's limit each, waiting for them as run.sh does, the two in one
+    turn once two are free, which a Mac whose limit is 1 never has. It leaves one booted already as it is,
+    and returns once simctl bootstatus says each finished booting, and 5 s more after its own boot: no
+    simulator boots with simctl boot. shutdown shuts down
     this checkout's simulators that are booted, its tests' and its Watch UI tests' too, and creates none: a
     project's idle step, which the flow runs once a task's candidate is recorded and at each stop of flow.sh
     for the developer, not at a wait recorded in the chat with task.sh wait start. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, and refuses
@@ -181,14 +190,27 @@ public enum SimulatorsCommand {
 
     wait exits once the Mac has a free slot of its limit on booted simulators: its memory in GB over 8, or
     DEV_FLOW_SIMULATORS=<n> in ~/.config/dev-flow/settings. Every booted or booting simulator counts,
-    whoever booted it, the parallel testing clones and the previews' too. While none is free it says once
-    a minute which simulators hold the slots, and after 30 minutes it fails. run.sh and test.sh wait this
+    whoever booted it, the parallel testing clones and the previews' too. While none is free it shuts down
+    a preview simulator no session has rendered changed code on for an hour, says once a minute which
+    simulators hold the slots, and after 30 minutes it fails. run.sh and test.sh wait this
     way themselves before they boot one. wait is for a project whose checks are its own scripts, put before
     them in a check step: it holds nothing, so a script that boots after it can meet a slot another took.
 
     Options:
       -h, --help    Show this help message
     """
+
+  /// Boots the simulators as run.sh boots before it installs, the phone and its Watch in one turn of the Mac's lock,
+  /// and says which it booted
+  static func boot(_ simulators: [Simulators.Simulator], _ ctx: Context) throws {
+    let booted = try Simulators.boot(simulators, ctx)
+    for (name, udid) in simulators {
+      Log.success(
+        booted.contains(udid)
+          ? "Booted the \(name) simulator" : "The \(name) simulator was booted already, and is left as it is"
+      )
+    }
+  }
 
   /// This checkout's iPad simulator, for a check a ticket's criteria give the iPad, the checkout's own like its phone,
   /// created on first use as the newest iOS runtime's newest iPad Pro

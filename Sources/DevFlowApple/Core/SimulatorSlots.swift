@@ -115,10 +115,11 @@ enum SimulatorSlots {
     return minutes < 120 ? "\(minutes) minute\(minutes == 1 ? "" : "s") ago" : "\(minutes / 60) hours ago"
   }
 
-  /// How long ago each preview simulator's newest preview agent started, by its UDID, from ps within the time
-  /// limit: Xcode starts one at a render of changed code, so it says when a session last rendered there. nil when
+  /// How long ago each preview simulator's newest process under its app containers started, by its UDID, from ps
+  /// within the time limit: XCPreviewAgent, or the app's own for an app target's previews, which Xcode starts again
+  /// at a render of changed code (iOS 27.2, 2026-11-14), so it says when a session last rendered there. nil when
   /// ps fails, which tells no preview idle
-  static func previewAgents(_ ctx: Context, within limit: TimeInterval) -> [String: TimeInterval]? {
+  static func previewProcesses(_ ctx: Context, within limit: TimeInterval) -> [String: TimeInterval]? {
     let ps = Shell.capture(
       ["ps", "-axo", "etime=,command="], environment: ctx.environment, errorOutput: .discard, timeout: limit,
     )
@@ -127,7 +128,7 @@ enum SimulatorSlots {
     }
 
     let regex = try? NSRegularExpression(
-      pattern: #"^\s*(\S+)\s+.*/Simulator Devices/([0-9A-Fa-f-]{36})/.*XCPreviewAgent"#
+      pattern: #"^\s*(\S+)\s+.*/Simulator Devices/([0-9A-Fa-f-]{36})/data/Containers/Bundle/Application/"#
     )
     var agents: [String: TimeInterval] = [:]
     for line in ps.output.lines {
@@ -156,45 +157,47 @@ enum SimulatorSlots {
   }
 
   /// The booted preview simulators no session has rendered changed code on for an hour, with why: their newest
-  /// preview agent started over an hour ago, or none runs and they booted over an hour ago. Only those the previews'
-  /// listing gives a boot time, and none when ps fails, since an idle one can't be told from one in use then
+  /// preview process started over an hour ago, or none runs and they booted over an hour ago. Only those the
+  /// previews' listing gives a boot time, and none when ps fails, since an idle one can't be told from one in use then
   static func idlePreviews(_ running: [Running], _ ctx: Context, within limit: TimeInterval, now: Date = Date())
     -> [(simulator: Running, why: String)]
   {
     let boots = previewsLastUsed(ctx, within: limit)
     let previews = running.filter { boots[$0.udid] != nil }
-    guard previews.isEmpty == false, let agents = previewAgents(ctx, within: limit) else {
+    guard previews.isEmpty == false, let processes = previewProcesses(ctx, within: limit) else {
       return []
     }
 
     var idle: [(simulator: Running, why: String)] = []
     for simulator in previews {
-      if let started = agents[simulator.udid] {
+      if let started = processes[simulator.udid] {
         if started > 3600 {
-          idle.append((simulator, "its preview agent started \(ago(started))"))
+          idle.append((simulator, "its newest preview process started \(ago(started))"))
         }
       } else if let boot = boots[simulator.udid], now.timeIntervalSince(boot) > 3600 {
-        idle.append((simulator, "it \(booted(boot, now: now)) and runs no preview agent"))
+        idle.append((simulator, "it \(booted(boot, now: now)) and runs no preview process"))
       }
     }
     return idle
   }
 
   /// Runs the body once the Mac has a free slot, under the Mac's lock, so no two scripts count the same slot as
-  /// free, and gives true. With a target, a simulator's UDID, it gives false without a slot or the body once a
-  /// listing confirms the target booted or booting, read under the lock at every turn: another script may have
-  /// booted it meanwhile. It says at once, and then once a minute, what holds the slots, and fails after 30
+  /// free, and gives true. With targets, simulators' UDIDs, a slot each, it gives false without a slot or the body
+  /// once a listing confirms them booted or booting, read under the lock at every turn: another script may have
+  /// booted one meanwhile. It says at once, and then once a minute, what holds the slots, and fails after 30
   /// minutes. DEV_FLOW_SLOT_TIMEOUT and DEV_FLOW_SLOT_REPORT give the two in seconds for the suites, and it asks
-  /// again every twelfth of the second. The body gets how many are booted and the limit
+  /// again every twelfth of the second. The body gets how many are booted, the limit and the targets to boot. Only
+  /// a worktree has simulators of its own to free: the main checkout's are the developer's
   @discardableResult
-  static func admit(_ target: String?, _ ctx: Context, _ body: (Int, Int) throws -> Void) throws -> Bool {
+  static func admit(_ targets: [String], _ ctx: Context, _ body: (Int, Int, [String]) throws -> Void) throws -> Bool {
     let limit = try limit(ctx)
     let timeout = Double(ctx.environment["DEV_FLOW_SLOT_TIMEOUT"] ?? "") ?? 30 * 60
     let report = Double(ctx.environment["DEV_FLOW_SLOT_REPORT"] ?? "") ?? 60
     let takes = "this Mac takes \(limit) booted simulator\(limit == 1 ? "" : "s")"
-    let own = Set(SimulatorsCommand.checkoutSimulators(ctx))
+    let own = ctx.isLinkedWorktree ? Set(SimulatorsCommand.checkoutSimulators(ctx)) : []
     let start = Date()
     var reported: Date?
+    var needed = max(1, targets.count)
     // The idle previews this wait tried to shut down, each once, so one that won't shut down isn't tried each turn
     var tried = Set<String>()
     while true {
@@ -204,14 +207,18 @@ enum SimulatorSlots {
         // Released at the end of this turn, after the body when it runs
         defer { close(lock) }
         let state = state(ctx, within: min(30, timeout))
-        if let target, state.running.contains(where: { $0.udid == target }) {
+        let missing = targets.filter { target in state.running.contains { $0.udid == target } == false }
+        if targets.isEmpty == false, missing.isEmpty {
           return false
         }
-        if state.complete, state.running.count < limit {
+        needed = max(1, missing.count)
+        if state.complete, state.running.count + needed <= limit {
           if reported != nil {
-            Log.duration("The wait for a simulator slot", since: start)
+            Log.duration(
+              "The wait for \(needed == 1 ? "a simulator slot" : "\(needed) simulator slots")", since: start,
+            )
           }
-          try body(state.running.count, limit)
+          try body(state.running.count, limit, missing)
           return true
         }
         // A preview simulator no session has rendered on for an hour frees its slot, and the count runs again
@@ -255,35 +262,43 @@ enum SimulatorSlots {
       guard Date().timeIntervalSince(start) < timeout else {
         let waited = timeout < 60 ? "\(Int(timeout)) seconds" : "\(Int(timeout / 60)) minutes"
         throw Failure(
-          "No simulator slot freed in \(waited): \(takes), and \(holding). \(remedy): never boot one with simctl boot around the limit."
+          "\(needed == 1 ? "No simulator slot" : "Not \(needed) simulator slots") freed in \(waited): \(takes), and \(holding). \(remedy): never boot one with simctl boot around the limit."
         )
       }
 
       if reported.map({ Date().timeIntervalSince($0) >= report }) ?? true {
-        Log.info("Waiting for a free simulator slot: \(takes), and \(holding)")
+        Log.info(
+          "Waiting for \(needed == 1 ? "a free simulator slot" : "\(needed) free simulator slots"): \(takes), and \(holding)"
+        )
         reported = Date()
       }
       Thread.sleep(forTimeInterval: report / 12)
     }
   }
 
-  /// Boots the simulator in a free slot, waiting for one, and says whether it booted it: false for one a listing
+  /// Boots the simulators in a free slot each, waiting for them, and gives those it booted: none for one a listing
   /// confirms booted or booting, which needs no slot. It calls `starting` just before simctl, from when the
   /// simulator is the caller's to shut down, however the boot ends. simctl's output is never read through a pipe,
-  /// which a helper that outlives it would hold open, and it's stopped after two minutes, so nothing holds the
+  /// which a helper that outlives it would hold open, and each is stopped after two minutes, so nothing holds the
   /// Mac's lock for longer
   @discardableResult
-  static func boot(udid: String, _ ctx: Context, starting: () -> Void = {}) throws -> Bool {
-    try admit(udid, ctx) { _, _ in
+  static func boot(udids: [String], _ ctx: Context, starting: () -> Void = {}) throws -> [String] {
+    var booted: [String] = []
+    try admit(udids, ctx) { _, _, missing in
       starting()
-      let boot = Shell.stream(
-        ["xcrun", "simctl", "boot", udid], environment: ctx.environment, errorOutput: FileHandle.nullDevice,
-        timeout: 120,
-      )
-      guard boot.status == 0, boot.timedOut == false else {
-        throw Failure("Couldn't boot the simulator \(udid)")
+      for udid in missing {
+        let boot = Shell.stream(
+          ["xcrun", "simctl", "boot", udid], environment: ctx.environment, errorOutput: FileHandle.nullDevice,
+          timeout: 120,
+        )
+        guard boot.status == 0, boot.timedOut == false else {
+          throw Failure("Couldn't boot the simulator \(udid)")
+        }
+
+        booted.append(udid)
       }
     }
+    return booted
   }
 
   /// The Mac's lock, exclusive, beside the build gates' and the test simulators', or nil while another script

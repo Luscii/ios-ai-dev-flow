@@ -3,7 +3,7 @@ Kind: patch
 - A fix that is a choice between behaviours of the product is the developer's, whatever the finding's severity: the agent asks before it fixes, with accepting the risk as one of the options, and gives the fix they chose in the return's `--reason` and in a `--context` file for the recheck. Both reviews' prompts say to put such a choice in their `questions`. `AGENTS.md`'s template, the process doc, the `opening-pr` skill and the flow page say so. A project's `AGENTS.md` takes the rule at its next `./Scripts/install.sh`.
 - A failing `test.sh` prints every issue of each failed test under "Why the tests failed", read from the result bundle's tree of tests, and for a test with arguments, the argument each one is of, as `<test>, with <argument>: <issue>`. It printed the first of each test, and the first argument's.
 - The `validate-ui` skill says how to capture a preview that presents a sheet, which `RenderPreview` renders without the Dynamic Type variant, a render late, and on the Mac without the sheet.
-- The `validate-ui` skill no longer says RocketSim reads nothing on an iPad Pro simulator: it can come back empty, and the skill says what to do then. It says that a swipe with DeviceInteraction is its `mt` command, that it has no command for typing, with RocketSim's in its place, what an ended session answers, and to take one check's screenshots with one tool.
+- The `validate-ui` skill says that a swipe with DeviceInteraction is its `mt` command, and what an ended session answers.
 - Migration: none.
 
 ## History

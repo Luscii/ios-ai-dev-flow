@@ -16,7 +16,7 @@ When `.dev/skills/deploy-device.md` exists, read it too: the project's own addit
 ./Scripts/run.sh --device      # install + launch via devicectl
 ```
 
-Both scripts auto-detect the connected device. If auto-detection fails or multiple devices are connected, pass the device's id, which `xcrun devicectl list devices` lists:
+Both scripts auto-detect the connected device. If auto-detection fails or multiple devices are connected, pass the device's UDID, the last of its line in `xcrun xctrace list devices`, which finds it whatever its name. devicectl's identifier isn't one:
 
 ```bash
 ./Scripts/build.sh --device <udid>
