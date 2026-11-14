@@ -234,9 +234,10 @@ struct Setup {
         "$(git rev-parse --show-toplevel)/Scripts/dev",
         with: "$(git rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev",
       ) : hook
+    // Each path padded past the longest, ./Scripts/ and .sh included, so every # has a space before it
     let width = commands.map(\.name.count).max() ?? 0
     let table = commands.map {
-      "./Scripts/\($0.name).sh".padding(toLength: width + 13, withPad: " ", startingAt: 0) + "# \($0.summary)"
+      "./Scripts/\($0.name).sh".padding(toLength: width + 14, withPad: " ", startingAt: 0) + "# \($0.summary)"
     }
     // The Apple rules go to a project with the Apple set; the checks are the project's own
     let appleRules = apple ? try read("Templates/AGENTS-apple.md") : ""

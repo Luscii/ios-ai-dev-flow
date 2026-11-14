@@ -189,6 +189,15 @@ expect "The block has the Apple rules, since the project's skills list apple, an
   'grep -q "goes behind a development flag, a case of the enum the config" "$PROJECT/AGENTS.md" \
   && grep -qF "results S8 reads: check (\`./Scripts/check.sh\`), build (\`./Scripts/build.sh\`), test (\`./Scripts/test.sh\`)." "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
+expect "Each row of the block's commands table has a space before its #, the longest names' included" \
+  '[ "$(grep -c "^\./Scripts/[a-z-]*\.sh  *# " "$PROJECT/AGENTS.md")" -gt 20 ] && ! grep -qE "^\./Scripts/[^ ]+#" "$PROJECT/AGENTS.md"'
+# shared <file>: the block's sections dev-flow's own AGENTS.md repeats, Starting a ticket, Working, and Review and the
+# PR, then the heading After the merge with its first rule
+shared() {
+  awk '/^### Starting a ticket$/ { on = 1 } /^### After the merge$/ { after = 1 } on { print } after && /^- / { exit }' "$1"
+}
+expect "dev-flow's own AGENTS.md repeats those sections word for word, as the block gives them at a target of 300 and a limit of 500" \
+  '[ "$(shared "$SCRIPTS/../AGENTS.md" | grep -c "^### ")" = 4 ] && [ "$(shared "$SCRIPTS/../AGENTS.md")" = "$(shared "$PROJECT/AGENTS.md")" ]'
 expect "The runtime state, the framework link and the clone's vault file are ignored" \
   '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env\napproved.log")" ] \
   && git -C "$PROJECT" check-ignore --quiet .dev/.env'

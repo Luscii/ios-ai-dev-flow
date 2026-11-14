@@ -116,5 +116,5 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 
 - [`Docs/development-flow.html`](Docs/development-flow.html): the flow explained, one stage at a time.
 - [`Docs/development-process.md`](Docs/development-process.md): every rule, with the dated decisions behind it.
-- [`AGENTS.md`](AGENTS.md): the hard rules coding agents follow in this repository.
+- [`AGENTS.md`](AGENTS.md): the rules coding agents follow in this repository, with the sections of the block every project's AGENTS.md gets, word for word.
 - [`CHANGELOG.md`](CHANGELOG.md): what each version changed, and how to migrate. What the next version will change waits in [`Changes/`](Changes/), one file per PR.
