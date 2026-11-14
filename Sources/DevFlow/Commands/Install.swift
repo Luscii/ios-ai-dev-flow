@@ -370,6 +370,18 @@ struct Setup {
   /// pin holds the version before's files, which may lack one this version reads, as 3.0.0's lacked the
   /// pre-merge-commit hook, so the checkout is the problem to name, with install, before anything reads them
   static func current(_ ctx: Context, framework: String) throws -> Setup {
+    // A link install writes again: one to a folder that's gone, as a removed .build or a moved project leaves it,
+    // and one an earlier DEV_FLOW_PATH left once it's unset, whose files aren't the pin's
+    if ctx.directoryExists(framework) == false {
+      throw Failure(
+        "\(ctx.relative(ctx.frameworkLink)) links to \(framework), which doesn't exist: run ./Scripts/dev install"
+      )
+    }
+    if ctx.frameworkOverride == nil, ctx.isFramework == false, framework != ctx.frameworkCheckout {
+      throw Failure(
+        "\(ctx.relative(ctx.frameworkLink)) links to \(framework), which an earlier DEV_FLOW_PATH left, and it's unset: run ./Scripts/dev install"
+      )
+    }
     if framework == ctx.frameworkCheckout, let stale = Framework.staleCheckout(ctx) {
       throw Failure(stale)
     }
@@ -394,6 +406,68 @@ struct Setup {
     }
 
     return try current(ctx, framework: framework).problems()
+  }
+
+  /// Why the project can't be set up where it is: its .dev/config.json in a subfolder of its repository, whose git
+  /// hooks git would run from the top, so never, as the developer decided on 2026-11-13. Physical paths, so a
+  /// checkout reached through a symlink isn't one
+  static func subfolderProblem(_ ctx: Context) -> String? {
+    guard let top = ctx.git(["rev-parse", "--show-toplevel"]),
+      WorktreeCommand.physical(top) != WorktreeCommand.physical(ctx.root)
+    else {
+      return nil
+    }
+
+    return
+      "\(ctx.root) is a subfolder of its repository, \(top), whose git hooks never run from there: keep .dev/ and Scripts/ at the repository's top. Nothing was changed"
+  }
+
+  /// Why .dev/config.json can't be read as the project's: a file that doesn't parse, or whose project.skills isn't a
+  /// list, reads as the defaults, with no skill sets, and install would remove every skill link
+  static func unreadableConfig(_ ctx: Context) -> String? {
+    let path = "\(ctx.root)/\(Project.configFile)"
+    guard FileManager.default.fileExists(atPath: path) else {
+      return nil
+    }
+
+    let json: JSON
+    do {
+      json = try JSON.read(file: URL(fileURLWithPath: path))
+    } catch {
+      return "\(Project.configFile) can't be read: \(error). Fix it: nothing was changed"
+    }
+    return json["project"]["skills"].array?.allSatisfy { $0.string != nil } == true
+      ? nil
+      : "\(Project.configFile)'s project.skills isn't a list of skill sets, such as [\"process\"]. Fix it: nothing was changed"
+  }
+
+  /// What a ticket's or a release's start would refuse in a config, by the start's own validation, and a session's of
+  /// each family, by the start's resolution of its settings and its reviewer's, for a model its prefix names. A start
+  /// resolves only its own session's family
+  static func startRefusals(_ config: JSON) -> [String] {
+    let families = config["families"].fields.keys.sorted()
+    let starts: [() throws -> Void] =
+      ["ticket", "release"].map { kind in { _ = try TaskState.validate(config: config, kind: kind) } }
+      + families.map { family in
+        {
+          guard let prefix = config["families"][family]["modelPrefix"].string, prefix.isEmpty == false else {
+            throw TaskError(
+              "families.\(family) in \(Project.configFile) has no modelPrefix, so no session of it starts"
+            )
+          }
+
+          _ = try TaskState.resolve(model: prefix, effort: nil, in: config)
+        }
+      }
+    var refusals = families.isEmpty ? ["\(Project.configFile) has no families, so no session's start resolves"] : []
+    for start in starts {
+      do {
+        try start()
+      } catch {
+        refusals += refusals.contains("\(error)") ? [] : ["\(error)"]
+      }
+    }
+    return refusals
   }
 
   /// What's wrong with what install writes, as doctor and S5 check it: an item, a link to a skill no configured set
@@ -467,11 +541,17 @@ struct Setup {
     }
   }
 
-  /// The paths where the framework's links go that hold a file or a folder of the project's own, which install
-  /// doesn't replace
+  /// The paths where the framework's links and shims go that hold a file or a folder of the project's own, which
+  /// install doesn't replace
   func owned() -> [String] {
     items.compactMap { item in
       let path = "\(ctx.root)/\(item.path)"
+      // A shim is told by its exec line
+      if case .file = item, item.path.hasSuffix(".sh"),
+        let existing = try? String(contentsOfFile: path, encoding: .utf8)
+      {
+        return existing.contains(#"exec "$(dirname "$0")/dev""#) ? nil : item.path
+      }
       guard case .link = item, FileManager.default.fileExists(atPath: path),
         (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == nil
       else {
@@ -665,6 +745,9 @@ public enum InstallCommand {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
     }
+    if let refusal = Setup.subfolderProblem(ctx) ?? Setup.unreadableConfig(ctx) {
+      throw Failure(refusal)
+    }
     let setup = try Setup(ctx, framework: framework(ctx))
     // Read before anything is written, so a file it can't merge into, or a project's own file where a link goes,
     // leaves the project as it was
@@ -677,8 +760,8 @@ public enum InstallCommand {
       let paths = owned.count == 1 ? last : owned.dropLast().joined(separator: ", ") + " and \(last)"
       throw Failure(
         owned.count == 1
-          ? "\(paths) is the project's own, where the framework's link goes. Move it, then install again: nothing was written"
-          : "\(paths) are the project's own, where the framework's links go. Move each, then install again: nothing was written"
+          ? "\(paths) is the project's own, where the framework's link or shim goes. Move it, then install again: nothing was written"
+          : "\(paths) are the project's own, where the framework's links or shims go. Move each, then install again: nothing was written"
       )
     }
     var written: [String] = []
@@ -742,7 +825,9 @@ public enum InstallCommand {
     Everything outside the markers and those entries is the project's. Running it again changes nothing.
     In the framework's own checkout, whose bootstrap, git hooks, doc, templates and AGENTS.md are its sources,
     it writes the shims, the configured sets' skills linked from its own Skills/, and the agents' hooks, which
-    run the main checkout's tool. A project's own file where a link goes stops it before anything is written.
+    run the main checkout's tool. A project's own file where a link or a shim goes stops it before anything is
+    written, and so do a project in a subfolder of its repository and a config that doesn't parse or whose
+    project.skills isn't a list.
     """
 
   /// The framework's files to set the project up on: the override, this checkout when it's the framework, or
@@ -779,6 +864,9 @@ public enum DoctorCommand {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
     }
+    if let refusal = Setup.subfolderProblem(ctx) ?? Setup.unreadableConfig(ctx) {
+      throw Failure(refusal)
+    }
     guard let framework = ctx.framework else {
       throw Failure(
         "No framework is linked at \(ctx.relative(ctx.frameworkLink)). Set the project up: ./Scripts/dev install"
@@ -788,17 +876,17 @@ public enum DoctorCommand {
     let setup = try Setup.current(ctx, framework: framework)
     if let override = ctx.frameworkOverride {
       Log.warning("A path override is in use, DEV_FLOW_PATH=\(override), not the pinned version")
-    } else if framework != ctx.frameworkCheckout, ctx.isFramework == false {
-      Log.warning(
-        "The framework link points at \(framework), an override an earlier install left, not the pinned checkout"
-      )
     }
-    var problems = setup.problems()
+    // What install fixes, then what it doesn't
+    var fixable = setup.problems()
     if ctx.git(["config", "core.hooksPath"]) != "Scripts/hooks" {
-      problems.append("The git hooks aren't installed: core.hooksPath isn't Scripts/hooks")
+      fixable.append("The git hooks aren't installed: core.hooksPath isn't Scripts/hooks")
     }
-    problems += configProblems(ctx) + schemeProblems(ctx)
+    let problems = fixable + configProblems(ctx) + schemeProblems(ctx) + ignoreProblems(ctx)
     computerWarnings(ctx).forEach { Log.warning($0) }
+    if let merges = mergeSettings(ctx) {
+      Log.warning(merges)
+    }
     // dev-flow's own vault is optional: without it, a run's review logs dev-flow's findings in the project's backlog
     if let vault = ctx.frameworkVault, ctx.directoryExists(vault) == false {
       Log.info(
@@ -831,7 +919,12 @@ public enum DoctorCommand {
       for problem in problems {
         Log.error(problem)
       }
-      throw Failure("\(problems.count) problem(s). Most are fixed by: ./Scripts/dev install")
+      let install =
+        fixable.isEmpty
+        ? ""
+        : fixable.count == problems.count
+          ? ", which ./Scripts/dev install fixes" : ". ./Scripts/dev install fixes the first \(fixable.count)"
+      throw Failure("\(problems.count) problem(s)\(install)")
     }
 
     Log.success("The project is set up for dev-flow \(setup.version)")
@@ -842,14 +935,19 @@ public enum DoctorCommand {
   static let usage = """
     Usage: doctor.sh
 
-    Checks the project's setup against the framework version it runs on, and exits 1 naming each problem: a
-    missing shim, hooks not installed, an invalid or incomplete config, a UI-test scheme it names that the
+    Checks the project's setup against the framework version it runs on, and exits 1 naming each problem, and
+    install for those it fixes: a missing shim, hooks not installed, an invalid or incomplete config, one a
+    ticket's or a release's start would refuse, .worktrees/ or Scripts/Tool/.build/ that git doesn't ignore, a
+    framework link to a folder that's gone or one an earlier DEV_FLOW_PATH left, a UI-test scheme it names that the
     workspace or the Xcode project lacks, a missing or dangling skill or doc link,
     a link to a skill no configured set holds, an AGENTS.md block missing or of another version, a PR template
     differing from the version's, Claude's settings without the guardrails' hook, a .codex/config.toml without
     the version's block or with the flow's entries outside it, and, for the apple set, a .mcp.json without
     Xcode's MCP server. A pinned checkout behind its pin, as a pull of a bump without install leaves it, is
-    the one problem it names, before anything reads the version before's files.
+    the one problem it names, before anything reads the version before's files, and so are a project in a
+    subfolder of its repository, whose git hooks never run, and a config that doesn't parse or whose
+    project.skills isn't a list. It warns of GitHub settings that allow a merge other than the flow's squash of
+    a PR's title and description, with its branch deleted, naming the gh api command that changes them.
     It reports the version against the latest tag, and a path override in use. It warns of what this computer
     lacks for the flow: mise, gh, the review command of each family the reviewers are of, signed in for codex and
     claude where a reviewer runs, in the environment DEV_FLOW_REVIEWER_ENV adds to, the vault the main
@@ -948,6 +1046,48 @@ public enum DoctorCommand {
     return warnings + MacPermission.warnings(ctx)
   }
 
+  /// The folders git doesn't ignore that it must, as git check-ignore reads them: the worktrees', which git add -A in
+  /// the main checkout would add as embedded repositories, and the thin package's build. Install writes no ignores
+  static func ignoreProblems(_ ctx: Context) -> [String] {
+    let folders =
+      [".worktrees/"] + (ctx.fileExists("\(ctx.root)/Scripts/Tool/Package.swift") ? ["Scripts/Tool/.build/"] : [])
+    return folders.filter { ctx.gitOutput(["check-ignore", "-q", $0]).succeeded == false }.map {
+      "git doesn't ignore \($0): add it to .gitignore"
+    }
+  }
+
+  /// How the project's GitHub repository merges otherwise than the flow, which squashes a PR into one commit of its
+  /// title and description and deletes its branch. Nil when it matches, or gh can't read it, which the gh warning names
+  static func mergeSettings(_ ctx: Context) -> String? {
+    let read = ctx.capture(["gh", "api", "repos/{owner}/{repo}"], in: ctx.root, errorOutput: .discard)
+    guard read.succeeded, let repo = try? JSONDecoder().decode(JSON.self, from: Data(read.stdout.utf8)) else {
+      return nil
+    }
+
+    let flow = [
+      ("allow_merge_commit", "false", "merge commits"), ("allow_rebase_merge", "false", "rebase merges"),
+      ("allow_squash_merge", "true", "no squash merges"),
+      ("squash_merge_commit_title", "PR_TITLE", "a squash commit's title other than the PR's"),
+      ("squash_merge_commit_message", "PR_BODY", "a squash commit's message other than the PR's description"),
+      ("delete_branch_on_merge", "true", "a merged PR's branch kept"),
+    ]
+    // GitHub gives only an admin the settings, so a setting it leaves out is none to name
+    let off = flow.filter { key, value, _ in
+      repo[key] != .null && (repo[key].string ?? repo[key].bool.map { "\($0)" }) != value
+    }
+    guard off.isEmpty == false else {
+      return nil
+    }
+
+    // The repository read, by its name and its host, so the command changes it whichever remote gh would take
+    let host = repo["html_url"].string.flatMap { URL(string: $0)?.host }.map {
+      $0 == "github.com" ? "" : "--hostname \($0) "
+    }
+    let fields = flow.map { "-F \($0.0)=\($0.1)" }
+    return
+      "GitHub allows \(off.map(\.2).joined(separator: ", ")) in this repository, where the flow squashes each PR into one commit of its title and description, and deletes its branch. The developer runs: gh api \(host ?? "")-X PATCH repos/\(repo["full_name"].string ?? "{owner}/{repo}") \(fields.joined(separator: " "))"
+  }
+
   /// What .dev/config.json lacks for the flow to run
   static func configProblems(_ ctx: Context) -> [String] {
     let json: JSON
@@ -1029,7 +1169,8 @@ public enum DoctorCommand {
         break
       }
     }
-    return problems
+    // What a start would refuse besides, by its own validation, once nothing above is wrong
+    return problems.isEmpty ? Setup.startRefusals(json).map { "A start refuses it: \($0)" } : problems
   }
 
   /// The UI-test schemes the config names that the workspace, or the Xcode project without one, doesn't have: only
@@ -1142,12 +1283,15 @@ public enum ConfigCommand {
     if value == .null {
       value = key.split(separator: ".").reduce(json) { $0[String($1)] }
     }
-    // The size rules and the files a worktree syncs, as the engine reads them when the config leaves them out
+    // The size rules, the files a worktree syncs, the platforms, the launch variables' prefix and the Kit layer
+    // rules' file, as the engine reads them when the config leaves them out
     if value == .null {
       let project = Project(json: json)
       let defaults: [String: JSON] = [
         "size.target": .int(project.sizeTarget), "size.limit": .int(project.sizeLimit),
         "sync": .array(project.syncPaths.map(JSON.string)),
+        "platforms": .array(project.platforms.sorted().map(JSON.string)),
+        "environmentPrefix": .string(project.environmentPrefix), "kitDependencies": .string(project.kitRules),
       ]
       value = defaults[key] ?? .null
     }
@@ -1179,7 +1323,8 @@ public enum ConfigCommand {
     commands use: the config's, or Xcode's defaults (the app's name, Debug, the scheme, and bundleID). The
     vault prints as this clone's folder: DEV_FLOW_VAULT in the main checkout's .dev/.env, or else a whole path
     the config names. frameworkVault prints dev-flow's own vault folder on this computer, where a run's review logs
-    dev-flow's findings: DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings. Exits 1 for a key the file
-    lacks, and for either vault when nothing sets it.
+    dev-flow's findings: DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings. A key the file leaves to the
+    engine prints the engine's default: size.target, size.limit, sync, platforms, environmentPrefix and
+    kitDependencies. Exits 1 for another key the file lacks, and for either vault when nothing sets it.
     """
 }

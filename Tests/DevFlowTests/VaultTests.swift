@@ -32,6 +32,18 @@ struct VaultTests {
     #expect(Self.context(file: "DEV_FLOW_VAULT='~/Notes/summit'\r\n").vault == "/Users/someone/Notes/summit")
   }
 
+  @Test
+  func `an export line names it too, and a comment after a space outside quotes is dropped, as the shell reads it`() {
+    #expect(
+      Self.context(file: "export DEV_FLOW_VAULT=/Volumes/Notes/summit  # the notes\n").vault == "/Volumes/Notes/summit"
+    )
+    #expect(
+      Self.context(file: "DEV_FLOW_VAULT=\"/Volumes/My Notes/summit\" # quoted\n").vault == "/Volumes/My Notes/summit"
+    )
+    #expect(Self.context(file: "DEV_FLOW_VAULT='/Volumes/a # b'\n").vault == "/Volumes/a # b")
+    #expect(Self.context(file: "DEV_FLOW_VAULT=/Volumes/Notes#1\n").vault == "/Volumes/Notes#1")
+  }
+
   @Test func `a whole path in the config reads when the file doesn't set the vault, and the file's wins`() {
     #expect(Self.context(file: nil, vault: "~/Notes/summit").vault == "/Users/someone/Notes/summit")
     #expect(Self.context(file: "OTHER=1", vault: "/Volumes/Notes/summit").vault == "/Volumes/Notes/summit")

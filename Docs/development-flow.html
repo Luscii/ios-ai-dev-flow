@@ -283,8 +283,8 @@
           <p>The ticket then gets a worktree: a separate folder of the repository on a new branch cut from the latest <code>origin/main</code>, so tickets worked in parallel never touch each other's files. Starting the task saves its settings for good: the session's model and effort, the reviewer's, and the project's config as committed.</p>
           <div class="gate"><b>The start refuses</b><span>The main checkout, where the ticket's merge couldn't be recorded, a branch not named <code>&lt;type&gt;/&lt;kebab-slug&gt;</code>, a starting point other than <code>origin/main</code>, naming the way to start a branch that already has commits, a file the config syncs missing from the worktree, a <code>.dev/config.json</code> the gates can't read, while an edit to it the commit doesn't hold is warned of and left out, a ticket not marked <code>status: ready-for-agent</code> or with no <code>estimate:</code>, a model of another family than the shell's, for a ticket, a reviewer this computer can't run, a main checkout Xcode doesn't permit (in an Apple project), and a start the agents' hook didn't see, unless the developer says why none could (<code>--no-hook --reason</code>, only on their word).</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/wt.sh new fix/keep-event-names    # prints the worktree's path
-cd .worktrees/keep-event-names              # the rest runs in the worktree
-./Scripts/flow.sh start --model claude-opus-5-5 --ticket &lt;ticket note's path&gt;</code></pre></div>
+&lt;worktree&gt;/Scripts/flow.sh start --model claude-opus-5-5 --ticket &lt;ticket note's path&gt;
+                                            # the rest runs by the worktree's path, never a cd</code></pre></div>
         </article>
 
         <article class="card o-session" id="s1" data-stage="S1">
@@ -324,8 +324,8 @@ cd .worktrees/keep-event-names              # the rest runs in the worktree
 
         <article class="card o-session" id="s5" data-stage="S5">
           <div class="top"><span class="num">S5</span><span class="chip o-session">session</span><h3>Local automated checks</h3></div>
-          <p>The project's own checks run on the exact commit. In an app those are typically <code>check.sh</code>, <code>build.sh</code> and <code>test.sh</code>; in dev-flow itself, format, lint, the size check, build, the Swift tests and the bash suites. Each result is saved with its commit and its log, and a check that already passed on that commit doesn't run again.</p>
-          <div class="gate"><b>The gate refuses</b><span>Uncommitted changes. A check that changes files, such as the formatter, doesn't pass: commit what it changed, and the new commit gets checked.</span></div>
+          <p>The project's own checks run on the exact commit. In an app those are typically <code>check.sh</code>, <code>build.sh</code> and <code>test.sh</code>; in dev-flow itself, format, the names check, lint, the size check, build, the Swift tests and the bash suites, four at a time. Each result is saved with its commit and its log, and a check that already passed on that commit doesn't run again.</p>
+          <div class="gate"><b>The gate refuses</b><span>Uncommitted changes, and a <code>.dev/config.json</code> a start would refuse, so no ticket merges one that refuses every later start. A check that changes files, such as the formatter, doesn't pass: commit what it changed, and the new commit gets checked.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # runs task.sh check for you</code></pre></div>
         </article>
 
@@ -539,7 +539,7 @@ cd .worktrees/keep-event-names              # the rest runs in the worktree
         <ol>
           <li>Copy <code>Scripts/dev</code> and <code>Templates/Tool/</code> (as <code>Scripts/Tool/</code>) from dev-flow, and <code>Templates/config.json</code> to <code>.dev/config.json</code>, then fill in the project's name, platforms and checks.</li>
           <li>Run <code>./Scripts/dev install</code>: it writes the scripts, git hooks, agents' hooks, skills and process doc.</li>
-          <li>Run <code>./Scripts/dev doctor</code> to check the setup, and commit what install wrote.</li>
+          <li>Run <code>./Scripts/dev doctor</code> to check the setup. Commit what install wrote on a branch, push it with <code>git push --no-verify</code>, since the hooks install set up pass only <code>publish.sh</code>'s pushes, and merge its PR.</li>
         </ol>
       </div>
     </div>

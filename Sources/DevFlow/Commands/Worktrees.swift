@@ -128,18 +128,22 @@ public enum WorktreeCommand {
     // Its own config, pin and root: the scripts' bootstrap sets the root from the worktree's own Scripts folder
     let worktree = Context(root: path, scripts: "\(path)/Scripts", callerDirectory: path, environment: ctx.environment)
       .with(["PROJECT_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
+    // What's left once a step fails, as one command line: each step by the worktree's path, with its options
+    let steps = [(step: "sync-worktrees", options: [path])] + setupSteps(worktree)
+    let left = { (first: Int) in
+      steps[first...]
+        .lazy
+        .map { (["\(path)/Scripts/\($0.step).sh"] + $0.options).map(Shell.quoted).joined(separator: " ") }
+        .joined(separator: " && ")
+    }
     do {
       try SyncWorktreesCommand.run([name.slug], ctx: worktree)
     } catch {
-      throw Failure(
-        "The worktree is at \(path), but its files didn't sync. Once fixed: ./Scripts/sync-worktrees.sh \(name.slug)"
-      )
+      throw Failure("The worktree is at \(path), but its files didn't sync. Once fixed, run: \(left(0))")
     }
-    for (step, options) in setupSteps(worktree) {
-      guard worktree.run(["\(path)/Scripts/\(step).sh"] + options, in: path) == 0 else {
-        throw Failure(
-          "The worktree is at \(path), but its \(step) failed. Once fixed, run it there: ./Scripts/\(step).sh"
-        )
+    for (index, step) in steps.enumerated().dropFirst() {
+      guard worktree.run(["\(path)/Scripts/\(step.step).sh"] + step.options, in: path) == 0 else {
+        throw Failure("The worktree is at \(path), but its \(step.step) failed. Once fixed, run: \(left(index))")
       }
     }
     Log.success(
@@ -194,12 +198,20 @@ public enum SyncWorktreesCommand {
     if ctx.environment["DRY_RUN"] == "1" {
       options += ["-n", "-v"]
     }
+    // Every one of the repository's worktrees under .worktrees/, git's list's, not each folder there, or each one
+    // named, by its folder there or its path, which must be one of them
+    let linked = (ctx.git(["worktree", "list", "--porcelain"]) ?? "").split(separator: "\n").dropFirst().compactMap {
+      $0.hasPrefix("worktree ") ? WorktreeCommand.physical(String($0.dropFirst("worktree ".count))) : nil
+    }
     let targets =
       arguments.isEmpty
-      ? ((try? FileManager.default.contentsOfDirectory(atPath: worktrees)) ?? [])
-        .filter { ctx.directoryExists("\(worktrees)/\($0)") }
-        .sorted()
-      : arguments
+      ? linked.filter { $0.hasPrefix("\(worktrees)/") }.sorted()
+      : arguments.map { $0.contains("/") ? WorktreeCommand.physical(ctx.absolute($0)) : "\(worktrees)/\($0)" }
+    let strays = targets.filter { linked.contains(WorktreeCommand.physical($0)) == false }
+    guard strays.isEmpty else {
+      throw Failure("Not a worktree of this repository, so nothing was synced: \(strays.joined(separator: ", "))")
+    }
+
     if targets.isEmpty {
       Log.write("No worktrees found under \(worktrees) — nothing to sync.")
       return
@@ -220,14 +232,13 @@ public enum SyncWorktreesCommand {
       return
     }
 
-    for name in targets {
-      let destination = "\(worktrees)/\(name)"
+    for destination in targets {
       guard ctx.directoryExists(destination) else {
-        Log.write("!! \(name): no such worktree at \(destination) — skipping")
+        Log.write("!! no such worktree at \(destination) — skipping")
         continue
       }
 
-      Log.write("==> syncing into \(name)")
+      Log.write("==> syncing into \((destination as NSString).lastPathComponent)")
       let code = ctx.run(["rsync"] + options + existing + ["\(destination)/"], in: main)
       if code != 0 {
         throw Exit(code)
@@ -242,7 +253,8 @@ public enum SyncWorktreesCommand {
     Usage: sync-worktrees.sh [worktree...]
 
     Copy the gitignored-but-needed files from the main checkout into every linked worktree under
-    .worktrees/, or only the ones named. DRY_RUN=1 previews the copy without copying anything.
+    .worktrees/, or only the ones named, each by its folder there or its path. One that isn't a worktree of
+    the repository exits 1, with nothing synced. DRY_RUN=1 previews the copy without copying anything.
     """
 
   /// The paths to sync, relative to the main checkout, globs allowed, from the project's config. Build and
@@ -252,19 +264,21 @@ public enum SyncWorktreesCommand {
     ctx.project.syncPaths
   }
 
-  /// The paths a pattern names in a folder, files and symlinks that exist, as the shell expands it
+  /// The paths a pattern names in a folder, files and symlinks that exist, as the shell expands it in each
+  /// component, though no match is the checkout's own .git, .worktrees or .dev
   static func glob(_ pattern: String, in directory: String) -> [String] {
-    guard pattern.contains("*") else {
-      return exists("\(directory)/\(pattern)") ? [pattern] : []
+    let matches = pattern.split(separator: "/").map(String.init).reduce([""]) { parents, component in
+      parents.flatMap { parent in
+        // A pattern at the root, as .env*, has no parent folder to join its matches to
+        let names =
+          component.contains("*")
+          ? ((try? FileManager.default.contentsOfDirectory(atPath: "\(directory)/\(parent)")) ?? []).sorted().filter {
+            [".", "..", ".git", ".worktrees", ".dev"].contains($0) == false && fnmatch(component, $0, 0) == 0
+          } : [component]
+        return names.map { parent.isEmpty ? $0 : "\(parent)/\($0)" }
+      }
     }
-
-    let parent = (pattern as NSString).deletingLastPathComponent
-    let name = (pattern as NSString).lastPathComponent
-    let entries = ((try? FileManager.default.contentsOfDirectory(atPath: "\(directory)/\(parent)")) ?? []).sorted()
-    // A pattern at the root, as .env*, has no parent folder to join its matches to
-    return entries.filter { fnmatch(name, $0, 0) == 0 }.map { parent.isEmpty ? $0 : "\(parent)/\($0)" }.filter {
-      exists("\(directory)/\($0)")
-    }
+    return matches.filter { exists("\(directory)/\($0)") }
   }
 
   static func exists(_ path: String) -> Bool {

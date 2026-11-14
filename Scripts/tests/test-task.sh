@@ -294,6 +294,17 @@ refused() {
   expect "$name" test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "$message" <<< "$output")"
 }
 
+# wedged <name> <message> <start options>...: as refused, for a config the start refuses, which refuses every start,
+# its fix's included, so the way out it names is the developer's, with exit 2
+wedged() {
+  local name="$1" message="$2"
+  shift 2
+  output="$(task start "$@")"
+  status=$?
+  expect "$name" test "$status" -eq 2 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "$message" <<< "$output")" \
+    -a -n "$(grep -F "It's HEAD's .dev/config.json, which every start reads, so no task can start to fix it: the developer fixes it on a branch of their own, pushes it with git push --no-verify" <<< "$output")"
+}
+
 reset
 refused "A missing model is refused, not guessed" "Never guess them from a settings file" --effort high
 refused "--no-hook needs its reason" "flow.sh start, saying why no agents' hook sees it: --no-hook --reason <why>" \
@@ -367,32 +378,32 @@ configure '.families.claude.reviewer.effort = "max"'
 refused "A reviewer effort its family lacks is refused" "gpt models have no max effort" --model claude-opus-5-5 --effort high
 reset
 configure '.checklists.ticket[3].owner = "claude-sonnet-5-5"'
-refused "A stage owned by a model instead of a role is refused" "owned by the session, the reviewer, or the developer" \
+wedged "A stage owned by a model instead of a role is refused" "owned by the session, the reviewer, or the developer" \
   --model claude-opus-5-5 --effort high
 reset
 configure '.steps.check = []'
-refused "A config without the checks S5 runs is refused" "needs steps.check" --model claude-opus-5-5 --effort high
+wedged "A config without the checks S5 runs is refused" "needs steps.check" --model claude-opus-5-5 --effort high
 reset
 configure '.steps["after-merge"] = {skip: ""}'
-refused "A step that's neither a command nor a skip with its reason is refused" \
+wedged "A step that's neither a command nor a skip with its reason is refused" \
   "steps.after-merge in .dev/config.json is a skip with no reason" --model claude-opus-5-5 --effort high
 reset
 configure '.checklists.ticket = .checklists.ticket[1:] + .checklists.ticket[:1]'
-refused "A checklist whose stages aren't the ones the gates name, in their order, is refused" \
+wedged "A checklist whose stages aren't the ones the gates name, in their order, is refused" \
   "has the stages S2, S3, S4, S5, S6, S7, S8, PR, S9, S10, S1, and the gates work S1, S2, S3" \
   --model claude-opus-5-5 --effort high
 reset
 configure '.size.counted = "("'
-refused "A size pattern that doesn't compile is refused at the start" \
+wedged "A size pattern that doesn't compile is refused at the start" \
   "size.counted in .dev/config.json isn't a pattern the size count can match: (" --model claude-opus-5-5 --effort high
 reset
 configure '.size.uncounted += [{pattern: "("}]'
-refused "An uncounted pattern that doesn't compile is refused at the start" \
+wedged "An uncounted pattern that doesn't compile is refused at the start" \
   'size.uncounted[2] in .dev/config.json is neither a path prefix nor {"pattern": <a pattern the size count can match>}' \
   --model claude-opus-5-5 --effort high
 reset
 configure '.size.uncounted += [{patern: "^AlphaKit/"}]'
-refused "An uncounted entry that's neither a prefix nor a pattern is refused at the start" \
+wedged "An uncounted entry that's neither a prefix nor a pattern is refused at the start" \
   "size.uncounted[2] in .dev/config.json is neither a path prefix nor" --model claude-opus-5-5 --effort high
 reset
 configure '.size.uncounted += [{pattern: "^[A-Za-z]+Kit/SourceryTemplates/"}]'
@@ -1029,6 +1040,8 @@ install_setup() {
   git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Set up on the framework"
 }
 install_setup
+# The link install wrote is the override's, which the checks run on while DEV_FLOW_PATH names it
+export DEV_FLOW_PATH="$FRAMEWORK"
 task start --model claude-opus-5-5 --effort high > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
 commit RaceScreen.swift "struct RaceScreen {}"
@@ -1052,6 +1065,13 @@ output="$(task check)"
 status=$?
 expect "Once install's changes are committed, the checks run and pass" test "$status" -eq 0 \
   -a "$(state '.checks | length')" = "6"
+# Once DEV_FLOW_PATH is unset, the link it left holds files other than the pin's: S5 names install
+unset DEV_FLOW_PATH
+output="$(task check)"
+status=$?
+expect "A framework link an earlier DEV_FLOW_PATH left fails before any check runs, once it's unset, naming install" \
+  test "$status" -eq 1 -a "$(state '.checks | length')" = "6" \
+  -a -n "$(grep -F ".dev/framework links to $FRAMEWORK, which an earlier DEV_FLOW_PATH left, and it's unset: run ./Scripts/dev install" <<< "$output")"
 # A thin package pins the framework install links, so a project's checkout without the link was never set up
 mkdir -p "$REPO/Scripts/Tool" && echo "// swift-tools-version: 6.0" > "$REPO/Scripts/Tool/Package.swift"
 rm "$REPO/.dev/framework"
@@ -1062,6 +1082,49 @@ expect "A thin package with no framework linked fails before any check runs, nam
   -a -n "$(grep -F "No framework is linked at .dev/framework, so the setup can't be compared with what install writes: run ./Scripts/dev install" <<< "$output")"
 rm -r "$REPO/Scripts/Tool"
 git -C "$REPO" reset --quiet --hard "$setup_head"
+
+# A config a start would refuse: S4's completion refuses it, naming what the start refuses, and so does S5 before
+# any check runs, so no ticket merges a config that refuses every later start, its fix's included
+reset
+task start --model claude-opus-5-5 --effort high > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+commit RaceScreen.swift "struct RaceScreen {}"
+task stage S4 active > /dev/null
+configure '.risks.schema.detect = "@Model|(Schema"'
+output="$(task stage S4 completed)"
+status=$?
+expect "S4 doesn't complete on a config a start would refuse, naming what it refuses" test "$status" -eq 1 \
+  -a "$(state '.stages[3].status')" = "active" \
+  -a -n "$(grep -F ".dev/config.json would refuse every later start, the next one of this project's included:" <<< "$output")" \
+  -a -n "$(grep -F -- "- risks.schema.detect in .dev/config.json is neither a pattern nor detectors the flow knows" <<< "$output")"
+cp "$TMP/workflow.json" "$CONFIG"
+task stage S4 completed > /dev/null
+task stage S5 active > /dev/null
+configure 'del(.checklists.release)'
+output="$(task check)"
+status=$?
+expect "and S5 refuses one a release's start would refuse, before any check runs" test "$status" -eq 1 \
+  -a "$(state '.checks // [] | length')" = "0" \
+  -a -n "$(grep -F -- "- .dev/config.json has no release checklist" <<< "$output")"
+cp "$TMP/workflow.json" "$CONFIG"
+configure '.families = {}'
+output="$(task check)"
+status=$?
+expect "and one with no families, which no session's start resolves" test "$status" -eq 1 \
+  -a "$(state '.checks // [] | length')" = "0" \
+  -a -n "$(grep -F -- "- .dev/config.json has no families, so no session's start resolves" <<< "$output")"
+cp "$TMP/workflow.json" "$CONFIG"
+configure '.families.claude.reviewer.effort = "max"'
+output="$(task check)"
+status=$?
+expect "and one whose reviewer a session of its family's start wouldn't resolve, by the start's own rules" \
+  test "$status" -eq 1 -a "$(state '.checks // [] | length')" = "0" \
+  -a -n "$(grep -F -- "- gpt models have no max effort" <<< "$output")"
+echo "{" > "$CONFIG"
+output="$(task check)"
+status=$?
+expect "as it does a config that doesn't parse, naming it" test "$status" -eq 1 -a "$(state '.checks // [] | length')" = "0" \
+  -a -n "$(grep -F ".dev/config.json can't be read" <<< "$output")"
 
 # In the framework's own checkout, the branch adds its changelog entry, Changes/<branch>.md, which the candidate
 # reads as the release does, or says why it needs none. A release's branch, whose CHANGELOG.md names another first
@@ -1376,7 +1439,7 @@ expect "Scripts/verify-ui.sh supplies the step by convention" test "$status" -eq
 rm "$REPO/Scripts/verify-ui.sh"
 reset
 configure '.steps["verify-ui"] = 5'
-refused "A verify-ui that's neither a command nor a skip refuses the start" \
+wedged "A verify-ui that's neither a command nor a skip refuses the start" \
   "steps.verify-ui in .dev/config.json is neither a command nor" --model claude-opus-5-5 --effort high
 with_verify_ui '{skip: "The session verifies the UI itself"}'
 printf "shot" > "$TMP/shot.png"
@@ -2421,7 +2484,7 @@ output="$(start_from claude --model claude-opus-5-5 --effort high)"
 status=$?
 expect "A branch with a commit before its task starts is refused, with the way to start it" test "$status" -eq 1 \
   -a ! -e "$START" -a -n "$(grep -F "not origin/main's head" <<< "$output")" \
-  -a -n "$(grep -F "git rebase origin/main, ./Scripts/sync-worktrees.sh worktree, ./Scripts/install.sh, ./Scripts/generate.sh --auto, git reset origin/main, which keeps the work uncommitted, the start again" <<< "$output")" \
+  -a -n "$(grep -F "git rebase origin/main, ./Scripts/sync-worktrees.sh $REPO, ./Scripts/install.sh, ./Scripts/generate.sh --auto, git reset origin/main, which keeps the work uncommitted, the start again" <<< "$output")" \
   -a -z "$(grep -F "git merge --ff-only" <<< "$output")"
 # The way it names: the branch back at origin/main's head, with its work uncommitted
 git -C "$REPO" reset --quiet origin/main
@@ -2450,7 +2513,8 @@ expect "A fetch that fails refuses the start" test "$status" -eq 1 -a ! -e "$STA
 git -C "$REPO" remote set-url origin "$TMP/origin.git"
 
 # A linked worktree misses a file the main checkout has and the config syncs
-LINKED="$TMP/linked"
+# Its path has a space, which the remedies quote
+LINKED="$TMP/linked worktree"
 git -C "$REPO" worktree add --quiet -b chore/linked "$LINKED" origin/main
 cp -R "$REPO/Scripts" "$LINKED/"
 mkdir -p "$LINKED/.dev" && cp "$CONFIG" "$LINKED/.dev/config.json"
@@ -2461,7 +2525,7 @@ output="$(cd "$LINKED" && env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_
 status=$?
 expect "A worktree missing a file the config syncs is refused, naming it and the sync" test "$status" -eq 1 \
   -a ! -e "$LINKED/.dev/tasks/chore-linked.json" \
-  -a -n "$(grep -F "from the main checkout: .env.dev. Copy them in: ./Scripts/sync-worktrees.sh linked" <<< "$output")"
+  -a -n "$(grep -F "from the main checkout: .env.dev. Copy them in: ./Scripts/sync-worktrees.sh '$LINKED'" <<< "$output")"
 cp "$MAIN/.env.dev" "$LINKED/"
 hook_sees "$LINKED" ./Scripts/flow.sh start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md"
 output="$(cd "$LINKED" && env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" ./Scripts/flow.sh start \
@@ -2486,7 +2550,7 @@ output="$(cd "$LINKED" && env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_
 status=$?
 expect "A linked worktree's branch with a commit is refused, with the setup wt new gives as its commands" \
   test "$status" -eq 1 -a ! -e "$LINKED/.dev/tasks/chore-linked.json" \
-  -a -n "$(grep -F "git rebase origin/main, ./Scripts/sync-worktrees.sh linked, ./Scripts/install.sh, ./Scripts/generate.sh --auto, git reset origin/main" <<< "$output")"
+  -a -n "$(grep -F "git rebase origin/main, ./Scripts/sync-worktrees.sh '$LINKED', ./Scripts/install.sh, ./Scripts/generate.sh --auto, git reset origin/main" <<< "$output")"
 git -C "$REPO" worktree remove --force "$LINKED"
 git -C "$REPO" branch --quiet -D chore/linked
 rm -f "$MAIN/.env.dev"

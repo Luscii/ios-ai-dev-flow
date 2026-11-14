@@ -102,9 +102,9 @@ hard rules:
   ticket is one PR, estimated at 150–300 counted
   lines, up to 500, the hard limit. Over 300 before any code, or heading past 500,
   stop and propose a split. Past the limit, only the developer approves the size:
-  they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh` themselves, which the
-  task records, and its checks and pushes pass up to that count. The agents' hook
-  denies the variable in a command.
+  they run `PR_SIZE_OVERRIDE="<reason>" <worktree>/Scripts/pr-size.sh` themselves, by
+  the worktree's path, which the task records, and its checks and pushes pass up to
+  that count. The agents' hook denies the variable in a command.
 - Nothing here is visual but the flow page, `Docs/development-flow.html`, and no
   candidate takes captures: it's recorded with `task.sh candidate --no-ui --reason
   <why>`, and the reviewer judges the code, the suites and the docs. A candidate
@@ -204,8 +204,9 @@ Always use the scripts instead of ad hoc commands. Each runs one command of the
 ```bash
 swift build                  # Build the package; the S5 check
 swift test                   # Run the Swift suites; the S5 check
-./Scripts/suites.sh          # Run the bash suites in Scripts/tests/ and the Swift suites; the S5 check
+./Scripts/suites.sh          # Run the bash suites in Scripts/tests/, four at a time; the S5 check, which leaves the Swift suites to swift test
 ./Scripts/format.sh          # SwiftFormat + Apple swift-format; the S5 check, which fails when it changes a file
+bash Scripts/tests/test-names.sh  # The names check; the S5 check right after format, so a name it refuses fails in seconds
 ./Scripts/lint.sh            # SwiftLint on .swiftlint.yml; the S5 check after format
 ./Scripts/pr-size.sh         # Added lines of logic and infrastructure vs the 300-line target (fails above 500); the S5 check after lint
 ./Scripts/flow.sh            # Advance this worktree's task through its stages, with its reviews
@@ -242,4 +243,4 @@ swift test                   # Run the Swift suites; the S5 check
 - Formatting and lint: `./Scripts/format.sh` runs the pair over every Swift file,
   the first S5 check: a run that changes a file fails, so commit what it changed.
   `./Scripts/lint.sh` runs SwiftLint's default rules, less those `.swiftlint.yml`
-  turns off with why, the second.
+  turns off with why, the third, after the names check.

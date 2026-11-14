@@ -231,6 +231,9 @@ public struct Task {
   ) throws {
     try update { state in
       let completesS4 = state.isTicket && id == "S4" && status == "completed"
+      if completesS4 {
+        try checkSetup()
+      }
       let detected = completesS4 ? try detectedRisks(state) : []
       let untested = completesS4 ? try untestedSources(state) : []
       let changed = completesS4 ? ChangedFiles(ctx)?.changedPaths() ?? [] : []
@@ -258,17 +261,7 @@ public struct Task {
     if headCommit() == "dirty" {
       throw Failure("Commit the changes first: checks run on a commit, so the candidate is exactly what they checked")
     }
-    // A project's commit holds what install writes from its config and framework, or the next worktree's install
-    // would put the difference in another ticket's PR
-    let drift = try Setup.drift(ctx)
-    guard drift.isEmpty else {
-      throw Failure(
-        "The commit doesn't hold what install writes from its config and framework:\n"
-          + drift.lazy.map { "- \($0)" }.joined(separator: "\n")
-          + "\nRun ./Scripts/dev install, then commit what it changes"
-      )
-    }
-
+    try checkSetup()
     let commit = ctx.headCommit ?? ""
     let configured = try Steps.checks(state.config)
     let names = names.isEmpty ? configured.compactMap { $0["name"].string } : names
@@ -411,6 +404,32 @@ public struct Task {
     "\(directory)/run.jsonl"
   }
 
+  /// At S4's completion and S5: a config every reader takes for the defaults, or one a ticket's or a release's start
+  /// refuses, which would refuse every later start, the one of its fix included, and a project's setup other than
+  /// what install writes from its config and framework, or the next worktree's install would put the difference in
+  /// another ticket's PR
+  func checkSetup() throws {
+    if let refusal = Setup.unreadableConfig(ctx) {
+      throw Failure(refusal)
+    }
+    let refusals = try Setup.startRefusals(loadConfig())
+    guard refusals.isEmpty else {
+      throw Failure(
+        "\(Project.configFile) would refuse every later start, the next one of this project's included:\n"
+          + refusals.lazy.map { "- \($0)" }.joined(separator: "\n") + "\nFix it, then commit the fix"
+      )
+    }
+
+    let drift = try Setup.drift(ctx)
+    guard drift.isEmpty else {
+      throw Failure(
+        "The commit doesn't hold what install writes from its config and framework:\n"
+          + drift.lazy.map { "- \($0)" }.joined(separator: "\n")
+          + "\nRun ./Scripts/dev install, then commit what it changes"
+      )
+    }
+  }
+
   /// Takes the task's lock, which every write of its state holds from its load to its save, so two commands at once
   /// each keep their records: an flock on a file beside the state, which the system releases however the command
   /// ends. A process holding it takes it again at once, and lets it go when its first taking does
@@ -513,6 +532,15 @@ public struct Task {
     // The session and the worktree are as a task needs them, every problem at once, before anything is saved
     let config = try startConfig()
     var gates = StartGates.problems(model: model, branch: branch, config: config, ctx: ctx)
+    // A config the start refuses refuses every start, its fix's included, so only the developer gets it out
+    do {
+      _ = try TaskState.validate(config: config, kind: kind)
+    } catch {
+      gates.problems.append(
+        "\(error). It's HEAD's \(Project.configFile), which every start reads, so no task can start to fix it: the developer fixes it on a branch of their own, pushes it with git push --no-verify, since the pre-push hook passes only publish's pushes, and merges its PR. Then start again"
+      )
+      gates.developer = true
+    }
     // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
     if hooked == false, noHook.isEmpty {
       gates.problems.append(

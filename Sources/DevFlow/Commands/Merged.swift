@@ -207,7 +207,7 @@ public enum MergedCommand {
       ? "with a merge commit" : steps > 1 ? "by a rebase of its commits" : nil
     if let method {
       Log.warning(
-        "PR #\(number) was merged \(method), not squashed as the flow merges: its merge is recorded all the same"
+        "PR #\(number) was merged \(method), not squashed as the flow merges: its merge is recorded all the same. The repository's GitHub settings allow it: ./Scripts/doctor.sh names the ones to change, with the command that changes them"
       )
     }
     return before

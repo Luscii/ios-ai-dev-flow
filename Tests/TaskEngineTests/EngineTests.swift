@@ -1431,6 +1431,30 @@ struct AuditFixTests {
     }
   }
 
+  @Test func `validate reads a config as the start of each kind does, with no session, and returns its checklist`()
+    throws
+  {
+    var both = config
+    both["checklists"]["release"] = [
+      ["id": "S11", "title": "Release validation", "owner": "session"],
+      ["id": "S12", "title": "Deploy and monitor", "owner": "developer"],
+    ]
+    #expect(try TaskState.validate(config: both, kind: "release").elements.map { $0["id"].string } == ["S11", "S12"])
+    _ = try TaskState.validate(config: config, kind: "ticket")
+    #expect(throws: TaskError(".dev/config.json has no release checklist")) {
+      try TaskState.validate(config: config, kind: "release")
+    }
+    var bare = config
+    bare["risks"] = .null
+    #expect(
+      throws: TaskError(
+        ".dev/config.json needs risks, the risks a ticket is classified by, as an object: {} when the project has none"
+      )
+    ) {
+      try TaskState.validate(config: bare, kind: "ticket")
+    }
+  }
+
   @Test func `s 4's completion replaces an earlier completion's escapes`() throws {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
