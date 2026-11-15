@@ -911,6 +911,21 @@ expect "There, it writes back the shims, changes.sh's included, the process skil
 output="$(self doctor)"
 status=$?
 expect "doctor passes the framework's own checkout" '[ "$status" -eq 0 ]'
+# There, a sync of upstream merges with a merge commit (Docs/fork-options.md): doctor names merge commits when GitHub
+# doesn't allow them, with the command that allows them, and the other settings as the flow's elsewhere
+printf '{"full_name": "summit/flow", "html_url": "https://github.com/summit/flow", "allow_merge_commit": false, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
+  > "$TMP/cli/gh.api"
+output="$(self doctor)"
+status=$?
+expect "doctor in the framework's own checkout names the merge commits a sync needs when GitHub doesn't allow them" \
+  '[ "$status" -eq 0 ] && grep -qF "GitHub allows no merge commits for a sync of upstream in this repository" <<< "$output" \
+  && grep -qF -- "-- gh api -X PATCH repos/summit/flow -F allow_merge_commit=true -F allow_rebase_merge=false -F allow_squash_merge=true" <<< "$output"'
+printf '{"allow_merge_commit": true, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
+  > "$TMP/cli/gh.api"
+output="$(self doctor)"
+status=$?
+rm "$TMP/cli/gh.api"
+expect "and nothing once it allows them, with the rest as the flow's" '[ "$status" -eq 0 ] && ! grep -q "GitHub allows" <<< "$output"'
 expect "Its S5 checks the names right after format, and the size after lint, before the build: a size past the limit waits for the developer there" \
   '[ "$(self config checks | sed -n 2p)" = "names: bash Scripts/tests/test-names.sh" ] && [ "$(self config checks | sed -n 4p)" = "size: ./Scripts/pr-size.sh" ]'
 # Its agents' hooks run the main checkout's tool: from a linked worktree whose own tool lets every command
@@ -1091,6 +1106,14 @@ expect "A second install there changes nothing" '[ "$status" -eq 0 ] && grep -q 
 output="$(team doctor)"
 status=$?
 expect "doctor reports no problem on a private layer" '[ "$status" -eq 0 ]'
+# The team's repository merges as the team decides: doctor checks none of its GitHub settings
+printf '{"full_name": "team/app", "html_url": "https://github.com/team/app", "allow_merge_commit": true, "allow_rebase_merge": true, "allow_squash_merge": true, "squash_merge_commit_title": "COMMIT_OR_PR_TITLE", "squash_merge_commit_message": "COMMIT_MESSAGES", "delete_branch_on_merge": false}\n' \
+  > "$TMP/cli/gh.api"
+output="$(team doctor)"
+status=$?
+rm "$TMP/cli/gh.api"
+expect "and checks none of the team repository's GitHub settings, which are the team's" \
+  '[ "$status" -eq 0 ] && ! grep -q "GitHub allows" <<< "$output"'
 grep -vxF "/Scripts/dev" "$TEAM/.git/info/exclude" > "$TMP/exclude" && cp "$TMP/exclude" "$TEAM/.git/info/exclude"
 output="$(team doctor)"
 status=$?

@@ -737,6 +737,18 @@ expect "A main checkout that can't fast-forward is named with the pull and the i
     && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" && gone'
 unbump
 
+# A private layer's merges are its team's, whatever their method (Docs/fork-options.md): a merge commit there is
+# recorded with no warning of it, the main checkout's config being the one that makes the layer private
+clean
+ready race-layer race-splits-01-screen 158
+merge
+mkdir -p "$MAIN/.dev" && jq '.install.private = true' "$TMP/config.json" > "$MAIN/.dev/config.json"
+output="$(merged)"
+status=$?
+rm "$MAIN/.dev/config.json"
+expect "A private layer's merge commit is recorded with no warning of its method, which is its team's" \
+  '[ "$status" -eq 0 ] && ! says "not squashed as the flow merges" && ticked race-splits-01-screen && gone'
+
 # The main checkout has no worktree to remove, for a task started there before the start refused it: one started in
 # a worktree, whose state the main checkout takes with its branch
 clean
@@ -1223,6 +1235,59 @@ expect "A merge that holds a changelog file isn't tagged, naming it, and its rec
   && says "PR #173'"'"'s merge names 1.14.0, but holds Changes/fix-later.md, which it didn'"'"'t gather, so 1.14.0 isn'"'"'t tagged: the next release gathers them" \
   && [ -z "$(git -C "$TMP/origin.git" tag -l 1.14.0)" ] && [ -z "$(git -C "$MAIN" tag -l 1.14.0)" ] \
   && ticked race-splits-01-screen && gone'
+
+# upstream <version>...: upstream's release of each version, one after the other on origin's main as the stand-in has
+# it, each tagged in the clone as fetching upstream tags it, and the last merged into the branch, as a sync merges it
+upstream() {
+  local version
+  git -C "$MAIN" worktree add --quiet --detach "$TMP/upstream" origin/main
+  for version in "$@"; do
+    printf '# Changelog\n\n## %s\n\n- Upstream\n\n%s\n' "$version" "$(sed '1,2d' "$TMP/upstream/CHANGELOG.md")" \
+      > "$TMP/upstream/CHANGELOG.md"
+    git -C "$TMP/upstream" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Release $version"
+    git -C "$MAIN" tag "$version" "$(git -C "$TMP/upstream" rev-parse HEAD)"
+  done
+  git -C "$MAIN" worktree remove --force "$TMP/upstream"
+  git -C "$WT" -c user.name=Test -c user.email=test@example.com merge --quiet --no-ff --no-edit "$version"
+}
+
+# The fork's sync of upstream (Docs/fork-options.md), merged with a merge commit: merged.sh pushes the upstream tags
+# its merge brought in that origin lacks, at upstream's commits, and tags the merge with none. A push origin rejects
+# leaves the merge recorded, and the next run pushes them
+clean
+ready race-sync race-splits-01-screen 177
+upstream 1.15.0 1.15.1
+merge
+printf '#!/bin/bash\nwhile read -r _ _ ref; do\n  case "$ref" in refs/tags/*) echo "tags are closed" >&2; exit 1 ;; esac\ndone\n' \
+  > "$TMP/origin.git/hooks/pre-receive"
+chmod +x "$TMP/origin.git/hooks/pre-receive"
+output="$(merged)"
+status=$?
+rm "$TMP/origin.git/hooks/pre-receive"
+expect "A sync's tags origin rejects leave the merge recorded, saying the next run pushes them, with no warning of its merge commit" \
+  '[ "$status" -eq 1 ] && says "Upstream'"'"'s tags 1.15.0, 1.15.1 are here but not on origin: record the merge again, which pushes them" \
+    && [ -z "$(git -C "$TMP/origin.git" tag -l "1.15.*")" ] && ! says "not squashed as the flow merges" \
+    && [ "$(stage S10)" = "completed" ] && [ -d "$WT" ]'
+output="$(merged)"
+status=$?
+expect "The next run pushes them at upstream's commits, tags the merge with none, and finishes with no release" \
+  '[ "$status" -eq 0 ] && says "Pushed upstream'"'"'s tags 1.15.0, 1.15.1 to origin, at the commits PR #177'"'"'s merge brought in" \
+    && [ "$(git -C "$TMP/origin.git" rev-parse "1.15.0^{commit}")" = "$(git -C "$MAIN" rev-parse "1.15.0^{commit}")" ] \
+    && [ "$(git -C "$TMP/origin.git" rev-parse "1.15.1^{commit}")" = "$(git -C "$MAIN" rev-parse "1.15.1^{commit}")" ] \
+    && [ "$(git -C "$MAIN" rev-parse "1.15.1^{commit}")" != "$MERGE" ] && ! says "Tagged PR" \
+    && ! grep -F "[[race-splits-01-screen" "$BACKLOG" | grep -q "released as" && ticked race-splits-01-screen && gone'
+
+# A sync whose tags origin has already, as a push of the developer's before merged.sh leaves them, pushes nothing
+clean
+ready race-sync-pushed race-splits-01-screen 178
+upstream 1.16.0
+git -C "$MAIN" push --quiet origin 1.16.0
+merge
+output="$(merged)"
+status=$?
+expect "A sync whose upstream tags origin has already pushes and tags nothing" '[ "$status" -eq 0 ] \
+  && says "PR #178 merged upstream'"'"'s tags 1.16.0, which origin has already" && ! says "Tagged PR" \
+  && ! says "not squashed as the flow merges" && gone'
 
 echo
 if [ "$failures" -eq 0 ]; then
