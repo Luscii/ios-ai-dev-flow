@@ -131,9 +131,11 @@ extension TaskState {
       add(check["at"], "Check \(check["name"].string ?? "") on \(commit): \(Self.outcome(check))")
     }
     for review in reviews {
-      for run in review["runs"].elements where run["status"].isIn("failed", "interrupted") {
+      // A run still running once the run is reviewed ended without recording how, as one killed does
+      for run in review["runs"].elements where run["status"].isIn("failed", "interrupted", "running") {
         let which = "Review \(review["id"].int ?? 0) (\(review["type"].string ?? "")) run \(run["run"].int ?? 0)"
-        add(run["finished"] == .null ? run["started"] : run["finished"], "\(which): \(Self.outcome(run))")
+        let what = run["status"] == "running" ? "never finished, as when its process is killed" : Self.outcome(run)
+        add(run["finished"] == .null ? run["started"] : run["finished"], "\(which): \(what)")
       }
     }
     for step in json["steps"].elements where step["status"] == "failed" {

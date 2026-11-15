@@ -190,6 +190,24 @@ status=$?
 expect "One that follows no option reads as before" test "$status" -eq 1 \
   -a -n "$(grep -F ". Pass each value as its own argument" <<< "$output")" -a -z "$(grep -F " after " <<< "$output")"
 
+# Captures kept at once, as by two subagents, each keep their entry, under an id of their own, with their own image:
+# each add holds the task's lock from its read of the record to its write
+before="$(jq length "$EVIDENCE/evidence.json")"
+for n in 1 2 3 4 5 6 7 8; do
+  printf 'png%s' "$n" > "$TMP/shots/at-once-$n.png"
+  (cd "$REPO" && ./Scripts/evidence.sh add simulator "$TMP/shots/at-once-$n.png" --caption "At once $n" > /dev/null 2>&1) &
+done
+wait
+mismatched=0
+while IFS=$'\t' read -r caption file; do
+  [ "$(cat "$EVIDENCE/$file")" = "png${caption#At once }" ] || mismatched=$((mismatched + 1))
+done < <(jq -r '.[] | select(.caption | startswith("At once")) | "\(.caption)\t\(.file)"' "$EVIDENCE/evidence.json")
+expect "Captures kept at once each keep their entry and id, with their own image" \
+  test "$(jq length "$EVIDENCE/evidence.json")" -eq $((before + 8)) \
+  -a "$(jq '[.[].id] | unique | length' "$EVIDENCE/evidence.json")" -eq $((before + 8)) \
+  -a "$(jq '[.[] | select(.caption | startswith("At once"))] | length' "$EVIDENCE/evidence.json")" -eq 8 \
+  -a "$mismatched" -eq 0
+
 # Refusals
 for args in "add" "add screenshot $TMP/shots/race-dark.png" "add preview" "add preview $TMP/shots/missing.png" \
   "add preview $TMP/shots/race-dark.png --sources" "add preview $TMP/shots/race-dark.png --sources Missing.swift" \

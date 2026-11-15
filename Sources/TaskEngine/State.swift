@@ -144,9 +144,10 @@ public struct TaskState {
 
   // MARK: Public
 
-  /// The round cap's stop: another round, or the developer's decision on each finding
+  /// The round cap's stop, and back's refusal at it: another round, which a fix takes, with an extend for a finding
+  /// beyond the ticket, or the developer's decision on each finding
   public static let roundCap =
-    "another round, task.sh decide round --reason <what the developer decided>, or each finding, task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>"
+    "another round, which a fix takes, task.sh decide round --reason <what the developer decided>, with task.sh decide <id> extend --reason <what the developer decided> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <what the developer decided>"
 
   public var json: JSON
   /// When this command runs, as every record it writes is stamped
@@ -485,7 +486,7 @@ public struct TaskState {
     }
     if capped {
       throw TaskError(
-        "\(Self.ids(todo)) still need action after \(rounds) rounds of fixes, the most without the developer. Ask the developer for another round (task.sh decide round --reason <what the developer decided>), or to decide each finding (task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>)"
+        "\(Self.ids(todo)) still need action after \(rounds) rounds of fixes, the most without the developer. Ask the developer: \(Self.roundCap)"
       )
     }
     let designFindings = todo.filter { $0["route"].string == "design" }

@@ -564,6 +564,44 @@ status=$?
 expect "Once the developer approves, S4 starts on the accepted design" test "$status" -eq 0 \
   -a "$(state '.approvals[0] | "\(.risk) \(.design)"')" = "schema 3"
 
+# The code review's handoff lists the developer's approvals and their decisions on the design's findings, with their
+# reasons, and no idle step's run
+reset claude-opus-5-5 high
+at_s3
+verdict "[$(finding Medium "The cache outlives the race")]"
+review_from claude architecture --context "$TMP/ticket.md" > /dev/null
+task decide F1 accept --reason "The developer accepts the cache's risk" > /dev/null
+task stage S3 completed > /dev/null
+task approve schema --reason "The developer approved the RaceGoal model in chat" > /dev/null
+for stage in S4 S5; do
+  task stage "$stage" active > /dev/null
+  [ "$stage" = "S5" ] && task check > /dev/null
+  task stage "$stage" completed > /dev/null
+done
+task stage S6 active > /dev/null
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+task stage S7 active > /dev/null
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/2/handoff.md"
+expect "The code review's handoff lists the developer's approval and their decision on a design finding" \
+  test -n "$(grep -xF -- "- The developer approved design v1 for a SwiftData schema or migration change: The developer approved the RaceGoal model in chat" "$HANDOFF")" \
+  -a -n "$(grep -xF -- "- The developer decided design finding F1: accept, The developer accepts the cache's risk" "$HANDOFF")" \
+  -a -z "$(grep -F "idle step" "$HANDOFF")"
+
+# A run's context is its own: a file only an earlier run was given isn't listed for the next, as a ticket's note
+# task.sh ticket --path replaced isn't
+reset claude-opus-5-5 high
+at_s7
+fake exit 1
+review_from claude code --context "$TMP/spec.md" > /dev/null
+fake exit 0
+review_from claude resume 1 > /dev/null
+HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
+expect "A run's context lists its own files only, not one an earlier run was given" \
+  test "$(state '.reviews[0].runs | length')" = "2" -a -z "$(grep -F "$(copy_of "$TMP/spec.md")" "$HANDOFF")" \
+  -a -n "$(grep -F "$(copy_of "$TMP/ticket.md")" "$HANDOFF")" \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/spec.md")"
+
 # A design edited after its review isn't covered by it, or by the developer's approval
 reset claude-opus-5-5 high
 at_s3
@@ -933,6 +971,24 @@ status=$?
 called "thread-7"
 expect "An interrupted review resumes" test $? -eq 0 -a "$status" -eq 0 -a "$(state '.reviews[0].runs[1].status')" = "answered"
 
+# A hangup, as when the terminal running the review closes, is handled as an interrupt: the run is recorded as
+# interrupted rather than left running
+reset claude-opus-5-5 high
+at_s7
+fake wait 30
+env -u CLAUDECODE PATH="$TMP/bin:$PATH" "$REPO/Scripts/review.sh" code --context "$TMP/ticket.md" > "$TMP/hung-up.out" 2>&1 &
+launcher=$!
+for _ in $(seq 1 300); do
+  grep -q thread-7 "$REPO/.dev/tasks/chore-race-screen/reviews/1/run-1.out" 2> /dev/null && break
+  sleep 0.1
+done
+kill -HUP "$launcher"
+wait "$launcher"
+status=$?
+expect "A review hung up on is recorded as interrupted, and exits 130" test "$status" -eq 130 \
+  -a "$(state '.reviews[0].runs[0].status')" = "interrupted"
+: > "$TMP/fake/wait"
+
 # A recheck repeats the UI/UX rule when an earlier run of its review was sent the other one, as a first run on a
 # no-UI candidate whose answer was refused, so the resumed session doesn't go on leaving ui's findings empty
 reset claude-opus-5-5 high
@@ -1095,7 +1151,11 @@ expect "A third review that still has findings stops for the developer" test "$s
   -a "$(state '.stages[6].status')" = "blocked" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
   -a -n "$(grep -F "after 2 rounds of fixes, the most without the developer, so the developer decides" <<< "$output")" \
   -a -n "$(grep -F "Review the whole candidate again" "$TMP/calls.log")"
-expect "Its stop names both of the developer's decisions" test -n "$(grep -F "so the developer decides: another round, task.sh decide round --reason <what the developer decided>, or each finding, task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>." <<< "$output")"
+expect "Its stop names both of the developer's decisions, and that a fix takes the round" test -n "$(grep -F "so the developer decides: another round, which a fix takes, task.sh decide round --reason <what the developer decided>, with task.sh decide <id> extend --reason <what the developer decided> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <what the developer decided>." <<< "$output")"
+output="$(task back S4 --reason "Fix F1 again")"
+status=$?
+expect "back's refusal at the cap names the same decisions" test "$status" -eq 1 \
+  -a -n "$(grep -F "Ask the developer: another round, which a fix takes, task.sh decide round" <<< "$output")"
 output="$(task decide round --reason "One more round")"
 status=$?
 expect "The round the developer grants sets S7 active again, with no stage S7 active" test "$status" -eq 0 \

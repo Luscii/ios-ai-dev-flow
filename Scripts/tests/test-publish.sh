@@ -71,7 +71,8 @@ jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name
 # head and an empty file list, recording the PR asked about in viewed.log. $TMP/fake holds its switches:
 # no-attach for a gh too old to attach images, attach-fails for an upload that fails, create-fails for a gh that
 # publishes nothing, behind for a PR whose head
-# GitHub doesn't show the push in yet, and open-pr, the number of the branch's open PR, and title, the PR's title.
+# GitHub doesn't show the push in yet, open-pr, the number of the branch's open PR, or open-prs, the branch's open PRs
+# as gh lists them in JSON, which the call's --jq filters, and title, the PR's title.
 # repos.log keeps the repository each call was told to run on, GH_REPO, or none.
 unset GH_REPO
 cat > "$TMP/bin/gh" <<EOF
@@ -91,7 +92,10 @@ case "\$*" in
   "pr list"*)
     # What a case does while publish prepares the PR, such as an edit of the ticket's note
     [ ! -s "$TMP/fake/during" ] || bash "$TMP/fake/during"
-    cat "$TMP/fake/open-pr" 2> /dev/null || echo null
+    prs="\$(cat "$TMP/fake/open-prs" 2> /dev/null || echo "[]")"
+    [ ! -e "$TMP/fake/open-pr" ] || prs="[{\"number\": \$(cat "$TMP/fake/open-pr"), \"isCrossRepository\": false}]"
+    while [ "\$#" -gt 1 ] && [ "\$1" != "--jq" ]; do shift; done
+    jq -r "\$2" <<< "\$prs"
     ;;
   "pr view"*) cat "$TMP/fake/body.md" ;;
   "api graphql"*)
@@ -361,6 +365,17 @@ expect "The branch's open PR is adopted and updated" test "$status" -eq 0 \
   -a "$(state '.pr.number')" = "151" \
   -a -n "$(grep -F "PR #151 is open for chore/race-screen, though the task hadn't recorded it" <<< "$output")"
 
+# A fork's open PR from a branch of the same name isn't the repository's, so publish opens the branch's own
+reset
+to_s8 "[]" "[]" --no-ui
+echo '[{"number": 152, "isCrossRepository": true}]' > "$TMP/fake/open-prs"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+rm "$TMP/fake/open-prs"
+expect "A fork's open PR of the same branch name isn't adopted" test "$status" -eq 0 \
+  -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a -z "$(grep "^pr edit 152" "$TMP/calls.log")" \
+  -a -z "$(grep -F "PR #152 is open" <<< "$output")"
+
 # A current candidate opens a PR, with the template's sections and the report, and is pushed and saved
 reset "$TMP/race-screen-01.md"
 to_s8 "[$(finding Low)]" "[]" --no-ui
@@ -396,9 +411,16 @@ task stage S9 active > /dev/null
 task back S4 --reason "The developer asked for the splits sorted" --fix F1 > /dev/null
 to_s8 "[]" "[{\"id\": \"F1\", \"status\": \"fixed\", \"note\": \"They sort on load.\"}]" --no-ui
 NEXT="$(git -C "$REPO" rev-parse HEAD)"
-sized
+# The developer edited the body on GitHub, whose Size still gives candidate 1's count
+perl -pi -e "s/^The suites\.\$/The suites, and the developer's own check./" "$TMP/fake/body.md"
+KEPT_SIZE="$(grep -oE '^[0-9]+ / [0-9]+ added lines' "$TMP/fake/body.md")"
 output="$(publish)"
 status=$?
+expect "An update without --body keeps the developer's edit on GitHub, and writes pr-size's count in its Size" \
+  test "$status" -eq 0 -a -n "$(grep -F "The suites, and the developer's own check." "$TMP/fake/body.md")" \
+  -a -n "$(grep -F "$(size) added lines of logic and infrastructure" "$TMP/fake/body.md")" \
+  -a "$KEPT_SIZE" != "$(size) added lines" \
+  -a -n "$(grep -F "PR #151 keeps its body, with its Size at pr-size's count" <<< "$output")"
 expect "A later candidate updates the saved PR instead of opening another" test "$status" -eq 0 \
   -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(grep -c "^pr edit 151 --body-file body.md" "$TMP/calls.log")" = "1" \
   -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$NEXT"
@@ -509,6 +531,12 @@ expect "A commit the developer added on GitHub, fetched here, isn't overwritten"
   -a "$(git -C "$TMP/origin.git" rev-parse chore/race-screen)" = "$DEVELOPERS" \
   -a "$(grep -c "^pr edit" "$TMP/calls.log")" = "$EDITS" \
   -a -n "$(grep -F "nothing was published" <<< "$output")"
+output="$(env -u CLAUDE_EFFORT "$REPO/Scripts/flow.sh" 2>&1)"
+status=$?
+expect "flow.sh's next stop says git refused the push, and names its remedy rather than another publish" \
+  test "$status" -eq 0 -a -n "$(grep -F "git refused publish.sh's push of candidate" <<< "$output")" \
+  -a -n "$(grep -F "git pull --rebase origin chore/race-screen" <<< "$output")" \
+  -a -z "$(grep -F "published, but not all of it" <<< "$output")"
 # The branch, on origin and here, where this worktree last pushed it, for what follows
 git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$REBASED"
 git -C "$REPO" update-ref refs/remotes/origin/chore/race-screen "$REBASED"
@@ -699,10 +727,9 @@ to_s7 --no-ui
 task stage S7 completed > /dev/null
 task stage S8 active > /dev/null
 task stage S8 completed > /dev/null
-refused "An update keeping a body whose Size is stale is refused" "but pr-size counts"
-sized
 output="$(publish)"
-expect "Once the body says the count, the update goes on" test $? -eq 0 -a "$(grep -c "^pr edit 151" "$TMP/calls.log")" = "1"
+expect "An update keeping a body whose Size is stale writes pr-size's count in it, and goes on" test $? -eq 0 \
+  -a "$(grep -c "^pr edit 151" "$TMP/calls.log")" = "1" -a -n "$(grep -F "$(size) added lines" "$TMP/fake/body.md")"
 
 # The report quotes the review's words, neutralized, so they can't break the body's rules
 reset

@@ -128,6 +128,11 @@ public enum FlowCommand {
       try task.update { $0.addContext(context) }
       try task.keepContext(context)
     }
+    // What the next recheck covers, kept on the task for the code review's run that takes it, so a run that stops
+    // before it, as at S6 for the candidate, doesn't drop it
+    if coverage.isEmpty == false {
+      try task.update { $0.giveCoverage(coverage, reason: why) }
+    }
     var state = try task.load()
     let savedModel = state.json["session"]["model"].string ?? ""
     let savedEffort = state.json["session"]["effort"].string ?? ""
@@ -147,6 +152,11 @@ public enum FlowCommand {
       throw Failure(
         "This session works at \(effort), but the task saved \(savedEffort). Only the developer changes the effort. Ask them, then: task.sh switch --model <id> --effort <level> --reason <what the developer asked>",
         code: 2,
+      )
+    } else if effort.isEmpty, savedEffort.isEmpty == false, let turn = Agents.effort(ctx: ctx), turn != savedEffort {
+      // Claude Code raises the effort for a turn, as on ultrathink, so a turn's own effort only warns
+      Log.warning(
+        "This turn runs at \(turn), but the task saved \(savedEffort). When the developer changed the session's effort, record it: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
       )
     }
 
@@ -360,21 +370,22 @@ public enum FlowCommand {
 
     Options:
       --model <id>                               The session's exact model: start saves it, and a later run must match it
-      --effort <level>                           The session's effort, when it can read it, or else Claude Code's CLAUDE_EFFORT
+      --effort <level>                           The session's effort, when it can read it; start: or else Claude Code's CLAUDE_EFFORT
       --ticket <note's path>                     start: the ticket's note, ready-for-agent, with its estimate:
       --no-ticket                                start: a chore with no ticket, whose --context file gives its why and what done looks like
       --context <file>                           A file outside the worktree that every review reads, such as the spec
-      --no-hook --reason <why>                   start: why no agents' hook saw it, a CLI without hooks or the developer's own start
-      --coverage <targeted|full> --reason <why>  What a fix's recheck covers, when you know better than the flow
+      --no-hook --reason <why>                   start: why no agents' hook saw it, as in a CLI without hooks
+      --coverage <targeted|full> --reason <why>  What a fix's next recheck covers, when you know better than the flow
       -h, --help                                 Show this help message
 
     Exits 0 at the session's turn, 2 at the developer's, 130 when interrupted, and 1 on failure.
     """
 
-  /// One runner per worktree at a time, flow.sh or a review.sh run as its own command, from before a task starts, so
-  /// only the session edits the worktree, a review runs on a candidate nobody moves, and no second start overwrites
-  /// the saved state. The lock is an flock on the file, which the system releases however the runner ends, and once
-  /// per process, as flow.sh's own review takes it. The file names the runner holding it.
+  /// One runner per worktree at a time, flow.sh or a review.sh or task.sh check run as its own command, from before a
+  /// task starts, so only the session edits the worktree, a review runs on a candidate nobody moves, two checks never
+  /// share a log, and no second start overwrites the saved state. The lock is an flock on the file, which the system
+  /// releases however the runner ends, and once per process, as flow.sh's own review takes it. The file names the
+  /// runner holding it.
   static func lock(_ ctx: Context, as runner: String) throws {
     guard locked.contains(ctx.root) == false else {
       return
@@ -428,11 +439,16 @@ public enum FlowCommand {
     }
     let diff = try stopped?["diff"].string ?? task.ticketDiff(from: recorded, to: scope)
     try task.update { $0.recordTicketStop(sha: sha, diff: diff) }
+    // At S7's round cap, a return waits for the developer's decision
+    let rescope =
+      state.capped
+      ? "S7's round cap holds, so a change of the task's scope waits for the developer's decision: \(TaskState.roundCap). Then it goes back to classify the task again, task.sh back S1 --reason <what changed>"
+      : "A change of the task's scope goes back to classify it again, task.sh back S1 --reason <what changed>"
     // A return to S2 needs a later stage's result, which S3 has once the design is handed to it
     let what =
       state.currentStage == "S1"
       ? "Classify the task from it as it is now, which records it: task.sh classify <routine|design> [--risk <kind>]... --reason <why>"
-      : "A change of the task's scope goes back to classify it again, task.sh back S1 --reason <what changed>"
+      : rescope
         + (state.isDesignTask && state.stageStatus("S3") != "pending"
           ? ", or to design it, task.sh back S2 --reason <what changed>" : "")
         + ". One that keeps the scope, such as a typo, is recorded with task.sh ticket --reason <why it keeps the task's scope>, which the reviewer reads"

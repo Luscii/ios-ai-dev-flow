@@ -102,6 +102,20 @@ public enum PublishLint {
     return problems
   }
 
+  /// The body with the first count in its Size section, which body(_:template:facts:) reads, made the one given
+  static func sized(_ body: String, count: Int) -> String {
+    var lines = body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    guard let heading = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "## Size" }) else {
+      return body
+    }
+
+    let end = lines[(heading + 1)...].firstIndex { $0.hasPrefix("## ") } ?? lines.endIndex
+    if let line = lines[(heading + 1)..<end].firstIndex(where: { $0.contains(/\d+/) }) {
+      lines[line] = lines[line].replacing(/\d+/, with: String(count), maxReplacements: 1)
+    }
+    return lines.joined(separator: "\n")
+  }
+
   /// The body's sections against the template's headings and the facts of the candidate
   static func body(_ body: String, template: String, facts: Facts) -> [String] {
     var problems: [String] = []

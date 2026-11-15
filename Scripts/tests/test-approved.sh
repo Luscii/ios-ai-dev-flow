@@ -249,6 +249,20 @@ expect "within the limit too, a count below the size measured fails the check an
   test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" \
   -a -n "$(grep -F "PR size: 400 / 300 added lines of logic and infrastructure, past the 350 lines the developer approved" <<< "$output")"
 
+# A yes to a count past the limit, given while the size is still within it, holds once the review's fixes get there;
+# a count within the limit records nothing, and says so
+output="$(approved "$REPO" --reason "Up to 480" -- PR_SIZE_OVERRIDE="Up to 480" ./Scripts/pr-size.sh --up-to 480)"
+status=$?
+expect "a count within the limit records nothing, and says so" \
+  test "$status" -eq 0 -a "$(state '.sizeApprovals | length')" = "2" \
+  -a -n "$(grep -F "Nothing is recorded: 480 lines are within the 500-line limit" <<< "$output")"
+reason="Up to 700, for the review's fixes"
+output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh --up-to 700)"
+status=$?
+expect "a count past the limit, given while the size is within it, is recorded up to that count" \
+  test "$status" -eq 0 -a "$(state '.sizeApprovals[-1] | "\(.count) \(.reason)"')" = "700 $reason" \
+  -a -n "$(grep -F "pass up to 700 lines" <<< "$output")" -a -n "$(grep -F "PR size: 400 / 300" <<< "$output")"
+
 # The agents' hook around it
 output="$(hook "" "./Scripts/approved.sh --reason \"Yes\" -- PR_SIZE_OVERRIDE=\"Yes\" ./Scripts/pr-size.sh")"
 status=$?

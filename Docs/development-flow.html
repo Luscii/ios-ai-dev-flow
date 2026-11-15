@@ -364,7 +364,7 @@
         <article class="card o-developer" id="s9" data-stage="S9">
           <div class="top"><span class="num">S9</span><span class="chip o-developer">developer</span><h3>The developer's review</h3></div>
           <p>You read the PR: the code, the report and, for a visual change, its screenshots. Nothing merges without you.</p>
-          <p>A change you ask for, done exactly as asked, goes back to S4 and skips the reviewer, since you'll look at it again on the same PR. A fix that goes further than you asked gets a recheck from the reviewer. Every later push goes through <code>publish.sh</code> again.</p>
+          <p>A change you ask for, done exactly as asked, goes back to S4 and skips the reviewer, since you'll look at it again on the same PR. A fix that goes further than you asked gets a recheck from the reviewer, as does a fix of what a PR review you asked for found, since the agent chose how to fix it. Every later push goes through <code>publish.sh</code> again, which keeps your edits to the PR's description and writes the new size in it.</p>
           <div class="gate"><b>The guard refuses</b><span>An agent approving or merging the PR: the agents' hook denies both before the command runs.</span></div>
           <div class="run"><b>Run, for a change you asked for</b><pre><code>./Scripts/task.sh back S4 --by developer --reason "Rename the button as asked"</code></pre></div>
         </article>
@@ -441,7 +441,7 @@
       <div><b style="color: var(--muted)">Low</b><span>Can wait. The PR's report lists it.</span></div>
     </div>
     <ul class="points">
-      <li><strong>Two rounds on their own.</strong> If the third review still finds something to fix, the flow stops and shows the developer what's left, so two agents never argue in circles while you're away. Their <code>task.sh decide</code>, another round or a decision on each finding, sets the review going again. A candidate recorded again on the commit the last review covered is no new round. A finding that survived two fixes gets its root cause investigated and recorded before a third attempt.</li>
+      <li><strong>Two rounds on their own.</strong> If the third review still finds something to fix, the flow stops and shows the developer what's left, so two agents never argue in circles while you're away. Their <code>task.sh decide</code>, another round or a decision on each finding, sets the review going again: a fix takes another round, and one beyond the ticket your word on that too. A candidate recorded again on the commit the last review covered is no new round. A finding that survived two fixes gets its root cause investigated and recorded before a third attempt.</li>
       <li><strong>A fix that changes the design</strong> goes back to S2, so its architecture review comes before it's built.</li>
       <li><strong>Only the developer</strong> rejects a finding as wrong, accepts a risk, or lets a fix go beyond the ticket. The agent asks, then records the answer with <code>task.sh decide</code>, and a fix beyond the ticket that no finding names with <code>task.sh decide extend</code>. They also choose between fixes that differ in what the product does, a Medium finding's too: the reviewer asks it as a question, or the agent asks before it fixes, with accepting the risk as one of the options.</li>
       <li><strong>Two days without a PR</strong> gets a warning on every <code>flow.sh</code> run. Work that won't fit lands what's done behind a flag and continues on a new branch.</li>

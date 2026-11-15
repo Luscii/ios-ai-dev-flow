@@ -67,8 +67,15 @@ body() {
 # in $TMP/fake hold what they do: the answer, the exit code, and how long to wait first.
 cat > "$TMP/bin/codex" <<EOF
 #!/bin/bash
-# The MCP listing, with the plugins off: one server a config file defines, and one already disabled
-if [[ " \$* " == *" mcp list "* ]]; then
+# The MCP listing, with the plugins off: one server a config file defines, and one already disabled. It's the call
+# whose subcommand, after the overrides, is mcp, not a review's whose prompt names it
+subcommand=""
+for word in "\$@"; do
+  case "\$word" in mcp | exec) subcommand="\$word" && break ;; esac
+done
+if [ "\$subcommand" = "mcp" ]; then
+  # A listing the test fails, so the reviewer can't be prepared
+  if [ "\$(cat "$TMP/fake/listing" 2> /dev/null)" = "fail" ]; then echo "listing failed" >&2; exit 1; fi
   if grep -q -- "mcp_servers.xcode.enabled=false" <<< "\$*"; then echo '[{"name": "xcode", "enabled": false}, {"name": "off", "enabled": false}]'
   else echo '[{"name": "xcode", "enabled": true}, {"name": "off", "enabled": false}]'; fi
   exit 0
@@ -337,8 +344,10 @@ expect "A publish whose push the origin refuses stops with the PR stage active a
 rm "$TMP/origin.git/hooks/pre-receive"
 output="$(flow_from claude)"
 status=$?
-expect "A first publish that stopped leaves the PR to open, not PR #0 to update" test "$status" -eq 0 \
-  -a "$(state '.pr')" = "null" -a -n "$(grep -F "Open the PR: publish.sh" <<< "$output")" \
+expect "A first publish whose push git refused says so, and leaves the PR to open, not PR #0 to update" \
+  test "$status" -eq 0 -a "$(state '.pr')" = "null" \
+  -a -n "$(grep -F "git refused publish.sh's push of candidate 1, so nothing was published" <<< "$output")" \
+  -a -n "$(grep -F "Otherwise, once git can push, open the PR: publish.sh --title <title>" <<< "$output")" \
   -a -z "$(grep -F "PR #0" <<< "$output")"
 (cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh --title "Race screen" --body "$TMP/template.md" > /dev/null 2>&1)
 output="$(flow_from claude)"
@@ -561,6 +570,37 @@ code_answer "[]"
 output="$(flow_from claude)"
 status=$?
 expect "The full recheck passes the new candidate" test "$status" -eq 0 -a "$(state '.stages[7].status')" = "completed"
+
+# A coverage given to the run after S4, which stops at S6 for the candidate, is kept on the task, and the recheck's
+# first run takes it once, its handoff saying the session gave it
+reset
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+to_s6 claude
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+code_answer "[$(finding High)]"
+flow_from claude > /dev/null
+task back S4 --reason "Fix F1" > /dev/null
+commit_file Store.swift "// the sort's store"
+task stage S4 completed > /dev/null
+output="$(flow_from claude --coverage targeted --reason "Only the sort changed")"
+status=$?
+expect "A coverage given to a run that stops at S6 is kept on the task" test "$status" -eq 0 \
+  -a "$(state '.givenCoverage.scope')" = "targeted" -a -n "$(grep -F "Next: S6" <<< "$output")"
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+code_answer "[]" "[]" '[{"id": "F1", "status": "fixed", "note": "Sorted on load"}]'
+# A run whose reviewer can't be prepared, as on a failed MCP listing, keeps the coverage it took, for the retry
+fake listing fail
+output="$(flow_from claude)"
+status=$?
+expect "A recheck whose reviewer can't be prepared fails, keeping the coverage the session gave for its retry" \
+  test "$status" -eq 1 -a "$(state '.reviews[0].runs[-1] | "\(.status) \(.coverage.scope)"')" = "failed targeted"
+: > "$TMP/fake/listing"
+output="$(flow_from claude)"
+status=$?
+HANDOFF="$(cat "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md")"
+expect "The retry takes it, once, and its handoff says the session gave it" test "$status" -eq 0 \
+  -a "$(state '.reviews[0].runs[-1].coverage.scope')" = "targeted" -a "$(state '.givenCoverage')" = "null" \
+  -a -n "$(grep -F "Coverage: targeted, since Only the sort changed (the session's, given to flow.sh at S5)" <<< "$HANDOFF")"
 
 # After a merge with origin/main, a recheck reads only the paths the two candidates' own diffs touch, so another PR's
 # changes aren't the fix, and a test the fix adds, which the size leaves out, doesn't make it full
@@ -1162,6 +1202,31 @@ output="$(flow_from claude)"
 expect "Once S3 has a result, it offers back S2 too" test $? -eq 0 -a "$(state '.stages[2].status')" = "completed" \
   -a -n "$(grep -F "or to design it, task.sh back S2 --reason <what changed>" <<< "$output")"
 
+# While S7's round cap holds, which refuses back S1, the note's stop names the developer's decision the return waits for
+reset
+pace_note "The splits show the pace"
+flow_from claude start --model claude-opus-5-5 --effort high --ticket "$NOTE" > /dev/null
+to_s6 claude
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+code_answer "[$(finding High)]"
+flow_from claude > /dev/null
+code_answer "[$(finding High F1)]" "[]" '[{"id": "F1", "status": "remains", "note": "Still re-sorts"}]'
+for round in 1 2; do
+  task back S4 --reason "Fix F1" > /dev/null
+  commit "// fix $round"
+  task stage S4 completed > /dev/null
+  flow_from claude > /dev/null
+  task candidate --no-ui --reason "Only the store changed" > /dev/null
+  output="$(flow_from claude)"
+done
+pace_note "The splits show the pace and the gap"
+output="$(flow_from claude)"
+status=$?
+expect "At S7's round cap, the note's stop names the developer's decision rather than back S1 alone" \
+  test "$(state '.stages[6].status')" = "blocked" \
+  -a -n "$(grep -F "S7's round cap holds, so a change of the task's scope waits for the developer's decision: another round, which a fix takes" <<< "$output")" \
+  -a -n "$(grep -F "Then it goes back to classify the task again, task.sh back S1 --reason <what changed>" <<< "$output")"
+
 # A ticket's task starts only in its own worktree: merged.sh records its merge there, which the main checkout has none of
 reset
 mkdir -p "$MAIN/Scripts" && cp "$REPO/Scripts/"* "$MAIN/Scripts/" && cp "$REPO/.dev/config.json" "$MAIN/.dev/"
@@ -1208,6 +1273,13 @@ output="$(flow_from claude start --model claude-opus-5-5 --no-ticket --context "
 status=$?
 expect "A start from Claude Code reads its effort from CLAUDE_EFFORT" test "$status" -eq 0 \
   -a "$(state '.session.effort')" = "xhigh" -a -n "$(grep -F "Session: claude-opus-5-5 at xhigh." <<< "$output")"
+claude_effort=max
+output="$(flow_from claude)"
+status=$?
+expect "A later turn at another effort, as ultrathink raises one, warns, naming task.sh switch, and goes on" \
+  test "$status" -eq 0 -a "$(state '.session.effort')" = "xhigh" \
+  -a -n "$(grep -F "This turn runs at max, but the task saved xhigh. When the developer changed the session's effort, record it: task.sh switch" <<< "$output")"
+claude_effort=xhigh
 reset
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md")"
 status=$?
@@ -1333,11 +1405,11 @@ output="$(hookless=1 flow_from claude "${START[@]}")"
 status=$?
 expect "A stamp of another call doesn't count, and the start takes it" test "$status" -eq 2 \
   -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a ! -e "$REPO/.dev/tasks/hook-stamp.json"
-output="$(hookless=1 flow_from claude "${START[@]}" --no-hook --reason "The developer starts it from their own terminal")"
+output="$(hookless=1 flow_from claude "${START[@]}" --no-hook --reason "The developer: this CLI has no hooks")"
 status=$?
 expect "--no-hook --reason starts it, recorded, and the checklist says why" test "$status" -eq 0 \
-  -a "$(state '.hook.none')" = "The developer starts it from their own terminal" \
-  -a -n "$(grep -F "Started without the agents' hook seeing it: The developer starts it from their own terminal" <<< "$output")"
+  -a "$(state '.hook.none')" = "The developer: this CLI has no hooks" \
+  -a -n "$(grep -F "Started without the agents' hook seeing it: The developer: this CLI has no hooks" <<< "$output")"
 reset
 output="$(flow_from claude "${START[@]}" --no-hook --reason "No hooks here")"
 status=$?

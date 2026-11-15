@@ -46,10 +46,14 @@ public enum PublishCommand {
     let commit = candidate["commit"].string ?? ""
     var pr = state.json["pr"]["number"].int.map(String.init) ?? ""
     let branch = ctx.currentBranch ?? ""
-    // A PR opened by hand for the branch, or one a lost task state doesn't record, is updated, not duplicated
+    // A PR opened by hand for the branch, or one a lost task state doesn't record, is updated, not duplicated: the
+    // repository's own, as gh lists a fork's PR from a branch of the same name too
     if pr.isEmpty, branch.isEmpty == false {
       let open = ctx.capture(
-        ["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number", "--jq", ".[0].number"],
+        [
+          "gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number,isCrossRepository", "--jq",
+          "[.[] | select(.isCrossRepository | not)][0].number",
+        ],
         errorOutput: .discard,
       )
       if open.succeeded, let number = Int(open.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -176,7 +180,11 @@ public enum PublishCommand {
     if body.isEmpty == false {
       base = ((try? String(contentsOfFile: body, encoding: .utf8)) ?? "").replacing("\r\n", with: "\n")
     } else {
-      base = current
+      // The body GitHub has, with any edit the developer made there, takes pr-size's count as its Size
+      base = PublishLint.sized(current, count: size)
+      if base != current {
+        Log.info("PR #\(pr) keeps its body, with its Size at pr-size's count, \(size)")
+      }
     }
     if keeps {
       // The report's image lines, as gh rewrote them to the uploaded files
@@ -256,6 +264,8 @@ public enum PublishCommand {
       "git", "push", "-u", "--force-with-lease", "--force-if-includes", "origin", "HEAD",
     ])
     if pushed != 0 {
+      // So flow.sh's next stop names the push's remedy, which another run of publish.sh isn't
+      try? task.update { $0.record(event: ["event": "push-refused", "candidate": .int(candidateID)]) }
       throw Failure(
         "git push exited with \(pushed), so nothing was published. A push refused as stale, or as updated since, means origin's \(branch) has commits this worktree doesn't, such as one the developer added on GitHub: ask the developer, then take them in (git pull --rebase origin \(branch)) and go through the flow again."
       )

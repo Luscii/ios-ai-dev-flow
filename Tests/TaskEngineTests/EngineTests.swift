@@ -66,6 +66,15 @@ struct SettingsTests {
     #expect(state.show().contains("Session: claude-opus-5-5, effort unknown. Reviewer: gpt-6.1-sol at high."))
   }
 
+  @Test func `a model switched to without an effort keeps the saved one, when its family takes it`() throws {
+    var state = try started(effort: "high")
+    try state.switchSettings(model: "claude-sonnet-5-5", effort: "", reason: "The developer switched to Sonnet")
+    #expect(Settings(state.json["session"]) == Settings(family: "claude", model: "claude-sonnet-5-5", effort: "high"))
+    state = try started(effort: "max")
+    try state.switchSettings(model: "gpt-6.1-sol", effort: nil, reason: "The developer switched to GPT")
+    #expect(Settings(state.json["session"]) == Settings(family: "gpt", model: "gpt-6.1-sol", effort: nil))
+  }
+
   @Test func `an effort the family lacks is refused`() {
     #expect(throws: TaskError("gpt models have no max effort. Use one of: minimal, low, medium, high, xhigh")) {
       try TaskState.resolve(model: "gpt-6.1-sol", effort: "max", in: config)
@@ -741,6 +750,31 @@ struct PublishTurnTests {
         == "PR #151 is published, but not all of it. Run publish.sh again to update it"
     )
   }
+
+  @Test func `a push git refused names its remedy, until a publish of the candidate or another candidate`() throws {
+    var state = try GateTests.atS7()
+    for (stage, status) in [("S7", "skipped"), ("S8", "active"), ("S8", "completed"), ("PR", "active")] {
+      try OrderTests.set(&state, stage, status, reason: stage == "S7" ? "The developer skipped the review" : "")
+    }
+    state.record(event: ["event": "push-refused", "candidate": 1])
+    #expect(
+      try TreeTests.next(state, tree: "tree")["say"].string?.hasSuffix(
+        "Otherwise, once git can push, open the PR: publish.sh --title <title> --body <the filled-in PR template> [--screenshot <capture id>]..."
+      ) == true
+    )
+    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
+    let say = try TreeTests.next(state, tree: "tree")["say"].string ?? ""
+    #expect(say.hasPrefix("git refused publish.sh's push of candidate 1, so nothing was published."))
+    #expect(say.hasSuffix("Otherwise, once git can push, run publish.sh again"))
+    #expect(say.contains("take them in, git pull --rebase origin chore/race-screen, and go through the flow again"))
+    try state.published(number: 151, url: "https://github.com/example/summit-ios/pull/151", complete: false)
+    #expect(
+      try TreeTests.next(state, tree: "tree")["say"]
+        == "PR #151 is published, but not all of it. Run publish.sh again to update it"
+    )
+    state.record(event: ["event": "push-refused", "candidate": 2])
+    #expect(try TreeTests.next(state, tree: "tree")["say"].string?.hasPrefix("PR #151 is published") == true)
+  }
 }
 
 // MARK: - CoverageTests
@@ -763,6 +797,18 @@ struct CoverageTests {
     let coverage = state.defaultCoverage(changed: ["RaceScreen.swift", "Store.swift"])
     #expect(coverage["scope"].string == "full")
     #expect(coverage["reason"].string == "The fix changes files the findings do not name: Store.swift")
+  }
+
+  @Test func `each file of a location that names several counts`() throws {
+    var state = try started()
+    state.json["findings"] = [
+      [
+        "id": "F1", "location": "RaceScreen.swift:67; Store.swift:124, Sync.swift", "status": "open",
+        "severity": "High",
+      ]
+    ]
+    let changed = ["RaceKit/Sources/RaceKit/Store.swift", "Sync.swift"]
+    #expect(state.defaultCoverage(changed: changed)["scope"].string == "targeted")
   }
 }
 
@@ -1072,6 +1118,15 @@ struct WaitTests {
     #expect(Self.ended(state))
     try state.wait("start", reason: "The developer approves the model design, for design v1")
     try state.approve(risk: "schema", reason: "The developer approved the RaceGoal model in the chat", designSha: "d1")
+    #expect(Self.ended(state))
+  }
+
+  @Test func `a size approval, and a step approved sh runs on the developer's yes, end the wait`() throws {
+    var state = try Self.waiting()
+    state.approveSize(reason: "Up to 600", count: 600, limit: 500, commit: "abc1234def", base: "base")
+    #expect(Self.ended(state))
+    state = try Self.waiting()
+    _ = state.approve(reason: "Yes, delete it", command: ["git", "push", "origin", "--delete", "feat/old"])
     #expect(Self.ended(state))
   }
 
@@ -1793,6 +1848,20 @@ struct RunReviewTests {
     #expect(try started().runRecord(RunLog(entries: [])).isEmpty)
   }
 
+  @Test func `a review run that never finished, as one killed, is an anomaly`() throws {
+    var state = try started()
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    state.startRun(
+      reviewID: 1, run: 1, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
+      log: "/tmp/run-1.log", coverage: .null,
+    )
+    #expect(
+      state.runRecord(RunLog(entries: [])) == [
+        "2026-10-26T10:00:00Z · Review 1 (code) run 1: never finished, as when its process is killed"
+      ]
+    )
+  }
+
   @Test func `the review is recorded once, with the tickets it logged or what it looked at`() throws {
     let at = "2026-10-26T10:00:00Z"
     let empty = RunLog(entries: [])
@@ -2251,7 +2320,7 @@ struct RoundsTests {
     let say = try Self.next(state)["say"].string ?? ""
     #expect(
       say.hasSuffix(
-        "Ask the developer, and record what they decide, which sets S7 active again: another round, task.sh decide round --reason <what the developer decided>, or each finding, task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>. Then run flow.sh"
+        "Ask the developer, and record what they decide, which sets S7 active again: another round, which a fix takes, task.sh decide round --reason <what the developer decided>, with task.sh decide <id> extend --reason <what the developer decided> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <what the developer decided>. Then run flow.sh"
       )
     )
     try state.decide("round", kind: "round", reason: "One more round")
@@ -2341,6 +2410,65 @@ struct RoundsTests {
       session: "thread-1",
     )
     #expect(try Self.next(state)["coverage"] == own)
+  }
+
+  @Test func `a coverage given before the recheck is kept for its first run, which takes it once`() throws {
+    // Candidate 2, abc1234def, is the fix of candidate 1, which review 1 covered
+    var state = try GateTests.atS7()
+    let first = state.lastCandidate
+    state.json["candidates"] = .array(
+      ["c1", "abc1234def"].enumerated().map { index, commit in
+        var candidate = first
+        candidate.merge(["id": .int(index + 1), "commit": .string(commit)])
+        return candidate
+      }
+    )
+    state.json["reviewed"] = [1]
+    state.giveCoverage("targeted", reason: "Only the sort changed")
+    let given: JSON = ["scope": "targeted", "reason": "Only the sort changed (the session's, given to flow.sh at S7)"]
+    #expect(try Self.next(state, changed: ["Other.swift"])["coverage"] == given)
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
+    state.startRun(
+      reviewID: 1, run: 1, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
+      log: "/tmp/run-1.log", coverage: given,
+    )
+    #expect(state.json["givenCoverage"] == .null)
+    state.finishRun(
+      reviewID: 1, run: 1, status: "interrupted", reason: "It stopped before answering.", reached: false,
+      session: "thread-1",
+    )
+    // The run resumed keeps what it took
+    #expect(try Self.next(state, changed: ["Other.swift"])["coverage"] == given)
+  }
+
+  @Test func `a candidate recorded again on the commit a finding was last seen on is no failed fix of it`() throws {
+    var state = try GateTests.atS7()
+    let first = state.lastCandidate
+    let finding: JSON = [
+      "id": "F1", "part": "code", "severity": "High", "location": "Race.swift:1", "evidence": "It drops the split",
+      "expected": "It keeps it", "remedy": "Keep it",
+    ]
+    var open = finding
+    open.merge(["status": "open", "candidate": 1, "seen": 1, "attempts": 0, "decision": .null, "notes": []])
+    state.json["findings"] = [open]
+    var answer = ReviewedTests.answer
+    answer["code"]["findings"] = [finding]
+    answer["earlier"] = [["id": "F1", "status": "remains", "note": "It still drops the split"]]
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
+    // Candidate 2 on candidate 1's commit, then candidate 3 on another
+    for (run, commit) in [(1, "abc1234def"), (2, "fedcba9876")] {
+      var candidate = first
+      candidate.merge(["id": .int(run + 1), "commit": .string(commit)])
+      state.json["candidates"].append(candidate)
+      state.json["fixing"] = ["F1"]
+      state.startRun(
+        reviewID: 1, run: run, candidate: commit, design: .null, handoff: "/tmp/handoff.md",
+        result: "/tmp/run-\(run).md", log: "/tmp/run-\(run).log", coverage: .null,
+      )
+      try state.reviewed(reviewID: 1, run: run, answer: answer)
+      state.finishRun(reviewID: 1, run: run, status: "answered", reason: "", reached: true, session: "thread-1")
+      #expect(state.json["findings"][0]["attempts"] == .int(run - 1))
+    }
   }
 
   @Test func `each change of the reviewed commit is a round, so a, b, a counts two, and a, a, b one`() throws {
@@ -2447,6 +2575,15 @@ struct ReturnTests {
     ) {
       try state.setStage(
         "S8", "completed", reason: "", designSha: "missing", detected: [], head: "ffff999000", material: ["d1"],
+      )
+    }
+    #expect(
+      throws: TaskError(
+        "Candidate 1's diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>\(developer.replacing("back S5", with: "back S6"))"
+      )
+    ) {
+      try state.setStage(
+        "S8", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: ["d2"],
       )
     }
   }

@@ -622,11 +622,14 @@ git -C "$MAIN" worktree unlock "$WT"
 stopped="$(grep -F "The run's review:" "$NOTE")"
 run task.sh note "The worktree was locked"
 run task.sh run-review --nothing-to-log --reason "the record, with the lock noted"
+ran="$(grep -c "after-merge in" "$TMP/after/calls.log")"
 output="$(merged)"
 status=$?
 comment="PR #151, merged as \`${MERGE:0:7}\`: 3 counted lines against the estimate of 250."
 expect "The run after it removes the worktree, with one stamp on the line and one comment on the note" \
   '[ "$status" -eq 0 ] && ticked race-splits-01-screen && done_with race-splits-01-screen "$comment" && gone'
+expect "and runs the after-merge step, which passed on the run before, no more" \
+  '[ "$ran" = "1" ] && [ "$(grep -c "after-merge in" "$TMP/after/calls.log")" = "1" ]'
 reviewed="The run's review: nothing to log, having looked at the record, with the lock noted."
 expect "and writes the run's review again, as recorded since the run that stopped" \
   '[ "$stopped" = "The run'"'"'s review: not reviewed." ] && grep -qxF "$reviewed" "$NOTE" \
@@ -700,6 +703,39 @@ status=$?
 expect "A merge that changed the pin runs the main checkout's install.sh once it's pulled, saying so" '[ "$status" -eq 0 ] \
   && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ "$(cat "$TMP/installs.log")" = "install in $MAIN at $MERGE" ] \
   && says "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: $MAIN/Scripts/install.sh" \
+  && gone'
+unbump
+# A branch git doesn't delete, once the worktree is removed, is left and named, and the main checkout is pulled and set
+# up all the same, since no worktree is left to run merged.sh again in
+clean
+ready race-kept race-splits-01-screen 173
+bump 1.8.0
+merge
+git -C "$MAIN" checkout --quiet -B main HEAD~1
+touch "$MAIN/.git/refs/heads/feat/race-kept.lock"
+output="$(merged)"
+status=$?
+rm -f "$MAIN/.git/refs/heads/feat/race-kept.lock"
+expect "A branch git doesn't delete is named, with the main checkout pulled and set up all the same, and exit 1" \
+  '[ "$status" -eq 1 ] && [ ! -e "$WT" ] && git -C "$MAIN" rev-parse --verify --quiet refs/heads/feat/race-kept > /dev/null \
+    && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ "$(cat "$TMP/installs.log")" = "install in $MAIN at $MERGE" ] \
+    && says "Its branch is left, as git didn'"'"'t delete it: git -C $MAIN branch -D feat/race-kept" \
+    && says "End your reply by asking the developer to run /compact"'
+unbump
+# A rebase merge whose pin bump is in an earlier copy than the last installs too, as the bump is read against main
+# before the merge
+clean
+ready race-pin-copy race-splits-01-screen 174
+bump 1.9.0
+echo "struct Later {}" > "$WT/Summit/Later.swift"
+git -C "$WT" add -A && git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Later"
+BEFORE="$(git -C "$MAIN" rev-parse HEAD)"
+merge rebase
+git -C "$MAIN" checkout --quiet -B main "$BEFORE"
+output="$(merged)"
+status=$?
+expect "A rebase merge whose pin bump is in an earlier copy runs the main checkout's install.sh" '[ "$status" -eq 0 ] \
+  && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ "$(cat "$TMP/installs.log")" = "install in $MAIN at $MERGE" ] \
   && gone'
 unbump
 # A main checkout on another branch, or one whose main can't fast-forward, is named with the commands, the install's
@@ -1174,7 +1210,7 @@ merge squash
 output="$(merged)"
 status=$?
 expect "A merge that holds a changelog file isn't tagged, naming it, and its record finishes" '[ "$status" -eq 0 ] \
-  && says "PR #173'"'"'s merge names 1.14.0, but holds Changes/fix-later.md, which it didn'"'"'t gather, so 1.14.0 isn'"'"'t tagged: the next release gathers them" \
+  && says "PR #173'"'"'s merge names 1.14.0, but holds Changes/fix-later.md, which it didn'"'"'t gather, so 1.14.0 isn'"'"'t tagged. CHANGELOG.md keeps 1.14.0 with no tag, and Templates/Tool/Package.swift pins it, which no project can fetch, and the next changes.sh release gathers them as the version after it. Ask the developer whether to release that version now, or to leave 1.14.0 untagged until the next release" \
   && [ -z "$(git -C "$TMP/origin.git" tag -l 1.14.0)" ] && [ -z "$(git -C "$MAIN" tag -l 1.14.0)" ] \
   && ticked race-splits-01-screen && gone'
 

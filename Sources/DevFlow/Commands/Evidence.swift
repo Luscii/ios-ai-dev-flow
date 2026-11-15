@@ -147,7 +147,11 @@ public enum EvidenceCommand {
         throw Failure("Give the captures to drop, by id, and why: evidence.sh drop <id>... --reason <why>")
       }
 
-      // Each keeps its entry and its image, so the ids stay, and dropping one again replaces its reason
+      // Each keeps its entry and its image, so the ids stay, and dropping one again replaces its reason. Under the
+      // task's lock, as keep's write is
+      let task = try Task.current(ctx)
+      try task.lock()
+      defer { task.unlock() }
       var manifest = (try? JSON.read(file: URL(fileURLWithPath: manifestPath))) ?? .null
       for id in positional {
         guard let index = manifest.elements.firstIndex(where: { id == "\($0["id"].int ?? 0)" }) else {
@@ -224,18 +228,23 @@ public enum EvidenceCommand {
   /// the sources named
   static func keep(_ images: [(path: String, kind: String, caption: String)], sources: [String], ctx: Context) throws {
     let (_, directory, manifestPath) = try paths(ctx)
-    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-    if ctx.fileExists(manifestPath) == false {
-      try "[]".write(toFile: manifestPath, atomically: true, encoding: .utf8)
-    }
     // The tree of this worktree as it is now, uncommitted and untracked files included
     guard let tree = ctx.snapshotTree() else {
       throw Failure("Couldn't read the source this worktree shows, so no capture was kept")
     }
 
     let head = ctx.headCommit ?? ""
+    // Under the task's lock from the manifest's read to its write, so captures kept at once each keep their entry,
+    // id and image
+    let task = try Task.current(ctx)
+    try task.lock()
+    defer { task.unlock() }
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    if ctx.fileExists(manifestPath) == false {
+      try "[]".write(toFile: manifestPath, atomically: true, encoding: .utf8)
+    }
+    var manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
     for image in images {
-      var manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
       let id = manifest.elements.count + 1
       let file = "\(id)-\((image.path as NSString).lastPathComponent)"
       try? FileManager.default.removeItem(atPath: "\(directory)/\(file)")

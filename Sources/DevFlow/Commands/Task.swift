@@ -229,6 +229,10 @@ public struct Task {
   public func stage(
     _ id: String, _ status: String, reason: String = "", noTests: String = "", sharedPR: String = "",
   ) throws {
+    // S4's rules read the changes since the branch left main as it is now, fetched before the state's lock
+    if id == "S4", status == "completed" {
+      ctx.fetchMain()
+    }
     try update { state in
       let completesS4 = state.isTicket && id == "S4" && status == "completed"
       if completesS4 {
@@ -544,7 +548,7 @@ public struct Task {
     // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
     if hooked == false, noHook.isEmpty {
       gates.problems.append(
-        "No agents' hook saw this start. Run it again by its script's path, \(kind == "release" ? "./Scripts/task.sh start --release" : "./Scripts/flow.sh start") …, with its options as plain words, not from a script or bash -c. If that's refused too, ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks, or their own start, takes --no-hook --reason <what the developer said>"
+        "No agents' hook saw this start. Run it again by its script's path, \(kind == "release" ? "./Scripts/task.sh start --release" : "./Scripts/flow.sh start") …, with its options as plain words, not from a script or bash -c. If that's refused too, ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks takes --no-hook --reason <what the developer said>"
       )
       gates.developer = true
     }
@@ -639,6 +643,10 @@ public struct Task {
   func afterMerge(merge: String, before: String) throws {
     if ctx.isFramework {
       try Framework.tagMerge(self, merge: merge, before: before, ctx)
+    }
+    // Once: a rerun of merged.sh runs it again only when it failed
+    if try load().json["steps"].elements.contains(where: { $0["name"] == "after-merge" && $0["status"] != "failed" }) {
+      return
     }
     try step("after-merge", at: "S10")
   }
@@ -1041,6 +1049,8 @@ public enum TaskCommand {
       )
 
     case "check":
+      // One runner per worktree, as review.sh: a check run beside flow.sh's S5 would write to its log
+      try FlowCommand.lock(ctx, as: "task.sh check")
       _ = try task.check(positional, state: task.load())
       task.recorded("The checks' results are recorded")
 

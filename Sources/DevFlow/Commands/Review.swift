@@ -98,8 +98,8 @@ public enum ReviewCommand {
       --coverage <targeted|full> --reason <why>  What a fix's code review covers, and why
       -h, --help                                 Show this help message
 
-    Exits 0 when the reviewer answered, which doesn't mean the review passed, 2 when it needs the developer or the
-    session, 130 when interrupted, and 1 on failure.
+    Exits 0 when the reviewer answered, which doesn't mean the review passed, 2 when it needs the developer, 130 when
+    interrupted, and 1 on failure.
     """
 }
 
@@ -358,6 +358,8 @@ struct Review {
 
   /// The review, from the handoff to the reviewer's answer and what it decides; returns the exit code
   mutating func perform() throws -> Int32 {
+    // The context of this run only, so a ticket's note task.sh ticket --path replaced isn't listed beside its new one
+    try? FileManager.default.removeItem(atPath: "\(directory)/context")
     try FileManager.default.createDirectory(atPath: "\(directory)/context", withIntermediateDirectories: true)
     if design != .null {
       designCopy = "\(directory)/design-v\(design["version"].int ?? 0).md"
@@ -369,8 +371,7 @@ struct Review {
         )
       }
     }
-    // A newer copy of a file replaces the one an earlier run read. Each copy's name starts with a hash of the file's
-    // path, so two files of one name keep a copy each
+    // Each copy's name starts with a hash of the file's path, so two files of one name keep a copy each
     for file in context {
       let source = file.hasPrefix("/") ? file : "\(ctx.root)/\(file)"
       let copy =
@@ -403,6 +404,8 @@ struct Review {
     let schema = "\(directory)/\(type)-review.schema.json"
     try ReviewSchemas.text(for: type).write(toFile: schema, atomically: true, encoding: .utf8)
     let cleanEnvironment = Review.environment(ctx)
+    // The run's coverage, which a run that fails keeps too, for the next to take
+    let coverageRecord: JSON = coverage.isEmpty ? .null : ["scope": .string(coverage), "reason": .string(why)]
     let arguments: [String]
     do {
       arguments = try reviewerArguments(handoff: handoff, schema: schema, environment: cleanEnvironment)
@@ -412,7 +415,7 @@ struct Review {
       try task.update {
         $0.startRun(
           reviewID: reviewID, run: run, candidate: commit, design: design, handoff: handoff, result: resultPath,
-          log: logPath, coverage: .null,
+          log: logPath, coverage: coverageRecord,
         )
       }
       return finish("failed", (error as? Failure)?.message ?? "\(error)", 1)
@@ -437,7 +440,6 @@ struct Review {
         )
       }
     }
-    let coverageRecord: JSON = coverage.isEmpty ? .null : ["scope": .string(coverage), "reason": .string(why)]
     try task.update {
       $0.startRun(
         reviewID: reviewID, run: run, candidate: commit, design: design, handoff: handoff, result: resultPath,
@@ -743,6 +745,12 @@ struct Review {
       )
     }
     lines += state.approvedSteps.map { "- \(TaskState.approvedLine($0))" }
+    lines += state.json["approvals"].elements.map {
+      "- The developer approved design v\($0["design"].int ?? 0) for \(state.titles(of: [$0["risk"].string ?? ""])): \($0["reason"].string ?? "")"
+    }
+    lines += state.json["designFindings"].elements.filter { $0["decision"] != .null }.map {
+      "- The developer decided design finding \($0["id"].string ?? ""): \($0["decision"]["kind"].string ?? ""), \($0["decision"]["reason"].string ?? "")"
+    }
     lines += state.json["extended"].elements.map {
       "- The developer extended the ticket at \($0["stage"].string ?? ""): \($0["reason"].string ?? ""). A change it covers is within the ticket."
     }
@@ -767,8 +775,9 @@ struct Review {
           "- S4 completed with changes outside the paths \(risks) may touch in its own PR (\(paths)). The session says why they land together: \(why). Check that it holds, and report a finding for a change that belongs in another PR."
         )
       }
-      // Only the step runs the task recorded, each skip with its reason: the steps' config bears on no candidate
-      for step in state.json["steps"].elements {
+      // Only S6's step runs, each skip with its reason: neither the steps' config nor the idle step's runs at the
+      // developer's stops bear on a candidate
+      for step in state.json["steps"].elements where step["stage"] == "S6" {
         var line =
           "- The \(step["name"].string ?? "") step at \(step["stage"].string ?? ""): \(step["status"].string ?? "") (\(step["source"].string ?? ""))"
         if let reason = step["reason"].string {

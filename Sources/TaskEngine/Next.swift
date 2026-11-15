@@ -97,10 +97,8 @@ extension TaskState {
     }
     let pr = json["pr"]
     // The PR to open, while the task has none: at the PR stage's turn, or after a first publish that stopped
-    let opening = turn(
-      "session", "PR",
-      "Open the PR: publish.sh --title <title> --body <the filled-in PR template> [--screenshot <capture id>]...",
-    )
+    let open = "publish.sh --title <title> --body <the filled-in PR template> [--screenshot <capture id>]..."
+    let opening = turn("session", "PR", "Open the PR: \(open)")
 
     guard isTicket else {
       return turn("session", nil, "A release works its S11–S12 with task.sh --release <version>, not flow.sh")
@@ -302,7 +300,10 @@ extension TaskState {
         return blocking.isEmpty && ticket == .null ? step("S7", "complete") : fix("S7")
       }
       var result = review("S7", "code")
-      if ticket != .null, reviewed.last == candidate["id"], coverageGiven == false {
+      // The coverage the session gave flow.sh, on this run or on one that stopped before the review
+      if json["givenCoverage"] != .null {
+        result["coverage"] = json["givenCoverage"]
+      } else if ticket != .null, reviewed.last == candidate["id"], coverageGiven == false {
         result["coverage"] = [
           "scope": "targeted",
           "reason": .string(
@@ -333,6 +334,15 @@ extension TaskState {
       return needsAction.isEmpty ? step("S8", "complete") : fix("S8")
 
     case "PR":
+      // A push git refused published nothing, and another run of publish.sh is refused the same way until its cause
+      // is taken care of
+      let pushed = json["events"].elements.last { $0["event"].isIn("published", "push-refused") }
+      if pushed?["event"] == "push-refused", pushed?["candidate"] == candidate["id"] {
+        return turn(
+          "session", "PR",
+          "git refused publish.sh's push of candidate \(candidate["id"].int ?? 0), so nothing was published. A push refused as stale means origin's \(json["branch"].string ?? "branch") has commits this worktree doesn't, such as one the developer added on GitHub: ask the developer, then take them in, git pull --rebase origin \(json["branch"].string ?? "<branch>"), and go through the flow again. Otherwise, once git can push, \(pr == .null ? "open the PR: \(open)" : "run publish.sh again")",
+        )
+      }
       if pr == .null {
         return opening
       }
@@ -353,13 +363,16 @@ extension TaskState {
   }
 
   /// What a recheck covers unless the session says: targeted when the fix changes only files the findings
-  /// name, which gets the earlier findings and the changes since the last candidate reviewed, and full otherwise
+  /// name, each file of a location that names several, which gets the earlier findings and the changes since the
+  /// last candidate reviewed, and full otherwise
   public func defaultCoverage(changed: [String]) -> JSON {
-    let named = json["findings"]
-      .elements
-      .compactMap { $0["location"].string?.split(separator: ":", maxSplits: 1).first }
-      .map(String.init)
-      .filter { $0.isEmpty == false }
+    let locations: [Substring] = json["findings"].elements.flatMap { finding in
+      (finding["location"].string ?? "").split { $0 == ";" || $0 == "," }
+    }
+    let named = locations.compactMap { location -> String? in
+      location.trimmingCharacters(in: .whitespaces).split(separator: ":", maxSplits: 1).first.map(String.init)
+    }
+    .filter { $0.isEmpty == false }
     let beyond = changed.filter { path in named.contains { path == $0 || path.hasSuffix("/" + $0) } == false }
     if changed.isEmpty == false, beyond.isEmpty {
       return [

@@ -947,6 +947,21 @@ expect "The checks named run again, and S5 completes on their last results" test
   -a "$(tail -n 1 <<< "$output")" = "The checks' results are recorded. Then run flow.sh again." \
   -a "$(task stage S5 completed)" = "S5 completed. Then run flow.sh again." -a -n "$(task status | grep -F "[x] S5")"
 
+# Another runner holds the worktree's lock, as a background flow.sh does at S5: a check beside it is refused, naming it,
+# so two runs never write one log
+python3 -I -c 'import fcntl, sys, time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); f.truncate(0); f.write("flow.sh (process 4242)\n")
+f.flush(); print("held", flush=True); time.sleep(20)' "$REPO/.dev/tasks/flow.lock" > "$TMP/held" &
+holder=$!
+until grep -q held "$TMP/held" 2> /dev/null; do sleep 0.1; done
+output="$(task check)"
+status=$?
+kill "$holder" 2> /dev/null
+wait "$holder" 2> /dev/null
+expect "A check while another runner holds the worktree's lock is refused, naming it, and records nothing" \
+  test "$status" -eq 1 -a "$(state '.checks | length')" = "4" \
+  -a -n "$(grep -F "flow.sh (process 4242) is already advancing this worktree's task. One runs at a time." <<< "$output")"
+
 # A check that changes the sources, as a formatter does, didn't check the commit to review
 task back S5 --reason "Format the screen" > /dev/null
 echo "echo '// formatted' >> RaceScreen.swift" > "$TMP/checks/check"

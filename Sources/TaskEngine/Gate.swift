@@ -173,7 +173,7 @@ extension TaskState {
       {
         if head != candidate["commit"].string {
           throw TaskError(
-            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>\(Self.directedBack)"
+            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>\(Self.directedBack("S5"))"
           )
         }
         if blocking.isEmpty == false {
@@ -228,9 +228,10 @@ extension TaskState {
     }
   }
 
-  /// A directed candidate's way back after a later commit, beside the session's own
-  static let directedBack =
-    ", or for a change the developer asked for, exactly as asked: task.sh back S5 --by developer --reason <what the developer asked>"
+  /// A directed candidate's way back to the stage given, beside the session's own
+  static func directedBack(_ stage: String) -> String {
+    ", or for a change the developer asked for, exactly as asked: task.sh back \(stage) --by developer --reason <what the developer asked>"
+  }
 
   /// S4's rules read the worktree's tree it completed on, so S5 and the candidate refuse another, which goes back
   /// through them
@@ -267,7 +268,7 @@ extension TaskState {
     let short = (commit.string ?? "").prefix(7)
     if head != commit.string {
       let after = reviewCovers ? "review \(review["id"].int ?? 0) of" : "candidate \(candidate["id"].int ?? 0),"
-      let directed = candidate["directed"] != .null ? Self.directedBack : ""
+      let directed = candidate["directed"] != .null ? Self.directedBack("S5") : ""
       throw TaskError(
         "The worktree changed after \(after) \(short). Check the change from S5: task.sh back S5 --reason <why>\(directed)"
       )
@@ -278,8 +279,9 @@ extension TaskState {
     }
     let recordedMaterial = [candidate["diffSha"]] + candidate["ui"]["captures"].elements.map { $0["sha"] }
     if material.map(JSON.string) != recordedMaterial {
+      let directed = candidate["directed"] != .null ? Self.directedBack("S6") : ""
       throw TaskError(
-        "Candidate \(candidate["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>"
+        "Candidate \(candidate["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>\(directed)"
       )
     }
     if isDesignTask {

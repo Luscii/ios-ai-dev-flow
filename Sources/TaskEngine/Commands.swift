@@ -436,6 +436,7 @@ extension TaskState {
       "base": .string(base), "at": .string(now),
     ])
     record(event: ["event": "size", "count": .int(count), "reason": .string(reason)])
+    answered()
   }
 
   // MARK: approved
@@ -449,6 +450,7 @@ extension TaskState {
       "stage": stages.first { $0["status"].string == "active" }?["id"] ?? .null, "at": .string(now), "status": .null,
     ])
     record(event: ["event": "approved", "id": .string(id), "reason": .string(reason)])
+    answered()
     return id
   }
 
@@ -809,6 +811,10 @@ extension TaskState {
     let said = Dictionary(
       earlier.compactMap { entry in entry["id"].string.map { ($0, entry) } }, uniquingKeysWith: { _, last in last },
     )
+    let candidates = json["candidates"].elements
+    func commit(_ unit: JSON) -> JSON {
+      candidates.first { $0["id"] == unit }?["commit"] ?? unit
+    }
     var findings = json[key].elements.map { finding -> JSON in
       guard finding["status"].string == "open", let id = finding["id"].string, let entry = said[id] else {
         return finding
@@ -824,9 +830,9 @@ extension TaskState {
         return finding
       }
       let fresh = found.first { $0["id"].string == id } ?? .null
-      // Remaining on a new candidate after a fix that addressed it is an unsuccessful one, and a new severity
-      // needs a new decision
-      if finding["seen"] != unit, fixing.contains(id) {
+      // Remaining on a new candidate after a fix that addressed it is an unsuccessful one, but for the commit it was
+      // last seen on recorded again, and a new severity needs a new decision
+      if finding["seen"] != unit, fixing.contains(id), commit(finding["seen"]) != commit(unit) {
         finding["attempts"] = .int((finding["attempts"].int ?? 0) + 1)
       }
       // A decided one the answer leaves out stays as it was decided
@@ -853,6 +859,16 @@ extension TaskState {
       findings.append(finding)
     }
     json[key] = .array(findings)
+  }
+
+  // MARK: coverage
+
+  /// What the session says the next recheck covers, given to a flow.sh run that may stop before it, kept for the next
+  /// code review's run, which takes it once
+  public mutating func giveCoverage(_ scope: String, reason: String) {
+    json["givenCoverage"] = [
+      "scope": .string(scope), "reason": .string("\(reason) (the session's, given to flow.sh at \(currentStage))"),
+    ]
   }
 
   // MARK: published
@@ -998,9 +1014,13 @@ extension TaskState {
 
   // MARK: switch
 
-  /// Changes the session's settings, only when the developer asks, or records the effort a task started without
+  /// Changes the session's settings, only when the developer asks, or records the effort a task started without. A
+  /// model given without an effort keeps the saved one, when its family takes it
   public mutating func switchSettings(model: String?, effort: String?, reason: String) throws {
-    let (session, reviewer) = try Self.resolve(model: model, effort: effort, in: config)
+    let saved = (effort ?? "").isEmpty ? Settings(json["session"])?.effort : nil
+    let (session, reviewer) =
+      try saved.flatMap { try? Self.resolve(model: model, effort: $0, in: config) }
+      ?? Self.resolve(model: model, effort: effort, in: config)
     record(event: [
       "event": "switch", "from": json["session"], "to": session.json, "reviewer": reviewer.json,
       "reason": .string(reason),
