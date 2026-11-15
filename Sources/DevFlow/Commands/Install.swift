@@ -5,6 +5,8 @@ import TaskEngine
 
 /// The framework a checkout runs on: its version, its tags, and the tag its own merges make
 enum Framework {
+  // MARK: Internal
+
   /// The names a thin package pins the framework's package by: dev-flow's own, and its private fork's
   static let names = ["dev-flow", "dev-flow-work"]
 
@@ -118,6 +120,13 @@ enum Framework {
       throw Failure("This task has no PR, so there's no merge to tag")
     }
 
+    // The fork's merge of upstream's release tags nothing of its own: it pushes the upstream tags it brought in, as
+    // they are, so a tag names the same commit in both repositories
+    let upstream = synced(commit, before: before, ctx)
+    if upstream.isEmpty == false {
+      try push(upstream, pr: number, ctx)
+      return
+    }
     // Only the merge that brought the version in releases it. A PR merged after the release names it too, and
     // recording that merge first would otherwise tag it with the release's version
     if let before = try? self.version(of: before, ctx), before == version {
@@ -166,6 +175,46 @@ enum Framework {
     }
 
     Log.success("Tagged PR #\(number)'s merge \(commit.prefix(7)) as \(version) and pushed it")
+  }
+
+  /// The versions a merge brought in tagged where they were made, as the fork's merge of upstream's release brings
+  /// upstream's: the version tags of the commits it holds that main before it didn't, other than its own. None for
+  /// any other merge, since the fork tags no release of its own (Docs/fork-options.md, "Syncing upstream")
+  static func synced(_ merge: String, before: String, _ ctx: Context) -> [String] {
+    ctx.gitOutput(["tag", "--list", "--sort=v:refname", "--merged", merge, "--no-merged", before]).lines.filter {
+      $0.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) != nil
+        && ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\($0)^{commit}"]) != merge
+    }
+  }
+
+  // MARK: Private
+
+  /// Pushes the upstream tags a fork's merge brought in that origin lacks, as they are
+  private static func push(_ tags: [String], pr number: Int, _ ctx: Context) throws {
+    let remote = ctx.capture(["git", "ls-remote", "--tags", "--refs", "origin"])
+    guard remote.succeeded else {
+      throw Failure(
+        "Couldn't read origin's tags, so whether upstream's \(tags.joined(separator: ", ")) are there isn't known: record the merge again once origin answers. \(remote.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+      )
+    }
+
+    let there = Set(remote.lines.compactMap { $0.split(separator: "refs/tags/").last.map(String.init) })
+    let missing = tags.filter { there.contains($0) == false }
+    guard missing.isEmpty == false else {
+      Log.info("PR #\(number) merged upstream's tags \(tags.joined(separator: ", ")), which origin has already")
+      return
+    }
+
+    let refs = missing.map { "refs/tags/\($0)" }
+    guard ctx.gitOutput(["push", "--quiet", "origin"] + refs, errorOutput: .terminal).succeeded else {
+      throw Failure(
+        "Upstream's tags \(missing.joined(separator: ", ")) are here but not on origin: record the merge again, which pushes them, or ask the developer to push them, as no agent pushes"
+      )
+    }
+
+    Log.success(
+      "Pushed upstream's tags \(missing.joined(separator: ", ")) to origin, at the commits PR #\(number)'s merge brought in"
+    )
   }
 }
 
@@ -1295,16 +1344,24 @@ public enum DoctorCommand {
   }
 
   /// How the project's GitHub repository merges otherwise than the flow, which squashes a PR into one commit of its
-  /// title and description and deletes its branch. Nil when it matches, or gh can't read it, which the gh warning names
+  /// title and description and deletes its branch, and in the fork's own checkout merges a sync of upstream with a
+  /// merge commit (Docs/fork-options.md). Nil when it matches, in a private layer, whose repository is its team's,
+  /// or when gh can't read it, which the gh warning names
   static func mergeSettings(_ ctx: Context) -> String? {
+    guard Setup.isPrivate(ctx) == false else {
+      return nil
+    }
+
     let read = ctx.capture(["gh", "api", "repos/{owner}/{repo}"], in: ctx.root, errorOutput: .discard)
     guard read.succeeded, let repo = try? JSONDecoder().decode(JSON.self, from: Data(read.stdout.utf8)) else {
       return nil
     }
 
     let flow = [
-      ("allow_merge_commit", "false", "merge commits"), ("allow_rebase_merge", "false", "rebase merges"),
-      ("allow_squash_merge", "true", "no squash merges"),
+      ctx.isFramework
+        ? ("allow_merge_commit", "true", "no merge commits for a sync of upstream")
+        : ("allow_merge_commit", "false", "merge commits"),
+      ("allow_rebase_merge", "false", "rebase merges"), ("allow_squash_merge", "true", "no squash merges"),
       ("squash_merge_commit_title", "PR_TITLE", "a squash commit's title other than the PR's"),
       ("squash_merge_commit_message", "PR_BODY", "a squash commit's message other than the PR's description"),
       ("delete_branch_on_merge", "true", "a merged PR's branch kept"),
