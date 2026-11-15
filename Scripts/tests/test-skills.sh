@@ -121,10 +121,24 @@ expect "no skill names RocketSim" '[ -z "$output" ]'
 # The text every project gets: the skills, the process doc, and the AGENTS.md block's templates
 shared=("$REPO/Skills" "$REPO/Docs/development-process.md" "$REPO/Templates/AGENTS.md" "$REPO/Templates/AGENTS-apple.md")
 
+# changes_history <checkout> <grep's options and pattern>: greps the History entries of the checkout's Changes files,
+# which a release moves into the History doc, and names each line it finds by its file and number. The lines down to
+# a file's "## History", its entry for the changelog, read as blank, since the changelog isn't checked
+changes_history() {
+  local checkout="$1" file
+  shift
+  for file in "$checkout"/Changes/*.md; do
+    [ -e "$file" ] || continue
+    awk '{ print history ? $0 : "" } /^[ \t]*## History[ \t\r]*$/ { history = 1 }' "$file" | grep -Hn --label "$file" "$@"
+  done
+}
+
 # No project's values: its bundle ids, its vault folder, its checkout, its simulators, its PRs. dev-flow's own
-# History included, since its decisions are told without the project they were made in
+# History included, since its decisions are told without the project they were made in, and the Changes files'
+# entries for it, so that one naming such a value fails its own PR's checks, not the release's
 history="$REPO/Docs/development-history.md"
-output="$(grep -rn -i -E 'Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]' "${shared[@]}" "$history")"
+values='Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]'
+output="$(grep -rn -i -E "$values" "${shared[@]}" "$history"; changes_history "$REPO" -i -E "$values")"
 expect "no skill, nothing in the doc and nothing in the block names a project's values" '[ -z "$output" ]'
 
 # No app architecture's names, since each project keeps the skills of its own: the Kits, their tests, the types
@@ -133,9 +147,24 @@ kits='(Analytics|Bootstrap|Config|Container|Design|ErrorTracker|FeatureFlag|Loca
 types='AppInitializer|DataStoring|DesignAnimation|DevelopmentFlag|EmptyStateView|LocalDataStore|Registrable|ServiceContainer'
 rules='data_store_outside_services|explicit_kit_import_access|model_context_outside_data_store|service_container_in_tests|singleton_outside_container'
 ids='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
-output="$(grep -rn -E "\b($kits)(Tests)?\b|\b($types)\b|$rules|$ids" "${shared[@]}" "$history")"
+names="\b($kits)(Tests)?\b|\b($types)\b|$rules|$ids"
+output="$(grep -rn -E "$names" "${shared[@]}" "$history"; changes_history "$REPO" -E "$names")"
 expect "no skill, nothing in the doc and nothing in the block names one app architecture's Kits, types or lint rules, or a device's id" \
   '[ -z "$output" ]'
+
+# Both checks read a Changes file's History entries, and only them: the bullets above, which go to the changelog,
+# may name a PR or a Kit. A checkout after a release has no Changes file, and nothing to read there
+mkdir -p "$TMP/checkout/Changes" "$TMP/released"
+printf -- '%s\n' 'Kind: patch' '' '- Names PR #1 and DesignKit, which go to the changelog.' '- Migration: none.' '' \
+  '## History' '' '- **2026-11-15**: names PR #2.' '- **2026-11-15**: names DesignKit.' > "$TMP/checkout/Changes/fix-a.md"
+output="$(changes_history "$TMP/checkout" -i -E "$values")"
+expect "the check of a project's values names a Changes file's History entry by its file and line, and no bullet above it" \
+  '[ "$output" = "$TMP/checkout/Changes/fix-a.md:8:- **2026-11-15**: names PR #2." ]'
+output="$(changes_history "$TMP/checkout" -E "$names")"
+expect "the check of one app architecture's names and a device's id names a Changes file's History entry the same way" \
+  '[ "$output" = "$TMP/checkout/Changes/fix-a.md:9:- **2026-11-15**: names DesignKit." ]'
+output="$(changes_history "$TMP/released" -E . 2>&1)"
+expect "a checkout with no Changes file adds nothing to either check" '[ -z "$output" ]'
 
 # No build names, which config.sh prints as the Apple commands use them: one app's scheme, configuration, test
 # scheme and Dev bundle id. And Project.swift only as Tuist's manifest, which a project without Tuist lacks
