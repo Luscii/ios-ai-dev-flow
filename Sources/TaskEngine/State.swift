@@ -200,6 +200,18 @@ public struct TaskState {
     needsAction.filter { $0["severity"].isIn("Critical", "High") }
   }
 
+  /// The design review's open findings, kept apart from the code review's, so no stage after S3 reads them
+  public var openDesignFindings: [JSON] {
+    json["designFindings"].elements.filter { $0["status"].string == "open" }
+  }
+
+  /// The open design findings that need a revision or the developer, as needsAction says of the code's
+  public var designNeedsAction: [JSON] {
+    openDesignFindings.filter {
+      $0["severity"].string != "Low" && $0["decision"]["kind"].isIn("accept", "reject") == false
+    }
+  }
+
   /// Each candidate reviewed after the first is a round of fixes, but one recorded again on the commit the review
   /// before it covered
   public var rounds: Int {
@@ -227,9 +239,13 @@ public struct TaskState {
     }
 
     let last = s3["review"] != .null ? s3 : s3["history"].elements.last ?? .null
+    let todo = designNeedsAction
     let revise =
-      last["review"]["outcome"] == "changes-required"
-      || (last["review"]["medium"].int ?? 0) > 0 && last["status"] != "completed"
+      last["review"]["findings"].bool == true
+      ? todo.contains { $0["severity"].isIn("Critical", "High") }
+        || todo.contains { $0["severity"].string == "Medium" } && last["status"] != "completed"
+      : last["review"]["outcome"] == "changes-required"
+        || (last["review"]["medium"].int ?? 0) > 0 && last["status"] != "completed"
     guard revise, designRounds >= 2 + json["grants"].elements.count(where: { $0["stage"] == "S3" }) else {
       return nil
     }
@@ -508,5 +524,47 @@ public struct TaskState {
     var stage = stages[index]
     change(&stage)
     json["stages"][index] = stage
+  }
+
+  // MARK: Internal
+
+  /// What the last review of the current design leaves to act on: the review, whether a Critical or High finding
+  /// blocks the design, and how many Medium ones wait on a revision or the developer. A review this version recorded
+  /// reads its findings as they stand, so a decision made after it counts; one an earlier version recorded, its
+  /// own outcome and count
+  var designVerdict: (review: JSON, blocked: Bool, medium: Int) {
+    let s3 = (try? stage("S3")) ?? .null
+    // S3 goes on from its own review, or from the one that sent this design back, whose findings the developer
+    // decides: after any other return, the design is reviewed again
+    let sent = json["designSentBack"]
+    let review =
+      s3["review"] != .null
+      ? s3["review"]
+      : s3["history"].elements.last {
+        sent != .null && $0["review"]["id"] == sent["review"] && $0["review"]["design"] == sent["design"]
+      }?["review"] ?? .null
+    // An earlier version's record is matched as its gate matched it, by the design's sha alone
+    let decided = review["findings"].bool == true
+    guard review != .null, review["sha"] == design["sha"], decided == false || review["design"] == design["version"]
+    else {
+      return (.null, false, 0)
+    }
+
+    if decided {
+      let todo = designNeedsAction
+      return (
+        review, todo.contains { $0["severity"].isIn("Critical", "High") },
+        todo.count(where: { $0["severity"].string == "Medium" }),
+      )
+    }
+    return (review, review["outcome"].string == "changes-required", review["medium"].int ?? 0)
+  }
+
+  /// Whether S2 may complete on the design a review sent back: the send-back is the last return, and the developer
+  /// has decided each finding that blocked it
+  var resolvedSendBack: Bool {
+    let sent = json["designSentBack"]
+    return sent != .null && sent["design"] == design["version"] && sent["sha"] == design["sha"]
+      && sent["findings"].elements.allSatisfy { id in designNeedsAction.contains { $0["id"] == id } == false }
   }
 }

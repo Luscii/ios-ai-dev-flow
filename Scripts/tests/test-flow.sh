@@ -147,9 +147,10 @@ code_answer() {
     \"ui\": {\"summary\": \"The UI\", \"findings\": []}, \"earlier\": ${3:-[]}, \"questions\": ${2:-[]}}"
 }
 
-# design_answer <findings>: the architecture review's answer the reviewers give
+# design_answer <findings> [earlier]: the architecture review's answer the reviewers give, with what became of the
+# earlier findings
 design_answer() {
-  fake answer "{\"summary\": \"The design\", \"findings\": $1, \"questions\": []}"
+  fake answer "{\"summary\": \"The design\", \"findings\": $1, \"earlier\": ${2:-[]}, \"questions\": []}"
 }
 
 # reset: no saved task, a clean worktree, and reviewers that accept a code review at once
@@ -399,7 +400,7 @@ says "task.sh design <file>"
 expect "S2 says how to hand the design to its review" test $? -eq 0
 printf '# Design\nA RaceGoal model.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
-design_answer "[$(finding High | jq -c 'del(.id, .route, .inScope)')]"
+design_answer "[$(finding High | jq -c 'del(.route, .inScope) | .id = ""')]"
 output="$(flow_from other)"
 status=$?
 expect "Opus 5.5 at high reviews the recorded design, and a High finding sends it back to the session at S2" \
@@ -408,7 +409,7 @@ grep -qxF "claude-opus-5-5" "$TMP/calls.log" && grep -qxF "high" "$TMP/calls.log
 expect "The design review runs on claude as Opus 5.5 at high" test $? -eq 0
 printf '# Design\nA RaceGoal model, sorted on load.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
-design_answer "[]"
+design_answer "[]" '[{"id": "F1", "status": "fixed", "note": "It sorts on load"}]'
 output="$(flow_from other)"
 status=$?
 expect "The revised design is rechecked in the same reviewer session, and S4 waits on the developer's approval" \
@@ -433,6 +434,22 @@ expect "Opus 5.5 at high reviews the GPT session's candidate, and the first PR i
   -a -n "$(grep -F "Open the PR" <<< "$output")"
 expect "No stage the GPT session owns changed its model or effort" \
   test "$(state '[.stages[] | select(.owner == "session" and .by) | "\(.by.model) \(.by.effort)"] | unique | join(",")')" = "gpt-6.1-sol high"
+
+# A High finding the developer rejects lets the design go on as it is: S2 and S3 complete on it, with no new review
+reset
+flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+task classify design --risk contracts --reason "A new race goal service" > /dev/null
+printf '# Design\nA RaceGoal service.\n' > "$TMP/design.md"
+task design "$TMP/design.md" > /dev/null
+design_answer "[$(finding High | jq -c 'del(.route, .inScope) | .id = ""')]"
+flow_from other > /dev/null
+task decide F1 reject --reason "The developer: the service already keeps one per race" > /dev/null
+: > "$TMP/calls.log"
+output="$(flow_from other)"
+status=$?
+expect "A rejected High finding lets S2 and S3 complete on the same design, with no new review" test "$status" -eq 0 \
+  -a "$(state '.stages[2].status')" = "completed" -a "$(state '.stages[3].status')" = "active" -a ! -s "$TMP/calls.log" \
+  -a "$(state '.designs | length')" = "1" -a "$(state '.reviews[0].runs | length')" = "1"
 
 # A fix that changes the design goes back to the session at S2, and waits for the revised design rather than
 # handing the one S3 accepted to review again
@@ -1215,7 +1232,7 @@ flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$
 task classify design --risk schema --reason "A new race goal model" > /dev/null
 printf '# Design\nA RaceGoal model.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
-design_answer "[$(finding Medium | jq -c 'del(.id, .route, .inScope)')]"
+design_answer "[$(finding Medium | jq -c 'del(.route, .inScope) | .id = ""')]"
 output="$(flow_from other)"
 status=$?
 expect "Medium findings at S3 are the session's turn, and record no wait on the developer" test "$status" -eq 0 \
@@ -1223,12 +1240,13 @@ expect "Medium findings at S3 are the session's turn, and record no wait on the 
 says "Review 1 run 1: answered. It accepted design v1, with Medium findings. Its answer:" \
   && says "Next: S3 Independent architecture review · session" \
   && [ "$(grep -c "task.sh back S2" <<< "$output")" = "1" ] \
-  && says "Review 1 has Medium findings. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>. Then run flow.sh again."
+  && says "Review 1 has Medium findings, F1. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh decide <id> accept --reason <what the developer decided>. Then run flow.sh again."
 expect "The review's line gives its outcome, and only the next step what to do: revising the design first, the developer second" test $? -eq 0
 task back S2 --reason "F1 needs the sort on load" > /dev/null
 printf '# Design\nA RaceGoal model, sorted on load.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
-design_answer "[$(finding Medium | jq -c 'del(.id, .route, .inScope)')]"
+design_answer "[$(finding Medium | jq -c 'del(.route, .inScope) | .id = "F1"')]" \
+  '[{"id": "F1", "status": "remains", "note": "It sorts on load, not on save"}]'
 output="$(flow_from other)"
 status=$?
 expect "A revised design is reviewed again, still with no wait" test "$status" -eq 0 \
@@ -1238,8 +1256,8 @@ expect "The recheck says so too" test $? -eq 0
 grep -qF "Critical and High send the design back, Medium needs a fix or the developer's decision" "$TMP/calls.log"
 expect "The reviewer's prompt says a Medium finding needs a fix or the developer's decision" test $? -eq 0
 task wait start --reason "Does the developer accept F1's risk?" > /dev/null
-task stage S3 completed --reason "The developer accepts F1's risk" > /dev/null
-expect "S3 completed with the developer's decision ends the wait the session recorded before asking" \
+task decide F1 accept --reason "The developer accepts F1's risk" > /dev/null
+expect "The developer's decision on the design's finding ends the wait the session recorded before asking" \
   test "$(state '.waiting')" = "null" \
   -a "$(state '[.events[] | select(.event == "wait") | .status] | join(",")')" = "start,end"
 

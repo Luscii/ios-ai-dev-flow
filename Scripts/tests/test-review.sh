@@ -140,10 +140,11 @@ fake() {
   printf '%s\n' "$2" > "$TMP/fake/$1"
 }
 
-# finding <severity> [evidence]: one finding of a review result, as an architecture review gives it
+# finding <severity> [evidence] [id]: one finding of a review result, as an architecture review gives it, new unless it
+# has an id
 finding() {
-  echo "{\"severity\": \"$1\", \"location\": \"RaceScreen.swift:1\", \"evidence\": \"${2:-The struct is empty}\",
-    \"expected\": \"The screen shows the race\", \"remedy\": \"Add its body\"}"
+  echo "{\"id\": \"${3:-}\", \"severity\": \"$1\", \"location\": \"RaceScreen.swift:1\",
+    \"evidence\": \"${2:-The struct is empty}\", \"expected\": \"The screen shows the race\", \"remedy\": \"Add its body\"}"
 }
 
 # code_finding <severity> [evidence] [id]: one finding of a code review result, new unless it has an id
@@ -262,9 +263,9 @@ at_s3() {
   task stage S3 active > /dev/null
 }
 
-# verdict <findings> [questions]: the architecture result the reviewers answer with
+# verdict <findings> [questions] [earlier]: the architecture result the reviewers answer with
 verdict() {
-  fake answer "{\"summary\": \"The design\", \"findings\": $1, \"questions\": ${2:-[]}}"
+  fake answer "{\"summary\": \"The design\", \"findings\": $1, \"earlier\": ${3:-[]}, \"questions\": ${2:-[]}}"
 }
 
 calls() {
@@ -472,8 +473,8 @@ expect "It's told to ask the developer which remedy too" \
 expect "The architecture prompt carries the S2 checklist itself" grep -qF "Check that it answers the S2 checklist: the isolation contract of each actor or @MainActor type (what it hides from synchronous callers, and what crosses its boundary); the lifetime of every piece of state" "$TMP/calls.log"
 output="$(review_from other resume 1)"
 expect "Resuming a claude review resumes its session" test "$(grep -A1 -xF -- --resume "$TMP/calls.log" | tail -1)" = "$SESSION_ID"
-# Only the recheck's own findings decide S3, so one that only says a High finding remains would pass the design
-expect "An architecture recheck lists again, as findings, the earlier ones it leaves unresolved" grep -qF "list again as findings the earlier ones it leaves unresolved, since only this answer's findings count, and any new ones" "$TMP/calls.log"
+# A design's findings keep their ids, so a recheck says of each earlier one whether it's fixed, as a code recheck does
+expect "An architecture recheck says of each earlier finding whether it's fixed, and lists each that remains" grep -qF "say in earlier which of the earlier findings the handoff lists are fixed and which remain, list each that remains under its id, and report any new ones" "$TMP/calls.log"
 
 # A claude run that fails before reaching the model, as on an expired login, leaves no session to resume
 reset gpt-6.1-sol high
@@ -507,7 +508,7 @@ expect "An architecture review needs the ticket and decisions" test "$status" -e
   -a "$(state '.reviews // [] | length')" = "0"
 
 # A High finding sends the design back to S2, where the same design can't be sent again
-verdict '[{"severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
+verdict '[{"id": "", "severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
   "expected": "A lightweight migration from 1.3.0", "remedy": "Add Schema_1_4_0 and its stage"}]'
 output="$(review_from claude architecture --context "$TMP/ticket.md")"
 status=$?
@@ -520,7 +521,7 @@ expect "A blocking finding returns the task to S2" test "$status" -eq 0 \
   -a "$(state '[.stages[1:4][] | .status] | join(" ")')" = "active pending pending" \
   -a "$(state '.stages[2].history[-1].review | "\(.outcome) \(.design)"')" = "changes-required 1" \
   -a -n "$(grep -F "sent design v1 back with blocking findings, so the task is at S2 again." <<< "$output")" \
-  -a -n "$(grep -xF -- "- High, at Storage: RaceGoal has no migration stage. Expected: A lightweight migration from 1.3.0. Remedy: Add Schema_1_4_0 and its stage." <<< "$output")" \
+  -a -n "$(grep -xF -- "- F1 High, at Storage: RaceGoal has no migration stage. Expected: A lightweight migration from 1.3.0. Remedy: Add Schema_1_4_0 and its stage." <<< "$output")" \
   -a -z "$(grep -F '"remedy"' <<< "$output")"
 task stage S2 blocked --reason "Waiting" > /dev/null
 output="$(task stage S3 active)"
@@ -542,8 +543,9 @@ output="$(task stage S4 active)"
 status=$?
 expect "S4 waits for the revised design's review" test "$status" -eq 1
 task stage S3 active > /dev/null
-verdict '[{"severity": "Low", "location": "Storage", "evidence": "No index on raceID",
-  "expected": "Fetches by race are indexed", "remedy": "Add #Index on raceID"}]'
+verdict '[{"id": "", "severity": "Low", "location": "Storage", "evidence": "No index on raceID",
+  "expected": "Fetches by race are indexed", "remedy": "Add #Index on raceID"}]' '[]' \
+  '[{"id": "F1", "status": "fixed", "note": "Schema_1_4_0 and its stage"}]'
 output="$(review_from claude resume 1)"
 status=$?
 called "resume" && called "thread-7" && grep -qF -- "- The design to review, version 3:" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
@@ -605,7 +607,7 @@ expect "An edited copy of the design isn't reviewed" test "$status" -eq 1 -a ! -
 # A blocking finding sends the design back even when the reviewer also has questions, which block S2
 reset claude-opus-5-5 high
 at_s3
-verdict '[{"severity": "Critical", "location": "Storage", "evidence": "Goals are deleted on migration",
+verdict '[{"id": "", "severity": "Critical", "location": "Storage", "evidence": "Goals are deleted on migration",
   "expected": "Goals survive", "remedy": "Keep the goals table"}]' '["Should old goals convert to race goals?"]'
 output="$(review_from claude architecture --context "$TMP/ticket.md")"
 status=$?
@@ -621,11 +623,31 @@ printf '# Design\nA RaceGoal model, with Schema_1_4_0 and its migration stage.\n
 task design "$TMP/design.md" > /dev/null
 task stage S2 completed > /dev/null
 task stage S3 active > /dev/null
-verdict '[]'
+verdict '[]' '[]' '[{"id": "F1", "status": "fixed", "note": "The goals table stays"}]'
 review_from claude resume 1 > /dev/null
 expect "The revised design's review lists the developer's answer, with the question it answers" grep -qxF -- \
   "- Review 1 asked the developer: Should old goals convert to race goals? The developer answered: No, old goals stay time goals" \
   "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
+
+# A design review started afresh after a send-back is handed the open design findings, and its answer that leaves one
+# out is refused, as a code review's is
+reset claude-opus-5-5 high
+at_s3
+verdict "[$(finding High "One cache for every race")]"
+review_from claude architecture --context "$TMP/ticket.md" > /dev/null
+printf '# Design\nA cache per race.\n' > "$TMP/design.md"
+task design "$TMP/design.md" > /dev/null
+task stage S2 completed > /dev/null
+task stage S3 active > /dev/null
+verdict '[]'
+output="$(review_from claude architecture --context "$TMP/ticket.md")"
+status=$?
+grep -qxF -- "- Earlier finding F1, High (design), at RaceScreen.swift:1: One cache for every race" \
+  "$REPO/.dev/tasks/chore-race-screen/reviews/2/handoff.md" \
+  && grep -qF "In earlier, say of each earlier finding the handoff lists whether it's fixed or remains" "$TMP/calls.log"
+expect "A new design review is handed the open design findings, and told to say what became of each" test $? -eq 0
+expect "Its answer that leaves one out is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "Its answer accounts for earlier findings [], not [F1]: each is fixed or remains" <<< "$output")"
 
 # A Claude shell can't review a GPT-owned task: Claude would be reviewing as its own family
 reset gpt-6.1-sol high
@@ -1096,8 +1118,9 @@ expect "review.sh is refused while another runner holds the worktree's lock" tes
 # S3 counts its rounds as S7 does: a design sent back after two revisions stops at S2 for the developer, with exit 2
 reset claude-opus-5-5 high
 at_s3
-verdict '[{"severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
+high='[{"id": "", "severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
   "expected": "A lightweight migration from 1.3.0", "remedy": "Add Schema_1_4_0 and its stage"}]'
+verdict "$high"
 for version in 1 2 3; do
   if [ "$version" -eq 1 ]; then
     output="$(review_from claude architecture --context "$TMP/ticket.md")"
@@ -1106,6 +1129,8 @@ for version in 1 2 3; do
     task design "$TMP/design.md" > /dev/null
     task stage S2 completed > /dev/null
     task stage S3 active > /dev/null
+    # Each revision fixes the last one's High finding, and has one of its own
+    verdict "$high" '[]' "[{\"id\": \"F$((version - 1))\", \"status\": \"fixed\", \"note\": \"Revised\"}]"
     output="$(review_from claude resume 1)"
   fi
   status=$?

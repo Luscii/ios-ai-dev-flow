@@ -54,9 +54,12 @@ extension TaskState {
       let sentBack = try stage("S3")["history"].elements.contains {
         $0["review"]["sha"] == design["sha"] && $0["review"]["outcome"].string == "changes-required"
       }
-      if sentBack {
+      // A design sent back goes on as it is only on the developer's decision on each finding that blocked it
+      if sentBack, resolvedSendBack == false {
+        let sent = json["designSentBack"]
+        let decidable = sent["design"] == design["version"] && sent["sha"] == design["sha"]
         throw TaskError(
-          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: task.sh design <file>"
+          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: task.sh design <file>\(decidable ? ". Or the developer rejects each finding that blocked it: task.sh decide <id> reject --reason <what the developer decided>" : "")"
         )
       }
 
@@ -67,13 +70,23 @@ extension TaskState {
       }
       if status == "completed" {
         try currentDesign(sha: designSha)
-        let review = try stage("S3")["review"]
-        if review["sha"] != design["sha"] || review["outcome"].string != "accepted" {
+        let verdict = designVerdict
+        let review = verdict.review
+        let decided = review["findings"].bool == true
+        if review == .null || verdict.blocked || review["outcome"] == "needs-input"
+          || decided == false && review["outcome"] != "accepted"
+        {
           throw TaskError(
             "No architecture review accepted design v\(design["version"].int ?? 0). Have it reviewed: review.sh architecture"
           )
         }
-        if (review["medium"].int ?? 0) > 0, reason.isEmpty {
+        if decided, verdict.medium > 0 {
+          throw TaskError(
+            "Review \(review["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <what the developer decided>"
+          )
+        }
+        // A review an earlier version recorded has no findings to decide, so its Medium ones take the reason
+        if decided == false, verdict.medium > 0, reason.isEmpty {
           throw TaskError(
             "Review \(review["id"].int ?? 0) has Medium findings. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision: task.sh stage S3 completed --reason <what the developer decided>"
           )

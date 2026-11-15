@@ -14,7 +14,10 @@ If something is unclear, stop and name what's confusing.
 **2. Simplicity first.** Minimum code that solves the problem, nothing speculative.
 No features beyond what was asked, no abstractions for single-use code, no
 unrequested flexibility, no error handling for impossible scenarios. If 200 lines
-could be 50, rewrite it.
+could be 50, rewrite it. A fix prefers removing a special case to adding one, even
+at more lines within the size limit: an escape, a mode, a cap, an exception, or a
+branch where dev-flow and a project differ. Defects sit where two such rules meet,
+so a fix that must add one says what it meets.
 
 **3. Surgical changes.** Touch only what you must. Don't "improve" adjacent code,
 comments, or formatting; don't refactor what isn't broken; match existing style

@@ -168,6 +168,10 @@ extension TaskState {
           "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <what the developer decided>",
         )
       }
+      // A design sent back goes on as it is once the developer decided each finding that blocked it
+      if design != .null, design["sha"].string == designSha, resolvedSendBack {
+        return step("S2", "complete")
+      }
       // S2 hands its design to review once one is recorded after S2 last became active, so a design sent back,
       // or one a fix returns to, waits for its revision
       let events = json["events"].elements
@@ -189,17 +193,37 @@ extension TaskState {
       )
 
     case "S3":
-      let record = try stage("S3")["review"]
+      let verdict = designVerdict
+      let record = verdict.review
       if design["sha"].string != designSha {
         return turn(
           "session", "S3",
           "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded. Record it again from S2: task.sh back S2 --reason <why>",
         )
       }
-      if record["sha"] != design["sha"] || record["outcome"].string == "needs-input" {
+      if record == .null || record["outcome"].string == "needs-input" {
         return review("S3", "architecture")
       }
-      if (record["medium"].int ?? 0) > 0 {
+      // Past the rounds the developer allows, a Medium finding is theirs too: another round, or their decision, on
+      // each finding of a review this version recorded, or on the risk of one an earlier version did
+      let decided = record["findings"].bool == true
+      if verdict.medium > 0, let cap = designCap {
+        let decision =
+          decided
+          ? "their decision on each finding, task.sh decide <id> <accept|reject> --reason <what the developer decided>"
+          : "their acceptance of the risk, task.sh stage S3 completed --reason <what the developer decided>"
+        return turn(
+          "developer", "S3",
+          "\(cap). Ask the developer: another round, task.sh decide round --reason <what the developer decided>, or \(decision)",
+        )
+      }
+      if verdict.medium > 0, decided {
+        return turn(
+          "session", "S3",
+          "Review \(record["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh decide <id> accept --reason <what the developer decided>",
+        )
+      }
+      if verdict.medium > 0 {
         return turn(
           "session", "S3",
           "Review \(record["id"].int ?? 0) has Medium findings. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>",

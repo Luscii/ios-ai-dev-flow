@@ -1532,7 +1532,7 @@ struct AuditFixTests {
         "Review 1 run 1 isn't the architecture review running on design v2, so its answer isn't recorded: the review runs again on that design"
       )
     ) {
-      try state.recordArchitectureReview(reviewID: 1, run: 1, design: first, outcome: "accepted", medium: 0)
+      try state.recordArchitectureReview(reviewID: 1, run: 1, design: first, answer: RoundsTests.answer([]))
     }
   }
 
@@ -1968,6 +1968,11 @@ struct RoundsTests {
     )
   }
 
+  /// What's next while the design file still says what `designSha` names
+  static func next(_ state: TaskState, designSha: String) throws -> JSON {
+    try state.next(designSha: designSha, head: "abc1234def", tree: "tree", coverageGiven: false, changed: [])
+  }
+
   /// A design task whose architecture review sent back each of its first `times` designs, so S2 is active again
   static func sentBack(_ times: Int) throws -> TaskState {
     var state = try started()
@@ -1975,13 +1980,35 @@ struct RoundsTests {
     for version in 1...times {
       _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v\(version).md", sha: "d\(version)")
       try Self.review(&state, version, outcome: "changes-required", medium: 0)
-      try state.back(to: "S2", reason: "Review \(version) sent design v\(version) back", fixes: [], by: "")
     }
     return state
   }
 
-  /// The design recorded last, handed to S3 and reviewed by review `id`
+  /// A design review's answer: its findings, and what became of the earlier ones
+  static func answer(_ findings: [JSON], earlier: [JSON] = [], questions: [JSON] = []) -> JSON {
+    ["summary": "The design", "findings": .array(findings), "earlier": .array(earlier), "questions": .array(questions)]
+  }
+
+  /// A design finding of the severity given, new unless it names an earlier one's id
+  static func finding(_ severity: String, id: String = "") -> JSON {
+    [
+      "id": .string(id), "severity": .string(severity), "location": "design.md:1",
+      "evidence": "It shares one cache across races", "expected": "Each race has its own", "remedy": "Split it",
+    ]
+  }
+
+  /// The design recorded last, handed to S3 and reviewed by review `id`: a High finding sends it back, as the engine
+  /// then does, and `medium` Medium ones go with one it accepts. Every earlier finding is fixed
   static func review(_ state: inout TaskState, _ id: Int, outcome: String, medium: Int) throws {
+    let findings =
+      (outcome == "changes-required" ? [finding("High")] : []) + Array(repeating: finding("Medium"), count: medium)
+    let earlier = state.openDesignFindings.map { ["id": $0["id"], "status": "fixed", "note": "Revised"] as JSON }
+    try Self.review(&state, id, answer: answer(findings, earlier: earlier))
+  }
+
+  /// The design recorded last, handed to S3 and reviewed by review `id` with the answer given, whose outcome it returns
+  @discardableResult
+  static func review(_ state: inout TaskState, _ id: Int, answer: JSON) throws -> String {
     for (stage, status) in [("S2", "completed"), ("S3", "active")] {
       try state.setStage(
         stage, status, reason: "", designSha: "d\(id)", detected: [], head: "abc1234def", material: [],
@@ -1992,7 +2019,7 @@ struct RoundsTests {
       reviewID: id, run: 1, candidate: "", design: state.design, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
       log: "/tmp/run-1.log", coverage: .null,
     )
-    try state.recordArchitectureReview(reviewID: id, run: 1, design: state.design, outcome: outcome, medium: medium)
+    return try state.recordArchitectureReview(reviewID: id, run: 1, design: state.design, answer: answer)
   }
 
   /// A routine task at S7 whose review 1 still finds F1, High, on candidate 3, after two rounds of fixes
@@ -2055,16 +2082,167 @@ struct RoundsTests {
     #expect(try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v4.md", sha: "d4") == 4)
   }
 
-  @Test func `a design revised for its medium findings counts its round, and s 3 completed over them none`() throws {
+  @Test func `at s 3's cap with only medium findings, the developer decides before any revision`() throws {
     var state = try Self.sentBack(2)
     _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v3.md", sha: "d3")
     try Self.review(&state, 3, outcome: "accepted", medium: 1)
-    #expect(state.designCap == "Design v3 still needs a revision after 2 rounds, the most without the developer")
-    try state.setStage(
-      "S3", "completed", reason: "The developer accepts the Medium one", designSha: "d3", detected: [],
-      head: "abc1234def", material: [],
+    let cap = "Design v3 still needs a revision after 2 rounds, the most without the developer"
+    #expect(state.designCap == cap)
+    let stop = try state.next(designSha: "d3", head: "abc1234def", tree: "tree", coverageGiven: false, changed: [])
+    #expect(stop["actor"] == "developer" && stop["stage"] == "S3")
+    #expect(
+      stop["say"]
+        == .string(
+          "\(cap). Ask the developer: another round, task.sh decide round --reason <what the developer decided>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <what the developer decided>"
+        )
     )
+    // Its Medium one takes their decision, not a reason on S3's completion
+    #expect(
+      throws: TaskError(
+        "Review 3 has Medium findings, F3. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <what the developer decided>"
+      )
+    ) {
+      try state.setStage(
+        "S3", "completed", reason: "The developer accepts the Medium one", designSha: "d3", detected: [],
+        head: "abc1234def", material: [],
+      )
+    }
+    try state.decide("F3", kind: "accept", reason: "The developer accepts the Medium one")
     #expect(state.designCap == nil)
+    try state.setStage("S3", "completed", reason: "", designSha: "d3", detected: [], head: "abc1234def", material: [])
+    #expect(state.stageStatus("S3") == "completed")
+  }
+
+  @Test func `at s 3's cap, a review an earlier version recorded with medium findings stops for the developer too`()
+    throws
+  {
+    var state = try started()
+    try state.classify(as: "design", risks: ["sync"], reason: "A design", detected: [])
+    for version in 1...3 {
+      _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v\(version).md", sha: "d\(version)")
+    }
+    for (stage, status) in [("S2", "completed"), ("S3", "active")] {
+      try state.setStage(stage, status, reason: "", designSha: "d3", detected: [], head: "abc1234def", material: [])
+    }
+    // Two designs sent back and a third accepted with a Medium finding, as an earlier version recorded them
+    let s3 = try state.position("S3")
+    state.json["stages"][s3]["history"] = .array(
+      [1, 2].map { version in
+        [
+          "status": "active", "invalidated": "Architecture review 1 sent it back",
+          "review": [
+            "id": 1, "run": .int(version), "design": .int(version), "sha": .string("d\(version)"),
+            "outcome": "changes-required", "medium": 0,
+          ],
+        ]
+      }
+    )
+    state.json["stages"][s3]["review"] = [
+      "id": 1, "run": 3, "design": 3, "sha": "d3", "outcome": "accepted", "medium": 1,
+    ]
+    let cap = "Design v3 still needs a revision after 2 rounds, the most without the developer"
+    #expect(state.designCap == cap)
+    #expect(
+      try Self.next(state, designSha: "d3") == [
+        "actor": "developer", "stage": "S3",
+        "say": .string(
+          "\(cap). Ask the developer: another round, task.sh decide round --reason <what the developer decided>, or their acceptance of the risk, task.sh stage S3 completed --reason <what the developer decided>"
+        ),
+      ]
+    )
+  }
+
+  @Test func `a design's findings keep their ids across rechecks, from the count both reviews share`() throws {
+    var state = try Self.sentBack(1)
+    state.json["findings"] = [["id": "F2", "status": "fixed", "part": "code"]]
+    #expect(state.openDesignFindings.map(\.["id"]) == ["F1"])
+    _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v2.md", sha: "d2")
+    let outcome = try Self.review(
+      &state, 2,
+      answer: Self.answer(
+        [Self.finding("Medium", id: "F1"), Self.finding("Low")],
+        earlier: [["id": "F1", "status": "remains", "note": "Still one cache"]],
+      ),
+    )
+    #expect(outcome == "accepted")
+    #expect(state.json["designFindings"].elements.map(\.["id"]) == ["F1", "F3"])
+    #expect(state.json["designFindings"][0]["severity"] == "Medium" && state.json["designFindings"][0]["seen"] == 2)
+    #expect(state.json["designFindings"][0]["notes"].elements.last?["status"] == "remains")
+    #expect(try state.stage("S3")["review"]["medium"] == 1)
+    #expect(try state.stage("S3")["review"]["findings"] == true)
+  }
+
+  @Test func `an answer that loses an open design finding is refused, and leaves the record as it was`() throws {
+    var state = try Self.sentBack(1)
+    _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v2.md", sha: "d2")
+    for (stage, status) in [("S2", "completed"), ("S3", "active")] {
+      try state.setStage(stage, status, reason: "", designSha: "d2", detected: [], head: "abc1234def", material: [])
+    }
+    state.startReview(id: 2, type: "architecture", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    state.startRun(
+      reviewID: 2, run: 1, candidate: "", design: state.design, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
+      log: "/tmp/run-1.log", coverage: .null,
+    )
+    let before = state.json
+    #expect(throws: TaskError("Its answer accounts for earlier findings [], not [F1]: each is fixed or remains")) {
+      try state.recordArchitectureReview(reviewID: 2, run: 1, design: state.design, answer: Self.answer([]))
+    }
+    #expect(state.json == before)
+  }
+
+  @Test func `a high the developer rejects lets s 2 and s 3 complete on the same design, with no new review`() throws {
+    var state = try Self.sentBack(1)
+    #expect(state.json["designSentBack"]["findings"] == ["F1"])
+    #expect(state.stageStatus("S2") == "active")
+    #expect(
+      throws: TaskError(
+        "Review sent design v1 back. Revise it, and record it again: task.sh design <file>. Or the developer rejects each finding that blocked it: task.sh decide <id> reject --reason <what the developer decided>"
+      )
+    ) {
+      try state.setStage(
+        "S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      )
+    }
+    #expect(
+      throws: TaskError(
+        "F1 is the design review's, which goes beyond the ticket only as its question to the developer. Record their decision on it: task.sh decide F1 <accept|reject> --reason <what the developer decided>"
+      )
+    ) {
+      try state.decide("F1", kind: "extend", reason: "Fix it here")
+    }
+    try state.decide("F1", kind: "reject", reason: "The cache is per race already")
+    #expect(try Self.next(state, designSha: "d1") == ["actor": "flow", "stage": "S2", "step": "complete"])
+    try state.setStage("S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+    try state.setStage("S3", "active", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+    #expect(try Self.next(state, designSha: "d1") == ["actor": "flow", "stage": "S3", "step": "complete"])
+    try state.setStage("S3", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+    #expect(try state.stage("S3")["review"]["id"] == 1 && state.reviews.count == 1)
+  }
+
+  @Test func `any other return leaves a design to be recorded and reviewed again`() throws {
+    // The developer's rejection after another return doesn't bring the sent-back design back
+    var sent = try Self.sentBack(1)
+    try sent.back(to: "S1", reason: "The ticket's scope changed", fixes: [], by: "")
+    try sent.classify(as: "design", risks: ["sync"], reason: "A design", detected: [])
+    try sent.decide("F1", kind: "reject", reason: "The cache is per race already")
+    #expect(try Self.next(sent, designSha: "d1")["actor"] == "session")
+    #expect(throws: TaskError("Review sent design v1 back. Revise it, and record it again: task.sh design <file>")) {
+      try sent.setStage("S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+    }
+    // A design S3 accepted, returned to for a code finding that changes it, is reviewed again
+    var accepted = try started()
+    try accepted.classify(as: "design", risks: ["sync"], reason: "A design", detected: [])
+    _ = try accepted.recordDesign(file: "/tmp/design.md", copy: "/tmp/v1.md", sha: "d1")
+    try Self.review(&accepted, 1, outcome: "accepted", medium: 0)
+    for (stage, status) in [("S3", "completed"), ("S4", "active")] {
+      try accepted.setStage(stage, status, reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+    }
+    try accepted.back(to: "S2", reason: "F1 changes the design", fixes: [], by: "")
+    #expect(try Self.next(accepted, designSha: "d1")["actor"] == "session")
+    for (stage, status) in [("S2", "completed"), ("S3", "active")] {
+      try accepted.setStage(stage, status, reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+    }
+    #expect(try Self.next(accepted, designSha: "d1")["step"] == "review")
   }
 
   @Test func `s 7's cap names both decisions, and lifts once nothing is over it`() throws {

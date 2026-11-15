@@ -80,10 +80,10 @@ extension TaskState {
     }
   }
 
-  /// The architecture review's result on S3: which design it reviewed, and its outcome
-  public mutating func recordArchitectureReview(reviewID: Int, run: Int, design: JSON, outcome: String, medium: Int)
-    throws
-  {
+  /// Records an architecture review's answer on S3, with its findings, which keep their ids across rechecks as a code
+  /// review's do, and returns its outcome: changes-required while a Critical or High one needs action, which returns
+  /// the task to S2; needs-input while the answer asks the developer; and accepted otherwise
+  public mutating func recordArchitectureReview(reviewID: Int, run: Int, design: JSON, answer: JSON) throws -> String {
     let s3 = try position("S3")
     // Only while S3 is active: a return to S2 during the review leaves it
     guard stages[s3]["status"] == "active" else {
@@ -103,12 +103,32 @@ extension TaskState {
       )
     }
 
+    try merge(
+      answer, into: "designFindings", parts: ["design"], reviewID: reviewID, run: run, unit: design["version"],
+      fixing: [],
+    )
+    let todo = designNeedsAction
+    let blocking = todo.filter { $0["severity"].isIn("Critical", "High") }
+    let outcome =
+      blocking.isEmpty ? (answer["questions"].elements.isEmpty ? "accepted" : "needs-input") : "changes-required"
     update(stage: s3) { stage in
       stage["review"] = [
         "id": .int(reviewID), "run": .int(run), "design": design["version"], "sha": design["sha"],
-        "outcome": .string(outcome), "medium": .int(medium),
+        "outcome": .string(outcome), "medium": .int(todo.count(where: { $0["severity"].string == "Medium" })),
+        "findings": true,
       ]
     }
+    // The send-back is the one return after which S2 completes on the same design, once the developer decides each
+    // finding that blocked it
+    if outcome == "changes-required" {
+      let version = "design v\(design["version"].int ?? 0)"
+      try back(to: "S2", reason: "Architecture review \(reviewID) sent \(version) back", fixes: [], by: "")
+      json["designSentBack"] = [
+        "review": .int(reviewID), "design": design["version"], "sha": design["sha"],
+        "findings": .array(blocking.map { $0["id"] }),
+      ]
+    }
+    return outcome
   }
 
   /// The ticket note the task started with: its path, "" for a chore with none, or nil for a task started

@@ -108,7 +108,12 @@ extension TaskState {
     if findings.isEmpty == false {
       lines.append("Findings, after \(rounds) of \(allowedRounds) rounds of fixes:")
     }
-    for finding in findings {
+    // The design review's follow the code's, under their own rounds, which are revisions
+    let revisions = 2 + json["grants"].elements.count(where: { $0["stage"] == "S3" })
+    for (index, finding) in (findings + json["designFindings"].elements).enumerated() {
+      if index == findings.count {
+        lines.append("Design findings, after \(designRounds) of \(revisions) rounds of revisions:")
+      }
       var line =
         "  \(finding["id"].string ?? "") \(finding["severity"].string ?? "") \(finding["part"].string ?? "") · \(finding["location"].string ?? "") · "
       if finding["status"].string == "fixed" {
