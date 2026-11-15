@@ -47,7 +47,7 @@ public struct RunLog: Equatable {
       .filter { $0.isEmpty == false }
       .joined(separator: " ")
     guard line.isEmpty == false else {
-      throw TaskError("Say what broke or needed a workaround: note \"<what happened>\"")
+      throw TaskError("Say what broke or needed a workaround: task.sh note \"<what happened>\"")
     }
 
     return ["kind": "note", "text": .string(line), "stage": .string(stage), "at": .string(at)]
@@ -71,7 +71,7 @@ public struct RunLog: Equatable {
     }
     if logged.isEmpty == nothing.isEmpty {
       throw TaskError(
-        "Record the tickets the run's review logged, or that it logged none and what it looked at: run-review --logged <note>, once for each note, or run-review --nothing-to-log --reason <what it looked at>"
+        "Record the tickets the run's review logged, or that it logged none and what it looked at: task.sh run-review --logged <note>, once for each note, or task.sh run-review --nothing-to-log --reason <what it looked at>"
       )
     }
 
@@ -149,6 +149,21 @@ extension TaskState {
         add(event["at"], "Back to S4\(event["by"] == "developer" ? ", as the developer asked" : ""): \(reason)")
       } else if event["event"] == "classify", unchanged.isEmpty == false {
         add(event["at"], "Classified with --logic-unchanged \(unchanged.joined(separator: ", ")): \(reason)")
+      } else if event["event"] == "ticket-stop" {
+        add(
+          event["at"],
+          "flow.sh stopped at \(event["stage"].string ?? ""): the ticket's note changed (\(event["diff"].string ?? ""))",
+        )
+      } else if event["event"] == "ticket" {
+        add(
+          event["at"],
+          "The ticket's note changed, taken at \(event["stage"].string ?? "") by \(event["by"].string ?? ""): \(reason) (\(event["diff"].string ?? ""))",
+        )
+      } else if event["event"] == "ticket-move" {
+        add(
+          event["at"],
+          "The ticket's note moved from \(event["from"].string ?? "") to \(event["to"].string ?? ""): \(reason)",
+        )
       }
     }
     // Each of S4's escapes once: the flow's own return to S4 completes it again with the reason that still covers it
@@ -165,6 +180,15 @@ extension TaskState {
       for escape in escapes where found.contains(where: { $0.what == escape }) == false {
         add(result["at"], escape)
       }
+    }
+    // S3 completed over its review's Medium findings, and S7 skipped, each on a reason
+    for result in (try? stage("S3")).map({ $0["history"].elements + [$0] }) ?? []
+    where result["status"] == "completed" && (result["review"]["medium"].int ?? 0) > 0 {
+      let review = "review \(result["review"]["id"].int ?? 0)'s Medium findings"
+      add(result["at"], "S3 completed over \(review) with --reason: \(result["reason"].string ?? "")")
+    }
+    for result in (try? stage("S7")).map({ $0["history"].elements + [$0] }) ?? [] where result["status"] == "skipped" {
+      add(result["at"], "S7 skipped: \(result["reason"].string ?? "")")
     }
     if let none = json["hook"]["none"].string {
       add(json["created"], "Started with --no-hook: \(none)")

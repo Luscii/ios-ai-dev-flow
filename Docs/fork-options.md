@@ -105,7 +105,7 @@ The agents' hook, for both families, also denies:
 - `gh pr ready`, `gh pr comment`, `gh pr review` in any form, and `gh issue comment`.
 - Any `gh api` call but a plain read: one with a method, a field or an input option, and every GraphQL call, reads included.
 
-An agent reads a PR with `gh pr view` and plain `gh api` GETs. The option is the main checkout's: a worktree whose own config leaves it out or turns it off doesn't loosen it.
+An agent reads a PR with `gh pr view` and plain `gh api` GETs. The option is the main checkout's: a worktree whose own config leaves it out or turns it off doesn't loosen it. A step `approved.sh` runs on the developer's yes, such as a change of the repository's settings, is theirs rather than an agent's trace: the hook reads an `approved.sh` call only up to the script, as upstream's does, and `approved.sh` runs no comment, review or ready mark.
 
 ## Running as a private layer
 
@@ -197,10 +197,10 @@ A sync goes through the flow like a ticket, with these steps in order:
 5. **Classify it as design**, with the risks the changes show: `task.sh classify routine` refuses and names them, as it did with `config`, `contracts` and `modules` for 3.7.0. Upstream brings real logic, so `--logic-unchanged` doesn't fit.
 6. **Design it (S2–S3)**: the design is the merge's conflict resolutions, and the architecture review checks them.
 7. **Commit the merge (S4)**: `git commit` makes the merge commit, with the fork's `main` and the release as its parents. A test for a resolution goes in the same commit or after it.
-8. **Have the developer approve the size** before the candidate: they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh` in the worktree themselves. A sync counts upstream's added lines, so it nearly always passes the limit, and only the developer approves that.
+8. **Have the developer approve the size** before the candidate. A sync counts upstream's added lines, so it nearly always passes the limit, and only the developer approves that: ask them for a count, and on their yes run `./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>` in the worktree, which records their approval on the task up to that count.
 9. **Record the candidate** with `task.sh candidate --no-ui --reason <why> --no-changelog-reason <why>`, since the fork makes no releases and keeps no `Changes/` file. When the release changed the flow page, it also takes `--no-ui-reason <what the page shows that changed>`.
 10. **Publish, and merge as a merge commit**: the PR's body says so, and the developer picks "Create a merge commit" on GitHub. A squash would leave the fork's `main` without upstream's commits, so the next sync would have no common history to merge from, and every file both sides changed would conflict again.
-11. **Push upstream's tags before `merged.sh`**: `git push origin <version>`, for each upstream version since the last sync. In the framework's own checkout, S10 tags the merge commit with the first version `CHANGELOG.md` names, unless `origin` already has that tag. Without the push, it would tag the fork's merge commit with upstream's version, or refuse when the clone has fetched upstream's tag. With the push, it finds the version tagged and tags nothing.
+11. **Have the developer push upstream's tags before `merged.sh`**: `git push origin <version>`, for each upstream version since the last sync. It's a push of their own, since `publish.sh` and `merged.sh` make the flow's only pushes, and `approved.sh` runs no tag's. In the framework's own checkout, S10 tags the merge commit with the first version `CHANGELOG.md` names, unless `origin` already has that tag. Without the push, it would tag the fork's merge commit with upstream's version, or refuse when the clone has fetched upstream's tag. With the push, it finds the version tagged and tags nothing.
 12. **Review the run and record the merge**, as for any PR: the `run-review` skill, then `./Scripts/merged.sh`.
 13. **Move the project's pin**, in each project on the fork, in the order the release's Migration gives (see [Pinning the fork](#pinning-the-fork)):
     - First, run the Migration's steps that must happen on the version before, such as copying a removed skill while its link still resolves.

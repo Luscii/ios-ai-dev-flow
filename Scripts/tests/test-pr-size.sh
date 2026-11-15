@@ -9,9 +9,11 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 ZERO_SHA="0000000000000000000000000000000000000000"
 failures=0
 repos=()
-trap 'rm -rf "${repos[@]}"' EXIT
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+trap 'rm -rf ${repos[@]+"${repos[@]}"}' EXIT
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 
 lines() {
   for i in $(seq 1 "$1"); do echo "let value$i = $i"; done
@@ -151,6 +153,21 @@ check "unstaged move counts zero" 0 0 ./Scripts/pr-size.sh
 echo "let changed = true" >> Kit/Sources/Kit/Moved.swift
 check "unstaged move with one changed line counts one" 0 1 ./Scripts/pr-size.sh
 git diff --cached --quiet || { echo "FAIL: the real index was modified"; failures=$((failures + 1)); }
+
+# A file moved into a counted path from one the size leaves out, as a test helper made a source, counts every line,
+# while a move between two counted paths still counts only its changed lines
+new_repo
+mkdir -p Kit/Tests/KitTests
+for i in $(seq 1 120); do echo "let helper$i = $i"; done > Kit/Tests/KitTests/Helpers.swift
+commit_all "a test helper"
+git update-ref refs/remotes/origin/main HEAD
+git mv Kit/Tests/KitTests/Helpers.swift Kit/Sources/Kit/Helpers.swift
+git mv Kit/Sources/Kit/Big.swift Kit/Sources/Kit/Moved.swift
+echo "let changed = true" >> Kit/Sources/Kit/Moved.swift
+check "A move out of what the size leaves out counts every line, and one between counted paths its changed lines" \
+  0 121 ./Scripts/pr-size.sh
+commit_all "the helper as a source"
+check "and so does their commit" 0 121 ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
 
 new_repo
 lines 500 > Kit/Sources/Kit/Big2.swift

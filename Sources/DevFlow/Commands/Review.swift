@@ -6,7 +6,7 @@ import TaskEngine
 /// review.sh: the reviewer's review of this task, with the settings the task saved: an architecture review of
 /// its design, or a code review of its candidate. The reviewer runs locally, through this computer's review
 /// command for its family (Agents): codex exec or claude -p, read-only, or a project's script, in this worktree,
-/// and reads a handoff: the task, its checklist, and copies of each context file. Exit 0 means only that the
+/// and reads a handoff: what it judges the task by, and copies of each context file. Exit 0 means only that the
 /// reviewer answered. Tests: Scripts/tests/test-review.sh
 public enum ReviewCommand {
   // MARK: Public
@@ -32,9 +32,12 @@ public enum ReviewCommand {
     var context: [String] = []
     var coverage = ""
     var why = ""
+    var afresh = ""
     while let argument = rest.popFirst() {
       switch argument {
-      case "--coverage",
+      // --afresh is flow.sh's, saying why it starts a new review rather than resume the last one
+      case "--afresh",
+        "--coverage",
         "--reason":
         guard let value = rest.popFirst() else {
           throw Failure("\(argument) needs a value")
@@ -42,8 +45,10 @@ public enum ReviewCommand {
 
         if argument == "--coverage" {
           coverage = value
-        } else {
+        } else if argument == "--reason" {
           why = value
+        } else {
+          afresh = value
         }
 
       case "--context":
@@ -62,9 +67,12 @@ public enum ReviewCommand {
         throw Failure("Unknown option: \(argument)")
       }
     }
+    // A review run as its own command holds the worktree's lock, as flow.sh's does, so no two review one candidate
+    try FlowCommand.lock(ctx, as: "review.sh")
     var review = try Review(
       ctx: ctx, command: command, reviewID: reviewID, context: context, coverage: coverage, why: why,
     )
+    review.afresh = afresh
     throw try Exit(review.perform())
   }
 
@@ -77,21 +85,21 @@ public enum ReviewCommand {
     Usage: review.sh <architecture|code> [--context <file>]... [--coverage <targeted|full> --reason <why>]
            review.sh resume <review id> [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
-    Starts the reviewer that this worktree's task saved, through the review command it saved for its
-    family, in this worktree, and waits for its answer. The reviewer reads a handoff with the task, its
-    checklist, and copies of the context the task saved, its ticket included, and of each --context file:
-    the spec, decisions, earlier findings. It changes nothing.
-    A code review covers the candidate that task.sh candidate recorded, while S7 is active, and the
-    worktree has to hold exactly that commit.
-    resume continues an interrupted review in the reviewer's own session, or rechecks it after fixes.
-    A code review of a fix says what it covers, and why: targeted rechecks the earlier findings and the
-    changes since the last candidate reviewed, for a limited fix, and full reviews the whole candidate again.
+    Has the task's reviewer review its design or candidate, as flow.sh does at S3 and S7, and prints its answer.
+    Its rules are in Docs/development-process.md's Task progress.
 
-    Exits 0 when the reviewer answered, which doesn't mean the review passed: read its findings.
-    Exits 2 when it needs something from the developer or the session, 130 when interrupted, and 1 on failure.
+    Commands:
+      architecture        Review the design's last version, while S3 is active
+      code                Review the last candidate, while S7 is active
+      resume <review id>  Continue an interrupted review in the reviewer's own session, or recheck it after fixes
 
     Options:
-      -h, --help    Show this help message
+      --context <file>                           A file the reviewer reads too, such as the spec or a decision
+      --coverage <targeted|full> --reason <why>  What a fix's code review covers, and why
+      -h, --help                                 Show this help message
+
+    Exits 0 when the reviewer answered, which doesn't mean the review passed, 2 when it needs the developer or the
+    session, 130 when interrupted, and 1 on failure.
     """
 }
 
@@ -173,11 +181,15 @@ struct Review {
       }
       // A fix is a new candidate, and the session decides how much of it the review covers
       let last = state.json["reviewed"].elements.last
-      let earlier = state.json["candidates"].elements.first { $0["id"] == last && last != candidate["id"] }
-      reviewed = earlier.map { ["id": $0["id"], "commit": $0["commit"]] } ?? .null
+      // A change of the ticket's note after this candidate's review has it rechecked, as a fix would be
+      let ticketChanged = state.json["ticketPending"] != .null
+      let earlier = state.json["candidates"].elements.first {
+        $0["id"] == last && (last != candidate["id"] || ticketChanged)
+      }
+      reviewed = earlier ?? .null
       if reviewed != .null, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
         throw Failure(
-          "Candidate \(reviewed["id"].int ?? 0) was reviewed before this one. Say what the review covers, and why: --coverage targeted for a limited fix, or full when its impact is broader, --reason <why>"
+          "Candidate \(reviewed["id"].int ?? 0) was reviewed before this one. Say what the review covers, and why: review.sh … --coverage <targeted|full> --reason <why>, targeted for a limited fix, or full when its impact is broader"
         )
       }
       if reviewed == .null {
@@ -201,13 +213,22 @@ struct Review {
     let named = context.map { $0.hasPrefix("/") ? $0 : "\(ctx.root)/\($0)" }
     var seen = Set<String>()
     let all = (savedContext + named).filter { seen.insert($0).inserted }
-    if let gone = all.first(where: { ctx.fileExists($0) == false }) {
-      throw Failure("The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it")
+    // A file gone from its path is read from the copy the task kept when it was added
+    for gone in all where ctx.fileExists(gone) == false {
+      guard ctx.fileExists(task.contextCopy(gone)) else {
+        throw Failure(
+          "The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it. A ticket's note moved or renamed in the vault is pointed at with task.sh ticket --path <note> --reason <why>"
+        )
+      }
+
+      Log.warning(
+        "The task's context \(gone) is gone, so the review reads the copy the task kept when it was added: \(ctx.relative(task.contextCopy(gone)))"
+      )
     }
     self.context = all
     if given == nil, all.isEmpty {
       throw Failure(
-        "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: --context <file>"
+        "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: review.sh <architecture|code> --context <file>"
       )
     }
 
@@ -251,6 +272,8 @@ struct Review {
 
     directory = "\(task.directory)/reviews/\(reviewID)"
     run = state.review(reviewID)["runs"].elements.count + 1
+    let previous = state.review(reviewID)["runs"].elements.last ?? .null
+    failure = previous["status"] == "failed" ? previous["reason"].string ?? "" : ""
     outPath = "\(directory)/run-\(run).out"
     logPath = "\(directory)/run-\(run).log"
     resultPath = "\(directory)/run-\(run).md"
@@ -280,18 +303,25 @@ struct Review {
   let sessionRef: String
   let directory: String
   let run: Int
+  /// Why the review's last run failed, or empty
+  let failure: String
   let outPath: String
   let logPath: String
   let resultPath: String
   let commit: String
   let dirty: Bool
   var designCopy = ""
+  /// Why flow.sh starts this review afresh rather than resume the last one, or empty
+  var afresh = ""
+  /// The answer as the session reads it, once the flow recorded it: a line per finding
+  var digest: [String] = []
 
   /// A fresh environment, as in a new terminal, so the reviewer never inherits the owning session's: HOME, PATH,
-  /// USER, LOGNAME, SHELL, TMPDIR and LANG, and each variable DEV_FLOW_REVIEWER_ENV in the main checkout's .dev/.env
-  /// names, by spaces or commas, with its value in this shell, or as NAME=value the value given, a leading ~/ read
-  /// from HOME, whatever this shell has. The listing of Codex's MCP servers and doctor's sign-in checks run in it
-  /// too, so they see the configuration the reviewer will
+  /// USER, LOGNAME, SHELL, TMPDIR and LANG, the config folders claude and codex sign in under, CLAUDE_CONFIG_DIR and
+  /// CODEX_HOME, so a reviewer signs in to the session's accounts, and each variable DEV_FLOW_REVIEWER_ENV in the main
+  /// checkout's .dev/.env names, by spaces or commas, with its value in this shell, or as NAME=value the value given,
+  /// a leading ~/ read from HOME, whatever this shell has, a config folder's included. The listing of Codex's MCP
+  /// servers and doctor's sign-in checks run in it too, so they see the configuration the reviewer will
   static func environment(_ ctx: Context) -> [String: String] {
     let user = ctx.environment["USER"] ?? ctx.capture(["id", "-un"]).text
     var environment = [
@@ -300,8 +330,10 @@ struct Review {
       "SHELL": ctx.environment["SHELL"] ?? "/bin/zsh", "TMPDIR": ctx.environment["TMPDIR"] ?? "/tmp",
       "LANG": ctx.environment["LANG"] ?? "en_US.UTF-8",
     ]
-    // A name this shell doesn't set adds nothing, and keeps a default
-    for entry in (ctx.setting("DEV_FLOW_REVIEWER_ENV") ?? "").split(whereSeparator: { $0 == " " || $0 == "," }) {
+    // A name this shell doesn't set adds nothing, and keeps a default. The line's entries come after the config
+    // folders, so its NAME=value for one gives that value, whatever this shell has
+    let named = (ctx.setting("DEV_FLOW_REVIEWER_ENV") ?? "").split(whereSeparator: { $0 == " " || $0 == "," })
+    for entry in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] + named.map(String.init) {
       let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
       if parts.count == 2 {
         environment[parts[0]] = parts[1].hasPrefix("~/") ? "\(ctx.home)\(parts[1].dropFirst())" : parts[1]
@@ -340,7 +372,7 @@ struct Review {
       try FileManager.default.copyItem(atPath: design["copy"].string ?? "", toPath: designCopy)
       if Shell.sha256(of: designCopy) != design["sha"].string {
         throw Failure(
-          "The saved copy of design v\(design["version"].int ?? 0) isn't what was recorded. Record the design again from S2."
+          "The saved copy of design v\(design["version"].int ?? 0) isn't what was recorded. Record the design again from S2: task.sh back S2 --reason <why>, then task.sh design <file>."
         )
       }
     }
@@ -351,14 +383,18 @@ struct Review {
       let copy =
         "\(directory)/context/\(Shell.sha256(of: Data(source.utf8)).prefix(8))-\((file as NSString).lastPathComponent)"
       try? FileManager.default.removeItem(atPath: copy)
-      try FileManager.default.copyItem(atPath: source, toPath: copy)
+      try FileManager.default.copyItem(
+        atPath: ctx.fileExists(source) ? source : task.contextCopy(source), toPath: copy,
+      )
     }
     var since = ""
     if coverage.isEmpty == false {
       since = "\(directory)/since-candidate-\(reviewed["id"].int ?? 0).diff"
       let from = reviewed["commit"].string ?? ""
       let to = candidateRecord["commit"].string ?? ""
-      let diff = ctx.gitOutput(["diff", "--no-ext-diff", from, to], errorOutput: .terminal)
+      // On the paths the two candidates' own diffs touch, so what a merge with origin/main brought isn't the fix
+      let own = task.ownPaths([reviewed, candidateRecord])
+      let diff = ctx.gitOutput(["diff", "--no-ext-diff", from, to, "--"] + own, errorOutput: .terminal)
       guard diff.succeeded else {
         throw Failure(
           "Couldn't diff candidate \(reviewed["id"].int ?? 0) (\(from.prefix(7))) and this one, so the reviewer can't see what changed since"
@@ -368,7 +404,7 @@ struct Review {
       try diff.stdout.write(toFile: since, atomically: true, encoding: .utf8)
     }
     let handoff = "\(directory)/handoff.md"
-    try writeHandoff(to: handoff, since: since)
+    let ticket = try writeHandoff(to: handoff, since: since)
 
     // The answer's shape, written beside the handoff for the reviewer's tool to read
     let schema = "\(directory)/\(type)-review.schema.json"
@@ -415,10 +451,14 @@ struct Review {
         log: logPath,
         coverage: coverageRecord,
       )
+      $0.recordRunTicket(reviewID: reviewID, run: run, revision: ticket)
     }
 
+    // One line: the stage, the reviewer, what it reviews, and the run's log
+    let stage = (try? task.load().stage(type == "code" ? "S7" : "S3")) ?? .null
+    let what = type == "code" ? "candidate \(candidateRecord["id"].int ?? 0)" : "design v\(design["version"].int ?? 0)"
     Log.step(
-      "Asking \(cli) for the \(type) review, as \(model) at \(effort) (review \(reviewID), run \(run)). The log is in \(ctx.relative(logPath))."
+      "\(stage["id"].string ?? "") \(stage["title"].string ?? ""): \(cli) reviews \(what) as \(model) at \(effort)\(afresh.isEmpty ? "" : ", in a new review, since \(afresh)") (review \(reviewID), run \(run); log \(ctx.relative(logPath)))"
     )
     FileManager.default.createFile(atPath: outPath, contents: nil)
     FileManager.default.createFile(atPath: logPath, contents: nil)
@@ -455,6 +495,7 @@ struct Review {
     if timedOut {
       return finish(
         "failed", "It timed out after \(Self.limit(ctx)), and was stopped. The next flow.sh retries it.", 1,
+        stopped: true,
       )
     }
     if code != 0 {
@@ -495,7 +536,7 @@ struct Review {
       return finish(
         "failed",
         "Its answer isn't the \(type) review's result: findings with a severity, location, evidence, expected behavior, and remedy, and questions.",
-        1,
+        1, refused: true,
       )
     }
 
@@ -511,7 +552,7 @@ struct Review {
 
     // The architecture result decides S3: a Critical or High finding sends the design back to S2, questions
     // block the task for the developer, a Medium finding is the session's to revise unless they accept its risk, and
-    // otherwise the session completes S3
+    // otherwise flow.sh completes S3. What to do next is flow.sh's to say, so the messages give only the outcome.
     if type == "architecture" {
       let findings = result["findings"].elements
       let outcome =
@@ -526,15 +567,14 @@ struct Review {
           )
         }
       } catch let error as TaskError {
-        return finish("failed", error.message, 1)
+        return finish("failed", error.message, 1, refused: true)
       }
+      digest = [result["summary"].string ?? ""] + findings.map(line)
       let version = "design v\(design["version"].int ?? 0)"
       switch outcome {
       case "needs-input":
         try ask(at: "S3", questions)
-        return finish(
-          "needs-input", "It has questions only the developer can answer, so S3 is blocked until they're answered.", 2,
-        )
+        return finish("needs-input", "It asks the developer: \(questions) S3 is blocked until they're answered.", 2)
 
       case "changes-required":
         try task.back(to: "S2", reason: "Architecture review \(reviewID) sent \(version) back")
@@ -542,22 +582,26 @@ struct Review {
           try ask(at: "S2", questions)
           return finish(
             "needs-input",
-            "It sent \(version) back with blocking findings, and asks the developer questions, so S2 is blocked until they're answered: then revise the design.",
+            "It sent \(version) back with blocking findings, and asks the developer: \(questions) S2 is blocked until they're answered.",
+            2,
+          )
+        }
+        // Past the rounds the developer allows, the next revision is theirs to grant
+        if let cap = try task.load().designCap {
+          return finish(
+            "needs-input",
+            "It sent \(version) back with blocking findings. \(cap), so the developer decides: another round, task.sh decide round --reason <what the developer decided>.\(refused)",
             2,
           )
         }
         return finish(
-          "answered",
-          "It sent \(version) back with blocking findings, so the task is at S2 again: revise the design, record it, and have it reviewed again before S4.\(refused)",
-          0,
+          "answered", "It sent \(version) back with blocking findings, so the task is at S2 again.\(refused)", 0,
         )
 
       default:
-        let next =
-          medium > 0
-          ? "Revise it for its Medium findings: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>"
-          : "Complete S3 with task.sh stage S3 completed"
-        return finish("answered", "It accepted \(version). \(next).\(refused)", 0)
+        return finish(
+          "answered", "It accepted \(version)\(medium > 0 ? ", with Medium findings" : "").\(refused)", 0,
+        )
       }
     }
 
@@ -566,14 +610,19 @@ struct Review {
     do {
       try task.update { try $0.reviewed(reviewID: reviewID, run: run, answer: result) }
     } catch let error as TaskError {
-      return finish("failed", error.message, 1)
+      return finish("failed", error.message, 1, refused: true)
     } catch {
       return finish("failed", "\(error)", 1)
     }
     let state = try task.load()
+    digest = codeDigest(result, state)
     let s7 = try state.stage("S7")
-    let outcomes =
-      "code \(s7["review"]["code"]["outcome"].string ?? ""), UI/UX \(s7["review"]["ui"]["outcome"].string ?? "")"
+    let outcomes = ["code", "ui"]
+      .lazy
+      .map {
+        "\($0 == "ui" ? "UI/UX" : "code") \((s7["review"][$0]["outcome"].string ?? "").replacing("-", with: " "))"
+      }
+      .joined(separator: ", ")
     let candidateID = candidateRecord["id"].int ?? 0
     if questions.isEmpty == false {
       try ask(at: "S7", questions)
@@ -586,15 +635,46 @@ struct Review {
     if s7["status"].string == "blocked" {
       return finish(
         "needs-input",
-        "Candidate \(candidateID): \(outcomes). \(s7["reason"].string ?? ""), so the developer decides: task.sh decide.",
+        "Candidate \(candidateID): \(outcomes). \(s7["reason"].string ?? ""), so the developer decides: \(TaskState.roundCap).",
         2,
       )
     }
-    return finish(
-      "answered",
-      "Candidate \(candidateID): \(outcomes). Read its findings: Critical and High send the candidate back to S4.\(refused)",
-      0,
-    )
+    return finish("answered", "Candidate \(candidateID): \(outcomes).\(refused)", 0)
+  }
+
+  /// A finding on one line: an architecture review's has no id, route or scope
+  func line(_ finding: JSON) -> String {
+    let close = { (text: String) in text.hasSuffix(".") ? text : text + "." }
+    var traits = [finding["severity"].string ?? ""] + [finding["route"].string].compactMap(\.self)
+    if let inScope = finding["inScope"].bool {
+      traits.append(inScope ? "in scope" : "beyond the ticket")
+    }
+    return
+      "- \(finding["id"].string.map { "\($0) " } ?? "")\(traits.joined(separator: ", ")), at \(finding["location"].string ?? ""): \(close(finding["evidence"].string ?? "")) Expected: \(close(finding["expected"].string ?? "")) Remedy: \(close(finding["remedy"].string ?? ""))"
+  }
+
+  /// A code review's answer as the session reads it, once the engine recorded it: its summaries, and a line for each
+  /// finding it reports, under the id the engine gave it, with the note on one that remains, and on each it found fixed
+  func codeDigest(_ result: JSON, _ state: TaskState) -> [String] {
+    var lines = [result["summary"].string ?? ""]
+    let listed = Set(["code", "ui"].flatMap { result[$0]["findings"].elements.compactMap { $0["id"].string } })
+    for part in ["code", "ui"] {
+      if let summary = result[part]["summary"].string, summary.isEmpty == false {
+        lines.append("\(part == "ui" ? "UI/UX" : "Code"): \(summary)")
+      }
+      for finding in state.json["findings"].elements where finding["part"].string == part {
+        let note = finding["notes"].elements.last ?? .null
+        let now = note["review"].int == reviewID && note["run"].int == run
+        if finding["review"].int == reviewID, finding["run"].int == run {
+          lines.append(line(finding))
+        } else if now, note["status"] == "remains", listed.contains(finding["id"].string ?? "") {
+          lines.append(line(finding) + " Remains: \(note["note"].string ?? "")")
+        } else if now, note["status"] == "fixed" {
+          lines.append("- \(finding["id"].string ?? "") fixed: \(note["note"].string ?? "")")
+        }
+      }
+    }
+    return lines
   }
 
   /// Blocks the stage on the review's questions, until the developer's answer is recorded: task.sh answer
@@ -603,21 +683,14 @@ struct Review {
     try task.update { try $0.ask(stage: stage, review: reviewID, questions: questions) }
   }
 
-  /// The handoff is everything the reviewer knows about the task: it shares no memory with the session
-  func writeHandoff(to path: String, since: String) throws {
+  /// The handoff is everything the reviewer knows about the task: it shares no memory with the session. It carries
+  /// what the reviewer judges by, and nothing the prompt says or the review doesn't use, such as the reviewer's own
+  /// model or the checklist. Gives the revision of the ticket's change it lists last, which the run's answer clears
+  func writeHandoff(to path: String, since: String) throws -> JSON {
     let state = try task.load()
     var lines: [String] = []
     lines.append("# The \(type) review of \(task.name) (review \(reviewID), run \(run))")
     lines.append("")
-    lines.append(
-      "- Worktree: \(ctx.root), on branch \(ctx.currentBranch ?? ""), at commit \(commit)\(dirty ? ", with uncommitted changes" : "")"
-    )
-    lines.append("- You review as \(model) at \(effort) effort. The session that owns the task works as")
-    let sessionModel = session["model"].string ?? ""
-    let works =
-      session["effort"].string.map { "\(sessionModel) at \($0) effort" }
-      ?? "\(sessionModel), at an effort it could not read"
-    lines.append("  \(works), and makes every fix.")
     if let reason = reviewer["reason"].string {
       lines.append("- You're of the session's own family, which the config allows since: \(reason)")
     }
@@ -626,28 +699,67 @@ struct Review {
         "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: \(none). Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes."
       )
     }
-    lines.append("")
-    lines.append("## Checklist")
-    lines.append("")
-    lines.append(state.show())
-    lines.append("")
+    for event in state.json["events"].elements where event["event"] == "ticket" {
+      let by = event["by"].string ?? ""
+      lines.append(
+        "- The ticket's note changed at \(event["stage"].string ?? ""), taken by \(by == "task.sh ticket" ? "task.sh ticket as keeping the task's scope" : by): \(event["reason"].string ?? ""). Its diff: \(ctx.relative(event["diff"].string ?? "")). Check that it holds against the note, and report a finding when the change asks for more than the candidate does."
+      )
+    }
+    for event in state.json["events"].elements where event["event"] == "ticket-move" {
+      lines.append(
+        "- The ticket's note moved from \(event["from"].string ?? "") to \(event["to"].string ?? ""), as the session recorded: \(event["reason"].string ?? "")"
+      )
+    }
+    let branch = ctx.currentBranch ?? ""
     if design != .null {
       lines.append(
         "- The design to review, version \(design["version"].int ?? 0): \(ctx.relative(designCopy)). Any other version is history."
       )
+      lines.append("- The worktree is on \(branch) at \(commit.prefix(7))\(dirty ? ", with uncommitted changes" : "").")
     }
     // The reviewer gets no shell to run git in, so it reads the candidate's diff from the file S6 wrote
     if candidateRecord != .null {
       lines.append(
-        "- The candidate to review, candidate \(candidateRecord["id"].int ?? 0): commit \(candidateRecord["commit"].string ?? ""). Any other candidate is history."
+        "- The candidate to review, candidate \(candidateRecord["id"].int ?? 0): commit \(candidateRecord["commit"].string ?? "") on \(branch), which the worktree holds. Any other candidate is history."
       )
       lines.append(
-        "- Its changes, from \(candidateRecord["base"].string ?? "") where the branch left origin/main: \(ctx.relative(candidateRecord["diff"].string ?? ""))"
+        "- Its changes since origin/main at \((candidateRecord["base"].string ?? "").prefix(7)): \(ctx.relative(candidateRecord["diff"].string ?? ""))"
       )
       let checks = candidateRecord["checks"].elements.map {
         "\($0["name"].string ?? "") (\(ctx.relative($0["log"].string ?? "")))"
       }
-      lines.append("- Its checks passed on that commit: \(checks.joined(separator: ", "))")
+      lines.append("- Its checks passed on it: \(checks.joined(separator: ", "))")
+    }
+    // Of the checklist, what the reviewer judges by: the classification, the rule of a logic kept, and the
+    // developer's approvals and decisions beyond the ticket
+    let classification = state.json["classification"]
+    if classification != .null {
+      let risks = classification["risks"].elements.compactMap(\.string).map { "\($0) (\(state.titles(of: [$0])))" }
+      lines.append(
+        "- Classified \(classification["design"].bool == true ? "design" : "routine")\(risks.isEmpty ? "" : ", for \(risks.joined(separator: ", "))")\(classification["amendments"].elements.isEmpty ? "" : " (amended)"): \(classification["reason"].string ?? "")"
+      )
+      let unchanged = classification["unchanged"].elements.compactMap(\.string)
+      if unchanged.isEmpty == false {
+        lines.append(
+          "- Logic unchanged in the paths of \(state.titles(of: unchanged)): check that their changes keep their behavior."
+        )
+      }
+    }
+    if let limit = state.sizeApproval["limit"].int {
+      lines.append(
+        "- Size: past the \(limit)-line limit, approved by the developer up to \(state.sizeApproval["count"].int ?? 0) counted lines: \(state.sizeApproval["reason"].string ?? "")"
+      )
+    }
+    lines += state.approvedSteps.map { "- \(TaskState.approvedLine($0))" }
+    lines += state.json["extended"].elements.map {
+      "- The developer extended the ticket at \($0["stage"].string ?? ""): \($0["reason"].string ?? ""). A change it covers is within the ticket."
+    }
+    if candidateRecord != .null {
+      if state.isDesignTask, state.design != .null {
+        lines.append(
+          "- The design S3 accepted, version \(state.design["version"].int ?? 0): \(ctx.relative(state.design["copy"].string ?? ""))"
+        )
+      }
       let tests = (try? state.stage("S4"))?["tests"] ?? .null
       if let none = tests["none"].string {
         let sources = tests["sources"].elements.compactMap(\.string).joined(separator: ", ")
@@ -663,15 +775,10 @@ struct Review {
           "- S4 completed with changes outside the paths \(risks) may touch in its own PR (\(paths)). The session says why they land together: \(why). Check that it holds, and report a finding for a change that belongs in another PR."
         )
       }
-      lines.append(
-        "- The project's steps, as this task's config has them and as they resolve in this worktree, then each run:"
-      )
-      for name in Steps.names {
-        lines.append("  - \(Steps.describe(name, config: state.config, ctx: ctx))")
-      }
+      // Only the step runs the task recorded, each skip with its reason: the steps' config bears on no candidate
       for step in state.json["steps"].elements {
         var line =
-          "  - \(step["name"].string ?? "") at \(step["stage"].string ?? ""): \(step["status"].string ?? "") (\(step["source"].string ?? ""))"
+          "- The \(step["name"].string ?? "") step at \(step["stage"].string ?? ""): \(step["status"].string ?? "") (\(step["source"].string ?? ""))"
         if let reason = step["reason"].string {
           line += ", \(reason)"
         }
@@ -723,13 +830,13 @@ struct Review {
           )
         }
       } else {
-        lines.append(
-          "- UI/UX doesn't apply, since nothing a screen shows changed: \(candidateRecord["ui"]["reason"].string ?? "")"
-        )
+        // The session's reasons as it wrote them: in dev-flow, the second names what the flow page shows that
+        // changed, which the reviewer reads in the diff. The prompt has the reviewer check both against the changes.
+        lines.append("- UI/UX doesn't apply, as the session said: \(candidateRecord["ui"]["reason"].string ?? "")")
         let detected = candidateRecord["ui"]["detected"].elements.compactMap(\.string)
         if detected.isEmpty == false {
           lines.append(
-            "- The changes match the project's ui.detect, which names what a screen shows: \(detected.prefix(5).joined(separator: "; ")). The session says what keeps every screen the same: \(candidateRecord["ui"]["override"].string ?? ""). Check that it holds, and report as a code finding anything showing that a screen did change."
+            "- The changes match the project's ui.detect, which names what a screen shows: \(detected.prefix(5).joined(separator: "; ")). The session said why they need no captures: \(candidateRecord["ui"]["override"].string ?? "")"
           )
         }
       }
@@ -745,7 +852,7 @@ struct Review {
       }
     }
     if coverage.isEmpty == false {
-      lines.append("- The review's coverage, as the session decided: \(coverage), since \(why)")
+      lines.append("- Coverage: \(coverage), since \(why)")
       lines.append(
         "- The changes since candidate \(reviewed["id"].int ?? 0), the last one reviewed: \(ctx.relative(since))"
       )
@@ -780,6 +887,7 @@ struct Review {
       }
     }
     try (lines.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    return state.json["ticketPending"]["revision"]
   }
 
   /// The reviewer's command line: each adapter gets the reviewer's model and effort, read-only access, and no way
@@ -796,38 +904,69 @@ struct Review {
     let guidelines =
       ctx.fileExists("\(ctx.root)/.agents/skills/ux-design/SKILL.md")
       ? "Apple's Human Interface Guidelines and the audit checklist in .agents/skills/ux-design/SKILL.md"
-      : "the design guidelines AGENTS.md names, and \(vision)"
-    var prompt =
-      if run == 1 {
-        "You're the independent \(type) reviewer of a task in this project, running locally in its git worktree: \(ctx.root). Stay in it. Read \(ctx.relative(handoff)) first: the task, its checklist, and the context you're given. Follow AGENTS.md and Docs/development-process.md."
-      } else {
-        "Read \(ctx.relative(handoff)) again: it has the current commit, the design to review, and any new context. Continue your \(type) review where it stopped. If you finished it, recheck each earlier finding against the current changes, say which are fixed, and report any new ones."
-      }
-    prompt +=
-      "\nYou only review: change no file, commit nothing, and start no agent or worktree. The session that owns the task makes every fix."
-    if type == "architecture" {
-      prompt += """
+      : "the design guidelines AGENTS.md names"
+    let read = ctx.relative(handoff)
+    // Only the branches that apply: UI/UX's, and the earlier findings', which the handoff lists when any is open
+    let ui =
+      uiApplies
+      ? "UI/UX applies: report under ui your findings on the captures the handoff lists, judged against \(guidelines)."
+      : "UI/UX doesn't apply: leave ui's findings empty, check the session's reasons the handoff gives against the changes, and report as a code finding one that doesn't hold."
+    let listed = type == "code" && (try? task.load())?.openFindings.isEmpty == false
+    let rubric =
+      "Rate each finding's severity by its impact: Critical for data loss, security, or a broken build or flow; High for an acceptance criterion unmet, or a bug users hit; Medium for a defect worth fixing here; Low for polish."
+    var prompt = """
+      You're the independent \(type) reviewer of a task, running locally in its git worktree, \(ctx.root): stay in it, and only read: change no file, commit nothing, and start no agent or worktree. The session that owns the task makes every fix.
+      Read \(read) first: it names what you review, and the context. Follow AGENTS.md.
 
+      """
+    if run == 1, type == "architecture" {
+      prompt += """
         Examine the technical design the handoff names before it's implemented: the approach, module boundaries, data and its storage, shared contracts, and risks, against the ticket's acceptance criteria, the code it touches, and \(vision).
-        Answer only with the JSON your output schema asks for. Give each finding a severity (Critical and High send the design back, Medium needs a fix or the developer's decision), its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
-        Put in questions what only the developer can decide: a product ambiguity, a scope decision, or an approval such as a schema's model design. Your review doesn't replace those approvals.
+        Check that it answers the S2 checklist: the isolation contract of each actor or @MainActor type (what it hides from synchronous callers, and what crosses its boundary); the lifetime of every piece of state (who owns what outlives a view, and what a recreated view loses); and for each failure it injects, whether it matches the real one (a throw before or after the mutation, and what each leaves behind).
+        Answer only with the JSON your output schema asks for, with findings empty if you found none. \(rubric) Critical and High send the design back, Medium needs a fix or the developer's decision, and Low can wait. Give each finding its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend.
+        Put in questions what only the developer can decide: a product ambiguity, a scope decision, an approval such as a schema's model design, or the choice between a finding's remedies when they differ in what the product does. Your review doesn't replace those approvals.
         """
-    } else {
+    } else if run == 1 {
       prompt += """
-
-        Review the candidate the handoff names: its changes are in its diff, and the worktree holds its commit. Read the files they touch for context, and check them against the ticket's acceptance criteria in the context and \(vision).
-        Answer only with the JSON your output schema asks for, with the code and the UI/UX reported separately. When UI/UX applies, judge the candidate's captures the handoff lists against \(guidelines). When it doesn't, leave its findings empty, and report as a code finding anything showing that a screen did change.
-        Give each finding a severity (Critical and High block the candidate, Medium needs a fix or the developer's decision, Low can wait), its location, the evidence, the expected behavior, and the remedy you recommend. Leave findings empty if you found none.
-        Give each finding its id: the earlier finding's, as the handoff lists it, when that one remains, and empty when it's new. Its route is design when the fix changes the technical design (a module boundary, stored data, or a shared contract), and implementation otherwise. inScope is false when the fix goes beyond the ticket's acceptance criteria.
-        In earlier, say of each earlier finding the handoff lists whether it's fixed or remains, with what changed or why it remains. Leave it empty when the handoff lists none.
-        Put in questions what only the developer can decide, such as a product ambiguity or a scope decision.
+        Review the candidate's changes, reading the files they touch for context, against the ticket's acceptance criteria in the context and \(vision).
+        \(ui)
+        Answer only with the JSON your output schema asks for, with findings empty if you found none. \(rubric) Critical and High block the candidate, Medium needs a fix or the developer's decision, and Low can wait. Give each finding:
+        - its location, the evidence, the expected behavior, and the remedy you recommend;
+        - its id: \(listed ? "the earlier finding's, as the handoff lists it, when that one remains, and empty for a new one" : "empty, since the handoff lists no earlier finding");
+        - its route: design when the fix changes the technical design (a module boundary, stored data, or a shared contract), and implementation otherwise;
+        - inScope: false when the fix goes beyond the ticket's acceptance criteria.
+        \(listed ? "In earlier, say of each earlier finding the handoff lists whether it's fixed or remains, with what changed or why it remains." : "Leave earlier empty.")
+        Put in questions what only the developer can decide, such as a product ambiguity, a scope decision, or the choice between a finding's remedies when they differ in what the product does.
         """
-      if coverage == "targeted" {
-        prompt +=
-          "\nThis review is targeted: recheck the earlier findings, and review the changes since the last candidate reviewed, reading the rest of the candidate only as far as they need."
-      } else if coverage == "full" {
-        prompt += "\nReview the whole candidate again, not only what changed since the last one reviewed."
+    } else if type == "architecture" {
+      // A recheck runs in the reviewer's own session, which holds the first run's rules: it says only what's new
+      prompt =
+        "Read \(read) again: it names the design to review now, and any new context. Your first prompt's rules still hold. Continue your architecture review where it stopped. If you finished it, review that design: list again as findings the earlier ones it leaves unresolved, since only this answer's findings count, and any new ones, and say in the summary which earlier ones it resolves."
+    } else {
+      prompt =
+        "Read \(read) again: it names the candidate to review now, and any new context. Your first prompt's rules still hold. Continue your code review where it stopped, or if you finished it, review the new candidate: say in earlier which of the earlier findings the handoff lists are fixed and which remain, list each that remains under its id, and report any new ones."
+      // UI/UX's rule, when an earlier run of this review may have been sent the other one, as a run interrupted or
+      // failed on a candidate whose UI applied otherwise, which the session may still hold. A run records only its
+      // commit, which candidates recorded again on it share, so each of theirs counts
+      let state = try? task.load()
+      let sent = state?.review(reviewID)["runs"].elements.flatMap { run in
+        state?.json["candidates"].elements.filter { $0["commit"] == run["candidate"] }.map {
+          $0["ui"]["applies"].bool ?? false
+        } ?? []
       }
+      if sent?.contains(where: { $0 != uiApplies }) == true {
+        prompt += "\n\(ui)"
+      }
+    }
+    // A resumed reviewer whose last run failed, as on an answer the flow refused, is told why
+    if run != 1, failure.isEmpty == false {
+      prompt += "\nYour last run failed: \(failure)"
+    }
+    if coverage == "targeted" {
+      prompt +=
+        "\nThis review is targeted: recheck the earlier findings, and review the changes since the last candidate reviewed, reading the rest of the candidate only as far as they need."
+    } else if coverage == "full" {
+      prompt += "\nReview the whole candidate again, not only what changed since the last one reviewed."
     }
     // A project's script runs as a step does, with the review's inputs as the contract in "Reviews" in
     // Docs/development-process.md names them
@@ -874,6 +1013,9 @@ struct Review {
     arguments += run == 1 ? ["--session-id", sessionRef] : ["--resume", sessionRef]
     // No shell at all: even git's reading commands can write files, as git diff --output does
     arguments += ["--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob", "--json-schema", schemaText]
+    // Nor the developer's own settings, plugins, skills and commands. Measured on 2026-11-14, they cost a run 40
+    // tokens, since --tools leaves no Skill tool, and sign-in works without them
+    arguments += ["--disable-slash-commands", "--setting-sources", "project,local"]
     return arguments
   }
 
@@ -983,8 +1125,11 @@ struct Review {
     return validFindings(result["findings"])
   }
 
-  /// Records how the run ended, and reports it to the session; returns the exit code
-  func finish(_ status: String, _ reason: String, _ code: Int32) -> Int32 {
+  /// Records how the run ended, and reports it to the session; returns the exit code. An answer the flow refused is
+  /// marked so, and a Claude run stopped before it answered, interrupted or timed out, keeps the session it started
+  func finish(_ status: String, _ reason: String, _ code: Int32, refused: Bool = false, stopped: Bool = false)
+    -> Int32
+  {
     var ref = ""
     var reached = false
     let answer = readAnswer()
@@ -1009,17 +1154,23 @@ struct Review {
     } else if answer["modelUsage"].fields.isEmpty == false {
       reached = true
       ref = answer["session_id"].string ?? ""
-    } else if status == "interrupted" {
+    } else if status == "interrupted" || stopped {
       ref = sessionRef
     }
     // Claude names its session before it starts, but has one only once a run reaches the model. A review whose
     // runs all failed before, as on an expired login, has none to resume, so the next run starts a new review.
     try? task.update {
       $0.finishRun(reviewID: reviewID, run: run, status: status, reason: reason, reached: reached, session: ref)
+      if refused {
+        $0.refuseAnswer(reviewID: reviewID, run: run)
+      }
     }
     let result = (try? String(contentsOfFile: resultPath, encoding: .utf8)) ?? ""
     let log = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
-    if result.isEmpty == false {
+    // A recorded answer prints a line per finding; one the flow didn't record, as it came, bounded
+    if digest.isEmpty == false {
+      Log.write(digest.joined(separator: "\n"))
+    } else if result.isEmpty == false {
       var lines = result.split(separator: "\n", omittingEmptySubsequences: false)
       if lines.last == "" {
         lines.removeLast()
@@ -1032,16 +1183,12 @@ struct Review {
     } else if log.isEmpty == false {
       Log.write(log.split(separator: "\n").suffix(20).joined(separator: "\n"))
     }
-    Log.write("")
-    Log.write("Review \(reviewID) (\(type), run \(run), by \(model) at \(effort)): \(status). \(reason)")
-    if ref.isEmpty == false {
-      Log.write("Resume it, or have it recheck after fixes: review.sh resume \(reviewID)")
-    }
-    if result.isEmpty {
-      Log.write("The log is in \(ctx.relative(logPath)), and the reviewer's output in \(ctx.relative(outPath)).")
-    } else {
-      Log.write("The answer is in \(ctx.relative(resultPath)), and the log in \(ctx.relative(logPath)).")
-    }
+    // flow.sh resumes or rechecks the review itself, so this names no command, and a log only when the run failed
+    let files =
+      result.isEmpty
+      ? "Its log: \(ctx.relative(logPath)), and the reviewer's output: \(ctx.relative(outPath))"
+      : "Its answer: \(ctx.relative(resultPath))\(status == "failed" ? ", and its log: \(ctx.relative(logPath))" : "")"
+    Log.write("Review \(reviewID) run \(run): \(status). \(reason) \(files)")
     return code
   }
 }

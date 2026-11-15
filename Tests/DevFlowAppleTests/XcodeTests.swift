@@ -62,6 +62,27 @@ struct SimulatorCheckTests {
     #expect(Simulators.resolveDevice(nil, ctx) == Self.device)
   }
 
+  @Test func `a device is found by its exact UDID, whatever its name, and never by a part of it or an offline one`() {
+    let fixture = Fixture()
+    fixture.fakeTool(
+      "xcrun",
+      """
+      echo "== Devices =="
+      echo "Sam's Mac (89EA46FE-3CEF-59DE-8970-20EB376178FA)"
+      echo "Sam's Phone (27.2) (00008150-000A1B2C3D4E5F60)"
+      echo ""
+      echo "== Devices Offline =="
+      echo "Old iPhone (27.2) (00008140-000204A82290801E)"
+      """,
+    )
+    let ctx = fixture.context
+    #expect(Simulators.resolveDevice("00008150-000A1B2C3D4E5F60", ctx) == "00008150-000A1B2C3D4E5F60")
+    #expect(Simulators.resolveDevice("000A1B2C3D4E5F60", ctx) == nil)
+    #expect(Simulators.resolveDevice("Sam's Phone", ctx) == nil)
+    #expect(Simulators.resolveDevice("00008140-000204A82290801E", ctx) == nil)
+    #expect(Simulators.connectedDevices(ctx).isEmpty)
+  }
+
   @Test func `a scheme listed early is found`() {
     let (_, ctx) = Self.context()
     #expect(Xcode.checkScheme("Summit Dev", ctx))
@@ -285,6 +306,48 @@ struct DerivedDataTests {
     #expect(try Xcode.removeGate(ctx) == false)
   }
 
+  @Test func `the cleanup deletes the UI test runs' result bundles, kept beside the gate's, with no gate build`() throws
+  {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let bundle = "\(Xcode.testResultsFolder(ctx))/run.xcresult"
+    #expect(bundle.hasPrefix("\(Xcode.gateFolder(ctx))-tests/"))
+    try FileManager.default.createDirectory(atPath: bundle, withIntermediateDirectories: true)
+    #expect(try Xcode.removeGate(ctx))
+    #expect(ctx.directoryExists(Xcode.testResultsFolder(ctx)) == false)
+  }
+
+  @Test func `the cleanup deletes the other configurations' builds, kept beside the gate's, with no gate build`() throws
+  {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let products = "\(Xcode.configurationsFolder(ctx))/Build/Products/Release-iphonesimulator"
+    #expect(products.hasPrefix("\(Xcode.gateFolder(ctx))-configurations/"))
+    try FileManager.default.createDirectory(atPath: products, withIntermediateDirectories: true)
+    #expect(try Xcode.removeGate(ctx))
+    #expect(ctx.directoryExists(Xcode.configurationsFolder(ctx)) == false)
+  }
+
+  @Test func `a lock's waiter names each holder that still holds it, and no shared holder that released it`() throws {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let lock = "\(Xcode.gateFolder(ctx)).lock"
+    try Xcode.withGateLock(ctx, shared: true) {
+      // A second shared holder takes the lock after the first, and releases it first
+      try Xcode.withGateLock(ctx, shared: true) {
+        #expect(Xcode.holders(of: lock).components(separatedBy: "; ").count == 2)
+      }
+      #expect(Xcode.holders(of: lock).hasPrefix(", held by process \(getpid()), "))
+      #expect(Xcode.holders(of: lock).contains(";") == false)
+      // A record whose process ended, which the system released the lock of, is left out and removed
+      let ended = "\(lock).holders/999999-3"
+      FileManager.default.createFile(atPath: ended, contents: Data("process 999999".utf8))
+      #expect(Xcode.holders(of: lock).contains("999999") == false)
+      #expect(FileManager.default.fileExists(atPath: ended) == false)
+    }
+    #expect(Xcode.holders(of: lock).isEmpty)
+  }
+
   @Test func `the cleanup waits for a gate build that holds the lock, and deletes what it made under it`() throws {
     let fixture = Fixture()
     let ctx = fixture.context
@@ -363,10 +426,10 @@ struct PRSizeTests {
     #expect(CountedFiles.isCounted("Kit/Sources/Kit/Resources/prompt-v1.txt", project: plain) == false)
   }
 
-  @Test func `a rename counts only its changed lines, and a binary file none`() {
+  @Test func `a rename counts only its changed lines, with its old path, and a binary file none`() {
     let numstat = "300\t0\tKit/New.swift\0" + "1\t0\t\0Kit/Big.swift\0Kit/Moved.swift\0" + "-\t-\tLogo.png\0"
-    let counts = PRSizeCommand.parse(numstat).map { "\($0.added) \($0.path)" }
-    #expect(counts == ["300 Kit/New.swift", "1 Kit/Moved.swift"])
+    let counts = PRSizeCommand.parse(numstat).map { "\($0.added) \($0.old ?? "-") \($0.path)" }
+    #expect(counts == ["300 - Kit/New.swift", "1 Kit/Big.swift Kit/Moved.swift"])
   }
 
   // MARK: Private
@@ -430,10 +493,150 @@ struct BuildWarningsTests {
   }
 }
 
+// MARK: - BuildFailureTests
+
+/// build.sh ends a failed build with what its result bundle's errors show it was, which xcodebuild's code doesn't
+struct BuildFailureTests {
+  static var compile: [String: Any] {
+    [
+      "message": "Cannot convert value of type 'String' to specified type 'Int'",
+      "sourceURL": "file:///Summit/ModelKit/Date.swift#EndingLineNumber=0&StartingColumnNumber=13&StartingLineNumber=0",
+    ]
+  }
+
+  @Test func `an error in a source file is a compile error, whatever the others are`() {
+    let signing: [String: Any] = ["message": #""Summit" requires a provisioning profile."#]
+    #expect(Xcode.failure(code: 65, errors: [signing, Self.compile]) == "Build failed (compilation errors)")
+  }
+
+  @Test(arguments: [
+    #""Summit" requires a provisioning profile. Select a provisioning profile in the Signing & Capabilities editor."#,
+    #"Signing for "Summit" requires a development team."#,
+    #"Device "iPhone" isn't registered in your developer account."#,
+  ])
+  func `errors about a provisioning profile, signing or an unregistered device are named as signing`(message: String) {
+    // Xcode gives such an error the project's file, with no line
+    let errors: [[String: Any]] = [["message": message, "sourceURL": "file:///Summit/Summit.xcodeproj"]]
+    #expect(
+      Xcode.failure(code: 65, errors: errors)
+        == "Build failed (signing): no source failed to compile, and its errors, above, are about signing"
+    )
+  }
+
+  @Test func `other errors in no source file are counted as that`() {
+    let errors: [[String: Any]] = [["message": "Undefined symbol: _main"], ["message": "Linker command failed"]]
+    #expect(Xcode.failure(code: 65, errors: errors) == "Build failed: its 2 error(s), above, are in no source file")
+  }
+
+  @Test func `xcodebuild's own error, such as a destination it couldn't use, is named whatever the bundle holds`() {
+    let line = "Build failed: xcodebuild stopped on its own error, above, such as a destination it couldn't use"
+    #expect(Xcode.failure(code: 70, errors: [Self.compile]) == line)
+    #expect(Xcode.failure(code: 70, errors: nil) == line)
+  }
+
+  @Test func `a build with no errors to read, or another code, names no cause`() {
+    #expect(Xcode.failure(code: 65, errors: nil) == "Build failed (exit code: 65)")
+    #expect(Xcode.failure(code: 65, errors: []) == "Build failed (exit code: 65)")
+    #expect(Xcode.failure(code: 1, errors: [Self.compile]) == "Build failed (exit code: 1)")
+  }
+
+  @Test func `the DEBUG line gives a shell each word as the build passed it`() {
+    let fixture = Fixture()
+    let arguments = [
+      "xcodebuild", "-scheme", "Summit Dev", "-configuration", "Debug(Dev)", "-destination",
+      "platform=iOS Simulator,name=Someone's iPhone", "PRICE=$HOME & more", "", "a\\b*?", "-derivedDataPath",
+      "/tmp/gate-1",
+    ]
+    let line = Xcode.line(of: arguments)
+    #expect(line.hasPrefix("xcodebuild -scheme 'Summit Dev' -configuration 'Debug(Dev)' -destination "))
+    #expect(line.hasSuffix(" -derivedDataPath /tmp/gate-1"))
+    let read = fixture.context.capture(["bash", "-c", "printf '%s\\n' \(line)"])
+    #expect(read.stdout.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) == arguments + [""])
+  }
+
+  @Test func `a failed build ends with the line its bundle's errors give, and exits as xcodebuild did`() {
+    let fixture = Fixture()
+    fixture.fakeTool("xcodebuild", "exit 65")
+    fixture.fakeTool(
+      "xcrun",
+      #"""
+      [ "$1 $2 $3" = "xcresulttool get build-results" ] || exit 1
+      echo '{"warnings": [], "errors": [{"message": "No signing certificate found for the team"}]}'
+      """#,
+    )
+    let messages = Log.Capture()
+    Log.$capture.withValue(messages) {
+      #expect(throws: Exit.self) {
+        try Xcode.build(scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
+      }
+    }
+    #expect(messages.contains("Build failed (signing)"))
+  }
+}
+
 // MARK: - TestFailuresTests
 
 /// test.sh says why each test failed, from the result bundle its run left in the checkout's DerivedData
 struct TestFailuresTests {
+  /// The tree as xcresulttool prints it for a Swift Testing test with three issues, one with arguments that
+  /// fails for two of them, an XCTest test with two failures, and a test that passed
+  static let tree = #"""
+    {"devices": [], "testNodes": [{"nodeType": "Test Plan", "name": "Probe-Package", "result": "Failed", "children": [
+      {"nodeType": "Unit test bundle", "name": "ProbeTests", "result": "Failed", "children": [
+        {"nodeType": "Test Suite", "name": "OldTests", "result": "Failed", "children": [
+          {"nodeType": "Test Case", "name": "testTwo()", "nodeIdentifier": "OldTests/testTwo()", "result": "Failed",
+           "children": [
+            {"nodeType": "Failure Message", "name": "XCTAssertEqual failed: (\"1\") is not equal to (\"2\") - first"},
+            {"nodeType": "Failure Message", "name": "XCTAssertEqual failed: (\"1\") is not equal to (\"3\") - second"}]}]},
+        {"nodeType": "Test Suite", "name": "ProbeTests", "result": "Failed", "children": [
+          {"nodeType": "Test Case", "name": "three issues", "nodeIdentifier": "ProbeTests/`three issues`()",
+           "result": "Failed", "children": [
+            {"nodeType": "Failure Message", "name": "Issue recorded: first text"},
+            {"nodeType": "Failure Message", "name": "Issue recorded: second text"},
+            {"nodeType": "Failure Message", "name": "Expectation failed: one == 2\none → 1: third text"}]},
+          {"nodeType": "Test Case", "name": "passes()", "nodeIdentifier": "ProbeTests/passes()", "result": "Passed"},
+          {"nodeType": "Test Case", "name": "with arguments", "nodeIdentifier": "ProbeTests/`with arguments`(word:)",
+           "result": "Failed", "children": [
+            {"nodeType": "Arguments", "name": "\"a\"", "result": "Failed", "children": [
+              {"nodeType": "Failure Message", "name": "Issue recorded: saw a"},
+              {"nodeType": "Failure Message", "name": "Expectation failed: word == \"b\"\nword → \"a\""}]},
+            {"nodeType": "Arguments", "name": "\"b\"", "result": "Passed"},
+            {"nodeType": "Arguments", "name": "\"c\"", "result": "Failed", "children": [
+              {"nodeType": "Failure Message", "name": "Issue recorded: saw c"}]}]}]}]}]}]}
+    """#
+
+  /// The summary of the same run, which keeps the first failure of each test
+  static let summary = #"""
+    {"failedTests": 3, "testFailures": [
+      {"testName": "three issues", "testIdentifierString": "ProbeTests/`three issues`()",
+       "failureText": "Issue recorded: first text"},
+      {"testName": "with arguments", "testIdentifierString": "ProbeTests/`with arguments`(word:)",
+       "failureText": "Issue recorded: saw a"},
+      {"testName": "testTwo()", "testIdentifierString": "OldTests/testTwo()",
+       "failureText": "XCTAssertEqual failed: (\"1\") is not equal to (\"2\") - first"}]}
+    """#
+
+  /// The tree of a run with one retry, trimmed from the bundle of a throwaway package's run on Xcode 27.2: a test
+  /// that failed twice, one that passed on its retry, and one that passed at once
+  static let retries = #"""
+    {"testNodes": [{"name": "Probe-Package", "nodeType": "Test Plan", "result": "Failed", "children": [
+      {"name": "ProbeTests", "nodeType": "Unit test bundle", "result": "Failed", "children": [
+        {"name": "FlowTests", "nodeType": "Test Suite", "result": "Failed", "children": [
+          {"name": "testAlwaysFails()", "nodeIdentifier": "FlowTests/testAlwaysFails()", "nodeType": "Test Case",
+           "result": "Failed", "children": [
+            {"name": "First Run", "nodeIdentifier": "1", "nodeType": "Repetition", "result": "Failed", "children": [
+              {"name": "failed - fails every time", "nodeType": "Failure Message"}]},
+            {"name": "Retry 1", "nodeIdentifier": "2", "nodeType": "Repetition", "result": "Failed", "children": [
+              {"name": "failed - fails every time", "nodeType": "Failure Message"}]}]},
+          {"name": "testFlaky()", "nodeIdentifier": "FlowTests/testFlaky()", "nodeType": "Test Case",
+           "result": "Passed", "children": [
+            {"name": "First Run", "nodeIdentifier": "1", "nodeType": "Repetition", "result": "Failed", "children": [
+              {"name": "failed - first try fails", "nodeType": "Failure Message"}]},
+            {"name": "Retry 1", "nodeIdentifier": "2", "nodeType": "Repetition", "result": "Passed"}]},
+          {"name": "testPasses()", "nodeIdentifier": "FlowTests/testPasses()", "nodeType": "Test Case",
+           "result": "Passed"}]}]}]}]}
+    """#
+
   /// A result bundle in a DerivedData folder, the checkout's unless another is named, made at the date given
   @discardableResult
   static func bundle(_ fixture: Fixture, _ name: String, in folder: String = "Summit-mine", made: Date) -> String {
@@ -441,6 +644,16 @@ struct TestFailuresTests {
     try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
     try? FileManager.default.setAttributes([.creationDate: made], ofItemAtPath: path)
     return path
+  }
+
+  /// A fake xcresulttool that prints the bundle's tree of tests and its summary, each from its file when it's there
+  static func results(_ fixture: Fixture, tests: String?, summary: String?) {
+    tests.map { fixture.write("tests.json", $0) }
+    summary.map { fixture.write("summary.json", $0) }
+    fixture.fakeTool(
+      "xcrun",
+      #"[ "$1 $2 $3 $5 $6" = "xcresulttool get test-results --path run.xcresult" ] && cat "$(dirname "$0")/../$4.json""#,
+    )
   }
 
   @Test func `each failed test reads with its failure text, its further lines indented`() {
@@ -456,6 +669,99 @@ struct TestFailuresTests {
       Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
         "ProbeTests/`The answer is right`(): Expectation failed: problems.isEmpty\n    problems → [\"first\"]",
         "recorded(): Issue recorded: Its own text",
+      ]
+    )
+  }
+
+  @Test func `every issue of a failed test reads, and one of a test with arguments names its argument`() {
+    let fixture = Fixture()
+    Self.results(fixture, tests: Self.tree, summary: Self.summary)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        #"OldTests/testTwo(): XCTAssertEqual failed: ("1") is not equal to ("2") - first"#,
+        #"OldTests/testTwo(): XCTAssertEqual failed: ("1") is not equal to ("3") - second"#,
+        "ProbeTests/`three issues`(): Issue recorded: first text",
+        "ProbeTests/`three issues`(): Issue recorded: second text",
+        "ProbeTests/`three issues`(): Expectation failed: one == 2\n    one → 1: third text",
+        #"ProbeTests/`with arguments`(word:), with "a": Issue recorded: saw a"#,
+        "ProbeTests/`with arguments`(word:), with \"a\": Expectation failed: word == \"b\"\n    word → \"a\"",
+        #"ProbeTests/`with arguments`(word:), with "c": Issue recorded: saw c"#,
+      ]
+    )
+  }
+
+  @Test func `a tree that can't be read leaves the summary's first failure of each test`() {
+    let fixture = Fixture()
+    Self.results(fixture, tests: nil, summary: Self.summary)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        "ProbeTests/`three issues`(): Issue recorded: first text",
+        "ProbeTests/`with arguments`(word:): Issue recorded: saw a",
+        #"OldTests/testTwo(): XCTAssertEqual failed: ("1") is not equal to ("2") - first"#,
+      ]
+    )
+  }
+
+  @Test func `a failed test the tree has no message for keeps the summary's line, after the tree's`() {
+    let fixture = Fixture()
+    let tree = #"""
+      {"testNodes": [{"nodeType": "Test Suite", "name": "ProbeTests", "result": "Failed", "children": [
+        {"nodeType": "Test Case", "name": "crashes()", "nodeIdentifier": "ProbeTests/crashes()", "result": "Failed"},
+        {"nodeType": "Test Case", "name": "known()", "nodeIdentifier": "ProbeTests/known()", "result": "Passed",
+         "children": [{"nodeType": "Failure Message", "name": "A passed test's message"}]},
+        {"nodeType": "Test Case", "name": "fails()", "nodeIdentifier": "ProbeTests/fails()", "result": "Failed",
+         "children": [{"nodeType": "Failure Message", "name": "Issue recorded: one"}]}]}]}
+      """#
+    let summary = #"""
+      {"testFailures": [
+        {"testIdentifierString": "ProbeTests/crashes()", "failureText": "Crash: the test runner exited"},
+        {"testIdentifierString": "ProbeTests/fails()", "failureText": "Issue recorded: one"}]}
+      """#
+    Self.results(fixture, tests: tree, summary: summary)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        "ProbeTests/fails(): Issue recorded: one", "ProbeTests/crashes(): Crash: the test runner exited",
+      ]
+    )
+  }
+
+  @Test func `a test that passed only on its retry is named, never one that failed twice or passed at once`() {
+    let fixture = Fixture()
+    Self.results(fixture, tests: Self.retries, summary: nil)
+    #expect(Xcode.retriedTests(inResults: "run.xcresult", fixture.context) == ["FlowTests/testFlaky()"])
+    Self.results(fixture, tests: Self.tree, summary: nil)
+    #expect(Xcode.retriedTests(inResults: "run.xcresult", fixture.context) == [])
+  }
+
+  @Test(arguments: ["exit 1", "echo 'not JSON'", #"echo '{"devices": []}'"#])
+  func `a tree that can't be read, or lists no tests, names no retry and says so`(xcrun: String) {
+    let fixture = Fixture()
+    fixture.fakeTool("xcrun", xcrun)
+    #expect(Xcode.retriedTests(inResults: "run.xcresult", fixture.context) == nil)
+  }
+
+  @Test func `a test that failed twice reads once for each repetition, after the argument it's of`() {
+    let fixture = Fixture()
+    let summary = #"""
+      {"testFailures": [{"testIdentifierString": "FlowTests/testAlwaysFails()", "failureText": "failed - fails every time"}]}
+      """#
+    Self.results(fixture, tests: Self.retries, summary: summary)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        "FlowTests/testAlwaysFails(), First Run: failed - fails every time",
+        "FlowTests/testAlwaysFails(), Retry 1: failed - fails every time",
+      ]
+    )
+    let arguments = #"""
+      {"testNodes": [{"nodeType": "Test Case", "name": "w", "nodeIdentifier": "T/`w`(word:)", "result": "Failed",
+        "children": [{"nodeType": "Arguments", "name": "\"a\"", "result": "Failed", "children": [
+          {"nodeType": "Repetition", "name": "Retry 1", "result": "Failed", "children": [
+            {"nodeType": "Failure Message", "name": "Issue recorded: saw a"}]}]}]}]}
+      """#
+    Self.results(fixture, tests: arguments, summary: #"{"testFailures": []}"#)
+    #expect(
+      Xcode.testFailures(inResults: "run.xcresult", fixture.context) == [
+        #"T/`w`(word:), with "a", Retry 1: Issue recorded: saw a"#
       ]
     )
   }

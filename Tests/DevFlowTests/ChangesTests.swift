@@ -141,22 +141,20 @@ struct ChangesTests {
       Self.block("2026-11-07", "d\n  - Its part", merge: 2, index: 0),
     ]
     #expect(
-      ChangesCommand.historied(
-        "# The process\n\n## History\n\nThe intro.\n\n- **2026-11-01**: old\n\n## Next\n", blocks: blocks,
-      )
-        == "# The process\n\n## History\n\nThe intro.\n\n- **2026-11-07**: d\n  - Its part\n- **2026-11-07**: a\n- **2026-11-07**: b\n- **2026-11-05**: c\n\n- **2026-11-01**: old\n\n## Next\n"
+      ChangesCommand.historied("# History\n\nThe intro.\n\n- **2026-11-01**: old\n", blocks: blocks)
+        == "# History\n\nThe intro.\n\n- **2026-11-07**: d\n  - Its part\n- **2026-11-07**: a\n- **2026-11-07**: b\n- **2026-11-05**: c\n\n- **2026-11-01**: old\n"
     )
   }
 
   @Test func `a History with no entry gets them at its end, after a blank line`() {
     let block = Self.block("2026-11-07", "a", merge: 0, index: 0)
     #expect(
-      ChangesCommand.historied("## History\n\nThe intro.\n", blocks: [block])
-        == "## History\n\nThe intro.\n\n- **2026-11-07**: a\n\n"
+      ChangesCommand.historied("# History\n\nThe intro.\n", blocks: [block])
+        == "# History\n\nThe intro.\n\n- **2026-11-07**: a\n\n"
     )
     #expect(
-      ChangesCommand.historied("## History\n\nThe intro.\n\n## Next\n", blocks: [block])
-        == "## History\n\nThe intro.\n\n- **2026-11-07**: a\n\n## Next\n"
+      ChangesCommand.historied("# History\n\nThe intro.", blocks: [block])
+        == "# History\n\nThe intro.\n\n- **2026-11-07**: a\n\n"
     )
   }
 

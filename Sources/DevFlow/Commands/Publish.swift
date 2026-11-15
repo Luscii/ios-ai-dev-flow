@@ -14,13 +14,11 @@ public enum PublishCommand {
     var rest = arguments[...]
     var title = ""
     var body = ""
-    var ticket = ""
     var screenshots: [String] = []
     while let argument = rest.popFirst() {
       switch argument {
       case "--body",
         "--screenshot",
-        "--ticket",
         "--title":
         guard let value = rest.popFirst() else {
           throw Failure("\(argument) needs a value")
@@ -31,10 +29,8 @@ public enum PublishCommand {
           title = value
         case "--body":
           body = ctx.absolute(value)
-        case "--screenshot":
-          screenshots.append(value)
         default:
-          ticket = ctx.absolute(value)
+          screenshots.append(value)
         }
 
       default:
@@ -66,25 +62,16 @@ public enum PublishCommand {
     }
 
     if pr.isEmpty, title.isEmpty || body.isEmpty {
-      throw Failure("A new PR needs its title and its body, the filled-in PR template: --title <title> --body <file>")
+      throw Failure(
+        "A new PR needs its title and its body, the filled-in PR template: publish.sh --title <title> --body <file>"
+      )
     }
     if body.isEmpty == false, ctx.fileExists(body) == false {
       throw Failure("No body file \(body)")
     }
-    // The ticket is the one the task started with. The title and the ticket are checked before anything changes,
-    // an adopted PR's own title included.
-    let recorded = state.ticket
-    let resolved = { (path: String) in (path as NSString).resolvingSymlinksInPath }
-    if let recorded, ticket.isEmpty == false, resolved(ticket) != resolved(recorded) {
-      throw Failure(
-        recorded.isEmpty
-          ? "The task started with --no-ticket, so its PR names no ticket: leave --ticket out"
-          : "The task's ticket is \(recorded): leave --ticket out, and publish uses it"
-      )
-    }
-    if ticket.isEmpty, let recorded {
-      ticket = recorded
-    }
+    // The ticket is the one the task started with, and the title is checked before anything changes, an adopted PR's
+    // own included
+    let ticket = state.ticket ?? ""
     var problems = PublishLint.title(title, pattern: options.prTitle)
     if title.isEmpty, pr.isEmpty == false {
       let current = ctx.capture(["gh", "pr", "view", pr, "--json", "title", "--jq", ".title"], errorOutput: .terminal)
@@ -97,8 +84,12 @@ public enum PublishCommand {
       )
     }
     try refuse(problems)
-    // A branch that doesn't merge cleanly into origin/main is neither pushed nor published
+    // A branch that doesn't merge cleanly into origin/main is neither pushed nor published, nor is a release whose
+    // merge with it holds a changelog file the release didn't gather
     try ctx.requireMergeable()
+    if ctx.isFramework {
+      try ChangesCommand.requireGathered(ctx)
+    }
     // Nor is a size past the limit the developer hasn't approved. Their own run with PR_SIZE_OVERRIDE records the
     // approval on the task, so the state is read again, for the report to show it
     let size = try PRSizeCommand.check(ctx, commit: commit)
@@ -118,7 +109,7 @@ public enum PublishCommand {
     if candidate["ui"]["applies"].bool == true, screenshots.isEmpty, keeps == false {
       let captures = candidate["ui"]["captures"].elements.map { "\($0["id"].int ?? 0) \($0["caption"].string ?? "")" }
       throw Failure(
-        "Candidate \(candidateID) changes what a screen shows. Choose its screenshots: --screenshot <capture id>. Its captures: \(captures.joined(separator: "; "))"
+        "Candidate \(candidateID) changes what a screen shows. Choose its screenshots: publish.sh --screenshot <capture id>. Its captures: \(captures.joined(separator: "; "))"
       )
     }
     for screenshot in screenshots {
@@ -136,7 +127,7 @@ public enum PublishCommand {
       }
       alt = alt.filter { $0 != "[" && $0 != "]" && $0 != "\n" }
       if alt.isEmpty {
-        throw Failure("Capture \(id) has no caption. Give its alt text: --screenshot \(id)#<what it shows>")
+        throw Failure("Capture \(id) has no caption. Give its alt text: publish.sh --screenshot \(id)#<what it shows>")
       }
       let source = capture["copy"].string ?? ""
       // Names without spaces, so the body's references match the attachments gh uploads
@@ -158,19 +149,21 @@ public enum PublishCommand {
     }
 
     // An update once the developer's review started returns the task to the PR stage itself, as task.sh back PR would
-    var started = state
-    if started.stageStatus("S9") != "pending", started.stageStatus("S10") == "pending" {
-      try started.back(
-        to: "PR", reason: "publish.sh updates PR #\(pr) with candidate \(candidateID)", fixes: [], by: "",
+    let startPR = { (started: inout TaskState) in
+      if started.stageStatus("S9") != "pending", started.stageStatus("S10") == "pending" {
+        try started.back(
+          to: "PR", reason: "publish.sh updates PR #\(pr) with candidate \(candidateID)", fixes: [], by: "",
+        )
+      }
+      // The PR stage starts only while S8 still passes the candidate the worktree holds
+      try started.setStage(
+        "PR", "active", reason: "", designSha: task.designSha(started), detected: [], head: task.headCommit(),
+        material: task.material(started),
       )
     }
-    // The PR stage starts only while S8 still passes the candidate the worktree holds
-    try started.setStage(
-      "PR", "active", reason: "", designSha: task.designSha(state), detected: [], head: task.headCommit(),
-      material: task.material(state),
-    )
-    // Both on a copy of the state, saved once every refusal below has passed, so a refused publish changes nothing
-    state = started
+    // Both on a copy of the state, and once every refusal below has passed, on the state as it's saved then, so a
+    // refused publish changes nothing
+    try startPR(&state)
 
     // The body: the template's sections, from --body or the PR, and the report of the candidate. A body gh
     // can't read stops the update here, before the push, rather than replace the PR's with the report alone.
@@ -195,7 +188,7 @@ public enum PublishCommand {
       images += split(current, local: local).owned.filter { $0.hasPrefix("![") }.map { $0 + "\n\n" }.joined()
       if images.isEmpty {
         throw Failure(
-          "PR #\(pr) shows no screenshots of candidate \(candidateID). Choose them: --screenshot <capture id>. See: evidence.sh list --candidate \(commit)"
+          "PR #\(pr) shows no screenshots of candidate \(candidateID). Choose them: publish.sh --screenshot <capture id>. See: evidence.sh list --candidate \(commit)"
         )
       }
       Log.info("PR #\(pr) keeps the screenshots it shows of candidate \(candidateID)")
@@ -204,12 +197,17 @@ public enum PublishCommand {
     let kept = split(base, local: local).kept
     // The report quotes the review's words, which mustn't break the body's rules either. A local one holds no images
     let report = try report(state, images: local ? "" : images, size: size).map(PublishLint.neutralize)
-    // The body's closing attribution stays its last line, after the report
+    // The body's closing attribution stays its end, after the report: its "🤖 Generated with" line, and the blank
+    // lines and links after it, such as the session's link Claude Code gives on a line of its own
     var sections = trim(kept)
     var attribution: [String] = []
-    if let last = sections.last, last.hasPrefix("🤖 Generated with") {
-      attribution = ["", last]
-      sections = trim(sections.dropLast())
+    if let start = sections.lastIndex(where: { $0.hasPrefix("🤖 Generated with") }),
+      sections[(start + 1)...].allSatisfy({
+        $0.trimmingCharacters(in: .whitespaces).isEmpty || $0.wholeMatch(of: /https?:\/\/\S+/) != nil
+      })
+    {
+      attribution = [""] + sections[start...]
+      sections = trim(sections[..<start])
     }
     let block = local ? localSections(state, images: images) : [reportStart] + trim(report) + [reportEnd]
     let text = (sections + (block.isEmpty ? [] : [""] + block) + attribution).joined(separator: "\n") + "\n"
@@ -235,8 +233,14 @@ public enum PublishCommand {
         + PublishLint.forbidden(text) + (NSOrderedSet(array: attributed).array as? [String] ?? attributed)
     )
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
+    // The ticket's note as the task took it, compared right before the push, as flow.sh compares it before every step,
+    // so an edit made while publish prepared the PR stops it too
+    var warned = false
+    if let stop = try FlowCommand.checkTicket(task, warned: &warned) {
+      throw Failure("\(stop) Nothing was pushed.")
+    }
     // The PR stage's start, saved right before the push, the first thing that changes
-    try task.save(state)
+    try task.update(startPR)
 
     Log.step("Pushing candidate \(candidateID) (\(commit.prefix(7)))")
     // With a lease: a candidate rebased on main replaces the PR's branch, as long as the branch is where this
@@ -306,7 +310,8 @@ public enum PublishCommand {
     if ticket.isEmpty == false || visual {
       try FileManager.default.createDirectory(atPath: review, withIntermediateDirectories: true)
     }
-    if ticket.isEmpty == false {
+    // A note gone from its path, which the compare warned of before the push, has no copy
+    if ticket.isEmpty == false, ctx.fileExists(ticket) {
       try? FileManager.default.removeItem(atPath: "\(review)/ticket.md")
       try FileManager.default.copyItem(atPath: ticket, toPath: "\(review)/ticket.md")
     }
@@ -320,7 +325,12 @@ public enum PublishCommand {
       )
     }
     if published.succeeded == false {
-      throw Failure("PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it.")
+      let options = screenshots.lazy.map { "--screenshot '\($0.replacing("'", with: #"'\''"#))'" }.joined(
+        separator: " "
+      )
+      throw Failure(
+        "PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it\(options.isEmpty ? "" : ", with the same --screenshot options: \(options)")."
+      )
     }
     if reported == false {
       throw Failure(
@@ -333,15 +343,12 @@ public enum PublishCommand {
         "PR #\(pr) is published\(page.isEmpty ? "" : ", with its captures' page at \(page)"), but its uncounted files aren't ticked as viewed. Once GitHub shows the push, tick them: ./Scripts/mark-viewed.sh \(pr)"
       )
     }
-    Log.success(
-      "Candidate \(candidateID) is PR #\(pr): \(url). The developer reviews it next (S9), and only the developer merges."
-    )
+    Log.success("Candidate \(candidateID) is PR #\(pr): \(url). Run flow.sh: the developer reviews it next (S9).")
     if page.isEmpty == false {
       Log.info(
         "Its captures' page: \(page). Present it to the developer as an Artifact, or open it locally and give them its path. It never goes on the PR."
       )
     }
-    try Log.write(task.load().show())
   }
 
   // MARK: Internal
@@ -354,30 +361,15 @@ public enum PublishCommand {
 
   static let usage = """
     Usage: publish.sh [--title <title>] [--body <file>] [--screenshot <capture id>[#<alt text>]]...
-                      [--ticket <note's path>]
 
-    Publishes the candidate S8 passed: pushes the branch, then opens its PR with --title and --body, the
-    filled-in PR template, or updates the PR the task already has, or the branch's open PR when the task
-    hasn't recorded one, keeping its body unless --body replaces it. Either way it adds a report of the candidate, its local checks, its review's code and UI/UX
-    outcomes, and its findings: fixed, decided by the developer, or deferred. A UI candidate's screenshots are
-    the captures named with --screenshot, uploaded to GitHub with their captions, or the text after #, as
-    alt text; an update keeps the ones the PR shows of the same candidate unless --screenshot names new
-    ones. An update once the developer's review started returns the task to the PR stage itself. Then it ticks
-    the uncounted files as viewed, copies the ticket for the reviewer to .dev/review/<PR number>/, and for a UI
-    candidate writes there the captures' page, every capture with its caption, and prints its path. The page
-    never goes on the PR.
-
-    It refuses, before anything is pushed, changing nothing in the task: a size past the limit the developer
-    hasn't approved, in a pr-size.sh run of theirs; a title with a type prefix (feat:) or a trailing period, the given
-    one or the PR's own; a body missing a heading of the PR template, keeping an HTML comment, linking an
-    Artifact, or mentioning @claude or @codex; a Size other than pr-size's count; a Ticket that doesn't name
-    the note the task started with, or isn't None for --no-ticket; a Schema change that isn't No or Yes as
-    the classification's schema risk says; and, when the task's config names its development flags, a Flags
-    that says None while the diff adds or removes a case of flags.type, or names one while it neither does nor
-    changes a line calling flags.gate. --ticket defaults to the task's ticket.
+    Opens or updates the PR of the candidate S8 passed, with its local review's report. Its rules, and what it refuses
+    before anything is pushed, are in Docs/development-process.md's Task progress ("Publishing the candidate").
 
     Options:
-      -h, --help    Show this help message
+      --title <title>                         The PR's title, a plain imperative sentence; a new PR needs it
+      --body <file>                           The filled-in PR template; a new PR needs it, and an update keeps the PR's own without it
+      --screenshot <capture id>[#<alt text>]  A visual candidate's capture for the PR, with its caption, or the text after #, as alt text
+      -h, --help                              Show this help message
     """
 
   /// The report of the candidate: its commit, its checks, where the time went, the review's outcomes, and
@@ -441,6 +433,18 @@ public enum PublishCommand {
         "",
       ]
     }
+    // Each step approved.sh ran on the developer's yes, which their review sees as the reviewer did
+    let ran = "Ran on the developer's yes"
+    for step in state.approvedSteps {
+      lines += ["**\(ran)**\(sentence(String(TaskState.approvedLine(step).dropFirst(ran.count))))", ""]
+    }
+    // Each fix beyond the ticket the developer allowed with no finding's id, as the reviewer's handoff gave it
+    for beyond in state.json["extended"].elements {
+      lines += [
+        "**Beyond the ticket**, on the developer's word at \(beyond["stage"].string ?? ""): \(sentence(beyond["reason"].string ?? ""))",
+        "",
+      ]
+    }
     lines += ["**Timings**: \(timings).", ""]
     let reviewer = "\(who["model"].string ?? "") at \(who["effort"].string ?? "")"
     if let reason = who["reason"].string {
@@ -492,7 +496,7 @@ public enum PublishCommand {
     }
     for finding in findings {
       var line =
-        "- \(finding["id"].string ?? "") \(finding["severity"].string ?? ""), \(finding["part"].string == "ui" ? "UI/UX" : "code"), `\(finding["location"].string ?? "")`: \(finding["evidence"].string ?? "") "
+        "- \(finding["id"].string ?? "") \(finding["severity"].string ?? ""), \(finding["part"].string == "ui" ? "UI/UX" : "code"), `\(finding["location"].string ?? "")`: \(sentence(finding["evidence"].string ?? "")) "
       if finding["status"].string == "fixed" {
         line += "Fixed: \(sentence(finding["notes"].elements.last?["note"].string ?? ""))"
       } else if finding["decision"]["kind"].string == "accept" {

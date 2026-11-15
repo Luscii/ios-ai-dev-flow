@@ -9,8 +9,10 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 failures=0
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 
 # A stand-in for a ticket's worktree, with its own copy of the scripts, since the tool runs every script
 # from the root of its own checkout. Like the repository, it ignores .dev/tasks/.
@@ -60,6 +62,12 @@ $output"
   fi
 }
 
+# With none kept, the list names how to keep one, its required caption included
+output="$(evidence list)"
+status=$?
+expect "A list with no capture kept names evidence.sh add with its caption" test "$status" -eq 1 \
+  -a -n "$(grep -F "Keep them with: evidence.sh add <preview|simulator> <image>... --caption <what it shows>" <<< "$output")"
+
 # Previews taken of uncommitted changes are kept with the worktree, its HEAD, and the tree they show
 echo "struct RaceSplits {}" > "$REPO/RaceSplits.swift"
 output="$(cd "$TMP/shots" && "$REPO/Scripts/evidence.sh" add preview race-light.png race-dark.png --caption "Race screen" 2>&1)"
@@ -74,7 +82,7 @@ expect "Keeping them leaves git's index untouched" test -z "$(git -C "$REPO" dif
 output="$(evidence add simulator "$TMP/shots/race-dark.png")"
 status=$?
 expect "A capture without a caption is refused, and nothing is kept" test "$status" -ne 0 \
-  -a "$(jq length "$EVIDENCE/evidence.json")" -eq 2 -a -n "$(grep -F "Give what the images show: --caption <text>" <<< "$output")"
+  -a "$(jq length "$EVIDENCE/evidence.json")" -eq 2 -a -n "$(grep -F "Give what the images show: evidence.sh add … --caption <text>" <<< "$output")"
 printf 'heic' > "$TMP/shots/race.heic"
 output="$(evidence add simulator "$TMP/shots/race.heic" --caption "Race screen")"
 status=$?
@@ -172,6 +180,15 @@ status=$?
 expect "An argument of several lines is refused, and says how to pass them" test "$status" -eq 1 \
   -a -n "$(grep -F 'An argument holds several lines, starting "RaceScreen.swift"' <<< "$output")" \
   -a -n "$(grep -F "xargs" <<< "$output")"
+expect "It names the option the value went with, which may take a file's path instead" \
+  test -n "$(grep -F '"RaceScreen.swift" after --sources. If --sources takes a file, pass the file'"'"'s path. Otherwise pass each value as its own argument' <<< "$output")"
+output="$(evidence add simulator "$TMP/shots/race-light.png" --caption "Both" "--sources=$(printf 'RaceScreen.swift\nRaceSplits.swift')")"
+expect "One given as --option=value names its option too" \
+  test -n "$(grep -F '"--sources=RaceScreen.swift" after --sources. If --sources takes a file' <<< "$output")"
+output="$(evidence add simulator "$(printf '%s\n%s' "$TMP/shots/race-light.png" "$TMP/shots/race-dark.png")" --caption "Both")"
+status=$?
+expect "One that follows no option reads as before" test "$status" -eq 1 \
+  -a -n "$(grep -F ". Pass each value as its own argument" <<< "$output")" -a -z "$(grep -F " after " <<< "$output")"
 
 # Refusals
 for args in "add" "add screenshot $TMP/shots/race-dark.png" "add preview" "add preview $TMP/shots/missing.png" \

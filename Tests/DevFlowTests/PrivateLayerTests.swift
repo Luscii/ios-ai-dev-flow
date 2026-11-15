@@ -140,21 +140,18 @@ struct PrivateLayerTests {
       let data = try JSONSerialization.data(withJSONObject: base.merging(keys) { $1 })
       fixture.write(Project.configFile, String(decoding: data, as: UTF8.self))
     }
-    // What wt new runs, and what the start's refusal of a branch with commits names
+    // What wt new runs, and what the start's refusal of a branch with commits names, with what runs each again from
+    // anywhere, by the worktree's path, the project's own generate whole in a shell of its own in the worktree
     let steps = { WorktreeCommand.setupSteps(fixture.context).map { "\($0.name): \($0.command) | \($0.again)" } }
-    #expect(
-      steps() == [
-        "install: ./Scripts/install.sh | ./Scripts/install.sh",
-        "generate: ./Scripts/generate.sh --auto | ./Scripts/generate.sh",
-      ]
-    )
+    let script = { (step: String) in Shell.quoted("\(fixture.root)/Scripts/\(step)") }
+    let install = "install: ./Scripts/install.sh | \(script("install.sh"))"
+    #expect(steps() == [install, "generate: ./Scripts/generate.sh --auto | \(script("generate.sh")) --auto"])
     let generate = "mise trust --quiet && ./Scripts/generate.sh --no-open"
+    let there = "generate: \(generate) | (cd \(Shell.quoted(fixture.root)) && bash -c \(Shell.quoted(generate)))"
     try configure(["worktree": ["generate": generate]])
-    #expect(steps() == ["install: ./Scripts/install.sh | ./Scripts/install.sh", "generate: \(generate) | \(generate)"])
+    #expect(steps() == [install, there])
     try configure(["worktree": ["generate": generate], "install": ["private": true]])
-    #expect(
-      steps() == ["install: ./Scripts/dev install | ./Scripts/dev install", "generate: \(generate) | \(generate)"]
-    )
+    #expect(steps() == ["install: ./Scripts/dev install | \(script("dev")) install", there])
   }
 
   @Test func `outside a repository, where git can't say, every path counts as tracked`() {

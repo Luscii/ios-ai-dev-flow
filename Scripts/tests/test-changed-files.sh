@@ -11,9 +11,11 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 failures=0
 repos=()
-trap 'rm -rf "$TMP" "${repos[@]}"' EXIT
-# The tool the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+trap 'rm -rf "$TMP" ${repos[@]+"${repos[@]}"}' EXIT
+# The tool the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 
 # Fake mise and xcrun that only record their arguments, so no formatter or Sourcery really runs
 mkdir -p "$TMP/bin"
