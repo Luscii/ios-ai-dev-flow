@@ -198,6 +198,28 @@ expect "a tag only the remote holds stays, since its name is no branch there, wh
   test -n "$(git --git-dir="$TMP/origin.git" tag --list v8)" \
   -a "$(state '.approved[-1].command | join(" ")')" = "git push origin --delete refs/heads/v8"
 
+# A project's release tag, of a commit on origin/main, through the pre-push hook, which lets a tag through. It goes as
+# refs/tags/<tag>, alone, whatever push.followTags says, and a tag of a commit main doesn't have is refused before
+# anything is pushed
+git -C "$REPO" tag v1.2.0 origin/main
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com tag -a v1.1.0 -m "1.1.0" origin/main
+git -C "$REPO" config push.followTags true
+output="$(approved "$REPO" --reason "Yes, tag 1.2.0" -- git push origin v1.2.0)"
+status=$?
+git -C "$REPO" config --unset push.followTags
+expect "a project's release tag of a main commit is pushed alone on the developer's yes, and the task records it" \
+  test "$status" -eq 0 \
+  -a "$(git --git-dir="$TMP/origin.git" rev-parse --verify --quiet refs/tags/v1.2.0)" = "$(git -C "$MAIN" rev-parse origin/main)" \
+  -a -z "$(git --git-dir="$TMP/origin.git" tag --list v1.1.0)" \
+  -a "$(state '.approved[-1] | "\(.command | join(" ")) \(.status) \(.reason)"')" = "git push --no-follow-tags origin refs/tags/v1.2.0 0 Yes, tag 1.2.0"
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Unreleased"
+git -C "$REPO" tag v1.3.0
+output="$(approved "$REPO" --reason "Yes, tag 1.3.0" -- git push origin v1.3.0)"
+status=$?
+expect "a tag of a commit main doesn't have is refused, and nothing is pushed" \
+  test "$status" -eq 1 -a -z "$(git --git-dir="$TMP/origin.git" tag --list v1.3.0)" \
+  -a -n "$(grep -F "isn't on origin/main" <<< "$output")"
+
 # A size past the limit: the size check run with the developer's words, which records their approval up to its count
 mkdir -p "$REPO/Kit/Sources/Kit"
 for i in $(seq 1 600); do echo "let value$i = $i"; done > "$REPO/Kit/Sources/Kit/Big.swift"
@@ -275,6 +297,13 @@ output="$(hook "agent-1" "./Scripts/approved.sh --reason \"Yes\" -- gh release d
 status=$?
 expect "the hook denies approved.sh in a subagent's call" \
   test "$status" -eq 2 -a -n "$(grep -F "hand the step back to it" <<< "$output")"
+output="$(hook "agent-1" "timeout 600 ./Scripts/approved.sh --reason \"Yes\" -- PR_SIZE_OVERRIDE=\"Yes\" ./Scripts/pr-size.sh --up-to 650")"
+status=$?
+expect "the hook denies approved.sh behind a wrapper in a subagent's call too" \
+  test "$status" -eq 2 -a -n "$(grep -F "hand the step back to it" <<< "$output")"
+output="$(hook "" "nice ./Scripts/approved.sh --reason \"Yes\" -- git push origin --delete feat/old")"
+status=$?
+expect "and passes the session's own call behind one, whose step approved.sh reads" test "$status" -eq 0
 output="$(hook "agent-1" "git status")"
 status=$?
 expect "a subagent's other calls pass as before" test "$status" -eq 0

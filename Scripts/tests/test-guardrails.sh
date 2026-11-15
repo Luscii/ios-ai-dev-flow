@@ -85,7 +85,7 @@ check "the size override is denied" 2 "A size past the limit is the developer's 
 check "--no-verify is denied" 2 "--no-verify is the developer's way around the git hooks" codex "git commit --no-verify -m x"
 check "and on a merge, which skips pre-merge-commit" 2 "--no-verify is the developer's" claude "git merge --no-verify feat/x"
 check "every agent's push is denied, naming the tool's two" 2 \
-  "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh a release's tag" codex "git push origin v1"
+  "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh dev-flow's version tags" codex "git push origin v1"
 check "sqlite3 on a simulator's store is denied" 2 "never from sqlite3 on its store" \
   claude 'sqlite3 "$(xcrun simctl get_app_container booted com.example.app data)/Library/default.store" "select 1"'
 check "and through a variable the call sets" 2 "never from sqlite3 on its store" \
@@ -318,7 +318,7 @@ for write in "gh api repos/{owner}/{repo}/pulls -f title=T -f head=fix/x -f base
   check "gh api that could open a PR, write a branch or a tag, or queue a merge is denied: $write" 2 \
     "only publish.sh opens one, and no agent writes a branch, main or master included, or a tag" codex "$write"
 done
-check "a release, which creates its tag, is denied" 2 "A version's tag is merged.sh's" claude "gh release create v2"
+check "a release, which creates its tag, is denied" 2 "merged.sh tags dev-flow's versions" claude "gh release create v2"
 for comment in "gh api repos/o/r/issues/70/comments -f body='Rebased; it merges cleanly now'" \
   "gh api repos/o/r/pulls/70/comments/99/replies -f body='Fixed: merged.sh now tags the merge'" \
   "gh api repos/o/r/pulls/1/reviews -f event=COMMENT -f body='Please approve after CI passes'" \

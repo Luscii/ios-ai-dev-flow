@@ -123,6 +123,12 @@ struct GuardrailsTests {
     "gh api -X PUT repos/owner/repo/pulls/13/merge",
     "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
     "gh api repos/owner/repo/pulls/13/reviews -f event=APPROVE",
+    // A review's event=, in every spelling of a field option, on its endpoint and a pending review's
+    "gh api repos/o/r/pulls/12/reviews -F event=APPROVE -f 'comments[][path]=Sources/A.swift'",
+    "gh api repos/o/r/pulls/12/reviews --field event=APPROVE",
+    "gh api repos/o/r/pulls/12/reviews -fevent=approve",
+    "gh api repos/o/r/pulls/12/reviews --raw-field=event=APPROVE",
+    "gh api -X POST repos/o/r/pulls/12/reviews/77/events -f event=APPROVE",
     "git -c core.hooksPath=/dev/null push origin HEAD",
     "git -C /tmp/worktree -c core.hookspath=/dev/null commit -m x",
     "git --config-env=core.hooksPath=HOOKS push",
@@ -351,6 +357,25 @@ struct GuardrailsTests {
     "gh api -X PATCH repos/o/r --method GET -f per_page=1",
     "gh repo view o/r --json mergeCommitAllowed",
     "gh api repos/o/r/labels -f approve_color=00ff00 -f name=ready",
+    // A review's call reads only its event=, so its inline comments' paths and text pass whatever they name
+    "gh api repos/o/r/pulls/12/reviews -f event=COMMENT -f body=Nits -f 'comments[][path]=Sources/DevFlow/Commands/Merged.swift' -F 'comments[][line]=42' -f 'comments[][body]=This merge path can be nil'",
+    "gh api -X POST repos/o/r/pulls/12/reviews/77/events -f event=COMMENT -f body='Approve once merged.sh passes'",
+    // Help right after the command only prints it
+    "gh pr create --help",
+    "gh pr create -h",
+    "gh pr merge --help",
+    "gh release create --help",
+    // A read passes whatever it names, an agent's mention included
+    "gh search issues '@claude'",
+    "gh pr view 42 --json comments --jq '.comments[].body | select(test(\"@claude\"))'",
+    "gh pr list --search '@codex'",
+    "gh api -X GET search/issues -f q=@claude",
+    "gh api repos/o/r/issues/42/comments --jq '.[] | select(.body | contains(\"@codex\")) | .id'",
+    // approved.sh behind a wrapper that runs it, whose step it reads itself
+    "nice ./Scripts/approved.sh --reason \"Yes\" -- git push origin --delete feat/old",
+    "timeout 600 ./Scripts/approved.sh --reason yes -- git push origin --delete feat/old",
+    "xargs -0n 1 ./Scripts/approved.sh --reason yes -- gh release delete v9",
+    "caffeinate -it 600 ./Scripts/approved.sh --reason yes -- git push origin --delete feat/old",
   ])
   func `a command that only mentions a move passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) == nil)
@@ -404,7 +429,11 @@ struct GuardrailsTests {
       PreToolUseCommand.denial(of: "git commit --no-verify -m x")?.hasPrefix("--no-verify is the developer's") == true
     )
     #expect(PreToolUseCommand.denial(of: "git push --no-verify")?.hasPrefix("An agent runs no git push") == true)
-    #expect(PreToolUseCommand.denial(of: "git push origin v1")?.contains("merged.sh a release's tag") == true)
+    #expect(
+      PreToolUseCommand.denial(of: "git push origin v1")?.contains(
+        "merged.sh dev-flow's version tags. A branch's removal and a project's release tag are the developer's"
+      ) == true
+    )
     #expect(
       PreToolUseCommand.denial(of: "sqlite3 ~/Library/Developer/CoreSimulator/a.db")?.contains("datasets") == true
     )
@@ -422,7 +451,11 @@ struct GuardrailsTests {
       )
         == true
     )
-    #expect(PreToolUseCommand.denial(of: "gh release create v2")?.hasPrefix("A version's tag is merged.sh's") == true)
+    #expect(
+      PreToolUseCommand.denial(of: "gh release create v2")?.hasPrefix(
+        "merged.sh tags dev-flow's versions, on the merge of a release's PR, and a project's release tag is the developer's: on their yes, ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> v<version> pushes it"
+      ) == true
+    )
     #expect(
       PreToolUseCommand.denial(of: "git config core.hooksPath x")?.hasPrefix("core.hooksPath is where git runs") == true
     )
@@ -504,6 +537,8 @@ struct GuardrailsTests {
     ("ls /tmp/r/*.json | xargs -I{} cp {} .dev/tasks/", "/r"),
     ("jq . a.json | sudo tee .dev/tasks/fix-x.json", "/r"),
     ("CDPATH= cd .dev/tasks && echo '{}' > fix-x.json", "/r"),
+    ("cp x .dev/task?/y", "/r"),
+    ("cat f.json | tee .dev/{tasks/x.json,notes.txt}", "/r"),
   ])
   func `a write into a task's records is denied`(command: String, cwd: String) {
     #expect(PreToolUseCommand.denial(of: command, cwd: cwd, home: "/h")?.contains("change only through") == true)
@@ -522,6 +557,12 @@ struct GuardrailsTests {
     "git clean -fdX",
     "git clean -x -f",
     "git -C /r clean -ffdx",
+    // A brace's comma list as the shell expands it, and a glob's part as it may match
+    "mv .dev/tasks{,.bak}",
+    "rm -rf .dev/{tasks,review}",
+    "rm -rf .dev/task*",
+    "rm -rf .dev/*",
+    "rm -rf .de?/t[a]sks",
   ])
   func `a removal of a task's records is denied, as the developer's`(command: String) {
     #expect(
@@ -549,6 +590,10 @@ struct GuardrailsTests {
     "git clean -fde x",
     "rm -rf build .build",
     "mv Sources/A.swift Sources/B.swift",
+    // A glob or a brace that can't make the records' folder
+    "rm .dev/*.log",
+    "rm -rf .dev/{review,cache}",
+    "rm -rf */tasks",
   ])
   func `a read of a task's records, or a write elsewhere, passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command, cwd: "/r", home: "/h") == nil)
@@ -625,6 +670,95 @@ struct GuardrailsTests {
     )
   }
 
+  @Test
+  func `removing or moving a checkout's root or .dev, its worktree, or a stash of its ignored files takes its records`()
+  {
+    let fixture = Fixture()
+    fixture.repository()
+    let held = "\(fixture.root)/.worktrees/held"
+    let bare = "\(fixture.root)/.worktrees/bare"
+    fixture.git(["worktree", "add", "-q", "-b", "feat/held", held])
+    fixture.git(["worktree", "add", "-q", "-b", "feat/bare", bare])
+    fixture.write(".worktrees/held/.dev/tasks/feat-held.json", "{}")
+    let denied = { (command: String, cwd: String) in
+      PreToolUseCommand.denial(of: command, cwd: cwd, home: "/h")?.hasPrefix("Removing a task's records") == true
+    }
+    // A checkout's root or .dev that holds records, named by its path or a glob
+    #expect(denied("rm -rf .worktrees/held", fixture.root))
+    #expect(denied("rm -rf .worktrees/*", fixture.root))
+    #expect(denied("rm -rf \(held)", "/"))
+    #expect(denied("rm -rf ./.dev/", held))
+    #expect(denied("mv .dev .dev.bak", held))
+    #expect(denied("mv .worktrees/held /tmp/held", fixture.root))
+    // Its worktree, by its path or by its last parts, as git finds it, and a stash that takes the ignored files
+    #expect(denied("git worktree remove .worktrees/held", fixture.root))
+    #expect(denied("git worktree remove held", fixture.root))
+    #expect(denied("git worktree remove --force -f held", bare))
+    #expect(denied("git -C \(fixture.root) worktree remove .worktrees/held", "/"))
+    #expect(denied("git stash -a", held))
+    #expect(denied("git stash push --all -m wip", held))
+    #expect(denied("git -C \(held) stash save --al", "/"))
+    // A stash whose first word is an option is a push, as git reads it, its options clustered or before a pathspec
+    #expect(denied("git stash -am wip", held))
+    #expect(denied("git stash --all -- Sources", held))
+    #expect(denied("git stash -ka -m wip -- .", held))
+    // One that holds none, or doesn't exist, passes, and so does a stash that keeps the ignored files
+    let passes = [
+      ("rm -rf .worktrees/bare", fixture.root), ("rm -rf .dev", bare), ("git worktree remove bare", fixture.root),
+      ("git worktree remove .worktrees/gone", fixture.root), ("rm -rf .worktrees/gone", fixture.root),
+      ("git stash -a", bare), ("git stash -u", held), ("git stash list --all", held), ("rm -rf *", held),
+    ]
+    for (command, cwd) in passes {
+      #expect(PreToolUseCommand.denial(of: command, cwd: cwd, home: "/h") == nil, "\(command)")
+    }
+  }
+
+  @Test func `a brace's comma lists expand as the shell's, nested ones included`() {
+    #expect(PreToolUseCommand.braces(".dev/tasks{,.bak}") == [".dev/tasks", ".dev/tasks.bak"])
+    #expect(PreToolUseCommand.braces(".dev/{tasks,review}") == [".dev/tasks", ".dev/review"])
+    #expect(PreToolUseCommand.braces("{a,{b,c}}x") == ["ax", "bx", "cx"])
+    #expect(PreToolUseCommand.braces("{a,b}{c,d}") == ["ac", "ad", "bc", "bd"])
+    #expect(PreToolUseCommand.braces("{a}{b,c}") == ["{a}b", "{a}c"])
+    for word in ["repos/{owner}/{repo}/pulls", "{}", "a{b", "a}b,c"] {
+      #expect(PreToolUseCommand.braces(word) == [word])
+    }
+  }
+
+  @Test(arguments: [
+    "timeout 600 ./Scripts/approved.sh",
+    "timeout -s KILL --preserve-status 5m ./Scripts/approved.sh",
+    "nice ./Scripts/approved.sh",
+    "nice -n 5 ./Scripts/approved.sh",
+    "caffeinate -i ./Scripts/approved.sh",
+    "caffeinate -t 600 ./Scripts/approved.sh",
+    "xargs -n 1 ./Scripts/approved.sh",
+    "mise exec node@22 -- ./Scripts/approved.sh",
+    "nohup timeout 60 env X=1 ./Scripts/dev approved",
+    // A cluster of short options, whose last valued one takes the next word, or the rest of its own
+    "xargs -0n 1 ./Scripts/approved.sh",
+    "xargs -0n1 ./Scripts/approved.sh",
+    "xargs -tI {} ./Scripts/approved.sh",
+    "caffeinate -it 600 ./Scripts/approved.sh",
+    "caffeinate -dimst600 ./Scripts/approved.sh",
+    "timeout -sKILL 5 ./Scripts/approved.sh",
+    "timeout --kill-after 5 10 ./Scripts/approved.sh",
+    "nice -n5 ./Scripts/approved.sh",
+  ])
+  func `a wrapper that runs its program doesn't hide approved.sh from the subagent's rule`(command: String) {
+    #expect(PreToolUseCommand.approved(ShellCommands(command).commands[0]) != nil)
+  }
+
+  @Test(arguments: [
+    "gh pr comment 42 --body \"@claude please fix\"",
+    "gh pr review 42 --comment --body 'Over to @Codex'",
+    "gh api repos/o/r/issues/42/comments -f body='@CLAUDE fix it'",
+    "gh issue create --title x --body '@codex'",
+    "gh -R o/r pr comment 42 -b \"cc @claude\"",
+  ])
+  func `a mention of an agent in a gh call that writes is denied`(command: String) {
+    #expect(PreToolUseCommand.denial(of: command)?.contains("starts a cloud agent on GitHub") == true)
+  }
+
   @Test func `a start's worktree is its script's, from the folder the command starts in and a cd before it`() {
     let starts = { (command: String) in
       PreToolUseCommand.starts(in: command, cwd: "/w", home: "/h").map {
@@ -654,6 +788,10 @@ struct GuardrailsTests {
     #expect(starts("echo \"$(cd /x && pwd)\" \"$(./Scripts/flow.sh start)\"") == ["/w flow start"])
     #expect(starts("cd /x && echo \"$(./Scripts/flow.sh start)\"") == ["/x flow start"])
     #expect(starts("echo \"$(cd /x && echo \"$(./Scripts/flow.sh start)\")\"") == ["/x flow start"])
+    // So is a ( … ) subshell
+    #expect(starts("(cd /tmp) && ./Scripts/flow.sh start") == ["/w flow start"])
+    #expect(starts("(cd /x && ./Scripts/flow.sh start)") == ["/x flow start"])
+    #expect(starts("(cd /x; (cd /y); ./Scripts/flow.sh start)") == ["/x flow start"])
   }
 
   /// The hook can't tell which worktree a start's script is in when a variable or a substitution holds its path, or a
