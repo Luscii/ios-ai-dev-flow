@@ -16,6 +16,9 @@ export DEV_FLOW_TOOL
 # The session a start's agents' hook and its shell share (hook_sees), never the one that runs this suite
 unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
 export HOOK_SESSION=hook-session-1
+# The config folders a review takes from the shell, which the session running this suite may set for its own CLIs:
+# a case that needs one sets its own
+unset CLAUDE_CONFIG_DIR CODEX_HOME
 
 # A stand-in for a ticket's worktree, linked to its main checkout as wt.sh new makes one, with its own copy of the
 # scripts and the configuration, since the tool runs every script from the root of its own checkout. Like a project,
@@ -51,13 +54,16 @@ printf '# Ticket\n' > "$TMP/ticket.md"
 
 # Fake codex and claude that record how they were called, so no model runs. The files in $TMP/fake hold
 # what they do: the answer, the exit code, a file to edit, how long to wait, and for claude whether it
-# reports an error, which model it ran on, and which tools it was refused.
+# reports an error, which model it ran on, and which tools it was refused. Each one writes what of the session's
+# environment reached it, SEEN, to listing.env for Codex's MCP listing and to review.env for the review's run.
+SEEN='CLAUDECODE=${CLAUDECODE:-unset} CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-unset} CODEX_HOME=${CODEX_HOME:-unset} HTTPS_PROXY=${HTTPS_PROXY:-unset}'
 mkdir -p "$TMP/bin" "$TMP/fake"
 cat > "$TMP/bin/codex" <<EOF
 #!/bin/bash
 # The MCP listing, with the plugins off: one server a config file defines, and one already disabled; a warning
 # on stderr beside the JSON, as a PATH alias draws, must not stop it
 if [[ " \$* " == *" mcp list "* ]]; then
+  echo "$SEEN" > "$TMP/listing.env"
   # A listing the test fails or garbles, and one that names the server of the config CODEX_HOME holds when it reaches
   # the listing, disabled once the override is given
   if [ "\$(cat "$TMP/fake/listing")" = "fail" ]; then echo "listing failed" >&2; exit 1; fi
@@ -74,6 +80,7 @@ if [[ " \$* " == *" mcp list "* ]]; then
   else echo '[{"name": "xcode", "enabled": true}, {"name": "off", "enabled": false}]'; fi
   exit 0
 fi
+echo "$SEEN" > "$TMP/review.env"
 { echo "codex | dir=\$(pwd -P) | CLAUDECODE=\${CLAUDECODE:-unset}"; printf '%s\n' "\$@"; } > "$TMP/calls.log"
 while [ "\$#" -gt 0 ]; do
   [ "\$1" = "-o" ] && answer_file="\$2"
@@ -91,6 +98,7 @@ exit "\$(cat "$TMP/fake/exit")"
 EOF
 cat > "$TMP/bin/claude" <<EOF
 #!/bin/bash
+echo "$SEEN" > "$TMP/review.env"
 { echo "claude | dir=\$(pwd -P) | CLAUDECODE=\${CLAUDECODE:-unset}"; printf '%s\n' "\$@"; } > "$TMP/calls.log"
 while [ "\$#" -gt 0 ]; do
   case "\$1" in
@@ -161,7 +169,7 @@ hook_sees() {
 # shell after its agents' hook saw the start, and on the branch as wt new left it, at origin/main's head, with the
 # branch's work back on it afterwards, a clean worktree, and reviewers that answer a code review with one Low finding
 reset() {
-  rm -rf "$REPO/.dev/tasks" "$MAIN/.dev/.env" "$TMP/calls.log"
+  rm -rf "$REPO/.dev/tasks" "$MAIN/.dev/.env" "$TMP/calls.log" "$TMP/listing.env" "$TMP/review.env"
   git -C "$REPO" checkout --quiet -- .
   git -C "$REPO" clean --quiet -fd
   code_result "[$(code_finding Low)]"
@@ -701,20 +709,41 @@ status=$?
 expect "A malformed MCP listing stops it too" test "$status" -eq 1 \
   -a -n "$(grep -F "isn't the JSON array expected" <<< "$output")" -a ! -e "$TMP/calls.log"
 : > "$TMP/fake/listing"
-output="$(CODEX_HOME="$TMP/owner" review_from claude code --context "$TMP/ticket.md")"
+output="$(HTTPS_PROXY=http://proxy.test review_from claude code --context "$TMP/ticket.md")"
 status=$?
-expect "The listing runs in the reviewer's environment, not the owning session's" test "$status" -eq 0 \
+clean="CLAUDECODE=unset CLAUDE_CONFIG_DIR=unset CODEX_HOME=unset HTTPS_PROXY=unset"
+expect "The listing and the review run in the reviewer's environment, not the owning session's" test "$status" -eq 0 \
+  -a "$(cat "$TMP/listing.env")" = "$clean" -a "$(cat "$TMP/review.env")" = "$clean" \
   -a "$(grep -c "mcp_servers.owner.enabled=false" "$TMP/calls.log")" = "0" && called 'mcp_servers.xcode.enabled=false'
-# A variable DEV_FLOW_REVIEWER_ENV names in the main checkout's .dev/.env reaches the reviewer and its listing, as the
-# config folder a computer's Codex reads, and nothing else of the session's does
+# The config folders claude and codex sign in under reach the reviewer and its listing from the session's shell, with
+# no DEV_FLOW_REVIEWER_ENV, so Codex disables the server of the config CODEX_HOME holds
 reset claude-opus-5-5 high
 at_s7
-echo "DEV_FLOW_REVIEWER_ENV=CODEX_HOME" > "$MAIN/.dev/.env"
-output="$(CODEX_HOME="$TMP/owner" review_from claude code --context "$TMP/ticket.md")"
+output="$(CODEX_HOME="$TMP/owner" CLAUDE_CONFIG_DIR="$TMP/claude" HTTPS_PROXY=http://proxy.test \
+  review_from claude code --context "$TMP/ticket.md")"
 status=$?
-expect "A variable DEV_FLOW_REVIEWER_ENV names reaches the reviewer's listing, which disables its server" \
-  test "$status" -eq 0 -a "$(head -1 "$TMP/calls.log")" = "codex | dir=$REPO | CLAUDECODE=unset" \
+folders="CLAUDECODE=unset CLAUDE_CONFIG_DIR=$TMP/claude CODEX_HOME=$TMP/owner HTTPS_PROXY=unset"
+expect "CODEX_HOME and CLAUDE_CONFIG_DIR reach Codex and its listing, which disables that config's server" \
+  test "$status" -eq 0 -a "$(cat "$TMP/listing.env")" = "$folders" -a "$(cat "$TMP/review.env")" = "$folders" \
   && called 'mcp_servers.owner.enabled=false'
+reset gpt-6.1-sol high
+at_s7
+output="$(CLAUDE_CONFIG_DIR="$TMP/claude" review_from other code --context "$TMP/ticket.md")"
+status=$?
+expect "and CLAUDE_CONFIG_DIR reaches claude -p as a gpt session's reviewer" test "$status" -eq 0 \
+  -a "$(head -1 "$TMP/calls.log")" = "claude | dir=$REPO | CLAUDECODE=unset" \
+  -a "$(cat "$TMP/review.env")" = "CLAUDECODE=unset CLAUDE_CONFIG_DIR=$TMP/claude CODEX_HOME=unset HTTPS_PROXY=unset"
+# A variable DEV_FLOW_REVIEWER_ENV names in the main checkout's .dev/.env reaches the reviewer and its listing, as a
+# proxy a computer's CLIs go through
+reset claude-opus-5-5 high
+at_s7
+echo "DEV_FLOW_REVIEWER_ENV=HTTPS_PROXY" > "$MAIN/.dev/.env"
+output="$(HTTPS_PROXY=http://proxy.test review_from claude code --context "$TMP/ticket.md")"
+status=$?
+named="CLAUDECODE=unset CLAUDE_CONFIG_DIR=unset CODEX_HOME=unset HTTPS_PROXY=http://proxy.test"
+expect "A variable DEV_FLOW_REVIEWER_ENV names reaches the reviewer and its listing" test "$status" -eq 0 \
+  -a "$(cat "$TMP/listing.env")" = "$named" -a "$(cat "$TMP/review.env")" = "$named" \
+  && called 'mcp_servers.xcode.enabled=false'
 reset claude-opus-5-5 high
 at_s7
 fake listing warn

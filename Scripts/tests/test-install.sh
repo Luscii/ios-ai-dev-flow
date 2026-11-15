@@ -45,13 +45,13 @@ git -C "$FW" tag 1.3.0
 git -C "$FW" remote add origin "$FW"
 
 # Stand-ins for the computer's tools doctor checks, each signed in until a case signs it out with a file named
-# <tool>.out beside it, or with <tool>.home wherever CODEX_HOME doesn't reach it, as Codex reads its sign-in from
-# there, and the folder of the project's notes. gh api answers with gh.api, the repository's settings, when a case
-# writes it, and fails otherwise, as it does without a GitHub remote
+# <tool>.out beside it, or with <tool>.needs, which names a variable its sign-in reads, as CODEX_HOME is Codex's,
+# wherever that variable doesn't reach it, and the folder of the project's notes. gh api answers with gh.api, the
+# repository's settings, when a case writes it, and fails otherwise, as it does without a GitHub remote
 mkdir -p "$TMP/cli" "$TMP/vaults/summit"
 for tool in mise gh codex claude; do
-  printf '#!/bin/bash\nif [ "$1" = api ]; then cat "%s.api" 2> /dev/null; exit; fi\nif [ -e "%s.out" ] || { [ -e "%s.home" ] && [ -z "${CODEX_HOME:-}" ]; }; then echo "{\\"loggedIn\\": false}"; exit 1; fi\necho "{\\"loggedIn\\": true}"\n' \
-    "$TMP/cli/$tool" "$TMP/cli/$tool" "$TMP/cli/$tool" > "$TMP/cli/$tool"
+  printf '#!/bin/bash\nif [ "$1" = api ]; then cat "%s.api" 2> /dev/null; exit; fi\nif [ -e "%s.out" ] || { [ -e "%s.needs" ] && [ -z "$(printenv "$(cat "%s.needs")")" ]; }; then echo "{\\"loggedIn\\": false}"; exit 1; fi\necho "{\\"loggedIn\\": true}"\n' \
+    "$TMP/cli/$tool" "$TMP/cli/$tool" "$TMP/cli/$tool" "$TMP/cli/$tool" > "$TMP/cli/$tool"
   chmod +x "$TMP/cli/$tool"
 done
 export PATH="$TMP/cli:$PATH"
@@ -406,19 +406,29 @@ status=$?
 expect "doctor warns of a clone without its vault file, naming the line to write and where" '[ "$status" -eq 0 ] \
   && grep -qF "No vault is set for this clone: write DEV_FLOW_VAULT=<the folder of the project'"'"'s notes, from / or ~/> in $PROJECT/.dev/.env, which git ignores" <<< "$output"'
 mv "$TMP/env.saved" "$PROJECT/.dev/.env"
-# The reviewers' sign-in is checked where a review runs them: a Codex whose sign-in CODEX_HOME holds is signed out
-# there, naming the key, until the main checkout's .dev/.env names the variable in DEV_FLOW_REVIEWER_ENV
-touch "$TMP/cli/codex.home"
-output="$(export CODEX_HOME="$TMP/codex"; dev doctor)"
+# The reviewers' sign-in is checked where a review runs them: under the config folders the shell names, CODEX_HOME
+# and CLAUDE_CONFIG_DIR, which reach them with no line anywhere, and with another variable its sign-in needs only once
+# the main checkout's .dev/.env names it in DEV_FLOW_REVIEWER_ENV
+echo CODEX_HOME > "$TMP/cli/codex.needs" && echo CLAUDE_CONFIG_DIR > "$TMP/cli/claude.needs"
+output="$(unset CODEX_HOME CLAUDE_CONFIG_DIR; dev doctor)"
 status=$?
-expect "doctor checks the reviewers' sign-in in a review's environment, naming the key that adds to it" '[ "$status" -eq 0 ] \
-  && grep -q "codex isn.t installed or signed in where a reviewer runs, and it reviews claude sessions. work: codex login, or name what its sign-in needs, such as its config folder, in DEV_FLOW_REVIEWER_ENV in $PROJECT/.dev/.env" <<< "$output"'
-cp "$PROJECT/.dev/.env" "$TMP/env.kept" && echo "DEV_FLOW_REVIEWER_ENV=CODEX_HOME" >> "$PROJECT/.dev/.env"
-output="$(export CODEX_HOME="$TMP/codex"; dev doctor)"
+expect "doctor checks the reviewers' sign-in in a review's environment, which a shell without their folders signs out" '[ "$status" -eq 0 ] \
+  && grep -q "codex isn.t installed or signed in where a reviewer runs, and it reviews claude sessions. work: codex login, or name what else its sign-in needs, such as a token or a proxy, in DEV_FLOW_REVIEWER_ENV in $PROJECT/.dev/.env" <<< "$output" \
+  && grep -q "claude isn.t installed or signed in where a reviewer runs, and it reviews gpt sessions. work: claude auth login, or name what else" <<< "$output"'
+output="$(export CODEX_HOME="$TMP/codex" CLAUDE_CONFIG_DIR="$TMP/claude"; dev doctor)"
 status=$?
-expect "and a variable DEV_FLOW_REVIEWER_ENV names reaches it" '[ "$status" -eq 0 ] && ! grep -q "codex isn.t installed" <<< "$output"'
+expect "and the shell's CODEX_HOME and CLAUDE_CONFIG_DIR reach it, with no DEV_FLOW_REVIEWER_ENV" '[ "$status" -eq 0 ] \
+  && ! grep -q "signed in where a reviewer runs" <<< "$output"'
+rm "$TMP/cli/claude.needs" && echo REVIEWER_TOKEN > "$TMP/cli/codex.needs"
+output="$(export REVIEWER_TOKEN=token; dev doctor)"
+status=$?
+expect "while another variable the shell sets doesn't reach it" '[ "$status" -eq 0 ] && grep -q "codex isn.t installed" <<< "$output"'
+cp "$PROJECT/.dev/.env" "$TMP/env.kept" && echo "DEV_FLOW_REVIEWER_ENV=REVIEWER_TOKEN" >> "$PROJECT/.dev/.env"
+output="$(export REVIEWER_TOKEN=token; dev doctor)"
+status=$?
+expect "until DEV_FLOW_REVIEWER_ENV names it" '[ "$status" -eq 0 ] && ! grep -q "codex isn.t installed" <<< "$output"'
 mv "$TMP/env.kept" "$PROJECT/.dev/.env"
-rm "$TMP/cli/codex.home"
+rm "$TMP/cli/codex.needs"
 
 # A config from before 1.6.0 still passes, the vault named whole warned of
 cp "$PROJECT/.dev/config.json" "$TMP/current.json"

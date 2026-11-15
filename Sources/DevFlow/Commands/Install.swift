@@ -949,7 +949,7 @@ public enum DoctorCommand {
       root: ctx.root, scripts: ctx.scripts, callerDirectory: ctx.callerDirectory, environment: Review.environment(ctx),
     )
     let needs =
-      "or name what its sign-in needs, such as its config folder, in DEV_FLOW_REVIEWER_ENV in \(ctx.vaultFile)"
+      "or name what else its sign-in needs, such as a token or a proxy, in DEV_FLOW_REVIEWER_ENV in \(ctx.vaultFile)"
     var reviews: [String] = []
     let config = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))) ?? .null
     let reviewed = Dictionary(grouping: config["families"].fields.keys.sorted()) {
