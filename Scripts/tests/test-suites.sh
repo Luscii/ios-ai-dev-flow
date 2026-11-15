@@ -1,6 +1,7 @@
 #!/bin/bash
 # Regression tests for suites.sh's choice of the Swift tests it runs: the project's Scripts/Tool when it has
-# tests, none for a thin package without them, and the package at the root in the dev-flow repository
+# tests, none for a thin package without them, the package at the root without a Scripts/Tool, and none in the
+# dev-flow repository, whose test check runs them, where its bash suites run four at a time
 #
 # Usage: ./Scripts/tests/test-suites.sh
 
@@ -11,8 +12,10 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 TMP="$(cd "$TMP" && pwd -P)"
 failures=0
-# The tool the stand-in's copy of the scripts runs, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copy of the scripts runs, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 
 # A stand-in project with its own copy of the scripts, no bash suites of its own, and a swift stand-in that
 # logs the package it was asked to test
@@ -69,12 +72,39 @@ expect "A Scripts/Tool with tests runs them there" test "$status" -eq 0 \
   -a "$(cat "$TMP/calls.log")" = "swift test --package-path $REPO/Scripts/Tool" \
   -a -n "$(grep -F "The tool's tests passed" <<< "$output")"
 
-# The dev-flow repository itself: no Scripts/Tool, and the package at the root has the tests
+# No Scripts/Tool: the package at the root has the tests
 rm -rf "$REPO/Scripts/Tool"
 output="$(suites)"
 status=$?
 expect "Without a Scripts/Tool, the package at the root is tested" test "$status" -eq 0 \
   -a "$(cat "$TMP/calls.log")" = "swift test --package-path $REPO"
+
+# The dev-flow repository itself, told by its Sources/DevFlow/Tool.swift: its test check runs the package's Swift
+# tests, so suites.sh doesn't, and its bash suites run four at a time, the largest first, each to its own log,
+# reported in their order. The four largest each wait for all four to start, which only four at once pass, and the
+# smallest, first by name, refuses to start before them, though its result is read first
+mkdir -p "$REPO/Sources/DevFlow" "$REPO/Scripts/tests" && echo "// The tool" > "$REPO/Sources/DevFlow/Tool.swift"
+cat > "$REPO/Scripts/tests/test-a.sh" <<SUITE
+#!/bin/bash
+[ "\$(ls "$TMP" | grep -c '^started-')" -eq 4 ] || { echo "test-a started before the largest"; exit 1; }
+SUITE
+for name in b c d e; do
+  cat > "$REPO/Scripts/tests/test-$name.sh" <<SUITE
+#!/bin/bash
+# Larger than test-a: $(printf '%0100d' 0)
+touch "$TMP/started-$name"
+for _ in \$(seq 50); do [ "\$(ls "$TMP" | grep -c '^started-')" -eq 4 ] && break; sleep 0.1; done
+[ "\$(ls "$TMP" | grep -c '^started-')" -eq 4 ] || { echo "test-$name ran alone"; exit 1; }
+echo "suite $name's log"
+[ "$name" != c ]
+SUITE
+done
+output="$(suites)"
+status=$?
+expect "In the dev-flow repository, four suites run at once, the largest first, reported in their order, and no Swift tests" \
+  test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F "The Swift tests are the test check's, swift test" <<< "$output")" \
+  -a "$(grep -oE "test-[a-e] (passed|failed)|suite c's log|ran alone|before the largest" <<< "$output")" = "$(printf "test-a passed\ntest-b passed\nsuite c's log\ntest-c failed\ntest-d passed\ntest-e passed")" \
+  -a -n "$(grep -F "Script tests failed: test-c" <<< "$output")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

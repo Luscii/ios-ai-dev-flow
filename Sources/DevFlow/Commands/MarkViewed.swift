@@ -53,7 +53,8 @@ public enum MarkViewedCommand {
       throw Exit(files.status)
     }
 
-    var ticked = 0
+    var id = ""
+    var unviewed: [String] = []
     var counted = 0
     for line in files.lines {
       let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
@@ -61,26 +62,30 @@ public enum MarkViewedCommand {
         continue
       }
 
-      let id = fields[0]
-      let state = fields[1]
-      let path = fields[2]
-      if CountedFiles.isCounted(path, project: project) {
+      id = fields[0]
+      if CountedFiles.isCounted(fields[2], project: project) {
         counted += 1
-      } else if state != "VIEWED" {
-        let mark = github(
-          ["gh", "api", "graphql", "-f", "query=\(markMutation)", "-f", "id=\(id)", "-f", "path=\(path)"], ctx,
-          interval,
-        )
-        guard mark.succeeded else {
-          throw Failure("Couldn't tick \(path) as viewed on PR #\(pr).")
-        }
-
-        Log.debug("Ticked \(path)")
-        ticked += 1
+      } else if fields[1] != "VIEWED" {
+        unviewed.append(fields[2])
       }
     }
+    // Every file in one call, which marks each by a mutation of its own
+    if unviewed.isEmpty == false {
+      let paths = unviewed.indices.map { "p\($0)" }
+      let marks = paths.enumerated().map {
+        "f\($0): markFileAsViewed(input: {pullRequestId: $id, path: $\($1)}) { clientMutationId }"
+      }
+      let query = "mutation($id: ID!\(paths.map { ", $\($0): String!" }.joined())) { \(marks.joined(separator: " ")) }"
+      let fields = zip(paths, unviewed).flatMap { ["-f", "\($0)=\($1)"] }
+      let mark = github(["gh", "api", "graphql", "-f", "query=\(query)", "-f", "id=\(id)"] + fields, ctx, interval)
+      guard mark.succeeded else {
+        throw Failure("Couldn't tick \(unviewed.joined(separator: ", ")) as viewed on PR #\(pr).")
+      }
+
+      unviewed.forEach { Log.debug("Ticked \($0)") }
+    }
     Log.success(
-      "PR #\(pr): ticked \(ticked) files as viewed, leaving \(counted) of logic and infrastructure to review."
+      "PR #\(pr): ticked \(unviewed.count) files as viewed, leaving \(counted) of logic and infrastructure to review."
     )
   }
 
@@ -89,19 +94,15 @@ public enum MarkViewedCommand {
   static let usage = """
     Usage: mark-viewed.sh <PR number>
 
-    Tick the PR's files that pr-size.sh doesn't count as viewed on GitHub: tests,
-    demo fixtures, generated files, localizations, other docs, assets, and other
-    resources. Run it from the PR's worktree once the PR is open, and again after
-    every push, since GitHub unticks a file whenever a push changes it. It waits
-    until GitHub has this worktree's last commit, and never unticks a file. A call
-    GitHub answers with a 502, 503 or 504 is tried again, up to three times in all.
+    Ticks as viewed on GitHub the PR's files that pr-size.sh doesn't count, once GitHub has this worktree's last commit,
+    as publish.sh does after each push. Its rules are in Docs/development-process.md's Viewed files.
 
     Options:
       -h, --help    Show this help message
 
     Environment:
-      DEBUG=1                 List each file it ticks
-      DEV_FLOW_POLL_INTERVAL=<s> Seconds between its checks that GitHub has the last commit (2)
+      DEBUG=1                     List each file it ticks
+      DEV_FLOW_POLL_INTERVAL=<s>  Seconds between its checks that GitHub has the last commit (2)
     """
 
   static let filesQuery = """
@@ -115,11 +116,6 @@ public enum MarkViewedCommand {
           }
         }
       }
-    }
-    """
-  static let markMutation = """
-    mutation($id: ID!, $path: String!) {
-      markFileAsViewed(input: {pullRequestId: $id, path: $path}) { clientMutationId }
     }
     """
 

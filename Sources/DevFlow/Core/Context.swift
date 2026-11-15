@@ -177,20 +177,33 @@ public struct Context: Sendable {
 
   // MARK: Private
 
-  /// The last value a file of NAME=value lines gives the name, with the spaces around it and one matching pair of
-  /// outer quotes dropped, so a command keeps its own quoting, and that line's number. Other lines, comments among
-  /// them, don't name it. Nil when the file is missing or never names it
+  /// The last value a file of NAME=value lines gives the name, as the shell reads one, export NAME=value too, with an
+  /// inline comment, the spaces around it and one matching pair of outer quotes dropped, so a command keeps its own
+  /// quoting, and that line's number. Other lines, comments among them, don't name it. Nil when the file is missing or
+  /// never names it
   private static func setting(_ name: String, in file: String) -> (value: String, line: Int)? {
     let text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
     return text.components(separatedBy: .newlines)
       .enumerated()
       .compactMap { index, line in
         let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == name else {
+        guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).replacing(/^export\s+/, with: "") == name
+        else {
           return nil
         }
 
-        let value = parts[1].trimmingCharacters(in: .whitespaces)
+        // A comment starts at a # after a space, outside quotes
+        let raw = parts[1]
+        var quote: Character?
+        let comment = raw.indices.first { position in
+          if let open = quote {
+            quote = raw[position] == open ? nil : open
+            return false
+          }
+          quote = "\"'".contains(raw[position]) ? raw[position] : nil
+          return raw[position] == "#" && position > raw.startIndex && raw[raw.index(before: position)].isWhitespace
+        }
+        let value = raw[..<(comment ?? raw.endIndex)].trimmingCharacters(in: .whitespaces)
         if value.count > 1, let quote = value.first, "\"'".contains(quote), value.last == quote {
           return (String(value.dropFirst().dropLast()), index + 1)
         }

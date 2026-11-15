@@ -1,6 +1,7 @@
 @testable import DevFlow
 @testable import DevFlowApple
 import Foundation
+import TaskEngine
 import Testing
 
 // MARK: - LaunchOptionsTests
@@ -149,6 +150,29 @@ struct TestOptionsTests {
     #expect(options.rest == ["--simulator", "iPhone 16"])
   }
 
+  @Test func `the UI tests' options read, each test to run or leave out repeatable, and keep the target options`()
+    throws
+  {
+    let (_, ctx) = Self.context()
+    let options = try TestOptions.parse(
+      [
+        "--ui", "--only", "AppUITests/Workout", "--simulator", "iPhone 16", "--skip", "AppUITests/Sweep", "--watch",
+        "--only", "AppUITests/Races/testLog",
+      ],
+      ctx,
+    )
+    #expect(options.ui && options.watch)
+    #expect(options.onlyTesting == ["-only-testing:AppUITests/Workout", "-only-testing:AppUITests/Races/testLog"])
+    #expect(options.skipTesting == ["-skip-testing:AppUITests/Sweep"])
+    #expect(options.rest == ["--simulator", "iPhone 16"])
+  }
+
+  @Test(arguments: [["--only"], ["--skip"], ["--only", ""], ["--skip", "--ui"], ["--only", "-d"]])
+  func `--only and --skip need a test`(arguments: [String]) {
+    let (_, ctx) = Self.context()
+    #expect(throws: Failure.self) { try TestOptions.parse(arguments, ctx) }
+  }
+
   @Test func `without --kit every test runs`() throws {
     let (_, ctx) = Self.context()
     let options = try TestOptions.parse(["--device"], ctx)
@@ -217,6 +241,133 @@ struct TestOptionsTests {
     }
     #expect(messages.contains("Could not read the device type and runtime of simulator 'Summit'"))
     #expect(fixture.calls.contains { $0.contains("simctl create") } == false)
+  }
+}
+
+// MARK: - TestRunsTests
+
+/// The schemes a run of test.sh tests: the UI tests' and then the Watch's on a plain --ui, the first alone once a
+/// test or a destination is named, since xcodebuild refuses an -only-testing for a target its scheme lacks
+struct TestRunsTests {
+  static let both: Project = .init(
+    json: ["project": ["name": "Summit", "uiTestScheme": "SummitUITests", "watchUITestScheme": "WatchUITests"]]
+  )
+  static let ui = TestCommand.Run(scheme: "SummitUITests", ui: true, watch: false)
+  static let watch = TestCommand.Run(scheme: "WatchUITests", ui: true, watch: true)
+
+  static func options(watch: Bool = false, only: [String] = [], skip: [String] = []) -> TestOptions {
+    var options = TestOptions()
+    options.ui = true
+    options.watch = watch
+    options.onlyTesting = only
+    options.skipTesting = skip
+    return options
+  }
+
+  static func target(_ change: (inout Simulators.Target) -> Void = { _ in }) -> Simulators.Target {
+    var target = Simulators.Target()
+    change(&target)
+    return target
+  }
+
+  static func refusal(_ options: TestOptions, _ target: Simulators.Target = target(), _ project: Project = both)
+    -> String
+  {
+    do {
+      _ = try TestCommand.runs(options, target, project)
+      return "accepted"
+    } catch let failure as Failure {
+      return failure.message
+    } catch {
+      return "\(error)"
+    }
+  }
+
+  @Test func `without --ui the test scheme runs, as before`() throws {
+    #expect(
+      try TestCommand.runs(TestOptions(), Self.target(), Self.both) == [
+        TestCommand.Run(scheme: "Summit", ui: false, watch: false)
+      ]
+    )
+  }
+
+  @Test func `--ui runs the UI tests, then the Watch's, and --skip keeps both`() throws {
+    #expect(try TestCommand.runs(Self.options(), Self.target(), Self.both) == [Self.ui, Self.watch])
+    #expect(
+      try TestCommand.runs(Self.options(skip: ["-skip-testing:A"]), Self.target(), Self.both) == [Self.ui, Self.watch]
+    )
+    let alone = Project(json: ["project": ["name": "Summit", "uiTestScheme": "SummitUITests"]])
+    #expect(try TestCommand.runs(Self.options(), Self.target(), alone) == [Self.ui])
+  }
+
+  @Test func `--only or another destination runs the UI tests alone`() throws {
+    #expect(try TestCommand.runs(Self.options(only: ["-only-testing:A"]), Self.target(), Self.both) == [Self.ui])
+    for target in [
+      Self.target { $0.simulator = "Summit iPad" }, Self.target { $0.useDevice = true },
+      Self.target { $0.useMac = true },
+    ] {
+      #expect(try TestCommand.runs(Self.options(), target, Self.both) == [Self.ui])
+    }
+  }
+
+  @Test func `--watch runs the Watch's UI tests alone, with --only`() throws {
+    #expect(
+      try TestCommand.runs(Self.options(watch: true, only: ["-only-testing:W"]), Self.target(), Self.both) == [
+        Self.watch
+      ]
+    )
+  }
+
+  @Test func `a missing key, or an option that can't apply, is refused before anything runs`() {
+    let none = Project(json: ["project": ["name": "Summit"]])
+    #expect(
+      Self.refusal(Self.options(), Self.target(), none).contains(
+        "project.uiTestScheme names in .dev/config.json, and it names none"
+      )
+    )
+    #expect(
+      Self.refusal(
+        Self.options(watch: true), Self.target(), Project(json: ["project": ["uiTestScheme": "SummitUITests"]]),
+      )
+      .contains("project.watchUITestScheme names in .dev/config.json, and it names none")
+    )
+    var watchAlone = TestOptions()
+    watchAlone.watch = true
+    #expect(Self.refusal(watchAlone) == "--watch runs the Watch's UI tests: give it with --ui")
+    var kits = Self.options()
+    kits.kits = ["ModelKit"]
+    #expect(Self.refusal(kits) == "--kit is for the unit tests' Kits: give a UI test with --only")
+    #expect(
+      Self.refusal(Self.options(watch: true), Self.target { $0.simulator = "Summit iPad" }).contains(
+        "it takes no --device, --simulator or --mac"
+      )
+    )
+  }
+
+  @Test func `a test that passed only on its retry is noted on a started task, at its stage, and only there`() throws {
+    let fixture = Fixture()
+    fixture.repository(branch: "feat/lamp")
+    let ctx = fixture.context
+    let task = try DevFlow.Task.current(ctx)
+    try TestCommand.noteRetried(["LampUITests/testLights()"], scheme: "LanternUITests", ctx)
+    #expect(task.exists == false && task.runLog().entries.isEmpty)
+
+    let config = try JSONDecoder().decode(JSON.self, from: Data(Fixture.config.utf8))
+    try task.save(
+      TaskState.start(
+        task: task.name, kind: "ticket", branch: "feat/lamp", model: "claude-opus-5-5", effort: "high", config: config,
+        now: "2026-11-12T10:00:00Z",
+      )
+    )
+    try TestCommand.noteRetried(["LampUITests/testLights()", "LampUITests/testDims()"], scheme: "LanternUITests", ctx)
+    let notes = task.runLog().entries.filter { $0["kind"] == "note" }
+    #expect(
+      notes.map { $0["text"].string } == [
+        "test.sh --ui: LampUITests/testLights(), of LanternUITests, passed only on its retry",
+        "test.sh --ui: LampUITests/testDims(), of LanternUITests, passed only on its retry",
+      ]
+    )
+    #expect(notes.allSatisfy { $0["stage"] == "S1" })
   }
 }
 

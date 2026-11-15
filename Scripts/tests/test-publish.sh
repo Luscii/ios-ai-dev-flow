@@ -10,8 +10,10 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 failures=0
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 # Stand-ins for the reviewers' CLIs, which a ticket's start checks this computer can run, and no agent's own shell.
 # codex is the reviewer review.sh runs, answering as codex does: its thread on stdout, and $TMP/answer.json in its -o
 # file
@@ -31,20 +33,24 @@ unset CODEX_THREAD_ID
 unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID
 export HOOK_SESSION=hook-session-1
 
-# A stand-in for a ticket's worktree, with its own copy of the scripts and the configuration, since
-# the tool runs every script from the root of its own checkout, and a bare repository as its origin
-REPO="$TMP/worktree"
-git init --quiet -b chore/race-screen "$REPO"
-REPO="$(cd "$REPO" && pwd -P)"
-git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Start"
+# A stand-in for a ticket's worktree, linked to its main checkout as wt.sh new makes one, with its own copy of the
+# scripts and the configuration, since the tool runs every script from the root of its own checkout, and a bare
+# repository as its origin. The git hooks run the main checkout's tool
+MAIN="$TMP/main"
+git init --quiet -b main "$MAIN"
+MAIN="$(cd "$MAIN" && pwd -P)"
+mkdir -p "$MAIN/Scripts" && cp "$SCRIPTS/dev" "$MAIN/Scripts/"
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Start"
 git init --quiet --bare "$TMP/origin.git"
-git -C "$REPO" remote add origin "$TMP/origin.git"
-git -C "$REPO" push --quiet origin HEAD:main
-git -C "$REPO" fetch --quiet origin main
+git -C "$MAIN" remote add origin "$TMP/origin.git"
+git -C "$MAIN" push --quiet origin HEAD:main
+git -C "$MAIN" fetch --quiet origin main
+git -C "$MAIN" worktree add --quiet -b chore/race-screen "$TMP/worktree" origin/main
+REPO="$(cd "$TMP/worktree" && pwd -P)"
 mkdir -p "$REPO/Scripts"
-cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" \
-  "$SCRIPTS/review.sh" "$REPO/Scripts/"
-printf '.dev/\nScripts/\n.github/\n' >> "$REPO/.git/info/exclude"
+cp "$SCRIPTS/dev" "$SCRIPTS/flow.sh" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/publish.sh" \
+  "$SCRIPTS/pr-size.sh" "$SCRIPTS/review.sh" "$REPO/Scripts/"
+printf '.dev/\nScripts/\n.github/\n' >> "$MAIN/.git/info/exclude"
 # The git hooks, as install sets them, so publish's push goes through pre-push with its marker. The pushes to
 # main below stand in for a merge on GitHub, past the hooks
 mkdir -p "$REPO/Scripts/hooks"
@@ -82,7 +88,11 @@ case "\$*" in
     if [ -e "$TMP/fake/behind" ]; then echo 0000000000000000000000000000000000000000; else git -C "$REPO" rev-parse HEAD; fi
     ;;
   "pr view"*title*) cat "$TMP/fake/title" 2> /dev/null || echo "Publish the review package" ;;
-  "pr list"*) cat "$TMP/fake/open-pr" 2> /dev/null || echo null ;;
+  "pr list"*)
+    # What a case does while publish prepares the PR, such as an edit of the ticket's note
+    [ ! -s "$TMP/fake/during" ] || bash "$TMP/fake/during"
+    cat "$TMP/fake/open-pr" 2> /dev/null || echo null
+    ;;
   "pr view"*) cat "$TMP/fake/body.md" ;;
   "api graphql"*)
     for arg in "\$@"; do case "\$arg" in number=*) echo "\${arg#number=}" >> "$TMP/viewed.log" ;; esac; done
@@ -107,6 +117,7 @@ chmod +x "$TMP/bin/gh"
 
 printf 'not a screenshot\n' > "$TMP/after.png"
 printf '# Ticket\n\nThe race screen shows the splits.\n' > "$TMP/ticket.md"
+printf -- '---\nstatus: ready-for-agent\nestimate: 200\n---\n\n# Race screen\n' > "$TMP/race-screen-01.md"
 
 task() {
   "$REPO/Scripts/task.sh" "$@" 2>&1
@@ -129,7 +140,7 @@ size() {
 # sections.
 body() {
   printf '## Ticket\n\n%s\n\n## Why\n\n%s\n\n## What changed\n\nThe race screen shows the splits.\n\n## Flags\n\n%s\n\n## Schema change\n\n%s\n\n## Size\n\n%s added lines of logic and infrastructure\n\n## How to verify\n\nThe suites.\n' \
-    "${TICKET:-local-ai-workflow-06}" "$2" "${FLAGS:-None}" "${SCHEMA:-No}" "$(size)" > "$1"
+    "${TICKET:-None}" "$2" "${FLAGS:-None}" "${SCHEMA:-No}" "$(size)" > "$1"
 }
 
 # sized: the PR's body on GitHub with the count as it is now, as the body an update keeps has to say
@@ -159,7 +170,7 @@ commit() {
 # finding <severity> [id]: one finding of a code review's answer, new unless it has an id
 finding() {
   jq -nc --arg severity "$1" --arg id "${2:-}" '{id: $id, severity: $severity, location: "RaceScreen.swift:1",
-    evidence: "The splits re-sort on every render.", expected: "They sort once", remedy: "Sort them on load.",
+    evidence: "The splits re-sort on every render", expected: "They sort once", remedy: "Sort them on load.",
     route: "implementation", inScope: true}'
 }
 
@@ -202,17 +213,22 @@ to_s8() {
   task stage S8 completed > /dev/null
 }
 
-# reset: a new routine task at S4, with no PR and nothing published, started from Claude Code, after its agents'
-# hook saw the start, on the branch as wt new left it, at origin/main's head, with the branch's work back on it
-# afterwards
+# reset [note]: a new routine task at S4, a chore's or the note's, with no PR and nothing published, started from
+# Claude Code, after its agents' hook saw the start, on the branch as wt new left it, at origin/main's head, with the
+# branch's work back on it afterwards
 reset() {
-  local branch work
+  local branch work start=("$REPO/Scripts/flow.sh" start --model claude-opus-5-5 --effort high)
   rm -rf "$REPO/.dev/tasks" "$REPO/.dev/review" "$TMP/fake/"* "$TMP/calls.log" "$TMP/attached.log" "$TMP/viewed.log"
   branch="$(git -C "$REPO" branch --show-current)"
   work="$(git -C "$REPO" rev-parse HEAD)"
   git -C "$REPO" checkout --quiet -B "$branch" origin/main
-  hook_sees "$REPO" "$REPO/Scripts/task.sh" start --model claude-opus-5-5 --effort high
-  CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" task start --model claude-opus-5-5 --effort high > /dev/null
+  if [ -n "${1:-}" ]; then
+    start+=(--ticket "$1")
+  else
+    start+=(--no-ticket --context "$TMP/ticket.md")
+  fi
+  hook_sees "$REPO" "${start[@]}"
+  env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" "${start[@]}" > /dev/null 2>&1
   git -C "$REPO" checkout --quiet -B "$branch" "$work"
   task classify routine --reason "A fix on an established pattern" > /dev/null
   task stage S4 active > /dev/null
@@ -266,7 +282,7 @@ task stage S8 completed > /dev/null
 output="$(publish --title "Publish the review package")"
 status=$?
 expect "A new PR without its body is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
-  -a -n "$(grep -F -- "--title <title> --body <file>" <<< "$output")"
+  -a -n "$(grep -F -- "publish.sh --title <title> --body <file>" <<< "$output")"
 
 # A commit after S8 passed makes it stale
 commit "// after the gate"
@@ -295,6 +311,16 @@ status=$?
 expect "The report names a reviewer of the session's own family, with the config's reason" test "$status" -eq 0 \
   -a -n "$(grep -F "**Same-family reviewer**, as the config allows: Only Claude is set up here." "$TMP/fake/body.md")"
 
+# A fix beyond the ticket the developer allowed with no finding's id shows in the report, with their words
+reset
+to_s8 "[]" "[]" --no-ui
+jq '.extended = [{reason: "Deny gh release create too", stage: "S7", at: "2026-11-14T10:00:00Z"}]' \
+  "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "The report shows each fix beyond the ticket the developer allowed, with their words" test "$status" -eq 0 \
+  -a -n "$(grep -xF "**Beyond the ticket**, on the developer's word at S7: Deny gh release create too." "$TMP/fake/body.md")"
+
 # A task that started without the agents' hook says so in the report, with the session's reason
 reset
 to_s8 "[]" "[]" --no-ui
@@ -316,6 +342,9 @@ output="$(publish --title "Publish the review package" --body "$TMP/template.md"
 status=$?
 expect "A candidate whose review the developer skipped is published" test "$status" -eq 0 \
   -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(state '.pr.number')" = "151"
+expect "The publish says the developer reviews it next, leaving the checklist to flow.sh" \
+  test -n "$(grep -F "Candidate 1 is PR #151: " <<< "$output" | grep -F ". Run flow.sh: the developer reviews it next (S9).")" \
+  -a -z "$(grep -F "[x] S8" <<< "$output")"
 expect "The report says the review was skipped, and why" \
   has "**Independent review**: skipped by the developer's decision. The developer skipped the review for this PR." "$TMP/fake/body.md"
 expect "The report has no review outcomes to give" test -z "$(grep -F -- "- Code:" "$TMP/fake/body.md")" \
@@ -333,11 +362,10 @@ expect "The branch's open PR is adopted and updated" test "$status" -eq 0 \
   -a -n "$(grep -F "PR #151 is open for chore/race-screen, though the task hadn't recorded it" <<< "$output")"
 
 # A current candidate opens a PR, with the template's sections and the report, and is pushed and saved
-reset
+reset "$TMP/race-screen-01.md"
 to_s8 "[$(finding Low)]" "[]" --no-ui
 COMMIT="$(git -C "$REPO" rev-parse HEAD)"
-output="$(publish --title "Publish the review package" --body "$TMP/template.md" \
-  --ticket "$TMP/template.md")"
+output="$(TICKET="[[race-screen-01]]" publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "A current candidate opens its PR" test "$status" -eq 0 \
   -a "$(grep -c "^pr create --base main --head chore/race-screen --title Publish the review package" "$TMP/calls.log")" = "1"
@@ -351,7 +379,7 @@ expect "The report says the checks ran locally, not on GitHub CI" \
   has "on the developer's computer, not GitHub CI: build passed, check passed, test passed." "$TMP/fake/body.md"
 expect "The report gives the code and UI/UX outcomes apart" has "- Code: accepted. The splits are sound." "$TMP/fake/body.md"
 expect "UI/UX that doesn't apply says why" has "- UI/UX: not applicable. Only the store changed" "$TMP/fake/body.md"
-expect "A deferred Low finding is reported" \
+expect "A deferred Low finding is reported, its evidence ended with a period" \
   has "- F1 Low, code, \`RaceScreen.swift:1\`: The splits re-sort on every render. Deferred: Sort them on load." "$TMP/fake/body.md"
 expect "The uncounted files are ticked as viewed" test "$(cat "$TMP/viewed.log")" = "151"
 expect "The ticket is left for the reviewer, and a candidate with no UI gets no captures' page" \
@@ -399,7 +427,9 @@ task stage S8 active > /dev/null
 task stage S8 completed > /dev/null
 LAST="$(git -C "$REPO" rev-parse HEAD)"
 sized
-# The developer edited the body on GitHub, whose editor saves it with "\r\n" line endings
+# The developer edited the body on GitHub, whose editor saves it with "\r\n" line endings, and its attribution is
+# Claude Code's whole one, with the session's link on a line of its own after a blank line
+printf '\nhttps://claude.ai/code/session_x\n' >> "$TMP/fake/body.md"
 perl -pi -e 's/\n/\r\n/' "$TMP/fake/body.md"
 output="$(publish)"
 status=$?
@@ -408,6 +438,10 @@ expect "The change the developer asked for updates the PR" test "$status" -eq 0 
 expect "A body GitHub saved with \r\n line endings is kept, with one report and none of them" \
   test "$(grep -c "## Local review" "$TMP/fake/body.md")" = "1" -a -z "$(grep $'\r' "$TMP/fake/body.md")" \
   -a -n "$(grep -F "The developer reviews a finished candidate." "$TMP/fake/body.md")"
+expect "Claude Code's whole attribution, the session's link included, stays the body's end, after the report" \
+  test "$(tail -n 3 "$TMP/fake/body.md" | tr '\n' '|')" \
+  = "🤖 Generated with [Claude Code](https://claude.com/claude-code)||https://claude.ai/code/session_x|" \
+  -a "$(tail -n 5 "$TMP/fake/body.md" | head -n 1)" = "<!-- local-review:end -->"
 expect "The report says the candidate is the developer's change, not independently reviewed" \
   has "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: Rename the Splits section." "$TMP/fake/body.md"
 expect "The report names the last independent review and its candidate" \
@@ -485,7 +519,7 @@ to_s8 "[]"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "A UI candidate without screenshots is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
-  -a -n "$(grep -F "Choose its screenshots: --screenshot <capture id>" <<< "$output")"
+  -a -n "$(grep -F "Choose its screenshots: publish.sh --screenshot <capture id>" <<< "$output")"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot 7)"
 status=$?
 expect "A capture that isn't of the candidate is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
@@ -555,15 +589,16 @@ expect "A candidate that changes no screen leaves no captures' page" test "$stat
   -a ! -e "$PAGE" -a ! -e "$REPO/.dev/review/151/captures"
 
 # An upload that fails still saves the PR, without completing its stage, and the next run updates it
-reset
+reset "$TMP/race-screen-01.md"
 to_s8 "[]"
 touch "$TMP/fake/attach-fails"
-output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE#The race screen" \
-  --ticket "$TMP/template.md")"
+output="$(TICKET="[[race-screen-01]]" publish --title "Publish the review package" --body "$TMP/template.md" \
+  --screenshot "$CAPTURE#The race screen")"
 status=$?
-expect "A failed upload saves the PR and leaves its stage active" test "$status" -eq 1 \
+expect "A failed upload saves the PR and leaves its stage active, naming the same screenshots for the next run" \
+  test "$status" -eq 1 \
   -a "$(state '"\(.pr.number) \(.stages[] | select(.id == "PR") | .status)"')" = "151 active" \
-  -a -n "$(grep -F "some screenshots didn't upload" <<< "$output")"
+  -a -n "$(grep -F "some screenshots didn't upload. Run this again to update it, with the same --screenshot options: --screenshot '$CAPTURE#The race screen'." <<< "$output")"
 expect "A failed upload still ticks the viewed files and leaves the review material" \
   test "$(cat "$TMP/viewed.log")" = "151" -a -f "$REPO/.dev/review/151/ticket.md"
 rm "$TMP/fake/attach-fails"
@@ -576,11 +611,11 @@ expect "Running it again updates that PR" test "$status" -eq 0 \
 
 # A mark-viewed that fails inside publish, as when GitHub is slow to show the push, leaves the PR published and the
 # review material written, and names the command to run once GitHub shows it
-reset
+reset "$TMP/race-screen-01.md"
 to_s8 "[]" "[]" --no-ui
 touch "$TMP/fake/behind"
-output="$(DEV_FLOW_POLL_INTERVAL=0 publish --title "Publish the review package" --body "$TMP/template.md" \
-  --ticket "$TMP/ticket.md")"
+output="$(TICKET="[[race-screen-01]]" DEV_FLOW_POLL_INTERVAL=0 publish --title "Publish the review package" \
+  --body "$TMP/template.md")"
 status=$?
 rm "$TMP/fake/behind"
 expect "A mark-viewed that fails leaves the PR published and the review material written, naming the command to run" \
@@ -685,7 +720,7 @@ expect "A report quoting a mention and a comment is published" test "$status" -e
 expect "With neither left in the body" test -z "$(grep -iF "@claude" "$TMP/fake/body.md")" \
   -a "$(grep -c "<!--" "$TMP/fake/body.md")" = "2"
 
-# publish's ticket is the one the task started with
+# publish's ticket is the one the task started with, and it takes no other
 reset
 to_s8 "[]" "[]" --no-ui
 printf -- '---\nstatus: ready-for-agent\n---\n\n# Race splits\n' > "$TMP/race-splits-01.md"
@@ -693,18 +728,39 @@ jq --arg ticket "$TMP/race-splits-01.md" '.ticket = $ticket' "$REPO/.dev/tasks/c
   && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 refused "A Ticket that doesn't name the task's note is refused" "doesn't name the task's ticket note, race-splits-01" \
   --title "Publish the review package" --body "$TMP/template.md"
-refused "A --ticket other than the task's is refused" "The task's ticket is $TMP/race-splits-01.md" \
-  --title "Publish the review package" --body "$TMP/template.md" --ticket "$TMP/template.md"
+refused "publish takes no --ticket" "Unknown option: --ticket" \
+  --title "Publish the review package" --body "$TMP/template.md" --ticket "$TMP/race-splits-01.md"
 output="$(TICKET="[[race-splits-01]]" publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
-expect "Without --ticket, the task's ticket is the one copied for the reviewer" test "$status" -eq 0 \
+expect "The task's ticket is the one copied for the reviewer" test "$status" -eq 0 \
   -a "$(cat "$REPO/.dev/review/151/ticket.md" 2> /dev/null)" = "$(cat "$TMP/race-splits-01.md")"
 reset
 to_s8 "[]" "[]" --no-ui
-jq '.ticket = ""' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
-refused "A task with no ticket names none" "write None" --title "Publish the review package" --body "$TMP/template.md"
-refused "And takes no --ticket" "started with --no-ticket" --title "Publish the review package" --body "$TMP/template.md" \
-  --ticket "$TMP/race-splits-01.md"
+TICKET="[[race-splits-01]]" refused "A task with no ticket names none" "write None" --title "Publish the review package" \
+  --body "$TMP/template.md"
+
+# publish compares the ticket's note as flow.sh does: a change since the task took it stops it before the push, and
+# a note gone from its path is warned of before the push, which publishes with no copy of the note for the reviewer
+printf -- '---\nstatus: ready-for-agent\nestimate: 200\n---\n\n# Race splits\n\n- [ ] The splits\n' > "$TMP/race-splits-01.md"
+reset "$TMP/race-splits-01.md"
+to_s8 "[]" "[]" --no-ui
+{ cat "$TMP/race-splits-01.md" && echo "- [ ] The gap too"; } > "$TMP/race-splits-01-edited.md"
+echo "cp '$TMP/race-splits-01-edited.md' '$TMP/race-splits-01.md'" > "$TMP/fake/during"
+TICKET="[[race-splits-01]]" refused "A note edited while publish prepares the PR, as during its gh calls, stops it before the push" \
+  "The ticket's note changed since the task recorded it: $TMP/race-splits-01.md" \
+  --title "Publish the review package" --body "$TMP/template.md"
+rm "$TMP/fake/during"
+TICKET="[[race-splits-01]]" refused "A ticket's note changed since the task took it stops publish before the push" \
+  "The ticket's note changed since the task recorded it: $TMP/race-splits-01.md" \
+  --title "Publish the review package" --body "$TMP/template.md"
+mv "$TMP/race-splits-01.md" "$TMP/race-splits-01-moved.md"
+output="$(TICKET="[[race-splits-01]]" publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A note gone from its path is warned of before the push, naming task.sh ticket --path, with no copy for the reviewer" \
+  test "$status" -eq 0 -a ! -e "$REPO/.dev/review/151/ticket.md" \
+  -a "$(grep -nF "The ticket's note isn't at $TMP/race-splits-01.md any more" <<< "$output" | cut -d: -f1)" \
+    -lt "$(grep -nF "Pushing candidate" <<< "$output" | cut -d: -f1)" \
+  -a -n "$(grep -F "pointed at with task.sh ticket --path <note> --reason <why>" <<< "$output")"
 
 # The captures' page is the flow's, so no agent gives its own
 reset
@@ -735,7 +791,8 @@ BEFORE="$(git -C "$REPO" rev-parse HEAD)"
 for i in $(seq 1 600); do echo "let split$i = $i"; done > "$REPO/Splits.swift"
 to_s8 "[]" "[]" --no-ui
 refused "A candidate past the limit isn't published without the developer's approval" \
-  'PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh' --title "Publish the review package" --body "$TMP/template.md"
+  './Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh' \
+  --title "Publish the review package" --body "$TMP/template.md"
 expect "and nothing changes in the task" test "$(state '(.stages[] | select(.id == "PR")) | .status')" = "pending" \
   -a "$(state '.sizeApprovals // [] | length')" = "0"
 output="$(cd "$REPO" && env PR_SIZE_OVERRIDE="One PR, by the developer's choice" ./Scripts/pr-size.sh 2>&1)"

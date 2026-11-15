@@ -1,5 +1,7 @@
 import Foundation
 
+// MARK: - SuitesCommand
+
 /// suites.sh: the process scripts' own tests, the bash suites in Scripts/tests, each in its own environment, and
 /// the tool's Swift tests. check runs them when anything under Scripts/ changed; the dev-flow repository runs
 /// them as one of its checks.
@@ -31,20 +33,39 @@ public enum SuitesCommand {
     let suites = ((try? FileManager.default.contentsOfDirectory(atPath: tests)) ?? [])
       .filter { $0.hasPrefix("test-") && $0.hasSuffix(".sh") }
       .sorted()
-    for suite in suites {
+    // In the framework's own checkout, whose suites each write only inside their own folder, four run at once on the
+    // engine built before them, the largest first, so the slowest don't start last, each to its own log, read in
+    // order. A project's run one after another
+    if ctx.isFramework {
+      _ = logged(["\(ctx.scripts)/dev", "engine"], suiteContext, to: log)
+    }
+    let runs = suites.map { SuiteRun(["bash", "\(tests)/\($0)"], suiteContext, log: "\(log)-\($0)") }
+    let sizes = suites.map {
+      (try? FileManager.default.attributesOfItem(atPath: "\(tests)/\($0)"))?[.size] as? Int ?? 0
+    }
+    let queue = OperationQueue()
+    queue.maxConcurrentOperationCount = ctx.isFramework ? 4 : 1
+    queue.addOperations(
+      ctx.isFramework ? zip(runs, sizes).sorted { $0.1 > $1.1 }.map(\.0) : runs, waitUntilFinished: false,
+    )
+    for (suite, run) in zip(suites, runs) {
+      run.waitUntilFinished()
+      defer { try? FileManager.default.removeItem(atPath: run.log) }
       let name = String(suite.dropLast(3))
-      if logged(["bash", "\(tests)/\(suite)"], suiteContext, to: log) == 0 {
+      if run.status == 0 {
         Log.success("\(name) passed")
       } else {
-        Log.write((try? String(contentsOfFile: log, encoding: .utf8)) ?? "")
+        Log.write((try? String(contentsOfFile: run.log, encoding: .utf8)) ?? "")
         Log.error("\(name) failed")
         failed.append(name)
       }
     }
-    // The tool's own tests, Swift Testing in the project's Scripts/Tool, or the framework's own package. A thin
-    // package with no tests, as the template starts, has nothing to run
+    // The tool's own tests, Swift Testing in the project's Scripts/Tool. The framework's own package's are its test
+    // check's, so they run once. A thin package with no tests, as the template starts, has nothing to run
     let tool = "\(ctx.scripts)/Tool"
-    if ctx.fileExists("\(tool)/Package.swift"), ctx.directoryExists("\(tool)/Tests") == false {
+    if ctx.isFramework {
+      Log.info("The Swift tests are the test check's, swift test")
+    } else if ctx.fileExists("\(tool)/Package.swift"), ctx.directoryExists("\(tool)/Tests") == false {
       Log.info("The tool has no tests of its own")
     } else if logged(
       ["swift", "test", "--package-path", ctx.directoryExists("\(tool)/Tests") ? tool : ctx.root], ctx, to: log,
@@ -66,9 +87,8 @@ public enum SuitesCommand {
   static let usage = """
     Usage: suites.sh
 
-    Run the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests:
-    Scripts/Tool's in a project, or this package's in the dev-flow repository. A Scripts/Tool with no
-    Tests has none to run.
+    Runs the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests, Scripts/Tool's.
+    In dev-flow's own checkout, four suites run at once, each to its own log, and swift test runs the Swift tests.
 
     Options:
       -h, --help    Show this help message
@@ -83,5 +103,29 @@ public enum SuitesCommand {
 
     defer { try? handle.close() }
     return Shell.stream(arguments, in: ctx.root, environment: ctx.environment, output: handle, errorOutput: handle)
+  }
+}
+
+// MARK: - SuiteRun
+
+/// A suite run to its own log by a queue that runs several at once, keeping its exit status for the reader
+private final class SuiteRun: Operation, @unchecked Sendable {
+  // MARK: Lifecycle
+
+  init(_ arguments: [String], _ ctx: Context, log: String) {
+    self.arguments = arguments
+    self.ctx = ctx
+    self.log = log
+  }
+
+  // MARK: Internal
+
+  let arguments: [String]
+  let ctx: Context
+  let log: String
+  var status: Int32 = 1
+
+  override func main() {
+    status = SuitesCommand.logged(arguments, ctx, to: log)
   }
 }

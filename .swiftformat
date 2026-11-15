@@ -59,3 +59,6 @@
 --enable wrapClosureBodies
 --enable wrapDoBodies
 --enable wrapSingleLineStrings
+
+# hoistTry moves a try out of a ternary's branch to before its condition, which doesn't parse
+--disable hoistTry

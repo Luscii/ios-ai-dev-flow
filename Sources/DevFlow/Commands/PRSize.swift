@@ -76,8 +76,9 @@ public enum CountedFiles {
 
 /// pr-size.sh: a branch's added lines of logic and infrastructure against the PR size target and limit, size.target
 /// and size.limit in .dev/config.json: tickets are estimated at the target at most, and a PR can land bigger, up to
-/// the limit. Past it, the check fails unless the developer approved the count, in a size check they ran with
-/// PR_SIZE_OVERRIDE, which the worktree's task records for its later checks and pushes, up to that count.
+/// the limit. Past it, the check fails unless the developer approved the count, in a size check run with
+/// PR_SIZE_OVERRIDE through approved.sh, which the worktree's task records for its later checks and pushes, up to the
+/// count the developer gave with --up-to, or the count measured.
 public enum PRSizeCommand {
   // MARK: Public
 
@@ -85,7 +86,23 @@ public enum PRSizeCommand {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
     }
-    try check(ctx, commit: arguments.first ?? "")
+    // The count the developer approves, with room for the local review's fixes, which only their approval takes
+    var words = arguments
+    var ceiling: Int?
+    if let index = words.firstIndex(of: "--up-to") {
+      guard let count = words.dropFirst(index + 1).first.flatMap({ Int($0) }), count > 0 else {
+        throw Failure("--up-to takes the count the developer approves, a whole number of lines")
+      }
+      guard ctx.environment["PR_SIZE_OVERRIDE"]?.isEmpty == false else {
+        throw Failure(
+          "--up-to is the count of the developer's approval, which runs with PR_SIZE_OVERRIDE through approved.sh"
+        )
+      }
+
+      ceiling = count
+      words.removeSubrange(index...(index + 1))
+    }
+    try check(ctx, commit: words.first ?? "", ceiling: ceiling)
   }
 
   /// The count against the target and the limit, for publish's Size too. Past the limit it passes only with the
@@ -93,55 +110,7 @@ public enum PRSizeCommand {
   /// the approval the task recorded, up to its count
   @discardableResult
   public static func check(_ ctx: Context, commit: String) throws -> Int {
-    let total = try count(ctx, commit: commit)
-    let project = try sizeProject(ctx)
-    let target = project.sizeTarget
-    let limit = project.sizeLimit
-    let counts =
-      project.sizeCommand == nil ? "added lines of logic and infrastructure" : "lines counted by size.command"
-    let summary = "\(total) / \(target) \(counts)"
-    // The worktree's task, which keeps the developer's approval: one that can't be read has none, which fails closed
-    let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
-    let approval = task.flatMap { try? $0.load() }.map(\.sizeApproval)
-    let approved = approval?["count"].int ?? 0
-    // What the checkout's own rules count follows the result, and decides nothing
-    let note = task == nil ? nil : checkoutNote(ctx, commit: commit, task: project)
-    defer { note.map { Log.info($0) } }
-    if total <= target {
-      Log.success("PR size: \(summary)")
-    } else if total <= limit {
-      Log.success("PR size: \(summary), over the target but within the \(limit)-line limit")
-    } else if let reason = ctx.environment["PR_SIZE_OVERRIDE"], reason.isEmpty == false {
-      Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(reason)")
-      // Recorded once, so the pre-push hook inside the developer's own publish doesn't record it again
-      if let task, let approval, total > approved || approval["reason"].string != reason {
-        let head = commit.isEmpty ? "HEAD" : commit
-        try task.update {
-          $0.approveSize(
-            reason: reason, count: total, limit: limit, commit: ctx.git(["rev-parse", head]) ?? head,
-            base: ctx.git(["merge-base", "origin/main", head]) ?? "",
-          )
-        }
-        Log.success(
-          "The worktree's task records the developer's approval: its size checks and pushes pass up to \(total) lines, and a count past it needs their approval again"
-        )
-      }
-    } else if total <= approved {
-      Log.warning(
-        "PR size: \(summary), over the \(limit)-line limit, within the \(approved) lines the developer approved: \(approval?["reason"].string ?? "")"
-      )
-    } else {
-      Log.error(
-        "PR size: \(summary), over the \(limit)-line limit\(approved > 0 ? " and past the \(approved) lines the developer approved" : "")"
-      )
-      Log.info(
-        "Split the work into more PRs, or ask the developer: only they approve a size past the limit, in a size check they run themselves, which the worktree's task records for its later checks and pushes:"
-      )
-      Log.info("  PR_SIZE_OVERRIDE=\"<reason>\" ./Scripts/pr-size.sh")
-      Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
-      throw Exit(1)
-    }
-    return total
+    try check(ctx, commit: commit, ceiling: nil)
   }
 
   /// The added lines of logic and infrastructure since the branch left origin/main, or the base given: of the
@@ -170,8 +139,9 @@ public enum PRSizeCommand {
   }
 
   /// Each counted file the branch changed since it left the base, with its added lines, which count sums: of the
-  /// commit, or of the whole working tree when it's empty. The detector of a substantial change across Kits reads
-  /// them per Kit, by the project of the task's saved config, where the checkout's is the default.
+  /// commit, or of the whole working tree when it's empty. A file moved between two counted paths counts its changed
+  /// lines, and one moved into a counted path from one the size leaves out, such as a test made a source, every line.
+  /// A project given counts by its own rules, in place of those the size reads (sizeProject).
   public static func counted(
     _ ctx: Context, commit: String, base: String = "origin/main", project: Project? = nil,
   ) throws -> [(added: Int, path: String)] {
@@ -202,9 +172,17 @@ public enum PRSizeCommand {
 
     var files: [(added: Int, path: String)] = []
     let project = try project ?? sizeProject(ctx)
-    for (added, path) in parse(numstat.stdout) where CountedFiles.isCounted(path, project: project) {
-      Log.debug("\(added)\t\(path)")
-      files.append((added, path))
+    let counts = { (path: String) in CountedFiles.isCounted(path, project: project) }
+    let changes = parse(numstat.stdout)
+    // A move into what counts from what doesn't counts every line, as the diff without renames counts it
+    var whole: [String: Int] = [:]
+    if changes.contains(where: { $0.old.map(counts) == false && counts($0.path) }) {
+      whole = try wholeLines(ctx, commit: commit, base: base)
+    }
+    for (added, old, path) in changes where counts(path) {
+      let count = old.map(counts) == false ? whole[path] ?? added : added
+      Log.debug("\(count)\t\(path)")
+      files.append((count, path))
     }
     return files
   }
@@ -212,32 +190,106 @@ public enum PRSizeCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: pr-size.sh [COMMIT]
+    Usage: pr-size.sh [--up-to <count>] [<commit>]
 
-    Count the added lines of logic and infrastructure since the branch left
-    origin/main against the PR size target (size.target in .dev/config.json, 300
-    unless it says), and fail above the limit (size.limit, 500 unless it says),
-    unless the developer approved the count. Without COMMIT, counts the working
-    tree, including uncommitted and untracked files.
-
-    In a worktree with a task, the count uses the size rules the task started
-    with, as every gate does. When the checkout's .dev/config.json has others, it
-    also prints what they count, which decides nothing.
-
-    Counted: hand-written Swift, scripts, build and tool config, and the
-    development process. Not counted: tests, demo fixtures, generated files,
-    frozen model snapshots, localizations, other docs, assets, deleted lines, and
-    unchanged lines of renamed or moved files.
+    Counts the added lines of logic and infrastructure since the branch left origin/main against size.target, and fails
+    above size.limit unless the developer approved the count. What counts is in Docs/development-process.md's Size limit.
 
     Options:
-      -h, --help    Show this help message
+      <commit>         Count that commit, rather than the working tree with its uncommitted and untracked files
+      --up-to <count>  With PR_SIZE_OVERRIDE, the count the developer approves, which later checks pass up to
+      -h, --help       Show this help message
 
     Environment:
-      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of a count past the limit, in a run of
-                                   theirs, which the worktree's task records: its later size checks
-                                   and pushes pass up to that count
+      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of a count past the limit, in their words, through approved.sh
       DEBUG=1                      List the count per file
     """
+
+  /// The check, with the count the developer approves when PR_SIZE_OVERRIDE gives their approval: the ceiling they
+  /// named, which the local review's fixes can reach without asking them again, or else the count measured. A
+  /// ceiling below the count measured approves nothing, and fails the check wherever the size is
+  @discardableResult
+  static func check(_ ctx: Context, commit: String, ceiling: Int?) throws -> Int {
+    let total = try count(ctx, commit: commit)
+    let project = try sizeProject(ctx)
+    let target = project.sizeTarget
+    let limit = project.sizeLimit
+    let counts =
+      project.sizeCommand == nil ? "added lines of logic and infrastructure" : "lines counted by size.command"
+    let summary = "\(total) / \(target) \(counts)"
+    // The worktree's task, which keeps the developer's approval: one that can't be read has none, which fails closed
+    let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
+    let approval = task.flatMap { try? $0.load() }.map(\.sizeApproval)
+    let approved = approval?["count"].int ?? 0
+    // What the checkout's own rules count follows the result, and decides nothing
+    let note = task == nil ? nil : checkoutNote(ctx, commit: commit, task: project)
+    defer { note.map { Log.info($0) } }
+    let reason = ctx.environment["PR_SIZE_OVERRIDE"].flatMap { $0.isEmpty ? nil : $0 }
+    // The count the developer approves in this run, which fails the check below the size, within the limit too
+    let approving = reason == nil ? nil : ceiling ?? total
+    let short = approving.map { total > $0 } == true
+    if total <= target, short == false {
+      Log.success("PR size: \(summary)")
+    } else if total <= limit, short == false {
+      Log.success("PR size: \(summary), over the target but within the \(limit)-line limit")
+    } else if let reason, let approving, total <= approving {
+      Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(reason)")
+      // Recorded once, so the pre-push hook inside the developer's own publish doesn't record it again
+      if let task, let approval, approving > approved || approval["reason"].string != reason {
+        let head = commit.isEmpty ? "HEAD" : commit
+        try task.update {
+          $0.approveSize(
+            reason: reason, count: approving, limit: limit, commit: ctx.git(["rev-parse", head]) ?? head,
+            base: ctx.git(["merge-base", "origin/main", head]) ?? "",
+          )
+        }
+        Log.success(
+          "The worktree's task records the developer's approval: its size checks and pushes pass up to \(approving) lines, and a count past it needs their approval again"
+        )
+      }
+    } else if reason == nil, total <= approved {
+      Log.warning(
+        "PR size: \(summary), over the \(limit)-line limit, within the \(approved) lines the developer approved: \(approval?["reason"].string ?? "")"
+      )
+    } else {
+      let past = approving ?? approved
+      let over =
+        (total > limit ? ["over the \(limit)-line limit"] : [])
+        + (past > 0 ? ["past the \(past) lines the developer approved"] : [])
+      Log.error("PR size: \(summary), \(over.joined(separator: " and "))")
+      Log.info(
+        "Split the work into more PRs, or ask the developer to approve a count, with room for the local review's fixes. On their yes, run the size check with their words and that count, which the worktree's task records for its later checks and pushes:"
+      )
+      // By the bootstrap where a private layer's team keeps its own pr-size.sh
+      let call = Setup.keepsOwn("pr-size", ctx) ? "./Scripts/dev pr-size" : "./Scripts/pr-size.sh"
+      Log.info(
+        #"  ./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" "#
+          + "\(call) --up-to <count>"
+      )
+      Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
+      throw Exit(1)
+    }
+    return total
+  }
+
+  /// Each file's added lines since the merge base given, as git's diff without renames counts them, so a moved file
+  /// counts every line at its new path: of the commit, or of the whole working tree when it's empty. The detector
+  /// of a substantial change across Kits reads them per Kit
+  static func wholeLines(_ ctx: Context, commit: String, base: String) throws -> [String: Int] {
+    let numstat: Output? =
+      if commit.isEmpty == false {
+        ctx.gitOutput(["diff", "--numstat", "-z", "--no-renames", base, commit])
+      } else {
+        ctx.withSnapshotIndex { variables in
+          ctx.gitOutput(["diff", "--cached", "--numstat", "-z", "--no-renames", base], variables: variables)
+        }
+      }
+    guard let numstat, numstat.succeeded else {
+      throw Failure("git diff failed, so the PR size can't be counted.")
+    }
+
+    return Dictionary(parse(numstat.stdout).map { ($0.path, $0.added) }) { $1 }
+  }
 
   /// The project whose size rules count: the config the worktree's task started with, as every gate reads it, so a
   /// branch's own edit of its size rules applies from its next task on. The checkout's where there's no task, and
@@ -276,11 +328,11 @@ public enum PRSizeCommand {
       || one.sizeLimit != other.sizeLimit || one.sizeCommand != other.sizeCommand
   }
 
-  /// Added lines per changed file, from git's -z numstat: a rename is "added<TAB>deleted<TAB>" followed by the
-  /// old and new paths as separate fields, so moved files count only their changed lines. Binary files are
-  /// left out.
-  static func parse(_ output: String) -> [(added: Int, path: String)] {
-    var counts: [(Int, String)] = []
+  /// Added lines per changed file, from git's -z numstat, with a moved file's old path: a rename is
+  /// "added<TAB>deleted<TAB>" followed by the old and new paths as separate fields, so moved files count only their
+  /// changed lines. Binary files are left out.
+  static func parse(_ output: String) -> [(added: Int, old: String?, path: String)] {
+    var counts: [(Int, String?, String)] = []
     let records = output.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
     var index = 0
     while index < records.count {
@@ -291,12 +343,14 @@ public enum PRSizeCommand {
       }
 
       var path = fields.count > 2 ? String(fields[2]) : ""
+      var old: String?
       if path.isEmpty, index + 1 < records.count {
+        old = records[index]
         path = records[index + 1]
         index += 2
       }
       if let added = Int(fields[0]), path.isEmpty == false {
-        counts.append((added, path))
+        counts.append((added, old, path))
       }
     }
     return counts

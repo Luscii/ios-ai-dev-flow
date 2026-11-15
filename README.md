@@ -40,12 +40,11 @@ A release has a checklist of its own, S11 (release validation) and S12 (deploy a
 In a session, a ticket looks like this:
 
 ```bash
-./Scripts/wt.sh new fix/keep-event-names                     # a worktree on a new branch, cut from origin/main; it prints its path
-cd .worktrees/keep-event-names                               # every later command runs in the worktree, never the main checkout
-./Scripts/flow.sh start --model <id> --ticket <note's path>  # start the task; it prints the checklist
-./Scripts/flow.sh                                            # run again after each step it stops at; it names the next one
-./Scripts/publish.sh --title <title> --body <file>           # open the PR once the final gate passes
-./Scripts/merged.sh                                          # after the developer merges
+./Scripts/wt.sh new fix/keep-event-names                               # a worktree on a new branch, cut from origin/main; it prints its path
+<worktree>/Scripts/flow.sh start --model <id> --ticket <note's path>  # every later command runs by the worktree's path, never a cd; it prints the checklist
+<worktree>/Scripts/flow.sh                                            # run again after each step it stops at; it names the next one
+<worktree>/Scripts/publish.sh --title <title> --body <file>           # open the PR once the final gate passes
+<worktree>/Scripts/merged.sh                                          # after the developer merges
 ```
 
 `./Scripts/task.sh status` prints the checklist at any time, and `./Scripts/task.sh --help` lists every command a stage needs.
@@ -54,8 +53,10 @@ cd .worktrees/keep-event-names                               # every later comma
 
 Two kinds of hooks refuse the moves that would damage `main` or skip the flow:
 
-- **The git hooks** refuse a commit on `main`, any push to it, a branch push that `publish.sh` didn't make, and a push past the size limit. `--no-verify` is the developer's way around them, for a commit or push of their own.
-- **The agents' hook** runs inside Claude Code and Codex before each shell command and file edit. It denies merging or approving a PR, opening or editing one outside `publish.sh`, the size override, skipping or moving the git hooks, writing a task's records by hand, and a task's start whose script's path a variable or a command substitution holds, since it can't tell which worktree the start is in. It reads a command the way the shell would, without running it, and denies one it can't read, or one that names `gh`, `git` or `sqlite3` beside grammar it doesn't read, such as `eval`.
+- **The git hooks** refuse a commit on `main`, any push to it, a branch push that `publish.sh` didn't make, and a push past the size limit. `--no-verify` is the developer's way around them, for a commit or push of their own. Here, they run the main checkout's tool, as the agents' hook does, so a branch's edits to the guard never guard its own commits.
+- **The agents' hook** runs inside Claude Code and Codex before each shell command and file edit. It denies merging, approving or queueing a PR, opening or editing one outside `publish.sh`, any `git push`, which `publish.sh` and `merged.sh` make from inside the tool, writing a branch or a tag through `gh api` or `gh release`, the size override, changing the repository's settings, skipping or moving the git hooks, writing or removing a task's records by hand, `sqlite3` on a simulator's store, `simctl boot`, and a task's start whose script's path a variable or a command substitution holds, since it can't tell which worktree the start is in. It reads a command the way the shell would, without running it, and denies one it can't read, or one that names `gh`, `git` or `sqlite3` beside grammar it doesn't read, such as `eval`: each counts as a word of its own or a path's last part, so `gh-pages` names no `gh`, and a path into a `.git` folder names `git`, but for the tool's builds there.
+
+- **approved.sh** runs the steps that are the developer's, once they say yes in the chat: a size past the limit, the repository's settings, a branch's removal, and a release of a tag that exists. It records their words on the task, where the checklist, the reviewer and the PR's report show them, and refuses any other step. So the developer steps in only to answer, decide, and review and merge, and never types a command the flow hands them.
 
 The hooks catch an agent's mistake, not an agent set on getting around them. The full list, with what they don't catch, is under "Guardrails" in [`Docs/development-process.md`](Docs/development-process.md).
 
@@ -68,8 +69,9 @@ The hooks catch an agent's mistake, not an agent set on getting around them. The
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources; the shims, where `./Scripts/<command>.sh` runs `dev <command>`; the git hooks; and the bash suites in `tests/`.
 - `Templates/`: what a project starts from: its `.dev/config.json`, the thin `Tool/` package, the PR template, the dev-flow block of `AGENTS.md`, Codex's guardrails hook, and Xcode's MCP server for both agents of a project with the `apple` skill set, which install merges among the project's own entries.
 - `Skills/`: the generic skills, in two sets a project's config picks from: `process`, for every project, and `apple`, for an Apple app. They read a project's values through `dev config`, and its specifics from its `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`.
-- `Docs/development-process.md`: every rule of the flow with the reason behind it, which every project links as its own `Docs/development-process.md`.
+- `Docs/development-process.md`: every rule of the flow, then the reference of its commands, refusals and checks, which every project links as its own `Docs/development-process.md`.
 - `Docs/development-flow.html`: the flow explained on one page, with a walk through a ticket's stages. Open it in a browser.
+- A clone of this repository, such as a fork, gives its `.dev/config.json` its own `project.name`: its worktrees' simulators are named after it, so two clones of one name would share them.
 - What `dev install` writes here from this repository's sources, and commits: the shims in `Scripts/`, the `process` skills linked into `.agents/skills` and `.claude/skills` from `Skills/process/`, and the agents' hooks in `.claude/settings.json` and `.codex/config.toml`, which run the main checkout's tool, built from `main`.
 
 ## Using dev-flow in a project
@@ -79,9 +81,11 @@ A project depends on dev-flow by exact tag, through a thin Swift package in `Scr
 To set a project up:
 
 1. From a dev-flow checkout at the version you'll pin, copy `Scripts/dev` into the project's `Scripts/`, `Templates/Tool/` to `Scripts/Tool/`, and `Templates/config.json` to `.dev/config.json`.
-2. Fill in `.dev/config.json`: the project's name, bundle IDs, build names (scheme, configuration and test scheme), platforms, development flags, checks, size rules, the files a worktree needs copied in, Kit layer rules and skill sets, beside the review settings, risks and checklists the flow reads.
+2. Fill in `.dev/config.json`: the project's name, bundle IDs, build names (scheme, configuration, test scheme and, for UI tests, the UI-test schemes), platforms, development flags, checks, size rules, the files a worktree needs copied in, Kit layer rules and skill sets, beside the review settings, risks and checklists the flow reads.
 3. Run `./Scripts/dev install`. It sets the checkout up on the pinned version: the shims, the git hooks and the agents' hooks, the skills, the process doc, the templates and the dev-flow block of `AGENTS.md`. Running it again changes nothing.
-4. Run `./Scripts/dev doctor` to check the setup, and commit what install wrote.
+4. Run `./Scripts/dev doctor` to check the setup. Commit what install wrote on a branch of its own, since the hooks install just set up refuse a commit on `main`, push it with `git push --no-verify`, since they pass only `publish.sh`'s pushes, and merge its PR.
+
+The project keeps `.dev/` and `Scripts/` at its repository's top, where git runs the hooks from: install and doctor refuse a project in a subfolder, whose hooks would never run.
 
 From then on, `dev config <key>` gives the skills the project's values, and `dev doctor` names whatever is missing or behind. Each clone sets its vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. A task's state lives in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`; git ignores all of them, and `.dev/.env`.
 
@@ -96,21 +100,22 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - `mise` (`brew install mise`), which installs the tools a project pins.
 - `gh`, signed in: `gh auth login`. A clone with another remote beside `origin`, such as a fork's `upstream`, needs no `gh repo set-default`: the flow names `origin`'s repository to `gh`.
 - The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's by default. A family another CLI runs needs two lines in the main checkout's `.dev/.env`, `DEV_FLOW_SHELL_<FAMILY>` and `DEV_FLOW_REVIEW_<FAMILY>` (see "Reviews" in `Docs/development-process.md`).
-- Anything a reviewer's CLI needs beyond the clean environment a review runs it in, such as a proxy or its config folder: the variables' names in the main checkout's `.dev/.env`, separated by spaces or commas, such as `DEV_FLOW_REVIEWER_ENV="HTTPS_PROXY NO_PROXY CODEX_HOME"`. `dev doctor` checks the reviewers' sign-in with them.
+- Anything a reviewer's CLI needs beyond the clean environment a review runs it in, such as a proxy or a token: the variables' names in the main checkout's `.dev/.env`, separated by spaces or commas, such as `DEV_FLOW_REVIEWER_ENV="HTTPS_PROXY NO_PROXY"`. The config folders the CLIs sign in under, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, need no line: a review takes them from the session's shell whenever it sets them. `dev doctor` checks the reviewers' sign-in in that environment.
 - The CLI `wt.sh` starts a picked worktree's session in, when it isn't Claude Code: `DEV_FLOW_SESSION=<command>` in the main checkout's `.dev/.env`, such as `DEV_FLOW_SESSION=codex`. It runs with `bash -c` in the worktree, with the session's name in `DEV_FLOW_SESSION_NAME`.
 - Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use`. Codex runs no project hook until you do, and asks again after the hook's entry changes; until then, a task's start there is refused, since no hook stamps it. Claude Code runs the hook from the project's settings.
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.
 - Optionally, dev-flow's own vault folder, where a run's review logs dev-flow's findings from any project, once per computer in `~/.config/dev-flow/settings`: `DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow`, a whole path from `/` or `~/`. Without it, those findings go in the project's backlog. `dev config frameworkVault` prints it, and `dev doctor` notes when it's missing.
-- Optionally, how many booted simulators this Mac takes across every project's sessions, once per computer in the same file: `DEV_FLOW_SIMULATORS=4`, a whole number from 1 up. Without it, the limit is the Mac's memory in GB over 8, rounded down, and at least 1, so 4 on a 36 GB Mac. An app's `run.sh` and `test.sh` wait for a free slot before they boot a simulator (see "Parallel agents" in `Docs/development-process.md`).
+- Optionally, how many booted simulators this Mac takes across every project's sessions, once per computer in the same file: `DEV_FLOW_SIMULATORS=4`, a whole number from 1 up. Without it, the limit is the Mac's memory in GB over 8, rounded down, and at least 1, so 4 on a 36 GB Mac. An app's `run.sh`, `test.sh` and `simulators.sh boot` wait for a free slot before they boot a simulator, and `simulators.sh boot --watch` for two, for the phone and its Watch, which a limit of 1 never gives. The wait shuts down a preview simulator no session has rendered changed code on for an hour, read from its newest process: `XCPreviewAgent`, or an app target's own (see "Parallel agents" in `Docs/development-process.md`).
 
 ## Tests
 
-`swift test` runs the engine's and the commands' Swift suites. `Scripts/tests/test-<name>.sh` are the bash acceptance suites: each runs a stand-in checkout, with copies of the shims, against the tool `Scripts/dev engine` builds. `./Scripts/suites.sh` runs all of them.
+`swift test` runs the engine's and the commands' Swift suites. `Scripts/tests/test-<name>.sh` are the bash acceptance suites: each runs a stand-in checkout, with copies of the shims, against the tool `Scripts/dev engine` builds. `./Scripts/suites.sh` runs all of them, four at a time and the largest first, each to its own log, on the engine it builds before them: each suite writes only inside its own folder, but for SwiftPM's caches, which SwiftPM shares between the runs. The Swift suites are the `test` check's, so `suites.sh` doesn't run them again here.
 
 ## Learn more
 
 - [`Docs/development-flow.html`](Docs/development-flow.html): the flow explained, one stage at a time.
-- [`Docs/development-process.md`](Docs/development-process.md): every rule, with the dated decisions behind it.
-- [`AGENTS.md`](AGENTS.md): the hard rules coding agents follow in this repository.
+- [`Docs/development-process.md`](Docs/development-process.md): every rule, then the reference of each command, refusal and check.
+- [`Docs/development-history.md`](Docs/development-history.md): the dated decisions behind the rules, newest first, which only this repository keeps.
+- [`AGENTS.md`](AGENTS.md): the rules coding agents follow in this repository, with the sections of the block every project's AGENTS.md gets, word for word.
 - [`CHANGELOG.md`](CHANGELOG.md): what each version changed, and how to migrate. What the next version will change waits in [`Changes/`](Changes/), one file per PR.

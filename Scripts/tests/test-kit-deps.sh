@@ -8,9 +8,11 @@ set -uo pipefail
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 failures=0
 trees=()
-trap 'rm -rf "${trees[@]}"' EXIT
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+trap 'rm -rf ${trees[@]+"${trees[@]}"}' EXIT
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 # Stand-ins first on the PATH: mise runs what follows its --, and pins Tuist while the stand-in tuist runs, which
 # prints the evaluated manifest TUIST_DUMP names, or fails as on a manifest that doesn't compile
 BIN="$(mktemp -d)"
@@ -167,6 +169,12 @@ new_tree
 echo "internal import Mixpanel" >> BKit/Sources/BKit/BKit.swift
 check "a vendor module imported outside its wrapper fails" 1 "BKit imports Mixpanel, but only CoreKit may"
 
+for attribute in "@_exported" "@_spi(Internal)"; do
+  new_tree
+  echo "$attribute import Mixpanel" >> BKit/Sources/BKit/BKit.swift
+  check "a vendor module imported with $attribute is read too" 1 "BKit imports Mixpanel, but only CoreKit may"
+done
+
 new_tree
 sed -i '' 's/"CoreKit",/.product(name: "CoreKit", package: "CoreKit"),/' SharedKit/Package.swift
 check "a Kit declared with .product counts as a Kit dependency" 0 "follow the layer rules"
@@ -288,6 +296,22 @@ check "a tree with no Kit and no rules skips the check" 0 "so the Kit dependency
 new_tree
 rm .dev/kit-dependencies.txt
 check "Kits without their rules fail, naming the file" 1 ".dev/kit-dependencies.txt is missing, so 6 Kit(s) have no layer rules, AKit among them"
+
+# The help names the rules' file by the config's key, since a project's config may name another, and gives each
+# rule's words, so no session reads them from the source
+new_tree
+help="$(./Scripts/kit-deps.sh --help 2>&1)"
+missing=""
+for words in "./Scripts/config.sh kitDependencies prints" "layer <Kit> <layer>" "wrapper <Module> <Kit>" \
+  "test-only <Kit>" "exception <Target> <Kit>" "forbid <Kit> <Kit>" "starts with #"; do
+  grep -qF -- "$words" <<< "$help" || missing="$missing \"$words\""
+done
+if [ -n "$missing" ]; then
+  echo "FAIL: the help says how to print the rules' file, and gives each rule's words (missing:$missing)"
+  failures=$((failures + 1))
+else
+  echo "ok:   the help says how to print the rules' file, and gives each rule's words"
+fi
 
 echo ""
 if [ "$failures" -gt 0 ]; then

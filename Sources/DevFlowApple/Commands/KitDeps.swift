@@ -326,7 +326,7 @@ public struct KitDependencies {
   /// One import fact per module the Swift files under the folders import
   mutating func readImports(of target: Target, under folders: [String]) {
     let pattern =
-      #"^\s*(@[A-Za-z]+\s+)*((public|package|internal|fileprivate|private)\s+)?import\s+((struct|class|enum|protocol|typealias|func|var|let)\s+)?([A-Za-z0-9_]+)"#
+      #"^\s*(@[A-Za-z_]+(?:\([^)]*\))?\s+)*((public|package|internal|fileprivate|private)\s+)?import\s+((struct|class|enum|protocol|typealias|func|var|let)\s+)?([A-Za-z0-9_]+)"#
     guard let regex = try? NSRegularExpression(pattern: pattern) else {
       return
     }
@@ -532,11 +532,22 @@ public enum KitDepsCommand {
   static let usage = """
     Usage: kit-deps.sh
 
-    Check every Kit dependency against the layer rules the config names (.dev/kit-dependencies.txt):
-    dependencies point down a layer, feature Kits never depend on each other, no package
-    cycles, test-only Kits only in test targets, third-party packages only in their wrapper
-    Kit, no Kit depends on one a "forbid <Kit> <Kit>" line forbids it, and each target
-    declares exactly the Kits it imports. A line that's no rule fails.
+    Check every Kit dependency against the layer rules in the file the config's kitDependencies
+    names, which ./Scripts/config.sh kitDependencies prints (.dev/kit-dependencies.txt when the
+    config names none): dependencies point down a layer, feature Kits never depend on each
+    other, no package cycles, test-only Kits only in test targets, third-party packages only in
+    their wrapper Kit, no Kit depends on one a forbid line forbids it, and each target declares
+    exactly the Kits it imports.
+
+    Each line of the file is a rule, with its words, or a comment that starts with #. A line
+    that's neither fails. Words after a rule's own are ignored, so an exception can name its
+    ticket.
+      layer <Kit> <layer>          The Kit's layer, from the lowest: foundation, shared, feature
+                                   or composition
+      wrapper <Module> <Kit>       The only Kit that may depend on the third-party module
+      test-only <Kit>              A Kit only test targets may depend on
+      exception <Target> <Kit>     A dependency the rules refuse, allowed until it's fixed
+      forbid <Kit> <Kit>           The first Kit never depends on the second, whatever its layer
 
     Options:
       -h, --help    Show this help message

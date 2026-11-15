@@ -34,195 +34,88 @@ a script, with a recorded `--reason` escape only where a legitimate exception
 exists, shown to the reviewer; an agent remembers only what no script can decide.
 The framework carries nothing of any one project: a project's values come from its
 `.dev/config.json`, and a skill that needs one reads it through the tool. The spec
-is in the `specs/` of the vault folder `./Scripts/config.sh vault` prints. No rule
-of the flow lives in an agent's private memory, which no other agent, model family
-or computer reads: a rule the developer gives goes into this repository, in its
-docs, a skill or a script.
+is in the `specs/` of the vault folder `./Scripts/config.sh vault` prints.
 
 ## Development Process
 
-Trunk-based: `main` is always releasable, and every tag is a version a project
-pins. The full rules and their reasons are in `Docs/development-process.md`, the
-doc every project links, with the dated decisions behind them in its History. The
-hard rules:
+Trunk-based: `main` is always releasable, and every tag is a version a project pins. The rules under the next three headings, and the first under After the merge, are the ones every project's block gives, as `Templates/AGENTS.md` writes them at a size target of 300 and a limit of 500: `test-install.sh` checks they match. `Docs/development-process.md` has each one's details and reasons, and `Docs/development-history.md` the dated decisions behind them.
 
-- A new feature starts with the `grilling` skill, asking one question at a time
-  and one topic at a time in place of the skill's rounds, then a plan presented in the
-  chat (never enter plan mode), then a spec (`writing-spec` skill), then tickets
-  (`writing-tickets` skill), with the developer approving the plan and the ticket
-  breakdown. Bug fixes and chores skip this.
-- Never commit to `main`. Make each ticket's worktree with `./Scripts/wt.sh new
-  <type>/<kebab-slug>`, which cuts the branch from `origin/main` under `.worktrees/`,
-  and land it through a PR; `flow.sh start` refuses another branch name or base.
-  Don't stack branches: the next slice starts from `main` after the previous PR merges.
-  The one file git doesn't track here, the main checkout's `.dev/.env`, sets the vault
-  (`DEV_FLOW_VAULT=<the folder of dev-flow's notes>`), and every worktree reads it
-  there, so a new worktree needs no sync. When it's missing, ask the developer for
-  the folder, then write the line.
-- Agents only run locally, on the developer's computer. Never use cloud agents: no cloud
-  sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
-- Every ticket works through the stages in `.dev/config.json` (S1–S10) with
-  `./Scripts/flow.sh`. Start it once the worktree is ready: `flow.sh start --model
-  <id> [--effort <level>] --ticket <note's path> [--context <spec's path>]`, with your
-  session's exact model and, when you can read it, its effort. Claude Code gives
-  its effort in `CLAUDE_EFFORT`, which the start reads when `--effort` isn't given. The
-  start refuses a ticket whose note isn't `status: ready-for-agent` or gives no `estimate:`. A chore with no
-  ticket passes `--no-ticket` and a short note of its why and what done looks like,
-  in a file outside the worktree that every review reads, as `--context` instead.
-  A start no agents' hook saw is refused with exit 2: run it again by its script's path,
-  with its options as plain words, and if that's refused too, ask the developer, and
-  pass `--no-hook --reason <what they said>` only on their word. Show
-  the developer the checklist it prints at the start and whenever a stage changes, and
-  run `flow.sh` again once the step it stopped at is done.
-- Ask the developer each decision that's theirs as a question with two to four
-  options, the recommended first (Claude's `AskUserQuestion`), that stands on its
-  own, since the dialog may hide the chat.
-- Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a
-  call that changes files: a shell's directory may not carry over to the next call.
-- A task's records in `.dev/tasks/` change only through `task.sh` and the flow's
-  scripts: never write them by hand, which the agents' hook denies.
-- A review ticket changes no code and runs without `flow.sh`: it works in a
-  detached worktree at `origin/main`, records its findings in the ticket's
-  Comments, and proposes fix tickets for the developer's approval.
-- Design, implementation, fixes and every subagent run on the session's own model
-  and effort. Only reviews run on the reviewer `.dev/config.json` sets, of
-  another family unless its reason says why the session's own.
-- A PR's size counts only added lines of logic and infrastructure: Swift, scripts,
-  tool config, and the development process: `AGENTS.md`, `Docs/development-process.md`
-  and the generic skills in `Skills/`. Tests, other docs, and deleted lines don't
-  count; the templates in `Templates/` do, as their copies do in a project. One
-  ticket is one PR, estimated at 150–300 counted
-  lines, up to 500, the hard limit. Over 300 before any code, or heading past 500,
-  stop and propose a split. Past the limit, only the developer approves the size:
-  they run `PR_SIZE_OVERRIDE="<reason>" ./Scripts/pr-size.sh` themselves, which the
-  task records, and its checks and pushes pass up to that count. The agents' hook
-  denies the variable in a command.
-- Nothing here is visual but the flow page, `Docs/development-flow.html`, and no
-  candidate takes captures: it's recorded with `task.sh candidate --no-ui --reason
-  <why>`, and the reviewer judges the code, the suites and the docs. A candidate
-  that changes the flow page also passes `--no-ui-reason <what>`, which `ui.detect`
-  requires and the reviewer sees with the match. Here it names what the page shows
-  that changed, which the reviewer reads in the diff, rather than what keeps every
-  screen the same, as the tool asks of an app.
-- Before the PR, the reviewer reviews the work locally: `flow.sh` hands a risky
-  task's design to it at S3, and the committed candidate at S7. Ask the developer any
-  open question first. When the final gate (S8) passes, open the PR without waiting
-  to be asked, with `./Scripts/publish.sh` (`opening-pr` skill), which every later
-  push goes through too. Then stop: the developer reviews the PR (S9), and only the
-  developer merges.
-- Fix the local review's findings without waiting to be asked: Critical and High
-  always, Medium unless the developer accepts its risk. Low ones wait, listed in the
-  report. Ask the developer before rejecting a finding, accepting a risk, or a fix
-  beyond the ticket, and record the answer (`task.sh decide`). A fix goes back
-  through S4–S7 (`task.sh back S4`). Run at most two rounds of fixes on your own.
-- A change the developer asks for at S9 that is exactly what they asked goes back with
-  `task.sh back S4 --by developer --reason <what they asked>`; one that goes further
-  takes `task.sh back S4 --reason <why>` and a `targeted` recheck.
-- `flow.sh` records a wait on the developer at each stop for their answer, and the
-  command that records the answer ends it. When a started task otherwise pauses
-  for the developer's answer in the chat, record it with `task.sh wait start --reason
-  <what's asked>` before asking, and `task.sh wait end` once they answer. Push a
-  notification to the developer's phone when waiting on them, if you have a push tool.
-- When the flow breaks or needs a workaround, at any stage, note it on the task at
-  once, for the run's review: `./Scripts/task.sh note "<what happened>"`.
-- When the developer says a PR merged, review the run first (`run-review` skill),
-  while its record is in the worktree: ask the developer which findings to log
-  only when there are some, and record the outcome with `task.sh run-review`. It's
-  never a gate: `merged.sh` records a run without it as "not reviewed". Then run
-  `./Scripts/merged.sh` in its worktree. It
-  checks the merge on GitHub and `origin/main` first, then records S10, which tags
-  the merge commit with the version its `CHANGELOG.md` names first and pushes the tag,
-  once per version: a release's PR writes its version with `changes.sh release`. Then it
-  marks the ticket done in the vault, with its counted size against its estimate,
-  and removes the worktree and local branch, then pulls `main` in the main checkout
-  when it has `main` checked out. Here, it also writes the release on the
-  ticket's task line, "released as X.Y.Z (tagged <date> as `<sha>`, PR #N)", or for
-  a release's PR, which has no ticket, on the backlog's `Release: X.Y.Z` line, which
-  it ticks. End your reply
-  by asking the developer to
-  run `/compact`.
-- The generic skills (`Skills/process/`, `Skills/apple/`) and the process doc carry
-  no project's values: a skill reads them through `./Scripts/config.sh <key>` and
-  `./Scripts/simulators.sh`, and a project's specifics from its `.dev/datasets.md`,
-  `.dev/platforms.md` and `.dev/skills/<skill>.md`, saying what to do when one is
-  absent. They assume no app's architecture either: a skill for one, such as the
-  layout of its packages, is each project's own. A skill names one outside its set
-  only with what to do without it. `Scripts/tests/test-skills.sh` checks them.
-- Every change that a project will see goes in its PR's own file in `Changes/`,
-  named after its branch with `-` for `/`, never in `CHANGELOG.md` itself, so no
-  merge makes another open PR conflict. Its first line names its kind,
-  `Kind: patch`, `Kind: minor` or `Kind: major`: a fix that changes no contract is
-  a patch; a stricter gate, or an optional config key whose absence keeps the old
-  behavior, a minor version; a change a project must migrate (a renamed, removed
-  or required config key, a default a project may rely on, the `.dev/` layout, a
-  step's contract, the engine's public API, or a removed skill) a major one, whose
-  entry writes out the migration: the commands and config edits, with those that
-  must run on the version before, such as copying a removed skill while its link
-  still resolves, as commands to run before the bump. Its migration, or that it has
-  none, is its `- Migration: …` bullet, which the release moves under the version's
-  `### Migration`, leaving out a bare `- Migration: none.`. The entry's bullets follow,
-  and a dated decision for the process doc's History goes under a `## History`
-  line, as `- **YYYY-MM-DD**: <the decision>`. `task.sh candidate` refuses a
-  branch that doesn't add its file, unless `--no-changelog-reason <why>` says why
-  it needs none. A branch that adds it updates what `README.md` and the flow page
-  say of its change: the candidate refuses one that changes neither, unless
-  `--no-pages-reason <why>` says why neither describes what it changed.
-- A release's PR gathers the files with `./Scripts/changes.sh release` on its
-  branch: it names the version from the largest kind, writes the entries under it
-  in `CHANGELOG.md` in the order their PRs merged, with their migrations after them,
-  puts the History entries in the process doc, and deletes the files. Write the version's intro under its heading,
-  and pin the version in `Templates/Tool/Package.swift`, which `test-install.sh`
-  checks. Between the release PR's candidate and its merge, the developer merges no
-  other PR. If one merges anyway, the release goes back to S4: revert its commits,
-  merge `origin/main`, run `changes.sh release` again, and write the intro and the
-  pin again. The release runs no release checklist (S11–S12): its version is its
-  tag, which `merged.sh` makes on the merge, and its PR's run is reviewed at the
-  merge, as a ticket's is.
+### Starting a ticket
+
+- Put a rule the developer gives in the repository (AGENTS.md, a skill or a script), or in dev-flow when it's the flow's, never in an agent's private memory.
+- A new feature starts with the `grilling` skill, one question and one topic at a time in place of its rounds, then a plan in the chat (never plan mode), a spec (`writing-spec` skill) and tickets (`writing-tickets` skill). The developer approves the plan and the breakdown. Bug fixes and chores skip this.
+- Never commit to `main`. Each ticket gets a worktree from `./Scripts/wt.sh new <type>/<kebab-slug>`, cut from `origin/main` under `.worktrees/`, and lands through a PR. Work only there: only a release's task runs in the main checkout, and a subagent works in the worktree of the agent that started it. Don't stack branches: the next slice starts from `main` once the previous PR merges.
+- When `./Scripts/config.sh vault` finds no vault, ask the developer for the folder of the project's notes, and write `DEV_FLOW_VAULT=<folder>` in the main checkout's `.dev/.env`.
+- Once the worktree is ready, start the task: `./Scripts/flow.sh start --model <id> [--effort <level>] --ticket <note's path> [--context <spec's path>]`, with the session's exact model and its effort when you can read it (Claude Code's `CLAUDE_EFFORT`, which the start reads, or Codex's config, never a settings file); otherwise pass `--effort` to a later `flow.sh` once you know it. A chore with no ticket passes `--no-ticket` and, as `--context`, a file outside the worktree with its why and what done looks like.
+- A start refused because no agents' hook saw it: do what its message says, and pass `--no-hook --reason <what the developer said>` only on their word.
+- Show the developer the checklist `flow.sh` prints at the start and after a run that moves the task on. Run `./Scripts/flow.sh` again after each step it stopped at, and first thing in a resumed session.
+- A review ticket changes no code and runs without `flow.sh`: work in a detached worktree at `origin/main`, write the findings in the ticket's Comments, and propose fix tickets for the developer's approval.
+
+### Working
+
+- Every stage you own, design, implementation, fixes and UI validation, and every subagent you start run on the session's own model and effort (Claude's Agent tool: leave `model` unset, and pass `effort`). Only reviews run on the config's reviewer. When the model or effort changes mid-task, by the developer's change or going on after a usage limit at their word, record it at once: `./Scripts/task.sh switch --model <id> [--effort <level>] --reason <why>`.
+- Ask each decision that's the developer's as one question that stands on its own, with two to four options, the recommended first (Claude's `AskUserQuestion`), one decision at a time.
+- The developer steps in only to answer your questions, make their decisions, and review and merge the PR, besides a computer's one-time setup and `/compact` after a merge. Never hand them a command to run: a step that's theirs, such as a size past the limit, the repository's settings, a branch's removal or a GitHub release, is a question, and on their yes run it with `./Scripts/approved.sh --reason "<their words>" -- <step>`. A subagent hands such a step back to the session.
+- When a started task pauses for the developer's answer outside a `flow.sh` stop, run `./Scripts/task.sh wait start --reason <what's asked>` before asking, and `task.sh wait end` once they answer. While you wait on them, at a stop or for the PR's review (S9), push a notification if you have a push tool (Claude's `PushNotification`).
+- Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a call that changes files. Commit a message of several lines from a file in the session's scratchpad, `git commit -F <file>`: the agents' hook can't read `$'…'` quotes.
+- Run a command that can take over about ten seconds as a background task where the CLI has one (Claude's `run_in_background`), and wait for its notification: `flow.sh`, an S5 check run alone, `install.sh`, `doctor.sh`, and an app's `merged.sh`.
+- Never route around a hook's denial or a script's refusal: do what it names, or ask the developer. A task's records in `.dev/tasks/` change only through `task.sh` and the flow's scripts.
+- When the flow breaks or needs a workaround, note it on the task at once: `./Scripts/task.sh note "<what happened>"`.
+- Agents only run locally: no cloud sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
+- One ticket is one PR, estimated at 150–300 counted lines, and it can land up to 500, the hard limit. Over 300 before any code, or heading past 500, stop and propose a split. Only added lines of logic and infrastructure count (`./Scripts/pr-size.sh`), never tests, fixtures, generated files or other docs. Never squeeze code to fit a number. Past the limit, only the developer approves: ask them for a count with room for the review's fixes, and on their yes run `./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>` in the worktree.
+
+### Review and the PR
+
+- Before the PR, the task's reviewer reviews locally: `flow.sh` hands it a risky task's design at S3 and the candidate at S7. Fix its findings without waiting to be asked: Critical and High always, Medium unless the developer accepts its risk. Low ones wait, listed in the PR's report.
+- Ask the developer first, and record their answer with `task.sh decide`, before you reject a finding, accept a risk, or fix beyond the ticket, with `task.sh decide extend` and no finding's id for a fix that no finding names. Whatever the severity, ask too before a fix that chooses between the product's behaviours, with accepting the risk as an option, and put their choice in the return's `--reason` and in a file the recheck reads (`flow.sh --context <file>`).
+- A fix goes back through S4–S7 (`task.sh back S4 --reason <why>`), with new captures when a screen changes. Run at most two rounds of fixes on your own: if the third review still needs action, stop and show the developer what's left.
+- Ask any open question first. Once the final gate (S8) passes, open the PR without waiting to be asked: `./Scripts/publish.sh` (`opening-pr` skill), which every later push goes through too. Then stop: the developer reviews the PR (S9), and only the developer merges.
+- A change the developer asks for at S9, exactly as asked, goes back with `task.sh back S4 --by developer --reason <what they asked>`: the checks run, a visual change gets new captures, and S7 passes without the reviewer. One that goes further takes `task.sh back S4 --reason <why>` and a `targeted` recheck.
+- Asked to review an open PR: work in its worktree, read its `.dev/review/<PR number>/` first, check the diff against the project's vision and a visual change against its design guidelines, change and push nothing, and post your findings as one review with the `COMMENT` event.
+
+### After the merge
+
+- When the developer says a PR merged, review the run first (`run-review` skill), then run `./Scripts/merged.sh` in the worktree, and end your reply by asking the developer to run `/compact`.
+
+### Here in dev-flow
+
+- Counted lines here are Swift, scripts, tool config, `AGENTS.md`, `Docs/development-process.md`, the generic skills in `Skills/` and the templates in `Templates/`.
+- Nothing here is visual but the flow page, `Docs/development-flow.html`, so every candidate is `task.sh candidate --no-ui --reason <why>`, and the reviewer judges the code, the suites and the docs. One that changes the flow page adds `--no-ui-reason <what the page shows that changed>`, which `ui.detect` requires.
+- The generic skills (`Skills/process/`, `Skills/apple/`), the templates and the process doc carry no project's values and assume no app's architecture. A skill reads a project's values through `./Scripts/config.sh <key>` and `./Scripts/simulators.sh`, and its specifics from `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`, saying what to do when one is absent; it names a skill outside its set only with what to do without it. `Scripts/tests/test-skills.sh` checks them.
+- Every change a project will see goes in its PR's own file, `Changes/<branch, with - for />.md`, never in `CHANGELOG.md`. A PR that replaces what an unreleased entry says edits that entry.
+  - Its first line is its kind: `Kind: patch` for a fix that changes no contract; `Kind: minor` for a stricter gate, or an optional config key whose absence keeps the old behavior; `Kind: major` for a change a project must migrate: a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill.
+  - Its bullets follow, one of them `- Migration: …`, or `- Migration: none.` when a project has nothing to do. A major change's gives the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump.
+  - A dated decision goes under a `## History` line, as `- **YYYY-MM-DD**: <the decision>`, which the release moves to `Docs/development-history.md`.
+  - `task.sh candidate` refuses a branch that adds no file, unless `--no-changelog-reason <why>`, and one that adds it while changing neither `README.md` nor the flow page, unless `--no-pages-reason <why>`: update what they say of the change.
+- A release's PR runs `./Scripts/changes.sh release` on its branch, then writes the version's intro under its heading in `CHANGELOG.md` and pins the version in `Templates/Tool/Package.swift`. Between the release's candidate and its merge, the developer merges no other PR. If one merges anyway, go back to S4: revert the release's commits, merge `origin/main`, run `changes.sh release` again, and write the intro and the pin again. A release runs no S11–S12: `merged.sh` tags its merge, and its run is reviewed at the merge, as a ticket's is.
 
 ## Commands
 
-Always use the scripts instead of ad hoc commands. Each runs one command of the
-`dev` tool, which `Scripts/dev` builds from this package on first use:
-`./Scripts/dev --help` lists the commands.
+Use the scripts, never ad hoc commands. Each runs a command of the `dev` tool, which `Scripts/dev` builds from this package on first use; `./Scripts/dev --help` lists them. Prefix any script with `DEBUG=1` for verbose output.
 
 ```bash
-swift build                  # Build the package; the S5 check
-swift test                   # Run the Swift suites; the S5 check
-./Scripts/suites.sh          # Run the bash suites in Scripts/tests/ and the Swift suites; the S5 check
-./Scripts/format.sh          # SwiftFormat + Apple swift-format; the S5 check, which fails when it changes a file
-./Scripts/lint.sh            # SwiftLint on .swiftlint.yml; the S5 check after format
-./Scripts/pr-size.sh         # Added lines of logic and infrastructure vs the 300-line target (fails above 500)
+swift build                  # Build the package; an S5 check
+swift test                   # Run the Swift suites; an S5 check
+./Scripts/suites.sh          # Run the bash suites in Scripts/tests/, four at a time; an S5 check, which leaves the Swift suites to swift test
+./Scripts/format.sh          # SwiftFormat + Apple swift-format; the first S5 check
+bash Scripts/tests/test-names.sh  # The names check; the S5 check right after format, so a name it refuses fails in seconds
+./Scripts/lint.sh            # SwiftLint on .swiftlint.yml; the S5 check after the names check
+./Scripts/pr-size.sh         # Counted lines vs the 300 target (fails above 500); the S5 check after lint
+./Scripts/approved.sh        # Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release
 ./Scripts/flow.sh            # Advance this worktree's task through its stages, with its reviews
 ./Scripts/task.sh            # A task's checklist, checks, candidate, findings and decisions
 ./Scripts/review.sh          # Have the task's reviewer check its design or candidate (flow.sh runs it)
-./Scripts/evidence.sh        # Keep a task's captures (unused here: nothing is visual)
 ./Scripts/publish.sh         # Open or update the PR once the final local gate passes
 ./Scripts/merged.sh          # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed
 ./Scripts/changes.sh         # Gather the PRs' changelog files into a release: changes.sh release
 ./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
 ./Scripts/setup-hooks.sh     # Install the git hooks (pre-commit: no commit on main; pre-push: main, publish's pushes, size limit)
 ./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start a session in it
-./Scripts/install.sh         # Set a project up on the framework: shims, hooks, skills, doc, templates, AGENTS.md
-./Scripts/doctor.sh          # Check a project's setup against the framework version it runs on
+./Scripts/install.sh         # Write what derives from this repository: the shims, the process skills, the agents' hooks
+./Scripts/doctor.sh          # Check the setup against the framework version it runs on
 ./Scripts/config.sh          # Print a value of .dev/config.json: config <key>
 ```
 
-- Prefix any script with `DEBUG=1` for verbose output.
-- Here, `./Scripts/install.sh` writes what derives from this repository: the shims,
-  the `process` skills linked into `.agents/skills` and `.claude/skills` from
-  `Skills/process/`, and the agents' hooks, which run the main checkout's tool,
-  built from `main`, so a ticket's edits to the guard never guard its own session.
-  The bootstrap, the git hooks, the doc, the templates and this file are the sources
-  themselves. Run it after adding a command or a skill, and commit what it writes;
-  `./Scripts/doctor.sh` and `test-install.sh` check it.
-- The bash suites in `Scripts/tests/` are the acceptance tests: each runs a stand-in
-  checkout with copies of the shims against the tool `Scripts/dev engine` builds,
-  carrying a sample app's config (`Scripts/tests/config.json`), an iPhone app with a
-  Watch app and Kits, so every Apple command has something to run on.
-  `test-xcode-project.sh` runs them on a project as Xcode makes it instead, with no
-  Kits, workspace or lint config. A new command gets a suite, or cases in the one
-  that covers its area.
-- Formatting and lint: `./Scripts/format.sh` runs the pair over every Swift file,
-  the first S5 check: a run that changes a file fails, so commit what it changed.
-  `./Scripts/lint.sh` runs SwiftLint's default rules, less those `.swiftlint.yml`
-  turns off with why, the second.
+- `format.sh` fails a run that changes a file: commit what it changed. `lint.sh` runs SwiftLint's default rules, less those `.swiftlint.yml` turns off, each with why.
+- Run `install.sh` after adding a command or a skill, and commit what it writes; S5, `doctor.sh` and `test-install.sh` check it. Here it writes only the shims, the `process` skills linked from `Skills/process/` into `.agents/skills` and `.claude/skills`, and the agents' hooks: the bootstrap, the git hooks, the doc, the templates and this file are the sources themselves. The agents' hooks, and here the git hooks too, run the main checkout's tool, built from `main`, so a ticket's edits to the guard never guard its own session.
+- The bash suites in `Scripts/tests/` are the acceptance tests: each runs a stand-in checkout, with copies of the shims, against the tool `Scripts/dev engine` builds, on a sample app's config (`Scripts/tests/config.json`, an iPhone app with a Watch app and Kits). `test-xcode-project.sh` runs them on a project as Xcode makes it, with no Kits, workspace or lint config. A new command gets a suite, or cases in the one that covers its area.

@@ -59,6 +59,12 @@ public enum Tool {
       name: "pr-size", summary: "Added lines of logic and infrastructure vs the size target (fails above the limit)",
       run: PRSizeCommand.run,
     ),
+    Command(
+      name: "approved",
+      summary:
+        "Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release",
+      run: ApprovedCommand.run,
+    ),
     Command(name: "pre-commit", summary: "The pre-commit hook: no commit on main", run: PreCommitCommand.run),
     Command(
       name: "pre-push", summary: "The pre-push hook: no push to main, a branch pushed only by publish, the size limit",
@@ -121,10 +127,17 @@ public enum Tool {
 
     // A list joined with newlines, as zsh passes an unquoted $list, reaches a script as one value: refused, since
     // format.sh formatted nothing and evidence.sh --sources read one path that way on 2026-10-28
-    if let joined = arguments.dropFirst().first(where: { $0.contains("\n") }) {
+    if let index = arguments.indices.dropFirst().first(where: { arguments[$0].contains("\n") }) {
+      let joined = arguments[index]
       let first = joined.split(separator: "\n", omittingEmptySubsequences: true).first ?? ""
+      // The option the value went with, which may take a file's path, as publish.sh --body does, rather than a list
+      let option =
+        joined.hasPrefix("--") && joined.contains("=")
+        ? String(joined.prefix { $0 != "=" })
+        : index > 1 && arguments[index - 1].hasPrefix("-") ? arguments[index - 1] : nil
+      let after = option.map { " after \($0). If \($0) takes a file, pass the file's path. Otherwise pass" } ?? ". Pass"
       Log.error(
-        "An argument holds several lines, starting \"\(first)\". Pass each value as its own argument: zsh doesn't split an unquoted $list, so give them through xargs or one by one"
+        "An argument holds several lines, starting \"\(first)\"\(after) each value as its own argument: zsh doesn't split an unquoted $list, so give them through xargs or one by one"
       )
       return 1
     }
@@ -161,10 +174,8 @@ public enum Tool {
     return """
       Usage: dev <command> [options]
 
-      The project's command-line tool, which every script in Scripts/ runs: ./Scripts/<command>.sh is
-      dev <command>. The git hooks run pre-commit and pre-push, the agents' hook pre-tool-use, and the
-      sync-worktrees skill sync-worktrees.
-      Each command takes -h for its options, and DEBUG=1 for verbose output.
+      The project's command-line tool: ./Scripts/<command>.sh is dev <command>. Each command takes -h for its
+      options, and DEBUG=1 for verbose output.
 
       Commands:
       \(listing.joined(separator: "\n"))

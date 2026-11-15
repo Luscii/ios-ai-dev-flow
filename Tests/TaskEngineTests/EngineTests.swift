@@ -119,6 +119,31 @@ struct SettingsTests {
   }
 }
 
+// MARK: - ChecklistTests
+
+/// The checklist gives the settings once, in its header, and a stage's worker only when that isn't the session on
+/// them: the reviewer and the developer by role, and a stage done before a switch with the settings it ran on
+struct ChecklistTests {
+  @Test func `the session's settings show once, a stage done before a switch with its own, and a commit short`()
+    throws
+  {
+    var state = try CandidateGateTests.atS6()
+    try CandidateGateTests.record(&state, noUI: true)
+    var shown = state.show()
+    #expect(shown.components(separatedBy: "claude-opus-5-5 at high").count == 2)
+    #expect(shown.contains("Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high.\n"))
+    #expect(shown.contains("[x] S4  Implementation and tests\n"))
+    #expect(shown.contains("[x] S6  Review candidate snapshot · abc1234\n"))
+    #expect(shown.contains("[ ] S7  Independent local review · reviewer\n"))
+    #expect(shown.contains("[ ] PR  Open or update the PR\n"))
+    #expect(shown.contains("[ ] S10 Merge · developer"))
+    try state.switchSettings(model: "claude-opus-5-5", effort: "max", reason: "The developer raised the effort")
+    shown = state.show()
+    #expect(shown.contains("Session: claude-opus-5-5 at max. Reviewer: gpt-6.1-sol at high.\n"))
+    #expect(shown.contains("[x] S4  Implementation and tests · session: claude-opus-5-5 at high\n"))
+  }
+}
+
 // MARK: - ReviewCommandTests
 
 /// A review continues its reviewer's session only through the command the task keeps, and a task started before
@@ -258,14 +283,16 @@ struct GateTests {
     try state.classify(as: "routine", risks: [], reason: "A fix on an established pattern", detected: [])
     #expect(state.stageStatus("S2") == "skipped")
     #expect(state.stageStatus("S3") == "skipped")
-    #expect(state.show().contains("[-] S2  Technical design · skipped: Routine: A fix on an established pattern"))
+    // The reason shows once, on the classification's line
+    #expect(state.show().contains("[-] S2  Technical design · skipped: routine\n"))
+    #expect(state.show().components(separatedBy: "A fix on an established pattern").count == 2)
   }
 
   @Test func `a detected risk cannot be left out`() throws {
     var state = try started()
     #expect(
       throws: TaskError(
-        "The changes show a SwiftData schema or migration change, so classify with: --risk schema, or --logic-unchanged <kind> for one whose logic they keep"
+        "The changes show a SwiftData schema or migration change, so classify with: task.sh classify design --risk schema --reason <why>, or --logic-unchanged <kind> for one whose logic they keep"
       )
     ) {
       try state.classify(as: "routine", risks: [], reason: "One line", detected: ["schema"])
@@ -294,7 +321,7 @@ struct GateTests {
     try state.setStage(
       "S5", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
     )
-    #expect(throws: TaskError("check, build, test didn't pass on abc1234. Run: check")) {
+    #expect(throws: TaskError("check, build, test didn't pass on abc1234. Run: task.sh check")) {
       try state.setStage(
         "S5", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def",
         material: [], tree: "tree",
@@ -325,7 +352,7 @@ struct GateTests {
     )
     #expect(
       throws: TaskError(
-        "The worktree changed after candidate 1, abc1234. Check the change from S5: back S5 --reason <why>"
+        "The worktree changed after candidate 1, abc1234. Check the change from S5: task.sh back S5 --reason <why>"
       )
     ) {
       try state.setStage(
@@ -346,7 +373,7 @@ struct GateTests {
       "S7", "blocked", reason: "The reviewer is down", designSha: "missing", detected: [],
       head: "abc1234def", material: ["d1"],
     )
-    #expect(throws: TaskError("S8 passes the candidate S7 reviewed. Complete S7 first: stage S7 completed")) {
+    #expect(throws: TaskError("S8 passes the candidate S7 reviewed. Complete S7 first: task.sh stage S7 completed")) {
       try state.setStage(
         "S8", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def",
         material: ["d1"],
@@ -415,7 +442,7 @@ struct CandidateGateTests {
     )
     #expect(
       throws: TaskError(
-        "The changes touch Swift outside tests (RaceKit/Sources/RaceKit/Race.swift) and no test. Add the tests the change needs, or say why it needs none: stage S4 completed --no-tests --reason <why>"
+        "The changes touch Swift outside tests (RaceKit/Sources/RaceKit/Race.swift) and no test. Add the tests the change needs, or say why it needs none: task.sh stage S4 completed --no-tests --reason <why>"
       )
     ) {
       try state.setStage(
@@ -434,7 +461,7 @@ struct CandidateGateTests {
     )
     #expect(
       state.show().contains(
-        "[x] S4  Implementation and tests · session: claude-opus-5-5 at high · no tests: Dead code removed"
+        "[x] S4  Implementation and tests · no tests: Dead code removed"
       )
     )
     // A return to S4 decides it again, keeping the earlier reason in its history
@@ -450,7 +477,7 @@ struct CandidateGateTests {
     var state = try Self.atS6()
     #expect(
       throws: TaskError(
-        "The changes match ui.detect, so a screen may show them: +    Text(race.name). Take this commit's captures, or say what keeps every screen the same: --no-ui --no-ui-reason <what>"
+        "The changes match ui.detect, so a screen may show them: +    Text(race.name). Take this commit's captures, or say what keeps every screen the same: task.sh candidate --no-ui --reason <why> --no-ui-reason <what>"
       )
     ) {
       try Self.record(&state, noUI: true, detected: ["+    Text(race.name)"])
@@ -470,7 +497,7 @@ struct CandidateGateTests {
     ] {
       #expect(
         throws: TaskError(
-          "\(file) changed and have previews, and no preview capture of this candidate names them as its source. Render each and keep it: evidence.sh add preview <image> --sources <file>. If its previews can't show the change: --no-preview --reason <why>"
+          "\(file) changed and have previews, and no preview capture of this candidate names them as its source. Render each and keep it: evidence.sh add preview <image> --caption <what it shows> --sources <file>. If its previews can't show the change: task.sh candidate --no-preview --reason <why>"
         )
       ) {
         try Self.record(&state, noUI: false, captures: captures, previewed: [file])
@@ -528,17 +555,65 @@ struct OrderTests {
     throws
   {
     var state = try started()
-    #expect(throws: TaskError("Complete S1 by classifying the task: classify <routine|design> --reason <why>")) {
+    #expect(throws: TaskError("Complete S1 by classifying the task: task.sh classify <routine|design> --reason <why>"))
+    {
       try Self.set(&state, "S1", "skipped", reason: "Nothing to classify")
     }
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
-    #expect(throws: TaskError("S4 is pending, before S5: a ticket's stages go in order, so complete S4 first")) {
+    #expect(
+      throws: TaskError(
+        "S4 is pending, before S5: a ticket's stages go in order, so complete S4 first: flow.sh names its step"
+      )
+    ) {
       try Self.set(&state, "S5", "active")
     }
     try Self.set(&state, "S4", "active")
+    #expect(throws: TaskError("S4 is still active. Complete, skip, or block it first: flow.sh names its step")) {
+      try Self.set(&state, "S5", "active")
+    }
+    // A design outside S2 names the way there, which each step below follows to a design recorded at S2: a routine
+    // task's return to S1 to classify it again
+    var task = state
     #expect(
       throws: TaskError(
-        "S4 isn't skipped: a ticket skips only S2 and S3, by a routine classification, and S7, by the developer's decision. Complete S4 through its gate"
+        "A design is recorded while S2 is active: a routine task has none, so to design it, task.sh back S1 --reason <why>, then task.sh classify design --reason <why>"
+      )
+    ) {
+      _ = try task.recordDesign(file: "/tmp/design.md", copy: "/tmp/v1.md", sha: "d1")
+    }
+    try task.back(to: "S1", reason: "It needs a design", fixes: [], by: "")
+    try task.classify(as: "design", risks: [], reason: "It needs a design", detected: [])
+    #expect(try task.recordDesign(file: "/tmp/design.md", copy: "/tmp/v1.md", sha: "d1") == 1)
+    // A design task's S2 set active again while no later stage has started
+    try task.setStage("S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+    #expect(throws: TaskError("A design is recorded while S2 is active: task.sh stage S2 active returns to it")) {
+      _ = try task.recordDesign(file: "/tmp/design.md", copy: "/tmp/v2.md", sha: "d2")
+    }
+    try Self.set(&task, "S2", "active")
+    #expect(try task.recordDesign(file: "/tmp/design.md", copy: "/tmp/v2.md", sha: "d2") == 2)
+    // And its return to S2 once S3 has
+    try task.setStage("S2", "completed", reason: "", designSha: "d2", detected: [], head: "abc1234def", material: [])
+    try Self.set(&task, "S3", "active")
+    #expect(throws: TaskError("A design is recorded while S2 is active: task.sh back S2 --reason <why> returns to it"))
+    {
+      _ = try task.recordDesign(file: "/tmp/design.md", copy: "/tmp/v3.md", sha: "d3")
+    }
+    try task.back(to: "S2", reason: "The design changes", fixes: [], by: "")
+    #expect(try task.recordDesign(file: "/tmp/design.md", copy: "/tmp/v3.md", sha: "d3") == 3)
+    // An unclassified one is classified first
+    var unclassified = try started()
+    #expect(
+      throws: TaskError(
+        "A design is recorded while S2 is active: classify the task first, task.sh classify design --reason <why>"
+      )
+    ) {
+      _ = try unclassified.recordDesign(file: "/tmp/design.md", copy: "/tmp/v1.md", sha: "d1")
+    }
+    try unclassified.classify(as: "design", risks: [], reason: "It needs a design", detected: [])
+    #expect(try unclassified.recordDesign(file: "/tmp/design.md", copy: "/tmp/v1.md", sha: "d1") == 1)
+    #expect(
+      throws: TaskError(
+        "S4 isn't skipped: a ticket skips only S2 and S3, by a routine classification, and S7, by the developer's decision. Complete S4 through its gate: flow.sh names its step"
       )
     ) {
       try Self.set(&state, "S4", "skipped", reason: "Nothing to implement")
@@ -551,7 +626,11 @@ struct OrderTests {
     try Self.set(&state, "S7", "skipped", reason: "The developer skipped the review")
     #expect(state.stageStatus("S7") == "skipped")
     var early = try CandidateGateTests.atS6()
-    #expect(throws: TaskError("S6 is active, before S7: a ticket's stages go in order, so complete S6 first")) {
+    #expect(
+      throws: TaskError(
+        "S6 is active, before S7: a ticket's stages go in order, so complete S6 first: flow.sh names its step"
+      )
+    ) {
       try Self.set(&early, "S7", "skipped", reason: "The developer skipped the review")
     }
   }
@@ -559,7 +638,11 @@ struct OrderTests {
   @Test func `after a return, the stages go in order again`() throws {
     var state = try GateTests.atS7()
     try state.back(to: "S4", reason: "A fix", fixes: [], by: "")
-    #expect(throws: TaskError("S4 is active, before S5: a ticket's stages go in order, so complete S4 first")) {
+    #expect(
+      throws: TaskError(
+        "S4 is active, before S5: a ticket's stages go in order, so complete S4 first: flow.sh names its step"
+      )
+    ) {
       try Self.set(&state, "S5", "completed")
     }
   }
@@ -597,7 +680,7 @@ struct TreeTests {
   @Test func `s 5 and the candidate refuse a tree s 4 didn't complete on`() throws {
     var state = try CandidateGateTests.atS6()
     let refusal = TaskError(
-      "S4 completed on another tree than abc1234's, so its rules haven't seen this commit. Complete S4 on it: back S4 --reason <why>, then stage S4 completed"
+      "S4 completed on another tree than abc1234's, so its rules haven't seen this commit. Complete S4 on it: task.sh back S4 --reason <why>, then task.sh stage S4 completed"
     )
     #expect(throws: refusal) {
       try state.recordCandidate(
@@ -632,7 +715,7 @@ struct TreeTests {
     state.json["findings"] = [["id": "F1", "status": "open", "severity": "High", "route": "design", "inScope": true]]
     #expect(
       throws: TaskError(
-        "F1 change the design, so the fix starts from S1: back S1 --reason <why>, then classify design"
+        "F1 change the design, so the fix starts from S1: task.sh back S1 --reason <why>, then task.sh classify design"
       )
     ) {
       try state.route(to: 3, named: [])
@@ -710,6 +793,22 @@ struct TimingsTests {
         == "S1 3m, S4 48m, S5 12m; 0 review runs, 0s; 0 check runs, 0s; 10m waiting on the developer; 1h 13m since the start"
     )
   }
+
+  @Test
+  func `the developer's review counts from the publish that completes the PR stage, and a partial one's from none`()
+    throws
+  {
+    var state = try started()
+    state.json["events"] = [
+      ["at": "2026-10-26T10:00:00Z", "event": "stage", "stage": "PR", "status": "active"],
+      ["at": "2026-10-26T10:01:00Z", "event": "published", "complete": false],
+      ["at": "2026-10-26T10:02:00Z", "event": "published", "complete": true],
+    ]
+    let timings = try state.timings(end: #require(Timings.seconds("2026-10-26T10:12:00Z")))
+    #expect(timings.spent["PR"] == 120)
+    #expect(timings.spent["S9"] == 600)
+    #expect(timings.waiting == 600)
+  }
 }
 
 // MARK: - TicketTests
@@ -722,6 +821,71 @@ struct TicketTests {
     #expect(state.ticket == "")
     state.recordTicket("/vault/issues/gates-02-publish.md")
     #expect(state.ticket == "/vault/issues/gates-02-publish.md")
+  }
+
+  @Test
+  func `a moved note is the task's ticket and its reviews' context, with its move recorded and its text not taken`()
+    throws
+  {
+    var state = try started()
+    state.recordTicket("/vault/issues/race-01.md")
+    state.addContext(["/vault/issues/race-01.md", "/vault/specs/race.md"])
+    state.recordTicketScope("a", change: nil)
+    state.moveTicket(to: "/vault/done/race-01.md", reason: "The developer filed it under done")
+    #expect(state.ticket == "/vault/done/race-01.md")
+    #expect(state.json["context"].elements.compactMap(\.string) == ["/vault/done/race-01.md", "/vault/specs/race.md"])
+    #expect(state.json["ticketSha"] == "a")
+    let move = state.json["events"].elements.last ?? .null
+    #expect(move["event"] == "ticket-move" && move["from"] == "/vault/issues/race-01.md")
+    #expect(move["to"] == "/vault/done/race-01.md" && move["reason"] == "The developer filed it under done")
+  }
+
+  @Test func `a stop on the note is recorded once per change, from the version the task took`() throws {
+    var state = try started()
+    let stops = { (state: TaskState) in state.json["events"].elements.count(where: { $0["event"] == "ticket-stop" }) }
+    state.recordTicketScope("a", change: nil)
+    state.recordTicketStop(sha: "b", diff: "1.diff")
+    state.recordTicketStop(sha: "b", diff: "1.diff")
+    #expect(stops(state) == 1)
+    // Taken, changed and taken again, then back to the version b: a change from c, the version the task took
+    state.recordTicketScope("b", change: ("task.sh ticket", "A typo", "1.diff"))
+    state.recordTicketStop(sha: "c", diff: "2.diff")
+    state.recordTicketScope("c", change: ("task.sh ticket", "Another typo", "2.diff"))
+    state.recordTicketStop(sha: "b", diff: "3.diff")
+    #expect(stops(state) == 3)
+    #expect(
+      state.json["events"].elements.last?["from"] == "c" && state.json["events"].elements.last?["diff"] == "3.diff"
+    )
+  }
+}
+
+// MARK: - ReleaseTests
+
+/// A release's own checklist, S11–S12, apart from its tickets
+struct ReleaseTests {
+  static func release() throws -> TaskState {
+    var withRelease = config
+    withRelease["checklists"]["release"] = [
+      ["id": "S11", "title": "Release validation", "owner": "session"],
+      ["id": "S12", "title": "Deploy and monitor", "owner": "developer"],
+    ]
+    return try TaskState.start(
+      task: "release-1.0.0", kind: "release", branch: nil, model: "claude-opus-5-5", effort: "high",
+      config: withRelease, now: "2026-10-26T10:00:00Z",
+    )
+  }
+
+  @Test func `a release's stages go in order, and its validation isn't skipped`() throws {
+    var state = try Self.release()
+    let set = { (state: inout TaskState, id: String, status: String) in
+      try state.setStage(id, status, reason: "No time", designSha: "", detected: [], head: "", material: [])
+    }
+    #expect(throws: TaskError.self) { try set(&state, "S11", "skipped") }
+    #expect(throws: TaskError.self) { try set(&state, "S12", "completed") }
+    #expect(throws: TaskError.self) { try set(&state, "S12", "skipped") }
+    try set(&state, "S11", "completed")
+    try set(&state, "S12", "completed")
+    #expect(state.stageStatus("S12") == "completed")
   }
 }
 
@@ -784,6 +948,41 @@ struct SizeApprovalTests {
       )
     )
   }
+
+  @Test func `each approved step keeps its id, its stage, and its own status, whichever run ends first`() throws {
+    var state = try started()
+    let first = state.approve(reason: "Yes, remove it", command: ["git", "push", "origin", "--delete", "feat/old"])
+    let second = state.approve(reason: "Yes, squash only", command: ["gh", "repo", "edit", "--enable-squash-merge"])
+    state.approved(id: second, status: 0)
+    state.approved(id: first, status: 1)
+    #expect(first == "A1" && second == "A2")
+    #expect(
+      state.approvedSteps == [
+        [
+          "id": "A1", "reason": "Yes, remove it", "command": ["git", "push", "origin", "--delete", "feat/old"],
+          "stage": "S1", "at": "2026-10-26T10:00:00Z", "status": 1,
+        ],
+        [
+          "id": "A2", "reason": "Yes, squash only", "command": ["gh", "repo", "edit", "--enable-squash-merge"],
+          "stage": "S1", "at": "2026-10-26T10:00:00Z", "status": 0,
+        ],
+      ]
+    )
+    #expect(
+      state.json["events"].elements.last == [
+        "event": "approved", "id": "A2", "reason": "Yes, squash only", "at": "2026-10-26T10:00:00Z",
+      ]
+    )
+    #expect(
+      state.show().contains(
+        "Ran on the developer's yes at S1: `git push origin --delete feat/old`, exit 1: Yes, remove it"
+      )
+    )
+    #expect(
+      TaskState.approvedLine(["stage": "S4", "command": ["gh", "repo", "edit"], "reason": "Yes", "status": .null])
+        == "Ran on the developer's yes at S4: `gh repo edit`, no exit status recorded: Yes"
+    )
+  }
 }
 
 // MARK: - Design route
@@ -831,6 +1030,18 @@ struct WaitTests {
     try state.decide("F1", kind: "accept", reason: "The developer accepts the risk")
     #expect(Self.ended(state))
 
+    // A fix beyond the ticket that no finding names is their word with no finding's id, kept with its stage
+    state = try Self.waiting()
+    try state.decide("", kind: "extend", reason: "Deny gh release create too")
+    #expect(Self.ended(state))
+    #expect(
+      state.json["extended"].elements.map { "\($0["stage"].string ?? "") \($0["reason"].string ?? "")" } == [
+        "S4 Deny gh release create too"
+      ]
+    )
+    state.json["findings"] = [["id": "F1", "status": "open", "severity": "Medium", "inScope": true]]
+    #expect(throws: TaskError.self) { try state.decide("F1", kind: "extend", reason: "Yes") }
+
     state = try Self.waiting()
     for status in ["blocked", "active"] {
       try state.setStage(
@@ -877,7 +1088,9 @@ struct WaitTests {
     try state.switchSettings(model: "claude-opus-5-5", effort: "max", reason: "The session read its effort")
     #expect(state.json["waiting"]["reason"] == "Which name the Splits section takes")
     #expect(
-      throws: TaskError("Already waiting on the developer: Which name the Splits section takes. End it first: wait end")
+      throws: TaskError(
+        "Already waiting on the developer: Which name the Splits section takes. End it first: task.sh wait end"
+      )
     ) {
       try state.wait("start", reason: "Another question")
     }
@@ -885,6 +1098,23 @@ struct WaitTests {
     #expect(Self.ended(state))
     state.answered()
     #expect(state.json["events"].elements.count { $0["event"] == "wait" } == 2)
+  }
+
+  @Test func `an end once the developer's answer ended the wait passes, and one with nothing to end refuses`() throws {
+    var state = try Self.waiting()
+    try state.decide("", kind: "extend", reason: "Deny gh release create too")
+    let events = state.json["events"]
+    try state.wait("end", reason: "")
+    #expect(Self.ended(state) && state.json["events"] == events)
+
+    let nothing = TaskError(
+      "Nothing is waiting on the developer. Start a wait when you ask them: task.sh wait start --reason <what's asked>"
+    )
+    try state.wait("start", reason: "Another question")
+    try state.wait("end", reason: "")
+    #expect(throws: nothing) { try state.wait("end", reason: "") }
+    state = try started()
+    #expect(throws: nothing) { try state.wait("end", reason: "") }
   }
 }
 
@@ -912,7 +1142,7 @@ struct AnswerTests {
     var state = try Self.asked()
     #expect(
       throws: TaskError(
-        "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Record the developer's answer, which sets S4 active again: answer 1 --reason <what the developer answered>"
+        "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Record the developer's answer, which sets S4 active again: task.sh answer 1 --reason <what the developer answered>"
       )
     ) {
       try Self.active(&state)
@@ -964,7 +1194,7 @@ struct AnswerTests {
     #expect(try state.stage("S4")["asks"]["review"] == 1)
     #expect(
       throws: TaskError(
-        "S4 is blocked: Still waiting. Record the developer's answer before returning: answer 1 --reason <what the developer answered>"
+        "S4 is blocked: Still waiting. Record the developer's answer before returning: task.sh answer 1 --reason <what the developer answered>"
       )
     ) {
       try state.back(to: "S1", reason: "Classify it again", fixes: [], by: "")
@@ -1028,7 +1258,7 @@ struct OwnPRTests {
     let changed = ["ModelKit/Sources/ModelKit/RaceGoal.swift", "RaceKit/Sources/RaceKit/RaceView.swift"]
     #expect(
       throws: TaskError(
-        "A PR with a SwiftData schema or migration change touches only its own paths, and these changes also touch RaceKit/Sources/RaceKit/RaceView.swift. Move them to another ticket, or say why they land together: stage S4 completed --shared-pr <why>"
+        "A PR with a SwiftData schema or migration change touches only its own paths, and these changes also touch RaceKit/Sources/RaceKit/RaceView.swift. Move them to another ticket, or say why they land together: task.sh stage S4 completed --shared-pr <why>"
       )
     ) {
       try state.setStage(
@@ -1048,7 +1278,7 @@ struct OwnPRTests {
     )
     #expect(
       state.show().contains(
-        "[x] S4  Implementation and tests · session: claude-opus-5-5 at high · shared PR: The view reads the new field"
+        "[x] S4  Implementation and tests · shared PR: The view reads the new field"
       )
     )
     // A return keeps it in S4's history
@@ -1350,6 +1580,30 @@ struct AuditFixTests {
     }
   }
 
+  @Test func `validate reads a config as the start of each kind does, with no session, and returns its checklist`()
+    throws
+  {
+    var both = config
+    both["checklists"]["release"] = [
+      ["id": "S11", "title": "Release validation", "owner": "session"],
+      ["id": "S12", "title": "Deploy and monitor", "owner": "developer"],
+    ]
+    #expect(try TaskState.validate(config: both, kind: "release").elements.map { $0["id"].string } == ["S11", "S12"])
+    _ = try TaskState.validate(config: config, kind: "ticket")
+    #expect(throws: TaskError(".dev/config.json has no release checklist")) {
+      try TaskState.validate(config: config, kind: "release")
+    }
+    var bare = config
+    bare["risks"] = .null
+    #expect(
+      throws: TaskError(
+        ".dev/config.json needs risks, the risks a ticket is classified by, as an object: {} when the project has none"
+      )
+    ) {
+      try TaskState.validate(config: bare, kind: "ticket")
+    }
+  }
+
   @Test func `s 4's completion replaces an earlier completion's escapes`() throws {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
@@ -1483,7 +1737,7 @@ struct RunReviewTests {
       ]
     )
     for empty in ["", " \n\t "] {
-      #expect(throws: TaskError("Say what broke or needed a workaround: note \"<what happened>\"")) {
+      #expect(throws: TaskError("Say what broke or needed a workaround: task.sh note \"<what happened>\"")) {
         try RunLog.note(empty, stage: "S1", at: "2026-10-26T10:00:00Z")
       }
     }
@@ -1545,7 +1799,7 @@ struct RunReviewTests {
     #expect(empty.outcome == "not reviewed")
     #expect(empty.reviewed == false)
     let neither = TaskError(
-      "Record the tickets the run's review logged, or that it logged none and what it looked at: run-review --logged <note>, once for each note, or run-review --nothing-to-log --reason <what it looked at>"
+      "Record the tickets the run's review logged, or that it logged none and what it looked at: task.sh run-review --logged <note>, once for each note, or task.sh run-review --nothing-to-log --reason <what it looked at>"
     )
     #expect(throws: neither) { try empty.review(logged: [], nothing: "", at: at) }
     #expect(throws: neither) { try empty.review(logged: ["/vault/issues/a.md"], nothing: "The record", at: at) }
@@ -1587,5 +1841,564 @@ struct RunReviewTests {
       state.json["stages"][index]["status"] = "completed"
     }
     #expect(state.currentStage == "S10")
+  }
+}
+
+// MARK: - TicketChangeTests
+
+/// A change of the ticket's note a task takes waits for a code review that hands it off: S7 completes from no
+/// earlier review or direction, and the final gate refuses, until then
+struct TicketChangeTests {
+  static func next(_ state: TaskState) throws -> JSON {
+    try state.next(designSha: "missing", head: "abc1234def", tree: "tree", coverageGiven: false, changed: [])
+  }
+
+  static func change(_ state: inout TaskState, _ sha: String, _ reason: String) {
+    state.recordTicketScope(sha, change: (by: "task.sh ticket", reason: reason, diff: "/tmp/\(sha).diff"))
+  }
+
+  /// A run of review 1, whose handoff listed the change of that revision, the one pending now by default
+  static func run(_ state: inout TaskState, _ run: Int, handedOff: JSON? = nil) {
+    let revision = handedOff ?? state.json["ticketPending"]["revision"]
+    state.startRun(
+      reviewID: 1, run: run, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md",
+      result: "/tmp/run-\(run).md", log: "/tmp/run-\(run).log", coverage: .null,
+    )
+    state.recordRunTicket(reviewID: 1, run: run, revision: revision)
+  }
+
+  /// A routine task whose candidate 1 the code review accepted, with S7 still active
+  static func reviewed() throws -> TaskState {
+    var state = try GateTests.atS7()
+    state.recordTicketScope("s1", change: nil)
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    Self.run(&state, 1)
+    try state.reviewed(reviewID: 1, run: 1, answer: ReviewedTests.answer)
+    state.finishRun(reviewID: 1, status: "answered", reason: "", reached: true, session: "thread-1")
+    return state
+  }
+
+  @Test func `a change after the candidate's review has it reviewed again, targeted on the change`() throws {
+    var state = try Self.reviewed()
+    #expect(try Self.next(state)["step"] == "complete")
+    Self.change(&state, "s2", "A typo")
+    let next = try Self.next(state)
+    #expect(next["step"] == "review")
+    #expect(next["coverage"]["scope"] == "targeted")
+    #expect(
+      next["coverage"]["reason"]
+        == "The ticket's note changed after candidate 1's review, taken at S7 by task.sh ticket: A typo"
+    )
+  }
+
+  @Test func `a candidate the developer directed is reviewed after a change`() throws {
+    var state = try GateTests.atS7()
+    state.recordTicketScope("s1", change: nil)
+    var candidates = state.json["candidates"].elements
+    candidates[candidates.count - 1]["directed"] = ["reason": "As the developer asked", "at": "2026-11-12T00:00:00Z"]
+    state.json["candidates"] = .array(candidates)
+    #expect(try Self.next(state)["step"] == "complete")
+    Self.change(&state, "s2", "A typo")
+    #expect(try Self.next(state)["step"] == "review")
+  }
+
+  @Test func `s 7 doesn't complete from an earlier review while a change waits for its review`() throws {
+    var state = try Self.reviewed()
+    Self.change(&state, "s2", "A typo")
+    #expect(
+      throws: TaskError(
+        "The ticket's note changed at S7 (task.sh ticket: A typo), and no review has read it. Run flow.sh: its S7 review reads the change"
+      )
+    ) {
+      try state.setStage(
+        "S7", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: ["d1"],
+      )
+    }
+  }
+
+  @Test func `the final gate refuses while a change waits for its review`() throws {
+    var state = try Self.reviewed()
+    for (stage, status) in [("S7", "completed"), ("S8", "active")] {
+      try state.setStage(
+        stage, status, reason: "", designSha: "missing", detected: [], head: "abc1234def", material: ["d1"],
+      )
+    }
+    Self.change(&state, "s2", "A typo")
+    #expect(
+      throws: TaskError(
+        "The ticket's note changed at S8 (task.sh ticket: A typo), after S7's review. Run flow.sh: its S7 review reads the change"
+      )
+    ) {
+      try state.setStage(
+        "S8", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: ["d1"],
+      )
+    }
+  }
+
+  @Test func `only the review run that handed a change off clears it, though another came in the same second`() throws {
+    var state = try GateTests.atS7()
+    state.recordTicketScope("s1", change: nil)
+    Self.change(&state, "s2", "First")
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    // The second change comes after the handoff was written and before the run started
+    let handedOff = state.json["ticketPending"]["revision"]
+    Self.change(&state, "s3", "Second")
+    Self.run(&state, 1, handedOff: handedOff)
+    #expect(state.json["ticketPending"]["at"] == state.json["events"].elements.last?["at"])
+    try state.reviewed(reviewID: 1, run: 1, answer: ReviewedTests.answer)
+    #expect(state.json["ticketPending"]["revision"] == 2)
+    state.finishRun(reviewID: 1, status: "answered", reason: "", reached: true, session: "thread-1")
+    Self.run(&state, 2)
+    try state.reviewed(reviewID: 1, run: 2, answer: ReviewedTests.answer)
+    #expect(state.json["ticketPending"] == .null)
+    #expect(state.json["ticketSha"] == "s3")
+  }
+}
+
+// MARK: - RoundsTests
+
+/// What the reviews' rounds and rechecks cost: S3 counts its rounds as S7 does, the round cap's stops name what the
+/// developer decides, and their decision lifts the cap's block; a candidate recorded again on a reviewed commit, and
+/// what the size leaves out, get a targeted recheck
+struct RoundsTests {
+  static func next(_ state: TaskState, changed: [String] = [], uncounted: [String] = []) throws -> JSON {
+    try state.next(
+      designSha: "missing", head: "abc1234def", tree: "tree", coverageGiven: false, changed: changed,
+      uncounted: uncounted,
+    )
+  }
+
+  /// A design task whose architecture review sent back each of its first `times` designs, so S2 is active again
+  static func sentBack(_ times: Int) throws -> TaskState {
+    var state = try started()
+    try state.classify(as: "design", risks: ["sync"], reason: "A design", detected: [])
+    for version in 1...times {
+      _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v\(version).md", sha: "d\(version)")
+      try Self.review(&state, version, outcome: "changes-required", medium: 0)
+      try state.back(to: "S2", reason: "Review \(version) sent design v\(version) back", fixes: [], by: "")
+    }
+    return state
+  }
+
+  /// The design recorded last, handed to S3 and reviewed by review `id`
+  static func review(_ state: inout TaskState, _ id: Int, outcome: String, medium: Int) throws {
+    for (stage, status) in [("S2", "completed"), ("S3", "active")] {
+      try state.setStage(
+        stage, status, reason: "", designSha: "d\(id)", detected: [], head: "abc1234def", material: [],
+      )
+    }
+    state.startReview(id: id, type: "architecture", reviewer: state.json["reviewer"], cli: "codex", session: nil)
+    state.startRun(
+      reviewID: id, run: 1, candidate: "", design: state.design, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
+      log: "/tmp/run-1.log", coverage: .null,
+    )
+    try state.recordArchitectureReview(reviewID: id, run: 1, design: state.design, outcome: outcome, medium: medium)
+  }
+
+  /// A routine task at S7 whose review 1 still finds F1, High, on candidate 3, after two rounds of fixes
+  static func capped() throws -> TaskState {
+    var state = try GateTests.atS7()
+    let first = state.lastCandidate
+    state.json["candidates"] = .array(
+      ["c1", "c2", "abc1234def"].enumerated().map { index, commit in
+        var candidate = first
+        candidate.merge(["id": .int(index + 1), "commit": .string(commit)])
+        return candidate
+      }
+    )
+    state.json["reviewed"] = [1, 2]
+    let finding: JSON = [
+      "id": "F1", "severity": "High", "location": "Race.swift:1", "evidence": "It drops the split",
+      "expected": "It keeps it", "remedy": "Keep it", "route": "implementation", "inScope": true,
+    ]
+    var open = finding
+    open.merge(["status": "open", "part": "code"])
+    state.json["findings"] = [open]
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
+    state.startRun(
+      reviewID: 1, run: 1, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
+      log: "/tmp/run-1.log", coverage: .null,
+    )
+    var answer = ReviewedTests.answer
+    answer["earlier"] = [["id": "F1", "status": "remains", "note": "It still drops it"]]
+    answer["code"]["findings"] = [finding]
+    try state.reviewed(reviewID: 1, run: 1, answer: answer)
+    return state
+  }
+
+  @Test func `s 3 stops at s 2 for the developer past two rounds of revisions, and a round they grant goes on`() throws
+  {
+    #expect(try Self.sentBack(2).designCap == nil)
+    #expect(try Self.next(Self.sentBack(2))["actor"] == "session")
+    var state = try Self.sentBack(3)
+    let cap = "Design v3 still needs a revision after 2 rounds, the most without the developer"
+    #expect(state.designCap == cap)
+    #expect(
+      try Self.next(state) == [
+        "actor": "developer", "stage": "S2",
+        "say": .string(
+          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <what the developer decided>"
+        ),
+      ]
+    )
+    #expect(
+      throws: TaskError(
+        "\(cap). Ask the developer for another round: task.sh decide round --reason <what the developer decided>"
+      )
+    ) {
+      try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v4.md", sha: "d4")
+    }
+    try state.decide("round", kind: "round", reason: "One more revision")
+    #expect(state.designCap == nil)
+    #expect(state.allowedRounds == 2)
+    #expect(try Self.next(state)["actor"] == "session")
+    #expect(try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v4.md", sha: "d4") == 4)
+  }
+
+  @Test func `a design revised for its medium findings counts its round, and s 3 completed over them none`() throws {
+    var state = try Self.sentBack(2)
+    _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v3.md", sha: "d3")
+    try Self.review(&state, 3, outcome: "accepted", medium: 1)
+    #expect(state.designCap == "Design v3 still needs a revision after 2 rounds, the most without the developer")
+    try state.setStage(
+      "S3", "completed", reason: "The developer accepts the Medium one", designSha: "d3", detected: [],
+      head: "abc1234def", material: [],
+    )
+    #expect(state.designCap == nil)
+  }
+
+  @Test func `s 7's cap names both decisions, and lifts once nothing is over it`() throws {
+    var state = try Self.capped()
+    #expect(state.stageStatus("S7") == "blocked")
+    let say = try Self.next(state)["say"].string ?? ""
+    #expect(
+      say.hasSuffix(
+        "Ask the developer, and record what they decide, which sets S7 active again: another round, task.sh decide round --reason <what the developer decided>, or each finding, task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>. Then run flow.sh"
+      )
+    )
+    try state.decide("round", kind: "round", reason: "One more round")
+    #expect(state.stageStatus("S7") == "active")
+    #expect(try state.stage("S7")["capped"] == .null)
+    #expect(try Self.next(state)["say"].string?.hasPrefix("Fix F1: task.sh back S4") == true)
+    // A decision that leaves a finding over the cap keeps the block
+    var two = try Self.capped()
+    var medium = two.json["findings"][0]
+    medium.merge(["id": "F2", "severity": "Medium"])
+    two.json["findings"].append(medium)
+    try two.decide("F2", kind: "accept", reason: "The developer accepts it")
+    #expect(two.stageStatus("S7") == "blocked")
+    try two.decide("F1", kind: "reject", reason: "The developer says it's wrong")
+    #expect(two.stageStatus("S7") == "active")
+  }
+
+  @Test func `a candidate recorded again on the reviewed commit gets a targeted recheck, and counts no round`() throws {
+    var state = try GateTests.atS7()
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
+    for run in [1, 2] {
+      if run == 2 {
+        try state.back(to: "S6", reason: "The diff changed", fixes: [], by: "")
+        try state.recordCandidate(
+          id: 2, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+          noUI: true, reason: "Only the store changed",
+        )
+        try OrderTests.set(&state, "S7", "active")
+        #expect(
+          try Self.next(state)["coverage"] == [
+            "scope": "targeted", "reason": "Candidate 2 is candidate 1's commit, so its code didn't change",
+          ]
+        )
+      }
+      state.startRun(
+        reviewID: 1, run: run, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md",
+        result: "/tmp/run-\(run).md", log: "/tmp/run-\(run).log", coverage: .null,
+      )
+      try state.reviewed(reviewID: 1, run: run, answer: ReviewedTests.answer)
+      state.finishRun(reviewID: 1, run: run, status: "answered", reason: "", reached: true, session: "thread-1")
+    }
+    #expect(state.json["reviewed"] == [1, 2])
+    #expect(state.rounds == 0)
+  }
+
+  @Test
+  func `one recorded again on a commit a full recheck covered is targeted, and a run of its own keeps its coverage`()
+    throws
+  {
+    // Candidate 2, abc1234def, was the fix of candidate 1, rechecked in full
+    var state = try GateTests.atS7()
+    let first = state.lastCandidate
+    state.json["candidates"] = .array(
+      ["c1", "abc1234def"].enumerated().map { index, commit in
+        var candidate = first
+        candidate.merge(["id": .int(index + 1), "commit": .string(commit)])
+        return candidate
+      }
+    )
+    state.json["reviewed"] = [1, 2]
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
+    state.startRun(
+      reviewID: 1, run: 1, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
+      log: "/tmp/run-1.log", coverage: ["scope": "full", "reason": "The fix touches the whole screen"],
+    )
+    state.finishRun(reviewID: 1, run: 1, status: "answered", reason: "", reached: true, session: "thread-1")
+    // An hour later, it's recorded again on that commit
+    state = TaskState(json: state.json, now: "2026-10-26T11:00:00Z")
+    try state.back(to: "S6", reason: "The diff changed", fixes: [], by: "")
+    try state.recordCandidate(
+      id: 3, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+      noUI: true, reason: "Only the store changed",
+    )
+    try OrderTests.set(&state, "S7", "active")
+    #expect(
+      try Self.next(state)["coverage"] == [
+        "scope": "targeted", "reason": "Candidate 3 is candidate 2's commit, so its code didn't change",
+      ]
+    )
+    let own: JSON = ["scope": "full", "reason": "The session's choice"]
+    state.startRun(
+      reviewID: 1, run: 2, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-2.md",
+      log: "/tmp/run-2.log", coverage: own,
+    )
+    state.finishRun(
+      reviewID: 1, run: 2, status: "interrupted", reason: "It stopped before answering.", reached: false,
+      session: "thread-1",
+    )
+    #expect(try Self.next(state)["coverage"] == own)
+  }
+
+  @Test func `each change of the reviewed commit is a round, so a, b, a counts two, and a, a, b one`() throws {
+    var state = try GateTests.atS7()
+    let first = state.lastCandidate
+    for (commits, rounds) in [
+      (["A", "B", "A"], 2), (["A", "A", "B"], 1), (["A", "A"], 0), (["A", "B", "C"], 2),
+    ] {
+      state.json["candidates"] = .array(
+        commits.enumerated().map { index, commit in
+          var candidate = first
+          candidate.merge(["id": .int(index + 1), "commit": .string(commit)])
+          return candidate
+        }
+      )
+      state.json["reviewed"] = .array((1...commits.count).map { .int($0) })
+      #expect(state.rounds == rounds)
+    }
+  }
+
+  @Test func `what the size leaves out, such as a test a fix adds, doesn't make a recheck full`() throws {
+    // Candidate 3 is the fix of candidate 2, the last one reviewed
+    var state = try Self.capped()
+    try state.decide("round", kind: "round", reason: "One more round")
+    state.json["reviewed"] = [2]
+    try state.json["stages"][state.position("S7")]["review"] = .null
+    let test = "Tests/RaceTests.swift"
+    #expect(
+      try Self.next(state, changed: ["Race.swift", test], uncounted: [test])["coverage"] == [
+        "scope": "targeted", "reason": "The fix changes only files the findings name: Race.swift",
+      ]
+    )
+    #expect(
+      try Self.next(state, changed: [test], uncounted: [test])["coverage"] == [
+        "scope": "targeted", "reason": "The fix changes only what the size leaves out: Tests/RaceTests.swift",
+      ]
+    )
+    #expect(
+      try Self.next(state, changed: ["Race.swift", "Store.swift", test], uncounted: [test])["coverage"] == [
+        "scope": "full", "reason": "The fix changes files the findings do not name: Store.swift",
+      ]
+    )
+  }
+
+  @Test func `a ticket change taken while the review's findings need action goes to their fix first`() throws {
+    var state = try TicketChangeTests.reviewed()
+    state.json["findings"] = [
+      ["id": "F1", "status": "open", "severity": "Medium", "route": "implementation", "inScope": true]
+    ]
+    TicketChangeTests.change(&state, "s2", "A criterion reworded")
+    #expect(try Self.next(state)["say"].string?.hasPrefix("Fix F1: task.sh back S4") == true)
+    try state.decide("F1", kind: "accept", reason: "The developer accepts it")
+    #expect(try Self.next(state)["step"] == "review")
+  }
+}
+
+// MARK: - ReturnTests
+
+/// Who returns to an earlier stage decides what the return keeps: flow.sh's own return after a late commit keeps the
+/// developer's direction and the wait the session opened, and a routine task has no design to return to
+struct ReturnTests {
+  @Test func `the flow's own return keeps the developer's direction and the wait, and any other clears both`() throws {
+    var state = try GateTests.atS7()
+    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
+    try state.back(to: "S4", reason: "Rename the screen", fixes: [], by: "developer")
+    try state.wait("start", reason: "Which name the screen takes")
+    for by in ["flow", ""] {
+      for (stage, status) in [("S4", "completed"), ("S5", "active")] {
+        try OrderTests.set(&state, stage, status)
+      }
+      try state.back(to: "S4", reason: "HEAD moved after the checks", fixes: [], by: by)
+      #expect((state.json["directed"]["reason"] == "Rename the screen") == (by == "flow"))
+      #expect((state.json["waiting"] != .null) == (by == "flow"))
+    }
+  }
+
+  @Test func `a directed candidate's refusals after a later commit name the developer's return`() throws {
+    var state = try GateTests.atS6()
+    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
+    state.json["directed"] = ["reason": "Rename the screen", "at": "2026-11-13T10:00:00Z"]
+    try state.recordCandidate(
+      id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+      noUI: true, reason: "Only the store changed",
+    )
+    try OrderTests.set(&state, "S7", "active")
+    let developer =
+      ", or for a change the developer asked for, exactly as asked: task.sh back S5 --by developer --reason <what the developer asked>"
+    #expect(
+      throws: TaskError(
+        "The worktree isn't candidate 1 anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>\(developer)"
+      )
+    ) {
+      try state.setStage(
+        "S7", "completed", reason: "", designSha: "missing", detected: [], head: "ffff999000", material: ["d1"],
+      )
+    }
+    for (stage, status) in [("S7", "completed"), ("S8", "active")] {
+      try OrderTests.set(&state, stage, status)
+    }
+    #expect(
+      throws: TaskError(
+        "The worktree changed after candidate 1, abc1234. Check the change from S5: task.sh back S5 --reason <why>\(developer)"
+      )
+    ) {
+      try state.setStage(
+        "S8", "completed", reason: "", designSha: "missing", detected: [], head: "ffff999000", material: ["d1"],
+      )
+    }
+  }
+
+  @Test func `a routine task's return to s 2 or s 3 is refused, naming s 1`() throws {
+    var state = try GateTests.atS7()
+    for id in ["S2", "S3"] {
+      #expect(
+        throws: TaskError(
+          "A routine task skips S2 and S3. To design it: task.sh back S1 --reason <why>, then task.sh classify design"
+        )
+      ) {
+        try state.back(to: id, reason: "A redesign", fixes: [], by: "")
+      }
+    }
+  }
+}
+
+// MARK: - ResumedAnswerTests
+
+/// A resumed reviewer's answers: a finding whose id names no open one is new, and two refused answers in a row start
+/// a fresh review, whatever their refusals name
+struct ResumedAnswerTests {
+  @Test func `a found finding whose id names no open one is a new one`() throws {
+    var state = try GateTests.atS7()
+    state.json["findings"] = [
+      [
+        "id": "F1", "status": "open", "severity": "High", "route": "implementation", "inScope": true, "part": "code",
+      ]
+    ]
+    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
+    var answer = ReviewedTests.answer
+    for run in [1, 2] {
+      state.startRun(
+        reviewID: 1, run: run, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md",
+        result: "/tmp/run-\(run).md", log: "/tmp/run-\(run).log", coverage: .null,
+      )
+      answer["earlier"] = run == 1 ? [["id": "F1", "status": "fixed", "note": "It keeps the split"]] : []
+      answer["code"]["findings"] =
+        run == 1
+        ? []
+        : [
+          [
+            "id": "F1", "severity": "High", "location": "Race.swift:9", "evidence": "It drops it again",
+            "expected": "It keeps it", "remedy": "Keep it", "route": "implementation", "inScope": true,
+          ]
+        ]
+      try state.reviewed(reviewID: 1, run: run, answer: answer)
+    }
+    #expect(state.json["findings"].elements.map(\.["id"]) == ["F1", "F2"])
+    #expect(state.json["findings"][0]["status"] == "fixed")
+    #expect(state.json["findings"][1]["evidence"] == "It drops it again")
+  }
+
+  @Test func `two refused answers in a row start afresh whatever they name, and two other failures resume`() throws {
+    for refused in [true, false] {
+      var state = try GateTests.atS7()
+      state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
+      for (run, ids) in [(1, "[F1]"), (2, "[F2]")] {
+        state.startRun(
+          reviewID: 1, run: run, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md",
+          result: "/tmp/run-\(run).md", log: "/tmp/run-\(run).log", coverage: .null,
+        )
+        let reason = "Its answer accounts for earlier findings \(ids), not [F1, F2]: each is fixed or remains"
+        state.finishRun(reviewID: 1, run: run, status: "failed", reason: reason, reached: true, session: "thread-1")
+        if refused {
+          state.refuseAnswer(reviewID: 1, run: run)
+        }
+      }
+      let next = try RoundsTests.next(state)
+      #expect(next["resume"] == (refused ? .null : 1))
+      #expect(
+        next["afresh"]
+          == (refused
+            ? "review 1's last two answers were refused: Its answer accounts for earlier findings [F2], not [F1, F2]: each is fixed or remains"
+            : .null)
+      )
+    }
+  }
+}
+
+// MARK: - CandidateOrderTests
+
+/// The candidate's gates that don't read its captures pass before the verify-ui step takes any
+struct CandidateOrderTests {
+  @Test func `the candidate's own gates refuse before any capture is taken`() throws {
+    var state = try CandidateGateTests.atS6()
+    try state.requireCandidate(commit: "abc1234def", tree: "tree")
+    #expect(
+      throws: TaskError(
+        "S4 completed on another tree than abc1234's, so its rules haven't seen this commit. Complete S4 on it: task.sh back S4 --reason <why>, then task.sh stage S4 completed"
+      )
+    ) {
+      try state.requireCandidate(commit: "abc1234def", tree: "other")
+    }
+    #expect(throws: TaskError("check, build, test didn't pass on fff9990. Run: task.sh check")) {
+      try state.requireCandidate(commit: "fff9990000", tree: "tree")
+    }
+    try CandidateGateTests.record(&state, noUI: true)
+    #expect(
+      throws: TaskError(
+        "A candidate is recorded while S6 is active: this one is recorded, and a fix returns with task.sh back S4 --reason <why>"
+      )
+    ) {
+      try state.requireCandidate(commit: "abc1234def", tree: "tree")
+    }
+  }
+}
+
+// MARK: - EscapeTests
+
+/// The run's review lists every reason a gate passed on: a skip of S7, and S3 completed over Medium findings
+struct EscapeTests {
+  @Test func `the run's record lists a skip of s 7, and s 3 completed over medium findings on a reason`() throws {
+    var skipped = try GateTests.atS7()
+    try OrderTests.set(&skipped, "S7", "skipped", reason: "The developer skipped the review")
+    #expect(
+      skipped.runRecord(RunLog(entries: [])).contains {
+        $0.hasSuffix(" · S7 skipped: The developer skipped the review")
+      }
+    )
+    var design = try reviewed("sync", medium: 2)
+    try design.setStage(
+      "S3", "completed", reason: "The developer accepts them", designSha: "d1", detected: [], head: "abc1234def",
+      material: [],
+    )
+    #expect(
+      design.runRecord(RunLog(entries: [])).contains {
+        $0.hasSuffix(" · S3 completed over review 1's Medium findings with --reason: The developer accepts them")
+      }
+    )
   }
 }

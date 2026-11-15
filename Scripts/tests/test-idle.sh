@@ -1,6 +1,7 @@
 #!/bin/bash
-# Regression tests for the idle step: what a project runs as a task stops using what it holds, at its candidate,
-# at a wait on the developer and at flow.sh's stops for them, only in a linked worktree, and never in anyone's way
+# Regression tests for the idle step: what a project runs as a task stops using what it holds, at its candidate
+# and at flow.sh's stops for the developer, never at a wait recorded in the chat, only in a linked worktree, and
+# never in anyone's way
 #
 # Usage: ./Scripts/tests/test-idle.sh
 
@@ -11,8 +12,10 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 TMP="$(cd "$TMP" && pwd -P)"
 failures=0
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 # Stand-ins for the reviewers' CLIs, which a start checks this computer can run
 mkdir -p "$TMP/agents"
 printf '#!/bin/bash\n[[ " $* " == *" mcp list "* ]] && echo "[]"\nexit 0\n' > "$TMP/agents/codex"
@@ -45,6 +48,7 @@ git -C "$MAIN" worktree add --quiet -b chore/race "$LINKED" origin/main
 cp -R "$MAIN/Scripts" "$LINKED/"
 mkdir -p "$LINKED/.dev"
 TASK="$LINKED/.dev/tasks/chore-race.json"
+printf '# Chore\n\nThe race screen idles.\n' > "$TMP/chore.md"
 
 pass() {
   echo "ok:   $1"
@@ -86,8 +90,9 @@ begin() {
   rm -rf "$LINKED/.dev/tasks" "$TMP/idle.log"
   git -C "$LINKED" reset --quiet --hard origin/main
   jq "${1:-.}" "$TMP/config.json" > "$LINKED/.dev/config.json"
-  hook_sees "$LINKED" ./Scripts/task.sh start --model claude-opus-5-5 --effort high
-  task start --model claude-opus-5-5 --effort high > /dev/null
+  hook_sees "$LINKED" ./Scripts/flow.sh start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/chore.md"
+  (cd "$LINKED" && env -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" ./Scripts/flow.sh start \
+    --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/chore.md" > /dev/null 2>&1)
 }
 
 # state <jq filter>: reads the worktree's saved task
@@ -106,15 +111,25 @@ idles() {
   state "[.steps[] | select(.name == \"idle\" and .status == \"$1\")] | length"
 }
 
-# A wait on the developer
+# stop [<variable>=<value>...]: flow.sh's stop for the developer, at a blocked S4, which records no wait, with those
+# variables
+stop() {
+  task classify routine --reason "A fix on an established pattern" > /dev/null
+  task stage S4 active > /dev/null
+  task stage S4 blocked --reason "The developer chooses the splits" > /dev/null
+  output="$(cd "$LINKED" && env "$@" ./Scripts/flow.sh 2>&1)"
+  status=$?
+}
+
+# A wait recorded in the chat, where a check the session or a subagent runs may still be using the simulators
 begin
 output="$(task wait start --reason "Which splits to show")"
 status=$?
-expect "A wait on the developer runs the step once it's recorded, and records it passed" test "$status" -eq 0 \
-  -a "$(ran)" = "1" -a "$(idles passed)" = "1" -a "$(state '.waiting.reason')" = "Which splits to show"
+expect "A wait in the chat records the wait and runs no step" test "$status" -eq 0 \
+  -a "$(ran)" = "0" -a "$(state '.steps | length')" = "0" -a "$(state '.waiting.reason')" = "Which splits to show"
 output="$(task wait end)"
 status=$?
-expect "The wait's end runs nothing" test "$status" -eq 0 -a "$(ran)" = "1"
+expect "Nor does the wait's end" test "$status" -eq 0 -a "$(ran)" = "0"
 
 # flow.sh's stop for the developer, at a blocked stage, which records no wait
 task classify routine --reason "A fix on an established pattern" > /dev/null
@@ -123,11 +138,19 @@ task stage S4 blocked --reason "The developer chooses the splits" > /dev/null
 output="$(cd "$LINKED" && ./Scripts/flow.sh 2>&1)"
 status=$?
 expect "flow.sh's stop for the developer runs the step, at a blocked stage too" test "$status" -eq 2 \
-  -a "$(ran)" = "2" -a "$(state '.waiting')" = "null" \
+  -a "$(ran)" = "1" -a "$(state '.waiting')" = "null" \
   -a "$(state '.steps[-1] | "\(.name) \(.stage) \(.status)"')" = "idle S4 passed"
 output="$(cd "$LINKED" && ./Scripts/flow.sh 2>&1)"
 status=$?
-expect "Run again at the same stop, it runs the step again" test "$status" -eq 2 -a "$(ran)" = "3"
+expect "Run again at the same stop, it runs the step again" test "$status" -eq 2 -a "$(ran)" = "2"
+# The step records its run on the state as it is once it ran, so what another command records meanwhile stays
+echo "\"$LINKED/Scripts/task.sh\" wait start --reason \"Asked while idle ran\" > /dev/null" > "$TMP/idle"
+output="$(cd "$LINKED" && ./Scripts/flow.sh 2>&1)"
+status=$?
+expect "What another command records while the step runs stays, beside the step's run" test "$status" -eq 2 \
+  -a "$(state '.waiting.reason')" = "Asked while idle ran" -a "$(idles passed)" = "3"
+task wait end > /dev/null
+echo "echo ran >> \"$TMP/idle.log\"" > "$TMP/idle"
 
 # The candidate
 begin
@@ -148,31 +171,27 @@ expect "A candidate runs the step once it's recorded" test "$status" -eq 0 -a "$
 
 # A project without the step, and one that skips it
 begin 'del(.steps.idle)'
-output="$(task wait start --reason "Which splits to show")"
-status=$?
-expect "A config without the step runs and records nothing" test "$status" -eq 0 -a "$(ran)" = "0" \
+stop
+expect "A config without the step runs and records nothing" test "$status" -eq 2 -a "$(ran)" = "0" \
   -a "$(state '.steps | length')" = "0" -a -z "$(grep -i idle <<< "$output")"
 begin '.steps.idle = {skip: "This project holds nothing"}'
-output="$(task wait start --reason "Which splits to show")"
-status=$?
-expect "A skipped step runs and records nothing" test "$status" -eq 0 -a "$(ran)" = "0" \
+stop
+expect "A skipped step runs and records nothing" test "$status" -eq 2 -a "$(ran)" = "0" \
   -a "$(state '.steps | length')" = "0"
 printf '#!/bin/bash\necho convention >> "%s"\n' "$TMP/idle.log" > "$LINKED/Scripts/idle.sh"
 chmod +x "$LINKED/Scripts/idle.sh"
 begin 'del(.steps.idle)'
-output="$(task wait start --reason "Which splits to show")"
-status=$?
-expect "Without an entry, Scripts/idle.sh runs by convention" test "$status" -eq 0 \
+stop
+expect "Without an entry, Scripts/idle.sh runs by convention" test "$status" -eq 2 \
   -a "$(cat "$TMP/idle.log")" = "convention" -a "$(state '.steps[-1].source')" = "convention"
 rm "$LINKED/Scripts/idle.sh"
 
 # A step that fails, or hangs, is in nobody's way
 echo "echo no such simulator; exit 3" > "$TMP/idle"
 begin
-output="$(task wait start --reason "Which splits to show")"
-status=$?
-expect "A step that fails warns with its log's end, and the wait still starts" test "$status" -eq 0 \
-  -a "$(state '.waiting.reason')" = "Which splits to show" -a "$(idles failed)" = "1" \
+stop
+expect "A step that fails warns with its log's end, and flow.sh still stops for the developer" test "$status" -eq 2 \
+  -a "$(idles failed)" = "1" \
   -a "$(state '.steps[-1].exit')" = "3" -a -n "$(grep -F "no such simulator" <<< "$output")" \
   -a -n "$(grep -F "idle exited with 3, and nothing waits on it" <<< "$output")"
 output="$(task run-review 2>&1)"
@@ -182,10 +201,9 @@ ln -s /bin/sleep "$TMP/idle-sleep"
 echo "\"$TMP/idle-sleep\" 60" > "$TMP/idle"
 begin
 started=$SECONDS
-output="$(cd "$LINKED" && env DEV_FLOW_IDLE_TIMEOUT=1 CLAUDECODE=1 ./Scripts/task.sh wait start --reason "Which splits to show" 2>&1)"
-status=$?
-expect "A step that runs past its limit is stopped and recorded failed, and the wait still starts" test "$status" -eq 0 \
-  -a "$((SECONDS - started))" -lt 30 -a "$(idles failed)" = "1" -a "$(state '.waiting.reason')" = "Which splits to show" \
+stop DEV_FLOW_IDLE_TIMEOUT=1
+expect "A step that runs past its limit is stopped and recorded failed, and flow.sh still stops" test "$status" -eq 2 \
+  -a "$((SECONDS - started))" -lt 30 -a "$(idles failed)" = "1" \
   -a -n "$(grep -F "idle ran past its limit of 1 seconds" <<< "$output")" -a -z "$(pgrep -f "$TMP/idle-sleep")"
 # One that handles the TERM its limit sends and exits with 0 failed all the same. Without caffeinate, which exits
 # as the signal has it, the command leads the step's group itself
@@ -194,9 +212,8 @@ printf '#!/bin/bash\nshift\nexec "$@"\n' > "$TMP/plain/caffeinate"
 chmod +x "$TMP/plain/caffeinate"
 echo "trap 'exit 0' TERM; \"$TMP/idle-sleep\" 60 & wait" > "$TMP/idle"
 begin
-output="$(cd "$LINKED" && env PATH="$TMP/plain:$PATH" DEV_FLOW_IDLE_TIMEOUT=1 CLAUDECODE=1 ./Scripts/task.sh wait start --reason "Which splits to show" 2>&1)"
-status=$?
-expect "A step stopped at its limit that exits with 0 is recorded failed too, with the warning" test "$status" -eq 0 \
+stop PATH="$TMP/plain:$PATH" DEV_FLOW_IDLE_TIMEOUT=1
+expect "A step stopped at its limit that exits with 0 is recorded failed too, with the warning" test "$status" -eq 2 \
   -a "$(idles failed)" = "1" -a "$(idles passed)" = "0" -a "$(state '.steps[-1].exit')" = "0" \
   -a -n "$(grep -F "idle ran past its limit of 1 seconds" <<< "$output")"
 echo "echo ran >> \"$TMP/idle.log\"" > "$TMP/idle"
@@ -209,7 +226,7 @@ hook_sees "$MAIN" ./Scripts/task.sh start --release 1.2.0 --model claude-opus-5-
 output="$(cd "$MAIN" && env CLAUDECODE=1 ./Scripts/task.sh wait start --release 1.2.0 --reason "Which build to ship" 2>&1)"
 status=$?
 RELEASE="$(ls "$MAIN"/.dev/tasks/*.json 2> /dev/null | head -n 1)"
-expect "A release task's wait in the main checkout records the wait and never runs the step" test "$status" -eq 0 \
+expect "A release task's wait in the main checkout records the wait and runs no step" test "$status" -eq 0 \
   -a -n "$RELEASE" -a "$(ran)" = "0" -a "$(jq -r '.waiting.reason' "$RELEASE")" = "Which build to ship" \
   -a "$(jq -r '.steps | length' "$RELEASE")" = "0"
 

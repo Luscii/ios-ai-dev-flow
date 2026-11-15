@@ -17,6 +17,8 @@ public struct Project: Sendable {
     appScheme = project["scheme"].string ?? name
     configuration = project["configuration"].string ?? "Debug"
     testScheme = project["testScheme"].string ?? appScheme
+    uiTestScheme = project["uiTestScheme"].string.flatMap { $0.isEmpty ? nil : $0 }
+    watchUITestScheme = project["watchUITestScheme"].string.flatMap { $0.isEmpty ? nil : $0 }
     devBundleID = project["devBundleID"].string ?? bundleID
     let listed = Set(project["platforms"].elements.compactMap(\.string))
     platforms = listed.isEmpty ? ["ios"] : listed
@@ -67,6 +69,10 @@ public struct Project: Sendable {
   public let configuration: String
   /// project.testScheme, the scheme tests run with: the app's scheme by default, whose test action holds its tests
   public let testScheme: String
+  /// project.uiTestScheme, the scheme of the app's UI tests, which test.sh --ui runs: none by default
+  public let uiTestScheme: String?
+  /// project.watchUITestScheme, the scheme of the Watch app's UI tests, which test.sh --ui runs after the app's
+  public let watchUITestScheme: String?
   /// project.devBundleID, the bundle identifier of the app the scripts build: the Prod one by default
   public let devBundleID: String
   /// ios, macos, watchos

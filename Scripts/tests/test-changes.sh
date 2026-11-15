@@ -10,8 +10,10 @@ SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'chmod -R u+w "$TMP" 2> /dev/null; rm -rf "$TMP"' EXIT
 failures=0
-# The tool the stand-in's copies of the scripts run, built once here
-export DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+# The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
+# fails stops the suite here
+DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
+export DEV_FLOW_TOOL
 
 pass() {
   echo "ok:   $1"
@@ -49,7 +51,7 @@ git init --quiet -b main "$GH"
 mkdir -p "$GH/Sources/DevFlow" "$GH/Docs"
 echo "// The tool" > "$GH/Sources/DevFlow/Tool.swift"
 printf '# Changelog\n\nThe intro.\n\n## 1.2.0\n\n- First\n' > "$GH/CHANGELOG.md"
-printf '# The process\n\n## History\n\nThe intro.\n\n- **2026-11-01**: an old decision\n' > "$GH/Docs/development-process.md"
+printf '# History\n\nThe intro.\n\n- **2026-11-01**: an old decision\n' > "$GH/Docs/development-history.md"
 g "$GH" add -A
 g "$GH" commit --quiet -m "The framework"
 g "$GH" remote add origin "$TMP/origin.git"
@@ -117,7 +119,8 @@ expect "A project's checkout is refused, since it keeps no changelog" \
 
 # Zeta merges first, as a fast-forward, and the release's branch takes it in. Then mid and alpha merge, as merge
 # commits, both from main after zeta, so their files are added side by side: an order other than their names'.
-# Mid's migration is a bare none, and alpha's a step with a command block, which the release lists after the entries
+# Mid's migration is a bare none, and alpha's a step with a command block, which the release lists after the entries.
+# Both merges are signed, as GitHub signs its own, here with an SSH key
 zeta='Kind: minor\n\n- Zeta'"'"'s entry\n\n## History\n\n- **2026-11-07**: zeta'"'"'s decision\n'
 pr feat/zeta ff "$zeta"
 g "$REPO" pull --quiet --ff-only origin main
@@ -132,8 +135,10 @@ printf 'Kind: patch\n\n- Alpha'"'"'s fix\n  - Its detail\n- Migration: run x aft
 g "$GH" add -A
 g "$GH" commit --quiet -m "Add alpha"
 g "$GH" checkout --quiet main
-g "$GH" merge --quiet --no-ff -m "Merge feat/mid" feat/mid
-g "$GH" merge --quiet --no-ff -m "Merge fix/alpha" fix/alpha
+ssh-keygen -q -t ed25519 -N "" -f "$TMP/signing"
+signed=(-c gpg.format=ssh -c user.signingkey="$TMP/signing")
+g "$GH" "${signed[@]}" merge --quiet --no-ff -S -m "Merge feat/mid" feat/mid
+g "$GH" "${signed[@]}" merge --quiet --no-ff -S -m "Merge fix/alpha" fix/alpha
 status=$?
 g "$GH" push --quiet origin main
 expect "Two PRs that each add their file merge into main one after the other with no conflict" \
@@ -180,7 +185,7 @@ expect "A release in a worktree with changes is refused" \
   -a -e "$REPO/Changes/feat-zeta.md"
 rm "$REPO/notes.txt"
 
-# A write that fails after another: with Docs/ read-only, the changelog is written and the doc isn't, the files
+# A write that fails after another: with Docs/ read-only, the changelog is written and the History isn't, the files
 # stay, and the next run is refused until both are restored
 chmod a-w "$REPO/Docs"
 output="$(release)"
@@ -188,29 +193,32 @@ status=$?
 chmod u+w "$REPO/Docs"
 expect "A History it can't write stops it after the changelog, naming what to restore" \
   test "$status" -eq 1 \
-  -a -n "$(grep -F "CHANGELOG.md has 1.3.0's entries, but Docs/development-process.md couldn't be written" <<< "$output")" \
-  -a -n "$(grep -F "git checkout -- CHANGELOG.md Docs/development-process.md" <<< "$output")" \
+  -a -n "$(grep -F "CHANGELOG.md has 1.3.0's entries, but Docs/development-history.md couldn't be written" <<< "$output")" \
+  -a -n "$(grep -F "git checkout -- CHANGELOG.md Docs/development-history.md" <<< "$output")" \
   -a -e "$REPO/Changes/feat-zeta.md" -a -n "$(git -C "$REPO" diff --name-only -- CHANGELOG.md)"
 output="$(release)"
 status=$?
 expect "and the next run is refused, since the worktree has its changes" \
   test "$status" -eq 1 -a -n "$(grep -F "Commit or discard the changes first" <<< "$output")"
-g "$REPO" checkout --quiet -- CHANGELOG.md Docs/development-process.md
+g "$REPO" checkout --quiet -- CHANGELOG.md Docs/development-history.md
 
+# The developer's git shows a log's signatures, which reads the signed merges' adds as it does without
+g "$REPO" config log.showSignature true
 output="$(release)"
 status=$?
+g "$REPO" config --unset log.showSignature
 expected_changelog="$(printf '# Changelog\n\nThe intro.\n\n## 1.3.0\n\n- Zeta'"'"'s entry\n- Mid'"'"'s entry\n- Alpha'"'"'s fix\n  - Its detail\n\n### Migration\n\n- Run x after the bump:\n\n  ```sh\n  x\n  ```\n\n## 1.2.0\n\n- First')"
-expected_doc="$(printf '# The process\n\n## History\n\nThe intro.\n\n- **2026-11-07**: alpha'"'"'s decision\n- **2026-11-07**: zeta'"'"'s decision\n- **2026-11-06**: mid'"'"'s decision\n  - Its part\n\n- **2026-11-01**: an old decision')"
-expect "The release names the version from the largest kind, and prints it" \
+expected_history="$(printf '# History\n\nThe intro.\n\n- **2026-11-07**: alpha'"'"'s decision\n- **2026-11-07**: zeta'"'"'s decision\n- **2026-11-06**: mid'"'"'s decision\n  - Its part\n\n- **2026-11-01**: an old decision')"
+expect "The release names the version from the largest kind, and prints it, with log.showSignature set" \
   test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "1.3.0"
 expect "Its entries go under the version in the order their PRs merged into origin/main, not their names', with their migrations after them, but a bare none" \
   test "$(cat "$REPO/CHANGELOG.md")" = "$expected_changelog"
-expect "Its History entries go first in the doc's, by date, newest first, then the later merge first" \
-  test "$(cat "$REPO/Docs/development-process.md")" = "$expected_doc"
+expect "Its History entries go first in Docs/development-history.md, by date, newest first, then the later merge first" \
+  test "$(cat "$REPO/Docs/development-history.md")" = "$expected_history"
 expect "It deletes the files and changes nothing else" \
   test ! -e "$REPO/Changes" \
   -a "$(git -C "$REPO" status --porcelain | sort | tr '\n' ' ')" \
-  = " D Changes/feat-mid.md  D Changes/feat-zeta.md  D Changes/fix-alpha.md  M CHANGELOG.md  M Docs/development-process.md "
+  = " D Changes/feat-mid.md  D Changes/feat-zeta.md  D Changes/fix-alpha.md  M CHANGELOG.md  M Docs/development-history.md "
 g "$REPO" commit --quiet -am "Release 1.3.0"
 
 # A PR merged after the release's commit, a major one: a plain rerun is refused, naming the revert, and the revert,
@@ -232,7 +240,7 @@ expect "After the revert and the merge, one run gathers every file into one vers
   -a "$(grep -cF -- "- Zeta's entry" "$REPO/CHANGELOG.md")" = "1" \
   -a "$(sed -n '/^## 2.0.0/,/^## 1.2.0/p' "$REPO/CHANGELOG.md" | grep '^- ' | tr '\n' '|')" \
   = "- Zeta's entry|- Mid's entry|- Alpha's fix|- Late's entry|- Run x after the bump:|" \
-  -a "$(grep -c "^- \*\*2026-11-0[67]\*\*" "$REPO/Docs/development-process.md")" = "3"
+  -a "$(grep -c "^- \*\*2026-11-0[67]\*\*" "$REPO/Docs/development-history.md")" = "3"
 
 echo ""
 if [ "$failures" -gt 0 ]; then

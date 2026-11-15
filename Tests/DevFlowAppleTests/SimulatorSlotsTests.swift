@@ -59,4 +59,43 @@ struct SimulatorSlotsTests {
       ]
     )
   }
+
+  @Test func `a preview's boot reads in minutes, and in hours from two hours on`() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let before = { (seconds: TimeInterval) in SimulatorSlots.booted(now.addingTimeInterval(-seconds), now: now) }
+    #expect(before(30) == "booted 0 minutes ago")
+    #expect(before(60) == "booted 1 minute ago")
+    #expect(before(5 * 60 + 59) == "booted 5 minutes ago")
+    #expect(before(119 * 60) == "booted 119 minutes ago")
+    #expect(before(2 * 3600) == "booted 2 hours ago")
+    #expect(before(-90) == "booted 0 minutes ago")
+  }
+
+  @Test func `ps's elapsed time reads in seconds, with its hours and days when it gives them`() {
+    #expect(SimulatorSlots.elapsed("05:09") == 309)
+    #expect(SimulatorSlots.elapsed("02:00:01") == 7201)
+    #expect(SimulatorSlots.elapsed("1-01:00:00") == 90000)
+    #expect(SimulatorSlots.elapsed("12") == nil)
+    #expect(SimulatorSlots.elapsed("a:00") == nil)
+    #expect(SimulatorSlots.elapsed("x-01:00:00") == nil)
+  }
+
+  @Test func `the previews' listing gives each one's boot by UDID, and nothing when it fails`() throws {
+    let fixture = Fixture()
+    let devices = """
+      {"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+        {"udid": "DDDDDDDD-0000-4000-8000-000000000001", "name": "iPhone 18 Pro", "lastUsedAt": "2026-11-12T14:02:33Z"},
+        {"udid": "DDDDDDDD-0000-4000-8000-000000000002", "name": "iPad Pro 11-inch (M5)"},
+        {"udid": "DDDDDDDD-0000-4000-8000-000000000003", "name": "iPhone 17", "lastUsedAt": "yesterday"}]}}
+      """
+    fixture.fakeTool("xcrun", "cat <<'EOF'\n\(devices)\nEOF")
+    let used = SimulatorSlots.previewsLastUsed(fixture.context, within: 5)
+    #expect(
+      try used == [
+        "DDDDDDDD-0000-4000-8000-000000000001": #require(ISO8601DateFormatter().date(from: "2026-11-12T14:02:33Z"))
+      ]
+    )
+    fixture.fakeTool("xcrun", "exit 1")
+    #expect(SimulatorSlots.previewsLastUsed(fixture.context, within: 5).isEmpty)
+  }
 }

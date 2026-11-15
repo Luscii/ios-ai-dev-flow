@@ -54,8 +54,8 @@ public enum MergedCommand {
           "PR #\(number)'s head \(head.prefix(7)) isn't the branch's \(current.prefix(7)), and couldn't be fetched to compare them (pull/\(number)/head): run merged.sh again once it fetches"
         )
       } else if ctx.gitOutput(["merge-base", "--is-ancestor", current, head]).succeeded == false,
-        // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of the same patches
-        holdsPatches(of: current, in: head, ctx) == false
+        // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of them
+        holds(current, in: head, ctx) == false
       {
         problems.append(
           "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer what becomes of them"
@@ -84,7 +84,7 @@ public enum MergedCommand {
     }
 
     try task.stage("S10", "completed")
-    try task.afterMerge(merge: merge)
+    try task.afterMerge(merge: merge, before: mainBefore(merge, head: head, pr: number, ctx))
     // The run's record goes with the worktree, so its review goes in the ticket's note, read once the step is done
     try task.reportRun(recordable: false)
     let log = task.runLog()
@@ -102,7 +102,9 @@ public enum MergedCommand {
         review: review, report: report,
       )
     } else if let released {
-      try markReleased(released.version, note: released.note, backlog: backlog, date: date, unset: ctx.vaultUnset)
+      try markReleased(
+        released.version, note: released.note, backlog: backlog, date: date, review: review, unset: ctx.vaultUnset,
+      )
     } else {
       Log.info("No ticket to mark done: the task started without one")
     }
@@ -125,33 +127,79 @@ public enum MergedCommand {
   static let usage = """
     Usage: merged.sh
 
-    Once the developer merged this worktree's PR, records the merge and cleans up after it. It first checks, changing
-    nothing and naming every problem at once, that GitHub shows the PR merged with its merge commit on
-    origin/main, that the PR's head holds every commit of the branch, with no change uncommitted, that the ticket's task
-    line is in the vault's backlog, and that Xcode doesn't have the worktree's workspace open. Then it records
-    S10, which tags the framework's merge in its own repository with the version its merge commit's changelog
-    names, and runs the project's after-merge step, prints the run's notes and anomalies, ticks
-    the ticket's task line with the merge date, sets its note's status to done with the PR's counted size against
-    its estimate in its Comments, then the run's review: the tickets it logged, nothing to log, or not reviewed,
-    with the run's notes and anomalies, written again on each run. It removes the worktree and its branch from the
-    main checkout, pulls the main checkout's main from origin/main when the checkout has main checked out, then
-    runs the main checkout's install.sh when the merge changed Scripts/Tool/Package.swift, the thin package's
-    pin, and reminds you to ask the developer to run /compact. A main checkout on another branch, or whose main
-    can't fast-forward, is a warning with the commands to run. In the framework's own repository, the task line
-    of a merge that tags a version says it's released as that version: the ticket's, or for a release's PR, which
-    has no ticket, the backlog's "Release: X.Y.Z" line, which it ticks. The ticket's task line is the first whose
-    first link is its note and that carries the note's title, or the first whose first link is its note. One run at
-    a time per repository: another waits for it.
+    Records this worktree's PR once the developer merged it: S10, its ticket done in the vault, the worktree and its
+    branch removed, and the main checkout's main pulled. Its rules are in Docs/development-process.md's Task progress
+    ("Recording a merge").
     """
 
-  /// Whether every commit the branch has past its merge base with the head is in the head as the same patch: git
-  /// cherry marks one the head lacks with "+". It leaves merge commits out, whose own changes no patch compares, so
-  /// a branch with a merge the head lacks holds something the PR may not. A git that fails holds nothing
-  static func holdsPatches(of branch: String, in head: String, _ ctx: Context) -> Bool {
-    let merges = ctx.gitOutput(["rev-list", "--merges", "\(head)..\(branch)"])
-    let cherry = ctx.gitOutput(["cherry", head, branch])
-    return merges.succeeded && merges.text.isEmpty && cherry.succeeded
-      && cherry.lines.contains { $0.hasPrefix("+") } == false
+  /// Whether the head holds everything the branch has past their merge base. GitHub's rebase ("Update with rebase")
+  /// copies the branch's commits onto a newer main in their order, each its commit replayed on the copy before it, so
+  /// the head's commits match the branch's in that order, each by the tree its commit's replay on the copy's parent
+  /// gives. The branch's commits past the last match are replayed on the head in memory, one by one, each as its
+  /// change from its first parent, which leaves the head's tree as it is when the head holds them. A commit the head
+  /// dropped, one that restores what it deleted, or one that re-applies a commit it reverted changes the tree, though
+  /// a merge of the two would cancel a restoring one, and git cherry take a re-applying one for the head's copy of the
+  /// commit it repeats. A git that fails, or a replay that conflicts, holds nothing
+  static func holds(_ branch: String, in head: String, _ ctx: Context) -> Bool {
+    guard let original = ctx.git(["rev-parse", "\(head)^{tree}"]),
+      let commits = ctx.git(["rev-list", "--reverse", "--first-parent", branch, "--not", head]),
+      let copies = ctx.git(["rev-list", "--reverse", "--first-parent", head, "--not", branch])
+    else {
+      return false
+    }
+
+    // A commit replayed on a tree, as its change from its first parent, or nil when it conflicts
+    let replay = { (commit: Substring, tree: String) -> String? in
+      let replayed = ctx.gitOutput(["merge-tree", "--write-tree", "--merge-base=\(commit)^", tree, String(commit)])
+      return replayed.succeeded ? replayed.lines.first : nil
+    }
+    var rest = commits.split(separator: "\n")[...]
+    var matching = false
+    for copy in copies.split(separator: "\n") {
+      guard let next = rest.first, let parent = ctx.git(["rev-parse", "\(copy)^^{tree}"]) else {
+        break
+      }
+
+      if let replayed = replay(next, parent), replayed == ctx.git(["rev-parse", "\(copy)^{tree}"]) {
+        rest = rest.dropFirst()
+        matching = true
+      } else if matching {
+        break
+      }
+    }
+    var tree = original
+    for commit in rest {
+      guard let next = replay(commit, tree) else {
+        return false
+      }
+
+      tree = next
+    }
+    return tree == original
+  }
+
+  /// The commit main was at before the PR's: its merge's first parent, past the PR's commits a rebase copied onto
+  /// main, which git cherry marks "-" as patches the head holds. A merge that isn't a squash, which is the flow's
+  /// method, is said, and recorded all the same
+  static func mainBefore(_ merge: String, head: String, pr number: Int, _ ctx: Context) -> String {
+    let copies = Set(
+      ctx.gitOutput(["cherry", head, merge]).lines.filter { $0.hasPrefix("- ") }.map { $0.dropFirst(2) }
+    )
+    var before = merge
+    var steps = 0
+    repeat {
+      before = ctx.git(["rev-parse", "--verify", "--quiet", "\(before)^1"]) ?? ""
+      steps += 1
+    } while copies.contains(Substring(before))
+    let method =
+      ctx.git(["rev-parse", "--verify", "--quiet", "\(merge)^2"]) != nil
+      ? "with a merge commit" : steps > 1 ? "by a rebase of its commits" : nil
+    if let method {
+      Log.warning(
+        "PR #\(number) was merged \(method), not squashed as the flow merges: its merge is recorded all the same. The repository's GitHub settings allow it: ./Scripts/doctor.sh names the ones to change, with the command that changes them"
+      )
+    }
+    return before
   }
 
   // MARK: Private
@@ -189,7 +237,9 @@ public enum MergedCommand {
   private static func ticketProblems(_ note: String, backlog: String?, unset: String) -> [String] {
     var problems: [String] = []
     if FileManager.default.isReadableFile(atPath: note) == false {
-      problems.append("The ticket's note can't be read: \(note)")
+      problems.append(
+        "The ticket's note can't be read: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note> --reason <why>"
+      )
     }
     guard let backlog else {
       return problems + [unset]
@@ -198,7 +248,9 @@ public enum MergedCommand {
       return problems + ["The vault's backlog can't be read: \(backlog)"]
     }
 
-    let title = (try? String(contentsOfFile: note, encoding: .utf8)).flatMap(Merged.title)
+    let title = (try? String(contentsOfFile: note, encoding: .utf8)).flatMap {
+      Merged.title($0.replacing("\r\n", with: "\n"))
+    }
     if Merged.taskLine(tasks.components(separatedBy: "\n"), note: Merged.name(note), title: title) == nil {
       problems.append(
         "No task line in \(backlog) has [[\(Merged.name(note))]] as its first link, so the ticket can't be ticked: add the one the writing-tickets skill writes"
@@ -227,12 +279,14 @@ public enum MergedCommand {
   }
 
   /// The ticket done: its task line ticked with the merge date, its note's status done, and the PR's counted size
-  /// against its estimate in its Comments, with the run's review, each file written whole and only when it changes
+  /// against its estimate in its Comments, with the run's review, each file written whole and only when it changes.
+  /// A note saved with "\r\n" line endings reads as one saved with "\n", and keeps its own
   private static func markDone(
     _ note: String, backlog: String, pr number: Int, merge: String, date: String, size: Int, release: String?,
     review: String, report: [String],
   ) throws {
-    let text = try contents(of: note)
+    let saved = try contents(of: note)
+    let text = saved.replacing("\r\n", with: "\n")
     let tasks = try contents(of: backlog)
     let ticked = Merged.tick(tasks, note: Merged.name(note), title: Merged.title(text), date: date, release: release)
     try save(ticked ?? tasks, over: tasks, to: backlog)
@@ -242,7 +296,8 @@ public enum MergedCommand {
     let marker = "PR #\(number), merged as"
     let comment =
       "### \(date) — Merged\n\n\(marker) `\(merge.prefix(7))`: \(size) counted lines\(against)" + Merged.quoted(report)
-    try save(Merged.done(text, comment: comment, marker: marker, review: review), over: text, to: note)
+    let done = Merged.done(text, comment: comment, marker: marker, review: review)
+    try save(saved.contains("\r\n") ? done.replacing("\n", with: "\r\n") : done, over: saved, to: note)
   }
 
   /// The version a framework's merge releases, which its own changelog names and tags it, with its release note:
@@ -260,20 +315,21 @@ public enum MergedCommand {
     return (version, "released as \(version) (tagged \(date) as `\(merge.prefix(7))`, PR #\(number))")
   }
 
-  /// A release's PR, which has no ticket, released: the backlog's "Release: <version>" line ticked with its note,
-  /// written whole and only when it changes. With no backlog or no such line, it says so and changes nothing
-  private static func markReleased(_ version: String, note: String, backlog: String?, date: String, unset: String)
-    throws
-  {
+  /// A release's PR, which has no ticket, released: the backlog's "Release: <version>" line ticked with its note, and
+  /// the run's review under it, written whole and only when it changes. With no backlog or no such line, it says so
+  /// and changes nothing
+  private static func markReleased(
+    _ version: String, note: String, backlog: String?, date: String, review: String, unset: String,
+  ) throws {
     guard let backlog else {
       Log.info("No backlog to write the release on: \(unset)")
       return
     }
 
     let tasks = try contents(of: backlog)
-    guard let ticked = Merged.tickRelease(tasks, version: version, date: date, release: note) else {
+    guard let ticked = Merged.tickRelease(tasks, version: version, date: date, release: note, review: review) else {
       Log.info(
-        "No task line in \(backlog) is Release: \(version), so the release isn't written on the backlog: add one, as the writing-tickets skill's release line, and tick it by hand"
+        "No task line in \(backlog) is Release: \(version), so the release isn't written on the backlog: add one, as the roadmap skill's release line, and tick it by hand"
       )
       return
     }
@@ -442,9 +498,11 @@ enum Merged {
   }
 
   /// The backlog with its "Release: <version>" task line ticked, dated at its end, and the release's note before its
-  /// first signifier, which the Tasks plugin reads from the line's end, unless the line has one; as it is when the
-  /// line is ticked already, and nil when no line is the version's
-  static func tickRelease(_ backlog: String, version: String, date: String, release: String) -> String? {
+  /// first signifier, which the Tasks plugin reads from the line's end, unless the line has one, or as it is when the
+  /// line is ticked already, with the run's review in bullets under it either way; nil when no line is the version's
+  static func tickRelease(_ backlog: String, version: String, date: String, release: String, review: String = "")
+    -> String?
+  {
     var lines = backlog.components(separatedBy: "\n")
     let prefix = "Release: \(version)"
     guard
@@ -467,6 +525,20 @@ enum Merged {
       }
       lines[index] = "\(line.1)- [x] \(text) ✅ \(date)"
     }
+    // A release's PR has no ticket's note to keep its run's review, which each run writes again under the line, so a
+    // run after one that stopped leaves the latest
+    let indent = String(lines[index].prefix { $0 == " " || $0 == "\t" })
+    var end = index + 1
+    if lines.indices.contains(end), lines[end].hasPrefix("\(indent)    - \(reviewLead)") {
+      end += 1
+      while lines.indices.contains(end), lines[end].hasPrefix("\(indent)        - ") {
+        end += 1
+      }
+    }
+    lines.replaceSubrange(
+      (index + 1)..<end,
+      with: review.split(separator: "\n").map { "\(indent)\($0.hasPrefix("- ") ? "        " : "    - ")\($0)" },
+    )
     return lines.joined(separator: "\n")
   }
 

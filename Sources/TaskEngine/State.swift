@@ -144,6 +144,10 @@ public struct TaskState {
 
   // MARK: Public
 
+  /// The round cap's stop: another round, or the developer's decision on each finding
+  public static let roundCap =
+    "another round, task.sh decide round --reason <what the developer decided>, or each finding, task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>"
+
   public var json: JSON
   /// When this command runs, as every record it writes is stamped
   public let now: String
@@ -196,13 +200,42 @@ public struct TaskState {
     needsAction.filter { $0["severity"].isIn("Critical", "High") }
   }
 
-  /// Each candidate reviewed after the first is a round of fixes
+  /// Each candidate reviewed after the first is a round of fixes, but one recorded again on the commit the review
+  /// before it covered
   public var rounds: Int {
-    max(json["reviewed"].elements.count - 1, 0)
+    let candidates = json["candidates"].elements
+    let commits = json["reviewed"].elements.compactMap { id in candidates.first { $0["id"] == id }?["commit"].string }
+    return zip(commits, commits.dropFirst()).count { $0 != $1 }
   }
 
+  /// S7's rounds: two, and one for each the developer grants there
   public var allowedRounds: Int {
-    2 + json["grants"].elements.count
+    2 + json["grants"].elements.count(where: { $0["stage"] != "S3" })
+  }
+
+  /// Each design S3 reviewed after the first is a round of revisions, as each commit reviewed after the first is S7's
+  public var designRounds: Int {
+    let results = (try? stage("S3")).map { $0["history"].elements + [$0] } ?? []
+    return max(Set(results.compactMap { $0["review"]["design"].int }).count - 1, 0)
+  }
+
+  /// Why the design S3 reviewed last waits on the developer, or nil: it needs a revision, sent back or for its
+  /// Medium findings, past the rounds they allow, two and one for each they grant at S3
+  public var designCap: String? {
+    guard isDesignTask, ["S2", "S3"].contains(currentStage), let s3 = try? stage("S3") else {
+      return nil
+    }
+
+    let last = s3["review"] != .null ? s3 : s3["history"].elements.last ?? .null
+    let revise =
+      last["review"]["outcome"] == "changes-required"
+      || (last["review"]["medium"].int ?? 0) > 0 && last["status"] != "completed"
+    guard revise, designRounds >= 2 + json["grants"].elements.count(where: { $0["stage"] == "S3" }) else {
+      return nil
+    }
+
+    return
+      "Design v\(last["review"]["design"].int ?? 0) still needs a revision after \(designRounds) rounds, the most without the developer"
   }
 
   public var capped: Bool {
@@ -218,6 +251,11 @@ public struct TaskState {
   /// 3.0.0 has none
   public var sizeApproval: JSON {
     json["sizeApprovals"].elements.last ?? .null
+  }
+
+  /// The steps approved.sh ran on the developer's yes, each with their words, the command, its stage and its status
+  public var approvedSteps: [JSON] {
+    json["approved"].elements
   }
 
   // MARK: Settings
@@ -360,11 +398,11 @@ public struct TaskState {
   /// The design, as long as its file still says what was recorded
   public func currentDesign(sha: String) throws {
     if design == .null {
-      throw TaskError("No design is recorded. Write it, then: design <file>")
+      throw TaskError("No design is recorded. Write it, then: task.sh design <file>")
     }
     if design["sha"].string != sha {
       throw TaskError(
-        "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded, so no review covers it. Record it again from S2: task.sh back S2 --reason <why>, then design <file>"
+        "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded, so no review covers it. Record it again from S2: task.sh back S2 --reason <why>, then task.sh design <file>"
       )
     }
   }
@@ -406,7 +444,7 @@ public struct TaskState {
     let open = openFindings
     let unknown = named.filter { name in open.contains { $0["id"].string == name } == false }
     if unknown.isEmpty == false {
-      throw TaskError("No finding \(unknown.joined(separator: ", ")) is open")
+      throw TaskError("No finding \(unknown.joined(separator: ", ")) is open: task.sh status lists the findings")
     }
     let chosen = needsAction + open.filter { named.contains($0["id"].string ?? "") }
     var seen = Set<String>()
@@ -431,20 +469,20 @@ public struct TaskState {
     }
     if capped {
       throw TaskError(
-        "\(Self.ids(todo)) still need action after \(rounds) rounds of fixes, the most without the developer. Ask the developer for another round (decide round --reason <what the developer decided>), or to decide each finding (decide <id> <accept|reject|extend> --reason <what the developer decided>)"
+        "\(Self.ids(todo)) still need action after \(rounds) rounds of fixes, the most without the developer. Ask the developer for another round (task.sh decide round --reason <what the developer decided>), or to decide each finding (task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>)"
       )
     }
     let designFindings = todo.filter { $0["route"].string == "design" }
     let designPosition = try position(designStage)
     if i > designPosition, designFindings.isEmpty == false {
       throw TaskError(
-        "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): back \(designStage) --reason <why>\(designStage == "S1" ? ", then classify design" : "")"
+        "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): task.sh back \(designStage) --reason <why>\(designStage == "S1" ? ", then task.sh classify design" : "")"
       )
     }
     let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
     if beyond.isEmpty == false {
       throw TaskError(
-        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: decide <id> <extend|accept|reject> --reason <what the developer decided>"
+        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: task.sh decide <id> <extend|accept|reject> --reason <what the developer decided>"
       )
     }
     let unexplained = todo.filter { finding in
@@ -453,7 +491,7 @@ public struct TaskState {
     }
     if unexplained.isEmpty == false {
       throw TaskError(
-        "\(Self.ids(unexplained)) survived two fixes. Investigate the root cause before another: rootcause <id> --reason <what you found>"
+        "\(Self.ids(unexplained)) survived two fixes. Investigate the root cause before another: task.sh rootcause <id> --reason <what you found>"
       )
     }
   }

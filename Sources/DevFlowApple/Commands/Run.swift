@@ -182,12 +182,28 @@ public enum RunCommand {
       simulator = name
     }
     try ctx.requireXcodeTool("simctl")
-    try Simulators.require(simulator, ctx)
-    // Under the build gate's lock, shared, until the simulator has its own copy, so no gate build changes it
-    let bundle = try Xcode.withGateLock(ctx, shared: true) {
-      try install(appName, configuration: configuration, bundleID: bundleID, on: simulator, ctx)
+    // By its UDID from here on, which no simulator of the same name on another runtime shares
+    let udid = try Simulators.simulatorUDID(simulator, ctx)
+    // Looked for before the boot, so a checkout with no app built takes no slot
+    Log.step("Looking for \(appName).app in DerivedData...")
+    guard Xcode.app(named: appName, configuration: configuration, ctx) != nil else {
+      throw Exit(1)
     }
-    try launchOnSimulator(simulator, bundle: bundle, launch: launch, flags: flags, prefix: prefix, start: start, ctx)
+
+    Log.info("Using simulator: \(simulator)")
+    // In a free slot of the Mac's limit on booted simulators, waiting for one, unless it's booted already
+    Log.step("Booting simulator...")
+    if try Simulators.boot([(simulator, udid)], ctx).isEmpty {
+      Log.debug("Simulator already booted")
+    } else {
+      Log.info("Simulator booted")
+    }
+    // Under the build gate's lock, shared, until the simulator has its own copy, so no gate build changes it, and
+    // only then, so a build waits on no slot
+    let bundle = try Xcode.withGateLock(ctx, shared: true) {
+      try install(appName, configuration: configuration, bundleID: bundleID, on: udid, ctx)
+    }
+    try launchOnSimulator(udid, bundle: bundle, launch: launch, flags: flags, prefix: prefix, start: start, ctx)
   }
 
   // MARK: Internal
@@ -196,7 +212,10 @@ public enum RunCommand {
     Usage: run.sh [OPTIONS]
 
     Run the app on the iOS Simulator, a real device, or the Mac. A simulator that isn't booted boots once
-    the Mac has a free slot of its limit on booted simulators, which run.sh waits for, up to 30 minutes.
+    the Mac has a free slot of its limit on booted simulators, which run.sh waits for, up to 30 minutes,
+    shutting down meanwhile a preview simulator no session has rendered changed code on for an hour. The
+    app installs only once simctl bootstatus says the simulator finished booting, up to 3 minutes, and 5 s
+    more after a boot run.sh made, which another script on that simulator waits for too.
 
     Options:
       -h, --help               Show this help message
@@ -218,46 +237,24 @@ public enum RunCommand {
       run.sh --mac                        # the Mac build
     """
 
-  /// Finds the app, boots the simulator once the Mac has a slot for it, and installs the app there, giving its
-  /// bundle identifier
+  /// Finds the app and installs it on the booted simulator with that UDID, giving its bundle identifier
   static func install(
-    _ appName: String, configuration: String, bundleID: String, on simulator: String, _ ctx: Context,
+    _ appName: String, configuration: String, bundleID: String, on udid: String, _ ctx: Context,
   ) throws -> String {
-    Log.step("Looking for \(appName).app in DerivedData...")
     guard let appPath = Xcode.app(named: appName, configuration: configuration, ctx) else {
       throw Exit(1)
     }
 
-    Log.info("Using simulator: \(simulator)")
     Log.info("App path: \(appPath)")
-
-    // The simulator's helpers keep their output on the terminal, or in /dev/null, as bash left it: none of
-    // them is read through a pipe, which a helper that outlives the command would keep open
-    // In a free slot of the Mac's limit on booted simulators, waiting for one, unless it's booted already
-    Log.step("Booting simulator...")
-    guard let udid = Simulators.udid(of: simulator, ctx) else {
-      throw Exit(1)
-    }
-
-    if try SimulatorSlots.boot(udid: udid, ctx) {
-      Log.info("Simulator booted")
-    } else {
-      Log.debug("Simulator already booted")
-    }
-    // Some Xcode installs ship without the Simulator app; the simulator still runs without its window.
-    if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
-      Log.info("Simulator app not found; the simulator runs without a window")
-    }
-    guard Simulators.waitForBoot(simulator, ctx), let bundle = Xcode.bundleIdentifier(of: appPath, expected: bundleID)
-    else {
+    guard let bundle = Xcode.bundleIdentifier(of: appPath, expected: bundleID) else {
       throw Exit(1)
     }
 
     Log.debug("Uninstalling old version...")
-    ctx.run(["xcrun", "simctl", "uninstall", simulator, bundle], errorOutput: FileHandle.nullDevice)
+    ctx.run(["xcrun", "simctl", "uninstall", udid, bundle], errorOutput: FileHandle.nullDevice)
 
     Log.step("Installing app...")
-    guard ctx.run(["xcrun", "simctl", "install", simulator, appPath]) == 0 else {
+    guard ctx.run(["xcrun", "simctl", "install", udid, appPath]) == 0 else {
       Log.error("Failed to install app")
       throw Exit(1)
     }
@@ -266,9 +263,9 @@ public enum RunCommand {
     return bundle
   }
 
-  /// Launches the installed app on the simulator, with the run's variables
+  /// Launches the installed app on the simulator with that UDID, with the run's variables
   static func launchOnSimulator(
-    _ simulator: String, bundle: String, launch: LaunchOptions, flags: String, prefix: String, start: Date,
+    _ udid: String, bundle: String, launch: LaunchOptions, flags: String, prefix: String, start: Date,
     _ ctx: Context,
   ) throws {
     // SIMCTL_CHILD_* variables are forwarded to the launched process
@@ -283,7 +280,7 @@ public enum RunCommand {
       variables["SIMCTL_CHILD_\(prefix)_DEVELOPMENT_FLAGS"] = flags
     }
     let launched = ctx.with(variables).run(
-      ["xcrun", "simctl", "launch", simulator, bundle], output: FileHandle.nullDevice,
+      ["xcrun", "simctl", "launch", udid, bundle], output: FileHandle.nullDevice,
     )
     guard launched == 0 else {
       Log.error("Failed to launch app")

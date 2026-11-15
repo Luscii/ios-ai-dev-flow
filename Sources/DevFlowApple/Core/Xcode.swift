@@ -2,6 +2,8 @@ import CryptoKit
 import DevFlow
 import Foundation
 
+// MARK: - Xcode
+
 /// The workspace or the Xcode project, its schemes, xcodebuild, and the build products in DerivedData
 public enum Xcode {
   // MARK: Public
@@ -86,6 +88,7 @@ public enum Xcode {
       ["xcodebuild"] + containerOptions(ctx) + [
         "-scheme", scheme, "-configuration", configuration, "-destination", destination, "-resultBundlePath", results,
       ] + (derivedData.map { ["-derivedDataPath", $0] } ?? []) + settings + ["build"]
+    Log.debug(line(of: arguments))
     let code: Int32
     if ctx.which("xcbeautify") != nil {
       code = Shell.pipeline(arguments, ["xcbeautify"], environment: ctx.environment)
@@ -108,14 +111,8 @@ public enum Xcode {
 
       Log.success("Build successful")
 
-    case 65:
-      Log.error("Build failed (compilation errors)")
-
-    case 70:
-      Log.error("Build failed (internal error)")
-
     default:
-      Log.error("Build failed (exit code: \(code))")
+      Log.error(failure(code: code, errors: issues("errors", inResults: results, ctx)))
     }
     if code != 0 {
       throw Exit(code)
@@ -225,29 +222,44 @@ public enum Xcode {
   static func withGateLock<T>(_ ctx: Context, shared: Bool, _ body: () throws -> T) throws -> T {
     let lock = try hold(
       "\(gateFolder(ctx)).lock", shared: shared, named: "the build gate's lock",
-      waiting: "this checkout's other build gate run, build or launch",
+      waiting: "this checkout's other build gate run, build or launch", ctx,
     )
-    defer { close(lock) }
+    defer { lock.release() }
     return try body()
   }
 
   /// A test run's lock on its simulator, by the simulator's name, beside the gates' locks: exclusive, and held
-  /// until its descriptor is closed or the process ends. A run takes it before it finds its simulator, or makes it
+  /// until it's released or the process ends. A run takes it before it finds its simulator, or makes it
   /// on first use, and keeps it until the simulator is shut down again: two runs started together would each make
   /// one, no clone keeps two runs on one simulator apart, and the first to end would shut it down under the other
-  static func holdTestLock(_ simulator: String, _ ctx: Context) throws -> Int32 {
+  static func holdTestLock(_ simulator: String, _ ctx: Context) throws -> Hold {
     let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
     let digest = SHA256.hash(data: Data(simulator.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
     return try hold(
       "\(folder)/simulator-\(digest).lock", shared: false, named: "the test simulator's lock",
-      waiting: "another test run on this simulator",
+      waiting: "another test run on this simulator", ctx,
     )
   }
 
-  /// build.sh's build, the zero-warnings gate: into the gate's folder, under its lock. A folder a build left
-  /// unverified (failed, warned or interrupted) is deleted first, and this build's marker goes only once it passes
-  static func gateBuild(scheme: String, configuration: String, destination: String, _ ctx: Context) throws {
-    let gate = gateFolder(ctx)
+  /// A boot's lock on its simulator, by its UDID, beside the gates' locks: exclusive, held from the boot through
+  /// simctl bootstatus and the margin after a fresh boot, so another script on that simulator goes on only once its
+  /// system has started. It's taken before the Mac's lock, and never while holding it
+  static func holdBootLock(_ udid: String, _ ctx: Context) throws -> Hold {
+    let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
+    let digest = SHA256.hash(data: Data(udid.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
+    return try hold(
+      "\(folder)/simulator-boot-\(digest).lock", shared: false, named: "the simulator's boot lock",
+      waiting: "another script's boot of this simulator", ctx,
+    )
+  }
+
+  /// build.sh's build, the zero-warnings gate: into the gate's folder, or the folder given, under the gate's lock,
+  /// which the cleanup takes too. A folder a build left unverified (failed, warned or interrupted) is deleted
+  /// first, and this build's marker goes only once it passes
+  static func gateBuild(
+    scheme: String, configuration: String, destination: String, folder: String? = nil, _ ctx: Context,
+  ) throws {
+    let gate = folder ?? gateFolder(ctx)
     try withGateLock(ctx, shared: false) {
       let marker = "\(gate)/\(gateMarker)"
       if ctx.fileExists(marker) {
@@ -291,19 +303,27 @@ public enum Xcode {
     return copy
   }
 
-  /// Deletes the checkout's gate folder and the Mac launches' copies, under the gate's lock, so no build or launch
-  /// is using them. Whether there was anything to delete
+  /// The DerivedData build.sh --configuration builds another configuration into, beside the gate's, which neither
+  /// run.sh nor --products reads. One for every other configuration, since xcodebuild keeps each one's apart there
+  static func configurationsFolder(_ ctx: Context) -> String {
+    "\(gateFolder(ctx))-configurations"
+  }
+
+  /// Deletes the checkout's gate folder, the Mac launches' copies, the UI test runs' result bundles and the other
+  /// configurations' builds, under the gate's lock, so no build or launch is using them. Whether there was anything
+  /// to delete
   @discardableResult
   static func removeGate(_ ctx: Context) throws -> Bool {
     let gate = gateFolder(ctx)
-    // No lock and no folder: no gate build or launch ever ran here. Otherwise the folders are looked for under the
-    // lock, after any build or launch holding it made them
-    guard ctx.fileExists("\(gate).lock") || ctx.directoryExists(gate) || ctx.directoryExists("\(gate)-run") else {
+    let folders = [gate, "\(gate)-run", testResultsFolder(ctx), configurationsFolder(ctx)]
+    // No lock and no folder: no gate build, launch or UI test run ever ran here. Otherwise the folders are looked
+    // for under the lock, after any build or launch holding it made them
+    guard ctx.fileExists("\(gate).lock") || folders.contains(where: ctx.directoryExists) else {
       return false
     }
 
     return try withGateLock(ctx, shared: false) {
-      let folders = [gate, "\(gate)-run"].filter { ctx.directoryExists($0) }
+      let folders = folders.filter { ctx.directoryExists($0) }
       for folder in folders {
         try FileManager.default.removeItem(atPath: folder)
       }
@@ -339,15 +359,7 @@ public enum Xcode {
   /// The warnings a build's result bundle holds, as Xcode's Issue Navigator lists them: each with its file and line,
   /// relative to the checkout. Nil when the bundle can't be read
   static func warnings(inResults path: String, _ ctx: Context) -> [String]? {
-    let output = ctx.capture(["xcrun", "xcresulttool", "get", "build-results", "--path", path], errorOutput: .discard)
-    guard output.succeeded, let data = output.stdout.data(using: .utf8),
-      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let warnings = root["warnings"] as? [[String: Any]]
-    else {
-      return nil
-    }
-
-    return warnings.map { warning in
+    issues("warnings", inResults: path, ctx)?.map { warning in
       let message = warning["message"] as? String ?? ""
       guard let url = (warning["sourceURL"] as? String).flatMap(URLComponents.init(string:)) else {
         return message
@@ -363,6 +375,51 @@ public enum Xcode {
         .map { ":\($0 + 1)" } ?? ""
       return "\(file)\(line): \(message)"
     }
+  }
+
+  /// The warnings or the errors of a build's result bundle, as xcresulttool reads them. Nil when the bundle can't
+  /// be read
+  static func issues(_ kind: String, inResults path: String, _ ctx: Context) -> [[String: Any]]? {
+    let output = ctx.capture(["xcrun", "xcresulttool", "get", "build-results", "--path", path], errorOutput: .discard)
+    guard output.succeeded, let data = output.stdout.data(using: .utf8),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else {
+      return nil
+    }
+
+    return root[kind] as? [[String: Any]]
+  }
+
+  /// A command as a line to paste into a shell, which reads each word as it is: every word goes in single quotes
+  /// but one of letters, digits and the few marks no shell reads
+  static func line(of arguments: [String]) -> String {
+    let words = arguments.map { word in
+      let plain = word.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_.,:=/@%+-".contains($0)) }
+      return plain && word.isEmpty == false ? word : "'\(word.replacing("'", with: #"'\''"#))'"
+    }
+    return words.joined(separator: " ")
+  }
+
+  /// A failed build's last line, from its result bundle's errors: xcodebuild's code is 65 for a missing provisioning
+  /// profile as for a compile error, and 70 for a destination it can't use. Only an error in a source file has a
+  /// line, and with no errors to read, the line names no cause
+  static func failure(code: Int32, errors: [[String: Any]]?) -> String {
+    if code == 70 {
+      return "Build failed: xcodebuild stopped on its own error, above, such as a destination it couldn't use"
+    }
+    guard code == 65, let errors, errors.isEmpty == false else {
+      return "Build failed (exit code: \(code))"
+    }
+
+    if errors.contains(where: { ($0["sourceURL"] as? String)?.contains("StartingLineNumber=") == true }) {
+      return "Build failed (compilation errors)"
+    }
+    let signing = ["provisioning profile", "signing", "registered in your developer account"]
+    let messages = errors.compactMap { $0["message"] as? String }
+    if messages.contains(where: { message in signing.contains { message.localizedCaseInsensitiveContains($0) } }) {
+      return "Build failed (signing): no source failed to compile, and its errors, above, are about signing"
+    }
+    return "Build failed: its \(errors.count) error(s), above, are in no source file"
   }
 
   /// The result bundle of the test run that started at the date given: the newest one made since in this
@@ -383,33 +440,114 @@ public enum Xcode {
       .max { made($0) < made($1) }
   }
 
-  /// Why each failed test of a result bundle failed, as Xcode's Report navigator says it: the test, then the
-  /// expectation that failed or the issue recorded, its further lines indented. Empty when the bundle can't be read
-  static func testFailures(inResults path: String, _ ctx: Context) -> [String] {
+  /// Where test.sh --ui keeps each run's result bundle, one folder per checkout beside the build gate's, so a run
+  /// reads the bundle at the path it gave xcodebuild and never an overlapping run's. removeGate deletes it
+  static func testResultsFolder(_ ctx: Context) -> String {
+    "\(gateFolder(ctx))-tests"
+  }
+
+  /// A part of a result bundle's test results, "tests" or "summary", as xcresulttool reads it. Nil when the bundle
+  /// can't be read
+  static func testResult(_ part: String, inResults path: String, _ ctx: Context) -> [String: Any]? {
     let output = ctx.capture(
-      ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", path], errorOutput: .discard,
+      ["xcrun", "xcresulttool", "get", "test-results", part, "--path", path], errorOutput: .discard,
     )
-    guard output.succeeded, let data = output.stdout.data(using: .utf8),
-      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let failures = root["testFailures"] as? [[String: Any]]
-    else {
-      return []
+    guard output.succeeded, let data = output.stdout.data(using: .utf8) else {
+      return nil
     }
 
-    return failures.map { failure in
-      let test = failure["testIdentifierString"] as? String ?? failure["testName"] as? String ?? ""
-      return "\(test): \(failure["failureText"] as? String ?? "")".replacing("\n", with: "\n    ")
+    return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+  }
+
+  /// The tests of a run with retries that passed only on a retry: each passed test with a repetition that failed,
+  /// as xcodebuild's -retry-tests-on-failure records it, at any depth under it, such as a test plan's
+  /// configuration's. Nil when the bundle's tree of tests can't be read
+  static func retriedTests(inResults path: String, _ ctx: Context) -> [String]? {
+    guard let nodes = testResult("tests", inResults: path, ctx)?["testNodes"] as? [[String: Any]] else {
+      return nil
     }
+
+    func failedOnce(_ node: [String: Any]) -> Bool {
+      (node["nodeType"] as? String == "Repetition" && node["result"] as? String == "Failed")
+        || (node["children"] as? [[String: Any]] ?? []).contains(where: failedOnce)
+    }
+    func retried(_ node: [String: Any]) -> [String] {
+      let children = node["children"] as? [[String: Any]] ?? []
+      guard node["nodeType"] as? String == "Test Case" else {
+        return children.flatMap(retried)
+      }
+
+      let test = node["nodeIdentifier"] as? String ?? node["name"] as? String ?? ""
+      return node["result"] as? String == "Passed" && children.contains(where: failedOnce) ? [test] : []
+    }
+    return nodes.flatMap(retried)
+  }
+
+  /// Why each failed test of a result bundle failed, as Xcode's Report navigator says it: the test, then an
+  /// expectation that failed or an issue recorded, its further lines indented, once for each one, and for a test
+  /// with arguments, with the argument it's of, for a test plan with configurations, the configuration it's of, and
+  /// for a run with retries, the repetition it's of. They're read from the bundle's tree of tests, since its summary
+  /// keeps only a test's first, and the summary gives the failed tests the tree has no message for, which is every
+  /// one when the tree can't be read. Empty when the bundle can't be read
+  static func testFailures(inResults path: String, _ ctx: Context) -> [String] {
+    var failures: [String] = []
+    var told = Set<String>()
+    // A failed test's messages are its children, or those of each argument it failed for, or each repetition
+    func walk(_ node: [String: Any], test: String?, labels: [String]) {
+      let type = node["nodeType"] as? String
+      let name = node["name"] as? String ?? ""
+      if type == "Failure Message", let test {
+        told.insert(test)
+        failures.append("\(([test] + labels).joined(separator: ", ")): \(name)".replacing("\n", with: "\n    "))
+      }
+      guard type != "Test Case" || node["result"] as? String == "Failed" else {
+        return
+      }
+
+      let label =
+        type == "Arguments" ? ["with \(name)"] : ["Repetition", "Test Plan Configuration"].contains(type) ? [name] : []
+      for child in node["children"] as? [[String: Any]] ?? [] {
+        walk(
+          child, test: type == "Test Case" ? node["nodeIdentifier"] as? String ?? name : test, labels: labels + label,
+        )
+      }
+    }
+    for node in testResult("tests", inResults: path, ctx)?["testNodes"] as? [[String: Any]] ?? [] {
+      walk(node, test: nil, labels: [])
+    }
+    for failure in testResult("summary", inResults: path, ctx)?["testFailures"] as? [[String: Any]] ?? [] {
+      let test = failure["testIdentifierString"] as? String ?? failure["testName"] as? String ?? ""
+      if told.contains(test) == false {
+        failures.append("\(test): \(failure["failureText"] as? String ?? "")".replacing("\n", with: "\n    "))
+      }
+    }
+    return failures
+  }
+
+  /// The holders a lock's records name, as ", held by <holder>; <holder>", each with its process, command and
+  /// folder, and since when. A record whose process has ended, which the system released the lock of, is left out
+  /// and removed
+  static func holders(of path: String) -> String {
+    let folder = "\(path).holders"
+    let live = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted().compactMap { name in
+      guard let pid = Int32(name.prefix { $0 != "-" }), kill(pid, 0) == 0 else {
+        try? FileManager.default.removeItem(atPath: "\(folder)/\(name)")
+        return String?.none
+      }
+
+      return try? String(contentsOfFile: "\(folder)/\(name)", encoding: .utf8).trimmingCharacters(in: .newlines)
+    }
+    return live.isEmpty ? "" : ", held by \(live.joined(separator: "; "))"
   }
 
   // MARK: Private
 
-  /// Takes a flock on the file, made on first use, saying what it waits for when it's taken, and gives its
-  /// descriptor, which holds the lock until it's closed
-  private static func hold(_ path: String, shared: Bool, named name: String, waiting: String) throws -> Int32 {
-    try FileManager.default.createDirectory(
-      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
-    )
+  /// Takes a flock on the file, made on first use, saying what it waits for when it's taken, and its holders, each
+  /// of which leaves a record of its own beside it once it has the lock, since a shared lock has several
+  private static func hold(_ path: String, shared: Bool, named name: String, waiting: String, _ ctx: Context) throws
+    -> Hold
+  {
+    try FileManager.default.createDirectory(atPath: "\(path).holders", withIntermediateDirectories: true)
     let lock = open(path, O_CREAT | O_RDWR, 0o644)
     guard lock >= 0 else {
       throw Failure("Couldn't open \(name), \(path)")
@@ -417,12 +555,32 @@ public enum Xcode {
 
     let mode = shared ? LOCK_SH : LOCK_EX
     if flock(lock, mode | LOCK_NB) != 0 {
-      Log.info("Waiting for \(waiting) to finish...")
+      Log.info("Waiting for \(waiting) to finish\(holders(of: path))...")
       guard flock(lock, mode) == 0 else {
         close(lock)
         throw Failure("Couldn't take \(name), \(path)")
       }
     }
-    return lock
+    let script = CommandLine.arguments.dropFirst().first.map { "\($0).sh" } ?? "dev"
+    let holder =
+      "process \(getpid()), \(([script] + CommandLine.arguments.dropFirst(2)).joined(separator: " ")), "
+      + "in \(ctx.root), since \(Date().formatted(date: .omitted, time: .standard))\n"
+    let record = "\(path).holders/\(getpid())-\(lock)"
+    FileManager.default.createFile(atPath: record, contents: Data(holder.utf8))
+    return Hold(descriptor: lock, record: record)
+  }
+}
+
+// MARK: - Hold
+
+/// A lock Xcode's hold took: its descriptor, which holds it until it's closed, and its holder's record
+struct Hold {
+  let descriptor: Int32
+  let record: String
+
+  /// Removes the holder's record, then closes the descriptor, which releases the lock
+  func release() {
+    try? FileManager.default.removeItem(atPath: record)
+    close(descriptor)
   }
 }
