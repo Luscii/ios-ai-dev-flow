@@ -1966,6 +1966,24 @@ expect "A wait keeps its time while the stages change under it, and its end resu
   -a -n "$(grep -F "  Waiting on the developer's answer in the chat · 10m" <<< "$output")" \
   -a -n "$(grep -F "  S5  Local automated checks · " <<< "$output")" -a -z "$(grep -F "S5  Local automated checks · 0s" <<< "$output")"
 
+# The command that records the developer's answer ends a wait started by hand, so the session's own end after it passes
+reset
+task start --model claude-opus-5-5 --effort high > /dev/null
+task classify routine --reason "A fix on an established pattern" > /dev/null
+commit RaceScreen.swift "struct RaceScreen {}"
+task stage S4 active > /dev/null
+task wait start --reason "Deny gh release create too?" > /dev/null
+task decide extend --reason "The developer: deny it here" > /dev/null
+output="$(task wait end)"
+status=$?
+expect "A wait end after the answer ended the wait passes, says so, and records no other end" test "$status" -eq 0 \
+  -a "$output" = "The wait on the developer's answer ended already, with the command that recorded it." \
+  -a "$(state '[.events[] | select(.event == "wait") | .status] | join(",")')" = "start,end"
+task wait start --reason "Which title the screen takes?" > /dev/null
+task wait end > /dev/null
+output="$(task wait end)"
+expect "A wait that wait end ended can't end again" test $? -eq 1 -a -n "$(grep -F "Nothing is waiting on the developer" <<< "$output")"
+
 # The timings replay the events: each stage's time and visits, the checks, and the summary line
 reset
 at_s6

@@ -278,6 +278,10 @@ extension TaskState {
 
     case "end":
       if waiting == false {
+        // The command that recorded the developer's answer ended it already: nothing is left to end
+        if json["events"].elements.last(where: { $0["event"] == "wait" })?["answered"] == true {
+          return
+        }
         throw TaskError(
           "Nothing is waiting on the developer. Start a wait when you ask them: task.sh wait start --reason <what's asked>"
         )
@@ -291,11 +295,12 @@ extension TaskState {
   }
 
   /// Ends the wait on the developer open now, as each command that records their answer does, task.sh switch too, and
-  /// a return to an earlier stage, so the session's work after it isn't counted as waiting on them
+  /// a return to an earlier stage, so the session's work after it isn't counted as waiting on them. Its event says the
+  /// answer ended the wait, so the session's own wait end after it passes
   public mutating func answered() {
     if json["waiting"] != .null {
       json["waiting"] = .null
-      record(event: ["event": "wait", "status": "end", "reason": .null])
+      record(event: ["event": "wait", "status": "end", "reason": .null, "answered": true])
     }
   }
 

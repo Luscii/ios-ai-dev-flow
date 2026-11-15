@@ -910,12 +910,12 @@ public enum TaskCommand {
 
     case "wait":
       var state = try task.load()
+      let wasWaiting = state.json["waiting"] != .null
       try state.wait(positional.first ?? "", reason: reason)
       try task.save(state)
       let waiting = state.json["waiting"] != .null
-      task.recorded(
-        "The wait on the developer's answer \(waiting ? "is recorded" : "ended")", then: waiting ? "ask them" : "",
-      )
+      let what = waiting ? "is recorded" : wasWaiting ? "ended" : "ended already, with the command that recorded it"
+      task.recorded("The wait on the developer's answer \(what)", then: waiting ? "ask them" : "")
 
     case "classify":
       var state = try task.load()

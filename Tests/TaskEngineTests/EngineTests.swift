@@ -1099,6 +1099,23 @@ struct WaitTests {
     state.answered()
     #expect(state.json["events"].elements.count { $0["event"] == "wait" } == 2)
   }
+
+  @Test func `an end once the developer's answer ended the wait passes, and one with nothing to end refuses`() throws {
+    var state = try Self.waiting()
+    try state.decide("", kind: "extend", reason: "Deny gh release create too")
+    let events = state.json["events"]
+    try state.wait("end", reason: "")
+    #expect(Self.ended(state) && state.json["events"] == events)
+
+    let nothing = TaskError(
+      "Nothing is waiting on the developer. Start a wait when you ask them: task.sh wait start --reason <what's asked>"
+    )
+    try state.wait("start", reason: "Another question")
+    try state.wait("end", reason: "")
+    #expect(throws: nothing) { try state.wait("end", reason: "") }
+    state = try started()
+    #expect(throws: nothing) { try state.wait("end", reason: "") }
+  }
 }
 
 // MARK: - AnswerTests
