@@ -401,7 +401,7 @@ public enum PreToolUseCommand {
     let reads = runs < words.count && readers.contains((words[runs] as NSString).lastPathComponent)
     if names.contains("PR_SIZE_OVERRIDE") {
       return
-        "A size past the limit is the developer's to approve: show them the count, and propose a split or ask for their yes. On their yes, run the size check with their words, ./Scripts/approved.sh --reason \"<their words>\" -- PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh, which records their approval on the task up to its count."
+        "A size past the limit is the developer's to approve: show them the count, and propose a split or ask for their yes to a count, with room for the local review's fixes. On their yes, run the size check with their words and that count, ./Scripts/approved.sh --reason \"<their words>\" -- PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh --up-to <count>, which records their approval on the task up to it."
     }
     if names.contains(PrePushCommand.marker) {
       return
@@ -654,9 +654,11 @@ public enum PreToolUseCommand {
   /// createPullRequest), or a branch or a tag written (refs/heads/, refs/tags/, git/refs, branches/, contents/,
   /// releases, createCommitOnBranch, a ref's mutation), outside a body field's text, may make it: any but a plain read, which
   /// has no method, field or input option in any spelling, separate, attached, after = or clustered, and isn't
-  /// GraphQL, whose reads and writes share one form. A comment or a reply makes none, whatever it names. Failing closed
-  /// this way reads none of gh's options or GraphQL, so no spelling of a write gets past it, as the developer chose on
-  /// 2026-11-07 ("Fail closed, simpler"), and for the other writes on 2026-11-13
+  /// GraphQL, whose reads and writes share one form. Each word is read as it is and by its path, so a query, a
+  /// fragment or a host hides no endpoint. Failing closed this way reads none of GraphQL, so no spelling of a write
+  /// gets past it, as the developer chose on 2026-11-07 ("Fail closed, simpler"), and for the other writes on
+  /// 2026-11-13. A call to a comment's or a reply's endpoint makes none, whatever it names, and only gh's endpoint, as
+  /// gh reads the arguments, makes it one: a word elsewhere, such as an option's value, doesn't
   private static func movesThroughAPI(_ arguments: [String]) -> Bool {
     let lowered = arguments.map { $0.lowercased() }
     // A ref's or a release's write names its ref only in its payload, which may be a file
@@ -676,11 +678,10 @@ public enum PreToolUseCommand {
       let parts = field.split(separator: "=", maxSplits: 1)
       return parts.count < 2 ? field : parts[0] == "body" ? nil : String(parts[1])
     }
-    guard
-      lowered.contains(where: { $0.wholeMatch(of: /\/?repos\/[^?#]+\/(comments(\/\d+)?|replies)\/?/) != nil })
-        == false,
-      read.contains(where: { $0.contains(moves) })
-    else {
+    let comment = api(arguments)?.endpoint.map {
+      endpoint($0.lowercased()).wholeMatch(of: /repos\/[^?#]+\/(comments(\/\d+)?|replies)/) != nil
+    }
+    guard comment != true, read.contains(where: { $0.contains(moves) || endpoint($0).contains(moves) }) else {
       return false
     }
 
@@ -692,45 +693,66 @@ public enum PreToolUseCommand {
   }
 
   /// Whether gh api's arguments change the repository's settings: a write to exactly repos/<owner>/<repo>, however
-  /// its endpoint is spelled. They're read as gh reads them, each valued option taking its value, as the next word
-  /// or joined, so no option's value, such as a --template's, passes for the method. The last method given decides,
-  /// so a GET is a read whatever fields it sends as its query; without one, a field or an input makes gh send a POST.
-  /// An option the hook doesn't know may take a word, so it reads as a write, failing closed
+  /// its endpoint is spelled. They're read as gh reads them, so no option's value, such as a --template's, passes for
+  /// the method. The last method given decides, so a GET is a read whatever fields it sends as its query; without
+  /// one, a field or an input makes gh send a POST. An option the hook doesn't know reads as a write, failing closed
   private static func writesSettings(_ arguments: [String]) -> Bool {
     guard arguments.contains(where: { endpoint($0).wholeMatch(of: /repos\/[^\/]+\/[^\/]+/) != nil }) else {
       return false
     }
+    guard let call = api(arguments) else {
+      return true
+    }
 
+    return call.method.map { $0.uppercased() != "GET" } ?? call.sends
+  }
+
+  /// gh api's arguments as gh reads them, each valued option taking its value, as the next word or joined, in a
+  /// cluster of short options too: its
+  /// endpoint when it gives exactly one, the last method given, and whether a field or an input sends a body. nil when
+  /// an option the hook doesn't know, which may take a word, leaves the reading unsure
+  private static func api(_ arguments: [String]) -> (endpoint: String?, method: String?, sends: Bool)? {
     let valued: Set = [
       "-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input", "-q", "--jq", "-t",
       "--template", "--hostname", "-p", "--preview", "--cache",
     ]
     let bare: Set = ["-i", "--include", "--paginate", "--silent", "--slurp", "--verbose"]
+    var positionals: [String] = []
     var method: String?
     var sends = false
     var index = 0
-    while index < arguments.count, arguments[index] != "--" {
+    while index < arguments.count {
       let word = arguments[index]
       index += 1
+      if word == "--" {
+        positionals += arguments[index...]
+        break
+      }
       guard word.hasPrefix("-"), word != "-" else {
+        positionals.append(word)
         continue
       }
 
       let long = word.hasPrefix("--")
-      let name = long ? String(word.prefix { $0 != "=" }) : String(word.prefix(2))
+      // A cluster of short options reads as gh reads it: its bare -i first, each alone, then one that takes a value
+      let option = long ? word : "-" + word.dropFirst().drop { $0 == "i" }
+      if option == "-" {
+        continue
+      }
+      let name = long ? String(option.prefix { $0 != "=" }) : String(option.prefix(2))
       guard valued.contains(name) else {
         // Only a bare option of gh's own, alone, takes no word
-        if bare.contains(word) {
+        if bare.contains(option) {
           continue
         }
 
-        return true
+        return nil
       }
 
       let joined =
         long
-        ? word.contains("=") ? String(word.drop { $0 != "=" }.dropFirst()) : nil
-        : word.count > 2 ? String(word.dropFirst(2)) : nil
+        ? option.contains("=") ? String(option.drop { $0 != "=" }.dropFirst()) : nil
+        : option.count > 2 ? String(option.dropFirst(2)) : nil
       let value = joined ?? arguments.dropFirst(index).first
       if joined == nil {
         index += 1
@@ -740,7 +762,7 @@ public enum PreToolUseCommand {
       }
       sends = sends || ["-f", "--raw-field", "-F", "--field", "--input"].contains(name)
     }
-    return method.map { $0.uppercased() != "GET" } ?? sends
+    return (positionals.count == 1 ? positionals[0] : nil, method, sends)
   }
 
   /// gh api's endpoint as the path it requests: a full URL's scheme and host, and a GitHub Enterprise host's /api/v3,

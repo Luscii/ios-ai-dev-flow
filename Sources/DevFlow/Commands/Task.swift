@@ -405,9 +405,9 @@ public struct Task {
   }
 
   /// At S4's completion and S5: a config every reader takes for the defaults, or one a ticket's or a release's start
-  /// refuses, which would refuse every later start, the one of its fix included, and a project's setup other than
-  /// what install writes from its config and framework, or the next worktree's install would put the difference in
-  /// another ticket's PR
+  /// refuses, which would refuse every later start, the one of its fix included, and a setup other than what install
+  /// writes, from a project's config and framework or from the framework's own sources, or the next worktree's
+  /// install would put the difference in another ticket's PR
   func checkSetup() throws {
     if let refusal = Setup.unreadableConfig(ctx) {
       throw Failure(refusal)

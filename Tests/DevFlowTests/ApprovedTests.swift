@@ -11,6 +11,9 @@ struct ApprovedTests {
   @Test(arguments: [
     "PR_SIZE_OVERRIDE=\"One PR, the developer's choice\" ./Scripts/pr-size.sh",
     "PR_SIZE_OVERRIDE=yes Scripts/pr-size.sh HEAD",
+    // Up to the count the developer approves, with room for the local review's fixes
+    "PR_SIZE_OVERRIDE=yes ./Scripts/pr-size.sh --up-to 750",
+    "PR_SIZE_OVERRIDE=yes ./Scripts/pr-size.sh --up-to 750 HEAD",
     "gh api -X PATCH repos/o/r -F allow_merge_commit=false -F squash_merge_commit_title=PR_TITLE",
     "gh api --method=PATCH /repos/o/r -f description=x --hostname github.example.com",
     "gh api -XPATCH repos/o/r --field=delete_branch_on_merge=true",
@@ -58,6 +61,12 @@ struct ApprovedTests {
     "PR_SIZE_OVERRIDE= ./Scripts/pr-size.sh", "PR_SIZE_OVERRIDE=x ./Scripts/publish.sh",
     "PR_SIZE_OVERRIDE=x ./pr-size.sh",
     "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --help", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh HEAD extra",
+    // --up-to takes a count, a whole number of lines, before the commit, once
+    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to many",
+    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 0", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to -5",
+    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh HEAD --up-to 750",
+    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750 --up-to 900",
+    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750 HEAD extra",
     // A word that names a task's records, alone or joined
     "gh release create v9 --verify-tag -F .dev/tasks/feat-test.json",
     "gh release create v9 --verify-tag --notes-file=.dev/tasks/feat-test.json",

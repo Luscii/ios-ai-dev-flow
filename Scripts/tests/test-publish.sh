@@ -427,7 +427,9 @@ task stage S8 active > /dev/null
 task stage S8 completed > /dev/null
 LAST="$(git -C "$REPO" rev-parse HEAD)"
 sized
-# The developer edited the body on GitHub, whose editor saves it with "\r\n" line endings
+# The developer edited the body on GitHub, whose editor saves it with "\r\n" line endings, and its attribution is
+# Claude Code's whole one, with the session's link on a line of its own after a blank line
+printf '\nhttps://claude.ai/code/session_x\n' >> "$TMP/fake/body.md"
 perl -pi -e 's/\n/\r\n/' "$TMP/fake/body.md"
 output="$(publish)"
 status=$?
@@ -436,6 +438,10 @@ expect "The change the developer asked for updates the PR" test "$status" -eq 0 
 expect "A body GitHub saved with \r\n line endings is kept, with one report and none of them" \
   test "$(grep -c "## Local review" "$TMP/fake/body.md")" = "1" -a -z "$(grep $'\r' "$TMP/fake/body.md")" \
   -a -n "$(grep -F "The developer reviews a finished candidate." "$TMP/fake/body.md")"
+expect "Claude Code's whole attribution, the session's link included, stays the body's end, after the report" \
+  test "$(tail -n 3 "$TMP/fake/body.md" | tr '\n' '|')" \
+  = "🤖 Generated with [Claude Code](https://claude.com/claude-code)||https://claude.ai/code/session_x|" \
+  -a "$(tail -n 5 "$TMP/fake/body.md" | head -n 1)" = "<!-- local-review:end -->"
 expect "The report says the candidate is the developer's change, not independently reviewed" \
   has "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: Rename the Splits section." "$TMP/fake/body.md"
 expect "The report names the last independent review and its candidate" \

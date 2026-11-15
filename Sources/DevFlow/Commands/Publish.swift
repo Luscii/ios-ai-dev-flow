@@ -213,12 +213,17 @@ public enum PublishCommand {
     }
     // The report quotes the review's words, which mustn't break the body's rules either
     let report = try report(state, images: images, size: size).map(PublishLint.neutralize)
-    // The body's closing attribution stays its last line, after the report
+    // The body's closing attribution stays its end, after the report: its "🤖 Generated with" line, and the blank
+    // lines and links after it, such as the session's link Claude Code gives on a line of its own
     var sections = trim(kept)
     var attribution: [String] = []
-    if let last = sections.last, last.hasPrefix("🤖 Generated with") {
-      attribution = ["", last]
-      sections = trim(sections.dropLast())
+    if let start = sections.lastIndex(where: { $0.hasPrefix("🤖 Generated with") }),
+      sections[(start + 1)...].allSatisfy({
+        $0.trimmingCharacters(in: .whitespaces).isEmpty || $0.wholeMatch(of: /https?:\/\/\S+/) != nil
+      })
+    {
+      attribution = [""] + sections[start...]
+      sections = trim(sections[..<start])
     }
     let text =
       (sections + [""] + [reportStart] + trim(report) + [reportEnd] + attribution).joined(separator: "\n") + "\n"

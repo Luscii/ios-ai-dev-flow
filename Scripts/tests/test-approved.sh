@@ -209,6 +209,46 @@ expect "a size past the limit, run on the developer's yes, is recorded up to its
   test "$status" -eq 0 -a "$(state '.sizeApprovals[-1] | "\(.count) \(.reason)"')" = "600 $reason" \
   -a "$(state '.approved[-1] | "\(.command[1]) \(.status)"')" = "./Scripts/pr-size.sh 0"
 
+# Up to the count the developer gives, with room for the local review's fixes: the later checks pass up to it, and
+# only a count past it asks again. A count below the size measured approves nothing
+reason="Up to 650, for the review's fixes"
+output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh --up-to 650)"
+status=$?
+expect "a size past the limit approved up to a count is recorded up to that count" \
+  test "$status" -eq 0 -a "$(state '.sizeApprovals[-1] | "\(.count) \(.reason)"')" = "650 $reason" \
+  -a -n "$(grep -F "pass up to 650 lines" <<< "$output")"
+for i in $(seq 601 650); do echo "let value$i = $i"; done >> "$REPO/Kit/Sources/Kit/Big.swift"
+git -C "$REPO" add -A && git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Fixes"
+output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
+status=$?
+expect "the review's fixes pass the size check up to that count, without asking again" \
+  test "$status" -eq 0 -a -n "$(grep -F "650 / 300 added lines" <<< "$output")" \
+  -a -n "$(grep -F "within the 650 lines the developer approved" <<< "$output")"
+echo "let value651 = 651" >> "$REPO/Kit/Sources/Kit/Big.swift"
+git -C "$REPO" add -A && git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "More"
+output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
+status=$?
+expect "a count past it fails, and says to ask for a count again" \
+  test "$status" -eq 1 -a -n "$(grep -F "past the 650 lines the developer approved" <<< "$output")" \
+  -a -n "$(grep -F -- 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>' <<< "$output")"
+output="$(approved "$REPO" --reason "Up to 640" -- PR_SIZE_OVERRIDE="Up to 640" ./Scripts/pr-size.sh --up-to 640)"
+status=$?
+expect "a count below the size measured fails the check and records nothing" \
+  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" -a "$(state '.sizeApprovals[-1].count')" = "650" \
+  -a -n "$(grep -F "651 / 300 added lines" <<< "$output")" -a -n "$(grep -F "past the 640 lines the developer approved" <<< "$output")"
+output="$(cd "$REPO" && ./Scripts/pr-size.sh --up-to 700 2>&1)"
+status=$?
+expect "--up-to without the developer's approval is refused" \
+  test "$status" -eq 1 -a -n "$(grep -F -- "--up-to is the count of the developer's approval" <<< "$output")"
+# Within the limit too, a count below the size measured fails the check and records nothing
+head -n 400 "$REPO/Kit/Sources/Kit/Big.swift" > "$TMP/big.swift" && mv "$TMP/big.swift" "$REPO/Kit/Sources/Kit/Big.swift"
+git -C "$REPO" add -A && git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Smaller"
+output="$(approved "$REPO" --reason "Up to 350" -- PR_SIZE_OVERRIDE="Up to 350" ./Scripts/pr-size.sh --up-to 350)"
+status=$?
+expect "within the limit too, a count below the size measured fails the check and records nothing" \
+  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" \
+  -a -n "$(grep -F "PR size: 400 / 300 added lines of logic and infrastructure, past the 350 lines the developer approved" <<< "$output")"
+
 # The agents' hook around it
 output="$(hook "" "./Scripts/approved.sh --reason \"Yes\" -- PR_SIZE_OVERRIDE=\"Yes\" ./Scripts/pr-size.sh")"
 status=$?

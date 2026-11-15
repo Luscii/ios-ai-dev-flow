@@ -109,11 +109,11 @@ public enum ApprovedCommand {
     in the main checkout's .dev/approved.log. Its rules are in Docs/development-process.md's Working with the developer.
 
     Steps:
-      PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh [<commit>]          A size past the limit
-      gh api -X PATCH repos/<owner>/<repo> [-F <key>=<value>]...                The repository's settings
-      gh repo edit [<repo>] --<setting>[=<value>]...                            The repository's settings
-      git [-C <folder>] push <remote> --delete <branch>...                      A branch's removal, not main's
-      gh release create <tag> --verify-tag [<flags>] | gh release delete <tag>  A release of a tag that exists
+      PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh [--up-to <count>] [<commit>]  A size past the limit, up to a count
+      gh api -X PATCH repos/<owner>/<repo> [-F <key>=<value>]...                          The repository's settings
+      gh repo edit [<repo>] --<setting>[=<value>]...                                      The repository's settings
+      git [-C <folder>] push <remote> --delete <branch>...                                A branch's removal, not main's
+      gh release create <tag> --verify-tag [<flags>] | gh release delete <tag>            A release of a tag that exists
 
     Options:
       --reason "<the developer's words>"  What the developer said yes with
@@ -122,7 +122,7 @@ public enum ApprovedCommand {
 
   /// What approved.sh runs, for a refusal of anything else
   static let steps =
-    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), and a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>). Run any other command yourself, as the hook lets it through, or ask the developer."
+    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh --up-to <count>), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), and a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>). Run any other command yourself, as the hook lets it through, or ask the developer."
 
   /// The words approved.sh runs for the step, or why it won't: as given, but a branch's removal names each branch as
   /// refs/heads/<name>, so a tag of the same name on the remote, which this clone may not hold, is never what goes
@@ -237,12 +237,13 @@ public enum ApprovedCommand {
 
   private static let form = #"approved.sh --reason "<the developer's words>" -- <step>"#
 
-  /// PR_SIZE_OVERRIDE=<their words> <checkout>/Scripts/pr-size.sh [<commit>]: the size check run with the developer's
-  /// approval, which pr-size.sh records on that checkout's task up to its count
+  /// PR_SIZE_OVERRIDE=<their words> <checkout>/Scripts/pr-size.sh [--up-to <count>] [<commit>]: the size check run
+  /// with the developer's approval, which pr-size.sh records on that checkout's task up to the count they gave, or
+  /// up to its own
   private static func size(_ words: [String], from folder: String, home: String) -> String? {
-    guard words.count == 2 || words.count == 3, words[0].count > "PR_SIZE_OVERRIDE=".count else {
+    guard (2...5).contains(words.count), words[0].count > "PR_SIZE_OVERRIDE=".count else {
       return
-        "A size past the limit is PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh [<commit>], with nothing else: \(steps)"
+        "A size past the limit is PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh [--up-to <count>] [<commit>], with nothing else: \(steps)"
     }
 
     let script = PreToolUseCommand.resolve(words[1], from: folder, home: home)
@@ -255,8 +256,16 @@ public enum ApprovedCommand {
         "\(words[1]) isn't a checkout's Scripts/pr-size.sh: a size past the limit runs the size check of the worktree it's for."
     }
 
-    if words.count == 3, words[2].hasPrefix("-") {
-      return "pr-size.sh takes a commit, not \(words[2])."
+    var rest = words.dropFirst(2)
+    if rest.first == "--up-to" {
+      guard let count = rest.dropFirst().first.flatMap({ Int($0) }), count > 0 else {
+        return "--up-to takes the count the developer approves, a whole number of lines."
+      }
+
+      rest = rest.dropFirst(2)
+    }
+    if let word = rest.first, rest.count > 1 || word.hasPrefix("-") {
+      return "pr-size.sh takes --up-to <count> and then a commit, not \(rest.joined(separator: " "))."
     }
     return nil
   }

@@ -389,13 +389,15 @@ struct Setup {
     return try Setup(ctx, framework: framework)
   }
 
-  /// What install would change in a project's checkout, which S5 refuses before its checks run: a config edit
-  /// without install leaves the AGENTS.md block behind, and the next worktree's install would put the change in
-  /// that ticket's PR. A thin package with no framework linked was never set up, so it's refused. None in a checkout
-  /// with neither, as the suites' stand-ins, nor in the framework's own, whose suites check what install writes there
+  /// What install would change in the checkout, which S5 refuses before its checks run: a config edit without
+  /// install leaves the AGENTS.md block behind, and the next worktree's install would put the change in that
+  /// ticket's PR. In the framework's own checkout, what install writes from its sources, so a command's changed
+  /// summary is refused with its shim in seconds, not in the suites. A thin package with no framework linked was
+  /// never set up, so it's refused. None in a checkout with neither, as the suites' stand-ins, nor in one that's the
+  /// framework's by its Sources/DevFlow/Tool.swift alone, without the templates install reads, as theirs are
   static func drift(_ ctx: Context) throws -> [String] {
     guard ctx.isFramework == false else {
-      return []
+      return ctx.fileExists("\(ctx.root)/Templates/AGENTS.md") ? try Setup(ctx, framework: ctx.root).problems() : []
     }
     guard let framework = ctx.framework else {
       if ctx.fileExists("\(ctx.root)/Scripts/Tool/Package.swift") {

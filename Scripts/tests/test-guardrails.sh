@@ -326,6 +326,17 @@ for comment in "gh api repos/o/r/issues/70/comments -f body='Rebased; it merges 
   "gh api repos/o/r/pulls/1/reviews -f event=COMMENT --raw-field=body=approve"; do
   check "a comment, a reply or a review's body passes whatever it names: $comment" 0 - claude "$comment"
 done
+# An endpoint is read by its path, so a query, a fragment or a host hides no move, and only gh api's endpoint makes a
+# call a comment's: an option's value shaped like one, such as a --jq's, doesn't
+for write in "gh api -X POST 'repos/o/r/pulls?x=1' -f title=t -f head=h -f base=main" \
+  "gh api -X POST 'repos/o/r/releases?x=1' -f tag_name=v9" \
+  "gh api -X POST 'https://api.github.com/repos/o/r/pulls?x=1' -f title=t -f head=h -f base=main" \
+  "gh api -X PUT repos/o/r/pulls/1/merge -q repos/o/r/issues/1/comments"; do
+  check "gh api whose endpoint has a query or a host, or a comment's shape elsewhere, is denied: $write" 2 \
+    "Through gh api too, only the developer merges" claude "$write"
+done
+check "a comment at its full URL passes whatever it names" 0 - claude \
+  "gh api https://api.github.com/repos/o/r/pulls/70/comments -f body=Nit -f commit_id=abc -f path=Sources/Merged.swift -F line=4"
 
 check "No case logs a denial on a task of the checkout running the suite" 0 - test "$(logs)" = "$LOGS"
 

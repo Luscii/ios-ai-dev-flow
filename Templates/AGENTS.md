@@ -24,7 +24,7 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 - Never route around a hook's denial or a script's refusal: do what it names, or ask the developer. A task's records in `.dev/tasks/` change only through `task.sh` and the flow's scripts.
 - When the flow breaks or needs a workaround, note it on the task at once: `./Scripts/task.sh note "<what happened>"`.
 - Agents only run locally: no cloud sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
-- One ticket is one PR, estimated at 150–{{target}} counted lines, and it can land up to {{limit}}, the hard limit. Over {{target}} before any code, or heading past {{limit}}, stop and propose a split. Only added lines of logic and infrastructure count (`./Scripts/pr-size.sh`), never tests, fixtures, generated files or other docs. Never squeeze code to fit a number. Past the limit, only the developer approves: ask them, and on their yes run `./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh` in the worktree.
+- One ticket is one PR, estimated at 150–{{target}} counted lines, and it can land up to {{limit}}, the hard limit. Over {{target}} before any code, or heading past {{limit}}, stop and propose a split. Only added lines of logic and infrastructure count (`./Scripts/pr-size.sh`), never tests, fixtures, generated files or other docs. Never squeeze code to fit a number. Past the limit, only the developer approves: ask them for a count with room for the review's fixes, and on their yes run `./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>` in the worktree.
 
 ### Review and the PR
 

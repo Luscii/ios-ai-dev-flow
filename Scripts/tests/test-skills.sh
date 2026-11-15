@@ -144,15 +144,18 @@ expect "no skill restates the build names config.sh prints" '[ -z "$output" ]'
 output="$(grep -rn 'Project\.swift' "$REPO/Skills" | grep -v Tuist)"
 expect "a skill names Project.swift only as Tuist's" '[ -z "$output" ]'
 
-# A skill names one of another set, or of none, such as a computer's own, only with what to do without it: a
-# line that names it says so. Each set installs without the others
-output="$(python3 -I - "$REPO/Skills" <<'PY'
+# cross_set <folder of sets>: names each skill that names one of another set, or of none, such as a computer's own,
+# with nothing to do without it: a line that names it says so. Each set installs without the others. Only folders are
+# sets and skills, so a file beside them, such as the .DS_Store Finder writes in a folder it shows, is neither
+cross_set() {
+  python3 -I - "$1" <<'PY'
 import os, re, sys
 
 root = sys.argv[1]
 fallback = re.compile(r"without|otherwise|when (it|the project|the computer) (has|doesn't)", re.I)
-for kind in sorted(os.listdir(root)):
-    own = set(os.listdir(os.path.join(root, kind)))
+folders = lambda path: {name for name in os.listdir(path) if os.path.isdir(os.path.join(path, name))}
+for kind in sorted(folders(root)):
+    own = folders(os.path.join(root, kind))
     for skill in sorted(own):
         lines = open(os.path.join(root, kind, skill, "SKILL.md"), encoding="utf-8").read().split("\n")
         named = {name for line in lines for name in re.findall(r"`([a-z][a-z0-9-]+)` skill", line)}
@@ -160,8 +163,25 @@ for kind in sorted(os.listdir(root)):
             if not any(f"`{name}` skill" in line and fallback.search(line) for line in lines):
                 print(f"{kind}/{skill} names {name}, outside its set, with nothing to do without it")
 PY
-)"
-expect "a skill names one outside its set only with what to do without it" '[ -z "$output" ]'
+}
+output="$(cross_set "$REPO/Skills" 2>&1)"
+status=$?
+expect "a skill names one outside its set only with what to do without it" '[ "$status" -eq 0 ] && [ -z "$output" ]'
+
+# The check reads past a .DS_Store, still naming what it finds, and fails when Python does, with Python's error, as
+# on a skill's folder with no SKILL.md
+mkdir -p "$TMP/sets/one/names-other" "$TMP/sets/two/other"
+echo 'Use the `other` skill.' > "$TMP/sets/one/names-other/SKILL.md"
+touch "$TMP/sets/two/other/SKILL.md" "$TMP/sets/.DS_Store" "$TMP/sets/one/.DS_Store"
+output="$(cross_set "$TMP/sets" 2>&1)"
+status=$?
+expect "the cross-set check reads only folders, and names a skill beside a .DS_Store" \
+  '[ "$status" -eq 0 ] && [ "$output" = "one/names-other names other, outside its set, with nothing to do without it" ]'
+mkdir -p "$TMP/sets/two/no-file"
+output="$(cross_set "$TMP/sets" 2>&1)"
+status=$?
+expect "the cross-set check fails when Python does, with its error" \
+  '[ "$status" -ne 0 ] && grep -q "FileNotFoundError" <<< "$output"'
 
 # The AGENTS.md block takes its size target and limit from the config, and the PR template names no app's commands
 # or checks
@@ -172,8 +192,9 @@ expect "The AGENTS.md block and the PR template give no size or app command of t
 # Every part of the doc that dev-flow's code, its messages, the README, the templates and the skills cite, wherever
 # a comment or a message wraps it: a section or a phrase by name ("Task progress" in Docs/development-process.md,
 # Docs/development-process.md's Releases, or its Task progress ("Recording a merge")) is a heading of the doc or in
-# one of its bold leads, and an anchor (development-process.md#task-progress) is a heading's
-output="$(python3 -I - "$REPO" <<'PY'
+# one of its bold leads, and an anchor (development-process.md#task-progress) is a heading's. A Python that fails
+# fails the case, with its error
+output="$(python3 -I - "$REPO" 2>&1 <<'PY'
 import os, re, sys
 
 root = sys.argv[1]
@@ -209,8 +230,9 @@ for path in sorted(paths):
         print(f"{name}: #{anchor} is no heading of the doc")
 PY
 )"
+status=$?
 expect "every section, phrase and anchor dev-flow's code, messages, README, templates and skills cite is in the doc" \
-  '[ -z "$output" ]'
+  '[ "$status" -eq 0 ] && [ -z "$output" ]'
 
 # A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a
 # project with its own vision and AGENTS.md, set up on it by install
@@ -234,8 +256,9 @@ expect "install sets the project up on the real skills" '[ "$status" -eq 0 ] \
   && [ -f "$PROJECT/.claude/skills/roadmap/SKILL.md" ] && [ -f "$PROJECT/Docs/development-process.md" ]'
 
 # Every link in the skills and the doc, read where the project has them: a relative path from the file's
-# folder in the project, as an agent resolves it, and an anchor to a heading of the file it names
-output="$(cd "$PROJECT" && python3 -I - .agents/skills/*/SKILL.md .claude/skills/*/SKILL.md Docs/development-process.md <<'PY'
+# folder in the project, as an agent resolves it, and an anchor to a heading of the file it names. A Python that
+# fails fails the case, with its error
+output="$(cd "$PROJECT" && python3 -I - .agents/skills/*/SKILL.md .claude/skills/*/SKILL.md Docs/development-process.md 2>&1 <<'PY'
 import os, re, sys
 
 def anchors(path):
@@ -260,7 +283,8 @@ for path in sys.argv[1:]:
             print(f"{path}: {target} names no heading of {linked}")
 PY
 )"
-expect "every link in the skills and the doc resolves from the project" '[ -z "$output" ]'
+status=$?
+expect "every link in the skills and the doc resolves from the project" '[ "$status" -eq 0 ] && [ -z "$output" ]'
 
 echo
 if [ "$failures" -eq 0 ]; then

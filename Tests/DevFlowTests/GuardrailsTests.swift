@@ -220,6 +220,23 @@ struct GuardrailsTests {
     // A field read by its value still names a move: a GraphQL mutation, and a merge's own endpoint
     "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
     "gh api -X PUT repos/o/r/pulls/1/merge -f merge_method=squash",
+    // An endpoint read by its path, so a query, a fragment or a host hides no PR's creation or release
+    "gh api -X POST 'repos/o/r/pulls?x=1' -f title=t -f head=h -f base=main",
+    "gh api -X POST 'repos/o/r/pulls#x' -f title=t -f head=h -f base=main",
+    "gh api -X POST 'https://api.github.com/repos/o/r/pulls?x=1' -f title=t -f head=h -f base=main",
+    "gh api --method POST https://ghe.example.com/api/v3/repos/o/r/pulls/ -f title=t -f head=h -f base=main",
+    "gh api -X POST 'repos/o/r/releases?x=1' -f tag_name=v9",
+    // Only gh api's endpoint makes a call a comment's or a reply's: an option's value shaped like one doesn't, and
+    // neither does an endpoint an option the hook doesn't know leaves unsure
+    "gh api -X PUT repos/o/r/pulls/1/merge -q repos/o/r/issues/1/comments",
+    "gh api -X PUT repos/o/r/pulls/1/merge -H repos/o/r/issues/1/comments",
+    "gh api -X POST repos/o/r/pulls -f title=t -f head=h -f base=main --jq repos/o/r/issues/1/comments",
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }' --jq repos/o/r/pulls/1/comments/2/replies",
+    "gh api repos/o/r/pulls/1/merge -f merge_method=squash -- repos/o/r/issues/1/comments",
+    "gh api --unknown repos/o/r/pulls/70/comments -f body=x -f path=Sources/Merged.swift",
+    // A cluster of short options takes its valued one's value, as gh reads it
+    "gh api -X PUT repos/o/r/pulls/1/merge -iq repos/o/r/issues/1/comments",
+    "gh api -iX PUT repos/o/r/pulls/1/merge -H repos/o/r/issues/1/comments",
   ])
   func `a move only the developer or publish makes is denied`(command: String) {
     #expect(PreToolUseCommand.denial(of: command) != nil)
@@ -298,11 +315,18 @@ struct GuardrailsTests {
     "gh api repos/o/r/issues/70/comments -f body='Rebased; it merges cleanly now'",
     "gh api repos/{owner}/{repo}/pulls/70/comments/99/replies -f body='Fixed: merged.sh now tags the merge'",
     "gh api repos/o/r/pulls/70/comments -f body='Can be nil' -f commit_id=abc -f path=Sources/Merged.swift -F line=42",
+    "gh api https://api.github.com/repos/o/r/pulls/70/comments -f body=Nit -f commit_id=abc -f path=Sources/Merged.swift -F line=4",
+    "gh api 'repos/o/r/pulls/70/comments?x=1' -f body=Nit -f commit_id=abc -f path=Sources/Merged.swift -F line=4",
+    // And with its options in a cluster, as gh reads them: the bare -i, then one that takes a value
+    "gh api repos/o/r/pulls/70/comments -if body=Nit -f commit_id=abc -f path=Sources/Merged.swift -F line=4",
+    "gh api repos/o/r/pulls/70/comments -i -f body=Nit -f commit_id=abc -f path=Sources/Merged.swift -F line=4",
+    "gh api repos/o/r/pulls/70/comments -iifbody=Nit -f commit_id=abc -f path=Sources/Merged.swift -F line=4",
     "gh api repos/{owner}/{repo}/pulls/13/reviews -f event=COMMENT -f body='Please approve after CI passes'",
     "gh api repos/o/r/pulls/13/reviews -f event=COMMENT -F body=@/tmp/review.md",
     "gh api repos/o/r/git/refs/heads/main --jq .object.sha",
     "gh api repos/o/r/contents/README.md --jq .sha",
     "gh api repos/o/r/pulls --jq '.[].number'",
+    "gh api 'repos/o/r/pulls?state=open' --jq '.[].number'",
     "gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { isResolved } } }'",
     "gh api -X PUT repos/o/r/pulls/13/update-branch",
     // A review's body in every spelling of a field option, a read of refs and releases, and a release read
