@@ -338,6 +338,32 @@ output="$(cat "$LOG")"
 expect "two logged runs that overlap each pair their exit with their own run" \
   test "$(jq -rs '[.[] | select(.event == "exit")] as $exits | [.[] | select(.event == "run" and (.command[3] == "slow" or .command[3] == "quick")) | . as $run | "\(.command[3]) \($exits[] | select(.id == $run.id) | .status)"] | sort | join(",")' "$LOG")" = "quick 12,slow 11"
 
+# The fork's private layer, whose team keeps its own Scripts/pr-size.sh, tracked, where the shim goes: the size check
+# runs by the bootstrap, which its message names, and approved.sh runs it so, refusing the team's script
+jq '.install.private = true' "$MAIN/.dev/config.json" > "$TMP/private.json" && mv "$TMP/private.json" "$MAIN/.dev/config.json"
+printf '#!/bin/bash\necho "The team counts"\n' > "$REPO/Scripts/pr-size.sh"
+for i in $(seq 401 700); do echo "let value$i = $i"; done >> "$REPO/Kit/Sources/Kit/Big.swift"
+git -C "$REPO" add -A && git -C "$REPO" add -f Scripts/pr-size.sh \
+  && git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The team's size script"
+output="$(cd "$REPO" && ./Scripts/dev pr-size 2>&1)"
+status=$?
+expect "past the count approved, the check by the bootstrap names the approval by the bootstrap" \
+  test "$status" -eq 1 -a -n "$(grep -F -- 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count>' <<< "$output")"
+output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/pr-size.sh --up-to 750)"
+status=$?
+expect "approved.sh refuses the team's own pr-size.sh, which records nothing, naming the check by the bootstrap" \
+  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" -a -z "$(grep -F "The team counts" <<< "$output")" \
+  -a -n "$(grep -F 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size [--up-to <count>]' <<< "$output")"
+output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/dev pr-size --up-to 750)"
+status=$?
+expect "and runs the check by the bootstrap on the developer's yes, which records it" \
+  test "$status" -eq 0 -a "$(state '.sizeApprovals[-1] | "\(.count) \(.reason)"')" = "750 Up to 750" \
+  -a "$(state '.approved[-1] | "\(.command[1:3] | join(" ")) \(.status)"')" = "./Scripts/dev pr-size 0"
+output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/dev pr-size --up-to 750 --verbose)"
+status=$?
+expect "with the same reading of its words as the shim's" \
+  test "$status" -eq 1 -a -n "$(grep -F "pr-size.sh takes --up-to <count> and then a commit" <<< "$output")"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed"
   exit 1

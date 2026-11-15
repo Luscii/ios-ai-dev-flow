@@ -144,7 +144,7 @@ The target's products name the same package: `.product(name: "DevFlow", package:
 Install writes and removes no file git tracks, and keeps what it writes out of `git status`. The option is the main checkout's: every worktree of the clone is private when its config says so, even one whose own copy of the config is missing or edited.
 
 - **No PR template** is written. `publish.sh` checks the body against the team's, or the framework's when the team has none.
-- **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, and the command is `./Scripts/dev build`. The commands table in the flow's rules names it that way.
+- **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, and the command is `./Scripts/dev build`. The commands table in the flow's rules names it that way. A team's own `Scripts/pr-size.sh` makes the size check `./Scripts/dev pr-size` too: the check's message names it so, and `approved.sh` runs a size past the limit by that call, refusing the team's script, which records no approval.
 - **`flow.sh` and `task.sh` are never left out**, since the agents' hook reads a task's start by those names. A tracked file at either path stops install.
 - **Any other tracked file where install writes or removes stops it** before anything is written, naming each: the bootstrap, a hook, a link, a file it merges the flow's entries into, a link or a chain hook it would remove, and anything under `Scripts/Tool`.
 - **A link among a destination's folders is followed.** When a tracked `.codex` links to `config/codex`, install's block would land in `config/codex/config.toml`, so a tracked file there stops install too. A link that leads out of the checkout isn't checked, since no file there is the repository's.

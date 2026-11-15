@@ -260,8 +260,11 @@ public enum PRSizeCommand {
       Log.info(
         "Split the work into more PRs, or ask the developer to approve a count, with room for the local review's fixes. On their yes, run the size check with their words and that count, which the worktree's task records for its later checks and pushes:"
       )
+      // By the bootstrap where a private layer's team keeps its own pr-size.sh
+      let call = Setup.keepsOwn("pr-size", ctx) ? "./Scripts/dev pr-size" : "./Scripts/pr-size.sh"
       Log.info(
-        #"  ./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>"#
+        #"  ./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" "#
+          + "\(call) --up-to <count>"
       )
       Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
       throw Exit(1)

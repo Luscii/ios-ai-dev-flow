@@ -162,7 +162,7 @@ public enum ApprovedCommand {
     let shape: String? =
       switch words.first ?? "" {
       case let first where first.hasPrefix("PR_SIZE_OVERRIDE="):
-        size(words, from: folder, home: ctx.home)
+        size(words, from: folder, ctx: ctx)
       case "gh":
         gh(Array(words.dropFirst()))
       case "git":
@@ -239,24 +239,36 @@ public enum ApprovedCommand {
 
   /// PR_SIZE_OVERRIDE=<their words> <checkout>/Scripts/pr-size.sh [--up-to <count>] [<commit>]: the size check run
   /// with the developer's approval, which pr-size.sh records on that checkout's task up to the count they gave, or
-  /// up to its own
-  private static func size(_ words: [String], from folder: String, home: String) -> String? {
-    guard (2...5).contains(words.count), words[0].count > "PR_SIZE_OVERRIDE=".count else {
+  /// up to its own. Where a private layer's team keeps its own Scripts/pr-size.sh, the check runs by the bootstrap,
+  /// <checkout>/Scripts/dev pr-size, as the AGENTS.md block's commands name it
+  private static func size(_ words: [String], from folder: String, ctx: Context) -> String? {
+    let script = PreToolUseCommand.resolve(words.dropFirst().first ?? "", from: folder, home: ctx.home)
+    let bootstrap = (script as NSString).lastPathComponent == "dev" && words.dropFirst(2).first == "pr-size"
+    let call = bootstrap ? 3 : 2
+    guard (call...call + 3).contains(words.count), words[0].count > "PR_SIZE_OVERRIDE=".count else {
       return
         "A size past the limit is PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh [--up-to <count>] [<commit>], with nothing else: \(steps)"
     }
 
-    let script = PreToolUseCommand.resolve(words[1], from: folder, home: home)
     let scripts = (script as NSString).deletingLastPathComponent
     let checkout = (scripts as NSString).deletingLastPathComponent
-    guard (script as NSString).lastPathComponent == "pr-size.sh", (scripts as NSString).lastPathComponent == "Scripts",
+    guard bootstrap || (script as NSString).lastPathComponent == "pr-size.sh",
+      (scripts as NSString).lastPathComponent == "Scripts",
       FileManager.default.fileExists(atPath: "\(checkout)/\(Project.configFile)")
     else {
       return
         "\(words[1]) isn't a checkout's Scripts/pr-size.sh: a size past the limit runs the size check of the worktree it's for."
     }
 
-    var rest = words.dropFirst(2)
+    // The team's own script there runs no size check of the framework's, and records no approval
+    let layer = Context(root: checkout, scripts: scripts, callerDirectory: checkout, environment: ctx.environment)
+    guard bootstrap || Setup.keepsOwn("pr-size", layer) == false else {
+      let dev = ((words[1] as NSString).deletingLastPathComponent as NSString).appendingPathComponent("dev")
+      return
+        "\(words[1]) is the project's own script, not the framework's size check: give the check by the bootstrap, PR_SIZE_OVERRIDE=\"<their words>\" \(dev) pr-size [--up-to <count>] [<commit>]."
+    }
+
+    var rest = words.dropFirst(call)
     if rest.first == "--up-to" {
       guard let count = rest.dropFirst().first.flatMap({ Int($0) }), count > 0 else {
         return "--up-to takes the count the developer approves, a whole number of lines."

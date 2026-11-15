@@ -422,6 +422,12 @@ struct Setup {
       && Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root).installPrivate
   }
 
+  /// Whether a private layer's team keeps its own script at a command's shim's path, one git tracks, which install
+  /// leaves there, so the command runs by the bootstrap, as the commands table names it
+  static func keepsOwn(_ command: String, _ ctx: Context) -> Bool {
+    isPrivate(ctx) && tracked(["Scripts/\(command).sh"], ctx).isEmpty == false
+  }
+
   /// The paths among these that git tracks, as a file or as a folder with tracked files, whatever their case, since
   /// a disk that ignores case would write over Scripts/Build.sh as Scripts/build.sh. When git can't say, each one
   /// counts as tracked, so nothing is written over it
