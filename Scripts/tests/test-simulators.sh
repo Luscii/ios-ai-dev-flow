@@ -34,7 +34,9 @@ WORKTREE="$MAIN/.worktrees/race"
 # records every call. The testing and the previews set list the lines of $TMP/set-<name>, and fail without the
 # file, as simctl does for a set whose folder is missing, and in JSON the file $TMP/set-<name>.json, failing
 # without it. With $TMP/list-hangs, the listing the slots are counted
-# from, the one without "available", never answers
+# from, the one without "available", never answers. The one the lookups read, with "available", fails with
+# $TMP/list-fails and never answers with $TMP/available-hangs, the pairs' listing fails with $TMP/pairs-fails, and
+# with $TMP/boot-slow a boot takes 2 seconds, touching $TMP/booting as it starts
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
@@ -56,6 +58,10 @@ if [ "\$2" = "--set" ]; then
   exit 0
 fi
 [ "\$*" != "simctl list devices" ] || [ ! -e "$TMP/list-hangs" ] || exec "$TMP/list-sleep" 60
+if [ "\$*" = "simctl list devices available" ]; then
+  [ ! -e "$TMP/list-fails" ] || { echo "simctl: CoreSimulatorService couldn't be reached" >&2; exit 1; }
+  [ ! -e "$TMP/available-hangs" ] || exec "$TMP/list-sleep" 60
+fi
 case "\$2 \$3" in
   "list devices")
     if [[ " \$* " == *" --json "* ]]; then
@@ -71,6 +77,7 @@ case "\$2 \$3" in
     ;;
   "list runtimes") cat "$TMP/runtimes" ;;
   "list pairs")
+    [ ! -e "$TMP/pairs-fails" ] || exit 1
     jq -R -s 'split("\n") | map(select(. != "") | split("|"))
       | {pairs: (map({key: "pair-\(.[0])", value: {watch: {udid: .[0]}, phone: {udid: .[1]}, state: "(active, connected)"}}) | from_entries)}' "\$P"
     ;;
@@ -94,7 +101,10 @@ case "\$2 \$3" in
     grep -v "^\$3\$" "\$B" > "\$B.next"; mv "\$B.next" "\$B"
     [ "\$mode" != "raced" ] || exit 149
     ;;
-  "boot "*) echo "\$3" >> "\$B" ;;
+  "boot "*)
+    if [ -e "$TMP/boot-slow" ]; then touch "$TMP/booting"; sleep 2; fi
+    echo "\$3" >> "\$B"
+    ;;
   "bootstatus "*) ;;
   "spawn "*) ;;
   *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
@@ -238,6 +248,21 @@ output="$(simulators "$WORKTREE" delete)"
 status=$?
 expect "A worktree without simulators deletes nothing" test "$status" -eq 0 -a "$(calls delete)" = "2" \
   -a -n "$(grep -F "no simulators to delete" <<< "$output")"
+
+# A pairs listing that fails once the Watch is made fails watch, naming it, and leaves the Watch unpaired, which the
+# next run finds and pairs, making no second one
+reset
+touch "$TMP/pairs-fails"
+output="$(simulators "$WORKTREE" watch)"
+status=$?
+rm "$TMP/pairs-fails"
+expect "A pairs listing that fails after the Watch is made fails watch, naming it, with the Watch made and unpaired" \
+  test "$status" -eq 1 -a -n "$(udid_of "Summit race Watch")" -a "$(calls pair)" = "0" \
+  -a -n "$(grep -F "xcrun simctl list pairs --json failed: exit 1" <<< "$output")"
+output="$(simulators "$WORKTREE" watch)"
+status=$?
+expect "The next run pairs that Watch, and makes no second one" test "$status" -eq 0 -a "$(calls pair)" = "1" \
+  -a "$(grep -c "^Summit race Watch|" "$TMP/devices")" = "1" -a "$(tail -1 <<< "$output")" = "Summit race Watch"
 
 reset
 echo '{"runtimes": []}' > "$TMP/runtimes"
@@ -411,6 +436,33 @@ status=$?
 expect "A shutdown that fails for a simulator another run just shut down counts as done" test "$status" -eq 0 \
   -a ! -s "$TMP/booted" -a "$(grep -c -F "Shut down the" <<< "$output")" = "2"
 rm "$TMP/shutdown-mode"
+# A listing that fails or doesn't answer fails shutdown and delete before they change anything, so the idle step
+# records a failure, and the next run does it all
+booted "$RACE" "$RACE_IPAD"
+touch "$TMP/list-fails"
+: > "$TMP/calls.log"
+output="$(simulators "$WORKTREE" shutdown)"
+status=$?
+expect "shutdown fails when simctl can't list, naming the listing, before it shuts any down" test "$status" -eq 1 \
+  -a "$(calls shutdown)" = "0" -a "$(paste -sd ',' - < "$TMP/booted")" = "$RACE,$RACE_IPAD" \
+  -a -n "$(grep -F "xcrun simctl list devices available failed: simctl: CoreSimulatorService couldn't be reached" <<< "$output")"
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+rm "$TMP/list-fails"
+expect "and so does delete, before it deletes any" test "$status" -eq 1 -a "$(calls delete)" = "0" \
+  -a -n "$(grep -F "Summit race iPad|" "$TMP/devices")" -a -n "$(grep -F "xcrun simctl list devices available failed" <<< "$output")"
+touch "$TMP/available-hangs"
+started=$SECONDS
+output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="" DEV_FLOW_SIMCTL_TIMEOUT=1 ./Scripts/simulators.sh shutdown 2>&1)"
+status=$?
+rm "$TMP/available-hangs"
+expect "A listing that doesn't answer fails shutdown at its limit, naming it, with none shut down" test "$status" -eq 1 \
+  -a "$((SECONDS - started))" -lt 20 -a "$(calls shutdown)" = "0" -a -z "$(/usr/bin/pgrep -f "$TMP/list-sleep")" \
+  -a -n "$(grep -F "xcrun simctl list devices available didn't answer in 1 seconds" <<< "$output")"
+output="$(simulators "$WORKTREE" shutdown)"
+status=$?
+expect "With the listing back, the next run shuts them all down" test "$status" -eq 0 -a ! -s "$TMP/booted" \
+  -a "$(grep -c -F "Shut down the" <<< "$output")" = "2"
 output="$(simulators "$WORKTREE" delete)"
 status=$?
 expect "delete deletes the worktree's test simulator with its others, and never the main checkout's" test "$status" -eq 0 \
@@ -472,6 +524,18 @@ expect "A worktree's wait names its own among them, with the command that frees 
   test "$(grep -c -x -F "ℹ️  Waiting for a free simulator slot: $HELD. $OWN: Summit race" <<< "$output")" -ge 2 \
   -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD. $OWN: Summit race. Shut those down and run this again: never boot one with simctl boot around the limit." <<< "$output")" \
   -a "$(calls shutdown)" = "0"
+# Inside an S5 check, whose output only its log shows, a wait its own simulators hold fails at once
+started=$SECONDS
+output="$(CHECKOUT="$WORKTREE" waiting DEV_FLOW_CHECK=test DEV_FLOW_SLOT_TIMEOUT=20)"
+status=$?
+expect "Inside an S5 check, a worktree's wait its own simulators hold fails at once, naming them and the command" \
+  test "$status" -eq 1 -a "$((SECONDS - started))" -lt 10 -a -z "$(grep -F "Waiting for" <<< "$output")" \
+  -a "$(calls shutdown)" = "0" \
+  -a -n "$(grep -F "No simulator slot is free, and the test check doesn't wait for this checkout's own, since only its log would show the wait: $HELD. $OWN: Summit race. Shut those down and run the checks again: never boot one with simctl boot around the limit." <<< "$output")"
+output="$(waiting DEV_FLOW_CHECK=test)"
+status=$?
+expect "while the main checkout's check waits to its limit, since its simulators are the developer's" \
+  test "$status" -eq 1 -a -n "$(grep -F "No simulator slot freed in 2 seconds: $HELD. $ASK" <<< "$output")"
 (sleep 1; booted "$SUMMIT_UDID" "$RACE" "$TESTS") &
 output="$(waiting DEV_FLOW_SLOT_TIMEOUT=20)"
 status=$?
@@ -606,6 +670,10 @@ status=$?
 expect "A worktree's still names its own of those it lists, and its failure still says to ask the developer" \
   test -n "$(grep -x -F "ℹ️  Waiting for a free simulator slot: this Mac takes 4 booted simulators, and $UNLISTED. $OWN: Summit race" <<< "$output")" \
   -a -n "$(grep -F "and $UNLISTED. $OWN: Summit race. $ASK" <<< "$output")"
+output="$(CHECKOUT="$WORKTREE" waiting DEV_FLOW_CHECK=test)"
+status=$?
+expect "and an S5 check's wait waits to its limit too, since what else holds a slot is unknown" test "$status" -eq 1 \
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds: this Mac takes 4 booted simulators, and $UNLISTED. $OWN: Summit race. $ASK" <<< "$output")"
 rm -r "$TMP/home/Library/Developer/Xcode" "$TMP/set-testing"
 mkdir -p "$TMP/home/Library/Developer/XCTestDevices"
 output="$(waiting)"
@@ -634,6 +702,11 @@ status=$?
 expect "With none of the checkout's own among them, it names no command and its failure says to ask the developer" \
   test "$status" -eq 1 -a -z "$(grep -F "simulators.sh shutdown" <<< "$output")" \
   -a -n "$(grep -F "and these hold them: Summit race, Summit climb. $ASK" <<< "$output")"
+booted "$SUMMIT_UDID" "$CLIMB"
+output="$(CHECKOUT="$WORKTREE" waiting DEV_FLOW_CHECK=test)"
+status=$?
+expect "An S5 check's wait in a worktree whose holders are all others' waits to its limit" test "$status" -eq 1 \
+  -a -n "$(grep -F "No simulator slot freed in 2 seconds: this Mac takes 2 booted simulators, and these hold them: Summit, Summit climb. $ASK" <<< "$output")"
 booted "$SUMMIT_UDID" "$RACE"
 echo "DEV_FLOW_SIMULATORS=3" > "$SETTINGS"
 output="$(waiting)"
@@ -656,20 +729,53 @@ for value in 0 2.5 many; do
 done
 rm "$SETTINGS"
 
-# The Mac's lock: while another script holds it to boot a simulator, nothing is counted
+# The Mac's lock: while another script holds it, nothing is counted, and the wait says what the holder is doing
+# when it says so in the lock's file, after its process
 echo $((32 * GB)) > "$TMP/memory"
-python3 -c 'import fcntl, sys, time; f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(4)' \
-  "$LOCK" "$TMP/held" &
-holder=$!
-while [ ! -e "$TMP/held" ]; do sleep 0.1; done
+# hold_lock [<text>]: another process holds the Mac's lock for 4 seconds, writing the text in its file first, with
+# PID for its process, when one is given, until hold_released
+hold_lock() {
+  rm -f "$TMP/held"
+  python3 -c 'import fcntl, os, sys, time
+f = open(sys.argv[1], "a+")
+fcntl.flock(f, fcntl.LOCK_EX)
+if len(sys.argv) > 3:
+    f.truncate(0)
+    f.write(sys.argv[3].replace("PID", str(os.getpid())))
+    f.flush()
+open(sys.argv[2], "w").close()
+time.sleep(4)' "$LOCK" "$TMP/held" "$@" &
+  holder=$!
+  while [ ! -e "$TMP/held" ]; do sleep 0.1; done
+}
+hold_released() {
+  kill "$holder" 2> /dev/null
+  wait "$holder" 2> /dev/null
+}
+hold_lock
 : > "$TMP/calls.log"
 output="$(waiting DEV_FLOW_SLOT_TIMEOUT=1)"
 status=$?
-kill "$holder" 2> /dev/null
-wait "$holder" 2> /dev/null
+hold_released
 expect "While another script holds the Mac's lock, wait counts nothing, says so, and fails at its limit" \
   test "$status" -eq 1 -a ! -s "$TMP/calls.log" \
-  -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 4 booted simulators, and another script is booting one" <<< "$output")"
+  -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 4 booted simulators, and another script holds the Mac's lock" <<< "$output")" \
+  -a -n "$(grep -F "and another script holds the Mac's lock. Note it on the task" <<< "$output")"
+hold_lock "PID
+booting a simulator: process PID, run.sh, in /tmp/race, since 10:41:07"
+output="$(waiting DEV_FLOW_SLOT_TIMEOUT=1)"
+status=$?
+pid=$holder
+hold_released
+expect "A holder that says what it's doing is named, with its process, script and checkout" test "$status" -eq 1 \
+  -a -n "$(grep -F "and another script holds the Mac's lock, booting a simulator: process $pid, run.sh, in /tmp/race, since 10:41:07" <<< "$output")"
+hold_lock
+output="$(waiting DEV_FLOW_SLOT_TIMEOUT=1)"
+status=$?
+hold_released
+expect "One whose process has ended, as an interrupted holder leaves its file, isn't" test "$status" -eq 1 \
+  -a -n "$(grep -F "and another script holds the Mac's lock. Note it on the task" <<< "$output")" \
+  -a -z "$(grep -F "booting a simulator: process" <<< "$output")"
 output="$(waiting)"
 status=$?
 expect "Once the holder ends, however it ends, the lock is free" test "$status" -eq 0
@@ -687,9 +793,9 @@ booted "$SUMMIT_UDID"
 started=$SECONDS
 output="$(MARGIN=1 booting)"
 status=$?
-expect "boot boots the worktree's phone in a free slot, opening the Simulator app, as run.sh does" test "$status" -eq 0 \
-  -a "$(calls "boot $RACE")" = "1" -a "$(paste -sd ',' - < "$TMP/booted")" = "$SUMMIT_UDID,$RACE" \
-  -a -n "$(grep -xF "open -a Simulator" "$TMP/calls.log")" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")" \
+expect "boot boots the worktree's phone in a free slot, opening the Simulator app in the background, as run.sh does" \
+  test "$status" -eq 0 -a "$(calls "boot $RACE")" = "1" -a "$(paste -sd ',' - < "$TMP/booted")" = "$SUMMIT_UDID,$RACE" \
+  -a -n "$(grep -xF "open -g -a Simulator" "$TMP/calls.log")" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")" \
   -a "$(grep -oE "^xcrun simctl boot(status)? " "$TMP/calls.log" | paste -sd ',' -)" = "xcrun simctl boot ,xcrun simctl bootstatus "
 expect "and returns once bootstatus answers and the margin after its own boot is over" \
   test -n "$(grep -F "Waiting 1 s more for the system to finish starting, past bootstatus" <<< "$output")" \
@@ -700,6 +806,28 @@ expect "With the phone booted already, boot leaves it as it is and says so, once
   -a -z "$(grep -F "s more for the system to finish starting" <<< "$output")" \
   -a "$(calls "boot ")" = "1" -a "$(calls bootstatus)" = "2" \
   -a -n "$(grep -F "The Summit race simulator was booted already, and is left as it is" <<< "$output")"
+hold_lock
+output="$(TIMEOUT=1 booting)"
+status=$?
+hold_released
+expect "and takes no turn of the Mac's lock, which another script holds meanwhile" test "$status" -eq 0 \
+  -a -z "$(grep -F "Waiting for" <<< "$output")" \
+  -a -n "$(grep -F "The Summit race simulator was booted already, and is left as it is" <<< "$output")"
+# While a boot holds the Mac's lock, another script's wait says so, naming the boot's process, script and checkout
+booted "$SUMMIT_UDID"
+rm -f "$TMP/booting"
+touch "$TMP/boot-slow"
+(TIMEOUT=20 booting > "$TMP/boot-output") &
+boot=$!
+while [ ! -e "$TMP/booting" ]; do sleep 0.1; done
+output="$(waiting DEV_FLOW_SLOT_TIMEOUT=1)"
+status=$?
+wait "$boot"
+rm "$TMP/boot-slow"
+expect "While a boot holds the Mac's lock, a wait says it's booting a simulator, with its script and checkout" \
+  test "$status" -eq 1 -a -n "$(grep -F "and another script holds the Mac's lock, booting a simulator: process " <<< "$output")" \
+  -a -n "$(grep -F ", simulators.sh boot, in $WORKTREE, since " <<< "$output")" \
+  -a -n "$(grep -F "Booted the Summit race simulator" "$TMP/boot-output")"
 output="$(booting --ipad)"
 status=$?
 IPAD="$(udid_of "Summit race iPad")"
@@ -709,13 +837,14 @@ expect "boot --ipad creates the worktree's iPad on first use, as the newest runt
   -a -n "$(grep -F "Booted the Summit race iPad simulator" <<< "$output")"
 echo $((16 * GB)) > "$TMP/memory"
 booted "$SUMMIT_UDID" "$CLIMB"
+boots="$(calls "boot $RACE")"
 (sleep 1; booted "$SUMMIT_UDID") &
 output="$(TIMEOUT=20 booting)"
 status=$?
 wait
 expect "With every slot taken, boot waits, saying what holds them, and boots once one frees" test "$status" -eq 0 \
   -a -n "$(grep -F "Waiting for a free simulator slot: this Mac takes 2 booted simulators, and these hold them: Summit, Summit climb" <<< "$output")" \
-  -a "$(calls "boot $RACE")" = "2" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")"
+  -a "$(calls "boot $RACE")" = "$((boots + 1))" -a -n "$(grep -F "Booted the Summit race simulator" <<< "$output")"
 # boot --watch: the worktree's phone and its Watch, made and paired as watch makes them, booted in one turn of the
 # Mac's lock once two slots are free, and refused at once on a Mac whose limit is 1
 booted "$SUMMIT_UDID"

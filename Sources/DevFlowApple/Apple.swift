@@ -4,6 +4,8 @@ import Foundation
 /// The Apple platform's commands: the app's build, tests and runs, the Tuist workspace, the simulators, the
 /// generated code and the formatters. A project adds them to the engine's with `Tool.commands + Apple.commands`.
 public enum Apple {
+  // MARK: Public
+
   public static let commands: [Tool.Command] = [
     Tool.Command(name: "generate", summary: "Generate the Tuist Xcode workspace", run: GenerateCommand.run),
     Tool.Command(name: "build", summary: "Build the app", run: BuildCommand.run),
@@ -51,4 +53,13 @@ public enum Apple {
     Tool.Command(name: "graph", summary: "Tuist dependency graph", run: GraphCommand.run),
     Tool.Command(name: "logs", summary: "Stream the app's console logs", run: LogsCommand.run),
   ]
+
+  // MARK: Internal
+
+  /// Notes the text on the checkout's task when one is started, as task.sh note does, for the run's review
+  static func note(_ text: String, _ ctx: Context) throws {
+    if (try? DevFlow.Task.current(ctx))?.exists == true {
+      try TaskCommand.run(["note", text], ctx: ctx)
+    }
+  }
 }

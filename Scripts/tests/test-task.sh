@@ -939,10 +939,12 @@ output="$(task stage S5 completed)"
 status=$?
 expect "S5 can't complete with a check that didn't pass on the commit" test "$status" -eq 1 \
   -a -n "$(grep -F "build, test didn't pass on ${HEAD_COMMIT:0:7}" <<< "$output")"
-echo "true" > "$TMP/checks/build"
+# Each check's command runs with DEV_FLOW_CHECK, its name, so what it runs can tell only the check's log shows it
+echo "echo \"\$DEV_FLOW_CHECK\" > $TMP/check-name" > "$TMP/checks/build"
 output="$(task check build test)"
 status=$?
 expect "The checks named run again, and S5 completes on their last results" test "$status" -eq 0 \
+  -a "$(cat "$TMP/check-name")" = "build" \
   -a "$(state '.checks | length')" = "4" -a "$(grep -c "passed$" <<< "$output")" = "2" \
   -a "$(tail -n 1 <<< "$output")" = "The checks' results are recorded. Then run flow.sh again." \
   -a "$(task stage S5 completed)" = "S5 completed. Then run flow.sh again." -a -n "$(task status | grep -F "[x] S5")"

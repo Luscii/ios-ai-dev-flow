@@ -52,7 +52,8 @@ public enum LogsCommand {
     ]
     // An app on a simulator logs in the simulator, which a Mac-only app or --mac reads the Mac's log in place of
     if arguments.contains("--mac") == false, ctx.project.isMacOnly == false {
-      guard let simulator = Simulators.resolveDefault(ctx), let udid = Simulators.udid(of: simulator, ctx) else {
+      guard let simulator = try Simulators.resolveDefault(ctx), let udid = try Simulators.udid(of: simulator, ctx)
+      else {
         throw Exit(1)
       }
 

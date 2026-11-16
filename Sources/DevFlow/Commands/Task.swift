@@ -279,7 +279,9 @@ public struct Task {
       try? FileManager.default.createDirectory(atPath: "\(directory)/checks", withIntermediateDirectories: true)
       Log.step("\(name) on \(commit.prefix(7)): \(runCommand)")
       let started = Shell.now()
-      let code = Shell.logged(runCommand, in: ctx.root, environment: ctx.environment, to: log)
+      // DEV_FLOW_CHECK tells the command, and what it runs, that it runs as this check, whose output only its log shows
+      let marked = ctx.with(["DEV_FLOW_CHECK": name]).environment
+      let code = Shell.logged(runCommand, in: ctx.root, environment: marked, to: log)
       // A check that changes the sources, as formatting and generated files can, checked a commit that's no
       // longer the one to review
       let result: String

@@ -44,16 +44,16 @@ struct SimulatorCheckTests {
     return (fixture, fixture.context)
   }
 
-  @Test func `a simulator listed early in a long list exists, and reads as booted`() {
+  @Test func `a simulator listed early in a long list exists, and reads as booted`() throws {
     let (_, ctx) = Self.context()
-    #expect(Simulators.check("Summit", ctx))
+    #expect(try Simulators.check("Summit", ctx))
     #expect(Simulators.waitForBoot("Summit", maxWait: 1, ctx))
-    #expect(Simulators.udid(of: "Summit", ctx) == "5C3A1F0E-0000-4000-8000-000000000001")
+    #expect(try Simulators.udid(of: "Summit", ctx) == "5C3A1F0E-0000-4000-8000-000000000001")
   }
 
-  @Test func `the Summit simulator is preferred when listed early`() {
+  @Test func `the Summit simulator is preferred when listed early`() throws {
     let (_, ctx) = Self.context()
-    #expect(Simulators.resolveDefault(ctx) == "Summit")
+    #expect(try Simulators.resolveDefault(ctx) == "Summit")
   }
 
   @Test func `a device listed early is connected, and the first of many is detected`() {
@@ -89,9 +89,48 @@ struct SimulatorCheckTests {
     #expect(Xcode.checkScheme("Missing", ctx) == false)
   }
 
-  @Test func `a simulator that isn't listed still doesn't exist`() {
+  @Test func `a simulator that isn't listed still doesn't exist`() throws {
     let (_, ctx) = Self.context()
-    #expect(Simulators.check("Missing", ctx) == false)
+    #expect(try Simulators.check("Missing", ctx) == false)
+  }
+
+  @Test func `a target or a configuration an Xcode project lists before its schemes isn't a scheme`() {
+    let fixture = Fixture()
+    fixture.fakeTool(
+      "xcodebuild",
+      """
+      printf '%s\\n' 'Information about project "Lantern":' '    Targets:' '        Lantern' '        LanternTests' '' \\
+        '    Build Configurations:' '        Debug' '        Release' '' '    Schemes:' '        Lantern'
+      """,
+    )
+    let ctx = fixture.context
+    #expect(Xcode.checkScheme("Lantern", ctx))
+    #expect(Xcode.checkScheme("LanternTests", ctx) == false)
+    #expect(Xcode.checkScheme("Release", ctx) == false)
+  }
+
+  @Test func `a simctl listing that fails or doesn't answer fails the lookup, naming it, and makes no simulator`() {
+    let fixture = Fixture()
+    fixture.fakeTool(
+      "xcrun",
+      """
+      echo "xcrun $*" >> "\(fixture.root)/calls.log"
+      [ ! -e "\(fixture.root)/hangs" ] || exec sleep 30
+      echo "CoreSimulatorService connection became invalid" >&2
+      exit 1
+      """,
+    )
+    let ctx = fixture.context
+    let failed = #expect(throws: Failure.self) { try Simulators.resolveDefault(ctx) }
+    #expect(
+      failed?.message == "xcrun simctl list devices available failed: CoreSimulatorService connection became invalid"
+    )
+    fixture.write("hangs", "")
+    let hung = #expect(throws: Failure.self) {
+      try Simulators.resolveDefault(ctx.with(["DEV_FLOW_SIMCTL_TIMEOUT": "1"]))
+    }
+    #expect(hung?.message == "xcrun simctl list devices available didn't answer in 1 seconds")
+    #expect(fixture.calls.contains { $0.contains("simctl create") } == false)
   }
 }
 
@@ -165,7 +204,7 @@ struct DeviceTypeTests {
     return fixture
   }
 
-  @Test func `without Summit the first iPhone of the newest iOS runtime is chosen`() {
+  @Test func `without Summit the first iPhone of the newest iOS runtime is chosen`() throws {
     let fixture = Self.fixture([
       (Self.iOS26, "iPhone 16", "iPhone-16"),
       (Self.iOS27, "iPad Pro", "iPad-Pro-13-inch-M4-8GB"),
@@ -173,10 +212,10 @@ struct DeviceTypeTests {
       (Self.iOS27, "iPhone 17 Pro Max", "iPhone-17-Pro-Max"),
       (Self.watchOS, "Apple Watch Series 12", "Apple-Watch-Series-12-46mm"),
     ])
-    #expect(Simulators.resolveDefault(fixture.context) == "iPhone 17 Pro")
+    #expect(try Simulators.resolveDefault(fixture.context) == "iPhone 17 Pro")
   }
 
-  @Test func `with only iPhones named after projects, the newest runtime's is found by its device type`() {
+  @Test func `with only iPhones named after projects, the newest runtime's is found by its device type`() throws {
     // After an iPad of the same runtime, and before the foldable's, whose runtime has the same version
     let fixture = Self.fixture([
       (Self.iOS27, "Harbor", "iPhone-17-Pro"),
@@ -185,23 +224,23 @@ struct DeviceTypeTests {
       (Self.foldable, "Fold", "iPhone-Duo"),
       (Self.watchOS, "Quill Watch", "Apple-Watch-Series-12-46mm"),
     ])
-    #expect(Simulators.resolveDefault(fixture.context) == "Quill")
+    #expect(try Simulators.resolveDefault(fixture.context) == "Quill")
     #expect(fixture.calls.isEmpty)
   }
 
-  @Test func `with no iPhone on the Mac, Summit is created from the newest runtime's newest iPhone type`() {
+  @Test func `with no iPhone on the Mac, Summit is created from the newest runtime's newest iPhone type`() throws {
     let fixture = Self.fixture([(Self.watchOS, "Quill Watch", "Apple-Watch-Series-12-46mm")])
-    #expect(Simulators.resolveDefault(fixture.context) == "Summit")
+    #expect(try Simulators.resolveDefault(fixture.context) == "Summit")
     #expect(
       fixture.calls == ["simctl create Summit com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro \(Self.iOS272)"]
     )
   }
 
-  @Test func `with no iPhone and no iOS runtime to create one from, there's none`() {
+  @Test func `with no iPhone and no iOS runtime to create one from, there's none`() throws {
     let fixture = Self.fixture(
       [(Self.watchOS, "Quill Watch", "Apple-Watch-Series-12-46mm")], runtimes: #"{"runtimes": []}"#,
     )
-    #expect(Simulators.resolveDefault(fixture.context) == nil)
+    #expect(try Simulators.resolveDefault(fixture.context) == nil)
     #expect(fixture.calls.isEmpty)
   }
 }
@@ -290,7 +329,8 @@ struct DerivedDataTests {
     let fixture = Fixture()
     let ctx = fixture.context
     let gate = Xcode.gateFolder(ctx)
-    let app = "\(gate)/Build/Products/Debug/Summit.app"
+    // An iPhone app's Mac build, in the gate's folder for the Mac
+    let app = "\(Xcode.gateFolder(ctx, sdk: "macosx"))/Build/Products/Debug/Summit.app"
     try FileManager.default.createDirectory(atPath: "\(app)/Contents/MacOS", withIntermediateDirectories: true)
     FileManager.default.createFile(atPath: "\(app)/Contents/MacOS/Summit", contents: Data("app".utf8))
 
@@ -302,8 +342,32 @@ struct DerivedDataTests {
       try Xcode.launchCopy(of: "\(fixture.root)/elsewhere/Summit.app", ctx) == "\(fixture.root)/elsewhere/Summit.app"
     )
     #expect(try Xcode.removeGate(ctx))
-    #expect(ctx.directoryExists(gate) == false && ctx.directoryExists("\(gate)-run") == false)
+    #expect(ctx.directoryExists("\(gate)-macosx") == false && ctx.directoryExists("\(gate)-run") == false)
     #expect(try Xcode.removeGate(ctx) == false)
+  }
+
+  @Test func `the gate's own folder keeps the default destination's build, and each other SDK's goes beside it`() throws
+  {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let gate = Xcode.gateFolder(ctx)
+    #expect(Xcode.gateFolder(ctx, sdk: "iphonesimulator") == gate)
+    #expect(Xcode.gateFolder(ctx, sdk: "iphoneos") == "\(gate)-iphoneos")
+    #expect(Xcode.gateFolder(ctx, sdk: "macosx") == "\(gate)-macosx")
+    // A device's build is found in its own folder, and the cleanup deletes every SDK's
+    let device = "\(gate)-iphoneos/Build/Products/Dev-Debug-iphoneos/Summit.app"
+    try FileManager.default.createDirectory(atPath: device, withIntermediateDirectories: true)
+    #expect(Xcode.app(named: "Summit", configuration: "Dev-Debug", sdk: "iphoneos", ctx) == device)
+    #expect(Xcode.app(named: "Summit", configuration: "Dev-Debug", ctx) == nil)
+    try FileManager.default.createDirectory(atPath: gate, withIntermediateDirectories: true)
+    #expect(try Xcode.removeGate(ctx))
+    #expect(ctx.directoryExists(gate) == false && ctx.directoryExists("\(gate)-iphoneos") == false)
+
+    // A Mac-only app's default build is the Mac's, in the gate's own folder, which --products prints
+    fixture.write(Project.configFile, #"{"project": {"name": "Lantern", "platforms": ["macos"]}}"#)
+    let mac = fixture.context
+    #expect(Xcode.gateFolder(mac, sdk: "macosx") == Xcode.gateFolder(mac))
+    #expect(Xcode.gateFolder(mac, sdk: "iphonesimulator") == "\(Xcode.gateFolder(mac))-iphonesimulator")
   }
 
   @Test func `the cleanup deletes the UI test runs' result bundles, kept beside the gate's, with no gate build`() throws

@@ -109,16 +109,16 @@ public struct TestOptions {
 
   /// The test simulator's name, created first if it doesn't exist, with the device type and runtime of the
   /// simulator the other scripts default to (the main checkout's when it exists)
-  public static func resolveTestSimulator(_ ctx: Context) -> String? {
-    let listing = ctx.capture(["xcrun", "simctl", "list", "devices", "available"], errorOutput: .discard).lines
+  public static func resolveTestSimulator(_ ctx: Context) throws -> String? {
+    let listing = try Simulators.available(ctx)
     let simulator = simulator(ctx)
     if Simulators.named(simulator, in: listing) != nil {
       return simulator
     }
-    guard let base = Simulators.resolveDefault(ctx) else {
+    guard let base = try Simulators.resolveDefault(ctx) else {
       return nil
     }
-    guard Simulators.createLike(simulator, base, ctx) != nil else {
+    guard try Simulators.createLike(simulator, base, ctx) != nil else {
       Log.error("Could not create the \(simulator) simulator")
       return nil
     }
@@ -128,12 +128,12 @@ public struct TestOptions {
 
   /// The test Watch simulator's name, created unpaired on first use with the Watch type and runtime
   /// simulators.sh watch picks
-  public static func resolveTestWatch(_ ctx: Context) -> String? {
+  public static func resolveTestWatch(_ ctx: Context) throws -> String? {
     let name = Simulators.testWatchName(ctx)
-    if Simulators.exists(name, ctx) {
+    if try Simulators.exists(name, ctx) {
       return name
     }
-    guard let (type, runtime) = SimulatorsCommand.watchDeviceType(ctx) else {
+    guard let (type, runtime) = try SimulatorsCommand.watchDeviceType(ctx) else {
       Log.error(
         "No watchOS runtime with an Apple Watch Series simulator. Install one in Xcode → Settings → Components."
       )
@@ -281,7 +281,7 @@ public enum TestCommand {
     defer { lock?.release() }
     // Tests run on their own simulator unless another destination is given
     if onSimulator, target.simulator == nil {
-      guard let simulator = run.watch ? TestOptions.resolveTestWatch(ctx) : TestOptions.resolveTestSimulator(ctx)
+      guard let simulator = try run.watch ? TestOptions.resolveTestWatch(ctx) : TestOptions.resolveTestSimulator(ctx)
       else {
         throw Exit(1)
       }
@@ -364,8 +364,7 @@ public enum TestCommand {
   /// no other of the checkout's tests booted. One booted before the run stays booted, as a run leaves a simulator it
   /// didn't boot, and so does one whose shutdown failed. A listing that fails, or doesn't list it, says neither
   static func requireShutDown(_ udid: String, _ ctx: Context) throws {
-    let listing = ctx.capture(["xcrun", "simctl", "list", "devices", "available"], errorOutput: .discard)
-    let line = listing.succeeded ? listing.lines.first { $0.contains("(\(udid)) (") } : nil
+    let line = (try? Simulators.available(ctx))?.first { $0.contains("(\(udid)) (") }
     if line?.contains("(\(udid)) (Shutdown)") == true {
       return
     }
@@ -386,12 +385,9 @@ public enum TestCommand {
   /// Names each test that passed only on its retry, and notes it on the checkout's task when one is started, as
   /// task.sh note does, for the run's review
   static func noteRetried(_ tests: [String], scheme: String, _ ctx: Context) throws {
-    let started = (try? DevFlow.Task.current(ctx))?.exists == true
     for test in tests {
       Log.warning("Passed only on its retry, so it may be flaky: \(test)")
-      if started {
-        try TaskCommand.run(["note", "test.sh --ui: \(test), of \(scheme), passed only on its retry"], ctx: ctx)
-      }
+      try Apple.note("test.sh --ui: \(test), of \(scheme), passed only on its retry", ctx)
     }
   }
 

@@ -23,10 +23,11 @@ public enum SuitesCommand {
     defer { try? FileManager.default.removeItem(atPath: log) }
     // The root and the Scripts folder of this checkout, which a suite's stand-in scripts would take for their
     // own, and a size override or publish's marker given to this gate, which no suite's cases expect
-    // Nothing of this run reaches the suites, DEV_FLOW_TOOL least of all: each tests the tool its stand-ins build
+    // Nothing of this run reaches the suites, DEV_FLOW_TOOL least of all: each tests the tool its stand-ins build,
+    // and the S5 check this run may be, which their stand-ins' slot waits would take for their own
     let suiteContext = ctx.with([
       "DEV_FLOW_ROOT": nil, "SCRIPT_DIR": nil, "DEV_FLOW_SCRIPTS": nil, "PR_SIZE_OVERRIDE": nil, "DEV_FLOW_TOOL": nil,
-      PrePushCommand.marker: nil,
+      "DEV_FLOW_CHECK": nil, PrePushCommand.marker: nil,
     ])
     var failed: [String] = []
     let tests = "\(ctx.scripts)/tests"

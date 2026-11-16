@@ -183,29 +183,51 @@ enum SimulatorSlots {
 
   /// Runs the body once the Mac has a free slot, under the Mac's lock, so no two scripts count the same slot as
   /// free, and gives true. With targets, simulators' UDIDs, a slot each, it gives false without a slot or the body
-  /// once a listing confirms them booted or booting, read under the lock at every turn: another script may have
-  /// booted one meanwhile. It says at once, and then once a minute, what holds the slots, and fails after 30
-  /// minutes. DEV_FLOW_SLOT_TIMEOUT and DEV_FLOW_SLOT_REPORT give the two in seconds for the suites, and it asks
-  /// again every twelfth of the second. The body gets how many are booted, the limit and the targets to boot. Only
-  /// a worktree has simulators of its own to free: the main checkout's are the developer's
+  /// once a listing confirms them booted or booting: first without the lock, which a booted one never waits for,
+  /// then under the lock at every turn, since another script may have booted one meanwhile. It says at once, and
+  /// then once a minute, what holds the slots, and fails after 30 minutes, or at once inside an S5 check
+  /// (DEV_FLOW_CHECK) when this worktree's own simulators are among them, since only the check's log would show the
+  /// wait. One that passes after a third of its limit notes itself on the task. DEV_FLOW_SLOT_TIMEOUT and
+  /// DEV_FLOW_SLOT_REPORT give the two in seconds for the suites, and it asks again every twelfth of the second.
+  /// The body gets how many are booted, the limit and the targets to boot. Only a worktree has simulators of its
+  /// own to free: the main checkout's are the developer's
   @discardableResult
   static func admit(_ targets: [String], _ ctx: Context, _ body: (Int, Int, [String]) throws -> Void) throws -> Bool {
+    if targets.isEmpty == false, let listing = try? Simulators.available(ctx),
+      targets.allSatisfy(Set(running(in: listing).map(\.udid)).contains)
+    {
+      return false
+    }
+
     let limit = try limit(ctx)
     let timeout = Double(ctx.environment["DEV_FLOW_SLOT_TIMEOUT"] ?? "") ?? 30 * 60
     let report = Double(ctx.environment["DEV_FLOW_SLOT_REPORT"] ?? "") ?? 60
     let takes = "this Mac takes \(limit) booted simulator\(limit == 1 ? "" : "s")"
     let own = ctx.isLinkedWorktree ? Set(SimulatorsCommand.checkoutSimulators(ctx)) : []
+    let check = ctx.environment["DEV_FLOW_CHECK"].flatMap { $0.isEmpty ? nil : $0 }
     let start = Date()
     var reported: Date?
     var needed = max(1, targets.count)
     // The idle previews this wait tried to shut down, each once, so one that won't shut down isn't tried each turn
     var tried = Set<String>()
+    // What held the slots at the last count, for the note a long wait leaves on the task, once the lock is free
+    var held: [String] = []
+    var note: String?
+    defer {
+      if let note, (try? Apple.note(note, ctx)) == nil {
+        Log.warning("Couldn't note the wait on the task: \(note)")
+      }
+    }
     while true {
-      var holding = "another script is booting one"
+      var holding = "another script holds the Mac's lock"
       var remedy = "Note it on the task (./Scripts/task.sh note) and ask the developer"
       if let lock = try lock(ctx) {
-        // Released at the end of this turn, after the body when it runs
-        defer { close(lock) }
+        // Released, its file emptied, at the end of this turn, after the body when it runs
+        defer {
+          tell(lock, nil, ctx)
+          close(lock)
+        }
+        tell(lock, "counting the booted simulators", ctx)
         let state = state(ctx, within: min(30, timeout))
         let missing = targets.filter { target in state.running.contains { $0.udid == target } == false }
         if targets.isEmpty == false, missing.isEmpty {
@@ -213,10 +235,19 @@ enum SimulatorSlots {
         }
         needed = max(1, missing.count)
         if state.complete, state.running.count + needed <= limit {
+          let slots = needed == 1 ? "a simulator slot" : "\(needed) simulator slots"
           if reported != nil {
-            Log.duration(
-              "The wait for \(needed == 1 ? "a simulator slot" : "\(needed) simulator slots")", since: start,
-            )
+            Log.duration("The wait for \(slots)", since: start)
+          }
+          let elapsed = Date().timeIntervalSince(start)
+          if reported != nil, elapsed > timeout / 3 {
+            let waited = Int(elapsed)
+            let time = waited >= 60 ? "\(waited / 60)m \(waited % 60)s" : "\(waited)s"
+            let holders = held.isEmpty ? "" : ", which these held: \(held.joined(separator: ", "))"
+            note = "Waited \(time) for \(slots) (\(Xcode.caller))\(holders)"
+          }
+          if missing.isEmpty == false {
+            tell(lock, "booting \(missing.count == 1 ? "a simulator" : "\(missing.count) simulators")", ctx)
           }
           try body(state.running.count, limit, missing)
           return true
@@ -243,21 +274,29 @@ enum SimulatorSlots {
         if fresh.isEmpty == false {
           continue
         }
-        let names = state.running.map(\.name).joined(separator: ", ")
+        held = state.running.map(\.name)
+        let names = held.joined(separator: ", ")
         holding =
           state.complete
           ? "these hold them: \(names)"
           : "simctl doesn't list every booted one" + (names.isEmpty ? "" : ", only \(names)")
         // This checkout's own among them, which it can free itself. A listing that isn't whole may hide what
         // else holds a slot, so the developer is still asked
-        let mine = state.running.map(\.name).filter(own.contains)
+        let mine = held.filter(own.contains)
         if mine.isEmpty == false {
           holding +=
             ". ./Scripts/simulators.sh shutdown frees this checkout's own among them, once no check here is using them: \(mine.joined(separator: ", "))"
           if state.complete {
             remedy = "Shut those down and run this again"
+            if let check {
+              throw Failure(
+                "No simulator slot is free, and the \(check) check doesn't wait for this checkout's own, since only its log would show the wait: \(takes), and \(holding). Shut those down and run the checks again: never boot one with simctl boot around the limit."
+              )
+            }
           }
         }
+      } else if let doing = holder(ctx) {
+        holding += ", \(doing)"
       }
       guard Date().timeIntervalSince(start) < timeout else {
         let waited = timeout < 60 ? "\(Int(timeout)) seconds" : "\(Int(timeout / 60)) minutes"
@@ -305,11 +344,13 @@ enum SimulatorSlots {
   /// holds it. It's never waited on in flock, so a waiter can always say why it waits and stop at its limit. The
   /// system releases it however its holder ends. Its path is what makes two versions of the flow queue together
   static func lock(_ ctx: Context) throws -> Int32? {
-    let folder = (Xcode.gateFolder(ctx) as NSString).deletingLastPathComponent
-    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    let lock = open("\(folder)/simulators.lock", O_CREAT | O_RDWR, 0o644)
+    let path = lockPath(ctx)
+    try FileManager.default.createDirectory(
+      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    let lock = open(path, O_CREAT | O_RDWR, 0o644)
     guard lock >= 0 else {
-      throw Failure("Couldn't open the simulators' lock, \(folder)/simulators.lock")
+      throw Failure("Couldn't open the simulators' lock, \(path)")
     }
     guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
       close(lock)
@@ -317,5 +358,29 @@ enum SimulatorSlots {
     }
 
     return lock
+  }
+
+  static func lockPath(_ ctx: Context) -> String {
+    "\((Xcode.gateFolder(ctx) as NSString).deletingLastPathComponent)/simulators.lock"
+  }
+
+  /// Writes in the Mac's lock's own file what its holder is doing, after its process, for a script waiting on it,
+  /// or empties it, as the holder's turn ends
+  static func tell(_ lock: Int32, _ doing: String?, _ ctx: Context) {
+    let text = doing.map { "\(getpid())\n\($0): \(Xcode.holder(ctx))" } ?? ""
+    ftruncate(lock, 0)
+    _ = text.withCString { pwrite(lock, $0, strlen($0), 0) }
+  }
+
+  /// What the script holding the Mac's lock says it's doing, while its process runs: nothing from an older version,
+  /// which writes none, or from a holder that ended without emptying it, as an interrupted one does
+  static func holder(_ ctx: Context) -> String? {
+    let text = (try? String(contentsOfFile: lockPath(ctx), encoding: .utf8)) ?? ""
+    let lines = text.split(separator: "\n", maxSplits: 1)
+    guard lines.count == 2, let pid = Int32(lines[0]), kill(pid, 0) == 0 else {
+      return nil
+    }
+
+    return String(lines[1])
   }
 }

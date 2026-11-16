@@ -83,7 +83,8 @@ expect "Without a Scripts/Tool, the package at the root is tested" test "$status
 # tests, so suites.sh doesn't, and its bash suites run four at a time, the largest first, each to its own log,
 # reported in their order. The four largest each wait for all four to start, which only four at once pass, and the
 # smallest, first by name, refuses to start before them, though its result is read first. Its engine, which suites.sh
-# builds before them and stops without, is the suite's own build
+# builds before them and stops without, is the suite's own build. It runs as the S5 check it is, whose DEV_FLOW_CHECK
+# no suite sees, since a stand-in's slot wait would take it for its own
 mkdir -p "$REPO/Sources/DevFlow" "$REPO/Scripts/tests" && echo "// The tool" > "$REPO/Sources/DevFlow/Tool.swift"
 mv "$REPO/Scripts/dev" "$REPO/Scripts/dev.bootstrap"
 printf '#!/bin/bash\n[ "$1" = engine ] && echo "%s" && exit 0\nexec "$(dirname "$0")/dev.bootstrap" "$@"\n' "$DEV_FLOW_TOOL" \
@@ -92,6 +93,7 @@ chmod +x "$REPO/Scripts/dev"
 cat > "$REPO/Scripts/tests/test-a.sh" <<SUITE
 #!/bin/bash
 [ "\$(ls "$TMP" | grep -c '^started-')" -eq 4 ] || { echo "test-a started before the largest"; exit 1; }
+[ -z "\${DEV_FLOW_CHECK:-}" ] || { echo "test-a saw DEV_FLOW_CHECK"; exit 1; }
 SUITE
 for name in b c d e; do
   cat > "$REPO/Scripts/tests/test-$name.sh" <<SUITE
@@ -104,7 +106,7 @@ echo "suite $name's log"
 [ "$name" != c ]
 SUITE
 done
-output="$(suites)"
+output="$(DEV_FLOW_CHECK=suites suites)"
 status=$?
 expect "In the dev-flow repository, four suites run at once, the largest first, reported in their order, and no Swift tests" \
   test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F "The Swift tests are the test check's, swift test" <<< "$output")" \

@@ -37,24 +37,16 @@ public enum Xcode {
   }
 
   public static func checkScheme(_ scheme: String, _ ctx: Context) -> Bool {
-    let lines = listing(ctx)
-    guard lines.contains(where: { $0.trimmingCharacters(in: .whitespaces) == scheme }) else {
+    // Only the Schemes section, as doctor reads it: an Xcode project lists its targets and configurations first
+    let lines = listing(ctx).map { $0.trimmingCharacters(in: .whitespaces) }
+    let schemes = lines.drop { $0 != "Schemes:" }.dropFirst().prefix { $0.isEmpty == false }
+    guard schemes.contains(scheme) else {
       Log.error(
         "Scheme '\(scheme)' not found in \(container(ctx)): project.scheme and project.testScheme in \(Project.configFile) name the schemes the scripts build and test"
       )
       Log.info("Available schemes:")
-      var inSchemes = false
-      for line in lines {
-        if line.contains("Schemes:") {
-          inSchemes = true
-          continue
-        }
-        if inSchemes {
-          if line.isEmpty {
-            break
-          }
-          Log.write("  \(line)")
-        }
+      for line in schemes {
+        Log.write("  \(line)")
       }
       return false
     }
@@ -153,7 +145,7 @@ public enum Xcode {
   {
     let products = sdk == "macosx" ? configuration : "\(configuration)-\(sdk)"
     var folders = derivedDataDirectory(ctx, quiet: true).map { [$0] } ?? []
-    let gate = gateFolder(ctx)
+    let gate = gateFolder(ctx, sdk: sdk)
     if ctx.fileExists("\(gate)/\(gateMarker)") == false {
       folders.append(gate)
     }
@@ -162,7 +154,8 @@ public enum Xcode {
       Log.error(
         "App '\(name).app' not found in this checkout's DerivedData or its build gate's (config=\(configuration), sdk=\(sdk))"
       )
-      Log.info("Build it first: ./Scripts/build.sh", to: .stderr)
+      let option = ["macosx": " --mac", "iphoneos": " --device"][sdk] ?? ""
+      Log.info("Build it first: ./Scripts/build.sh\(option)", to: .stderr)
       return nil
     }
 
@@ -193,6 +186,12 @@ public enum Xcode {
   /// The marker a gate build leaves in its folder until it's verified clean: a folder with it is deleted first
   static let gateMarker = ".dev-flow-gate-unverified"
 
+  /// The script this process runs, with its arguments, as "test.sh --ui"
+  static var caller: String {
+    let script = CommandLine.arguments.dropFirst().first.map { "\($0).sh" } ?? "dev"
+    return ([script] + CommandLine.arguments.dropFirst(2)).joined(separator: " ")
+  }
+
   /// Where Xcode keeps DerivedData: the custom location its settings name, IDECustomDerivedDataLocation, read
   /// from this user's preferences under HOME, or its default
   static func derivedDataLocation(_ ctx: Context) -> String {
@@ -215,6 +214,17 @@ public enum Xcode {
     let digest = SHA256.hash(data: Data(root.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
     let name = ctx.project.name.replacing(" ", with: "_")
     return "\(ctx.home)/Library/Developer/Xcode/DerivedData/dev-flow-gate/\(name)-\(digest)"
+  }
+
+  /// The gate's folder for an SDK's builds: its own for the app's default destination's, the Mac's for a Mac-only
+  /// app and the simulator's otherwise, which --products prints, and one beside it for each other SDK's, so a build
+  /// that fails for a device or the Mac never deletes the default destination's verified one
+  static func gateFolder(_ ctx: Context, sdk: String) -> String {
+    if sdk == (ctx.project.isMacOnly ? "macosx" : "iphonesimulator") {
+      gateFolder(ctx)
+    } else {
+      "\(gateFolder(ctx))-\(sdk)"
+    }
   }
 
   /// The gate's lock, a file beside its folder, never in it: exclusive for a gate build and the cleanup, shared for
@@ -287,12 +297,11 @@ public enum Xcode {
   /// The app run.sh launches on the Mac, which runs a bundle in place: the gate's is copied, under the gate's lock,
   /// into a folder of this launch's own, which no other launch touches and only the cleanup deletes
   static func launchCopy(of app: String, _ ctx: Context) throws -> String {
-    let gate = gateFolder(ctx)
-    guard app.hasPrefix("\(gate)/") else {
+    guard app.hasPrefix("\(gateFolder(ctx, sdk: "macosx"))/") else {
       return app
     }
 
-    let copy = "\(gate)-run/\(UUID().uuidString)/\((app as NSString).lastPathComponent)"
+    let copy = "\(gateFolder(ctx))-run/\(UUID().uuidString)/\((app as NSString).lastPathComponent)"
     try FileManager.default.createDirectory(
       atPath: (copy as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
     )
@@ -309,13 +318,15 @@ public enum Xcode {
     "\(gateFolder(ctx))-configurations"
   }
 
-  /// Deletes the checkout's gate folder, the Mac launches' copies, the UI test runs' result bundles and the other
-  /// configurations' builds, under the gate's lock, so no build or launch is using them. Whether there was anything
-  /// to delete
+  /// Deletes the checkout's gate folders, each SDK's, the Mac launches' copies, the UI test runs' result bundles and
+  /// the other configurations' builds, under the gate's lock, so no build or launch is using them. Whether there was
+  /// anything to delete
   @discardableResult
   static func removeGate(_ ctx: Context) throws -> Bool {
     let gate = gateFolder(ctx)
-    let folders = [gate, "\(gate)-run", testResultsFolder(ctx), configurationsFolder(ctx)]
+    let folders =
+      ["iphonesimulator", "iphoneos", "macosx"].map { gateFolder(ctx, sdk: $0) }
+      + ["\(gate)-run", testResultsFolder(ctx), configurationsFolder(ctx)]
     // No lock and no folder: no gate build, launch or UI test run ever ran here. Otherwise the folders are looked
     // for under the lock, after any build or launch holding it made them
     guard ctx.fileExists("\(gate).lock") || folders.contains(where: ctx.directoryExists) else {
@@ -540,6 +551,11 @@ public enum Xcode {
     return live.isEmpty ? "" : ", held by \(live.joined(separator: "; "))"
   }
 
+  /// This process as a lock's holder: its process, its script, the checkout it runs in, and since when
+  static func holder(_ ctx: Context) -> String {
+    "process \(getpid()), \(caller), in \(ctx.root), since \(Date().formatted(date: .omitted, time: .standard))"
+  }
+
   // MARK: Private
 
   /// Takes a flock on the file, made on first use, saying what it waits for when it's taken, and its holders, each
@@ -561,12 +577,8 @@ public enum Xcode {
         throw Failure("Couldn't take \(name), \(path)")
       }
     }
-    let script = CommandLine.arguments.dropFirst().first.map { "\($0).sh" } ?? "dev"
-    let holder =
-      "process \(getpid()), \(([script] + CommandLine.arguments.dropFirst(2)).joined(separator: " ")), "
-      + "in \(ctx.root), since \(Date().formatted(date: .omitted, time: .standard))\n"
     let record = "\(path).holders/\(getpid())-\(lock)"
-    FileManager.default.createFile(atPath: record, contents: Data(holder.utf8))
+    FileManager.default.createFile(atPath: record, contents: Data("\(holder(ctx))\n".utf8))
     return Hold(descriptor: lock, record: record)
   }
 }
