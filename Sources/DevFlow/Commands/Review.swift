@@ -124,9 +124,9 @@ struct Review {
     }
     model = reviewer["model"].string ?? ""
     effort = reviewer["effort"].string ?? ""
-    // The command the task saved at its start, or the built-in its family had for a task started before 2.1.0
+    // The command the task saved at its start
     let family = reviewer["family"].string ?? ""
-    guard let saved = state.json["reviewCommand"].string ?? Agents.builtIn[family]?.review else {
+    guard let saved = state.json["reviewCommand"].string else {
       throw Failure(
         "No command reviews as \(model) on this computer: set \(Agents.key("REVIEW", family))=<command> in \(ctx.vaultFile)"
       )
@@ -624,11 +624,10 @@ struct Review {
         2,
       )
     }
-    if s7["status"].string == "blocked" {
+    if let cap = state.fixCap {
       return finish(
         "needs-input",
-        "Candidate \(candidateID): \(outcomes). \(s7["reason"].string ?? ""), so the developer decides: \(TaskState.roundCap).",
-        2,
+        "Candidate \(candidateID): \(outcomes). \(cap), so the developer decides: \(TaskState.roundCap).", 2,
       )
     }
     return finish("answered", "Candidate \(candidateID): \(outcomes).\(refused)", 0)
@@ -673,7 +672,6 @@ struct Review {
 
   /// Blocks the stage on the review's questions, until the developer's answer is recorded: task.sh answer
   func ask(at stage: String, _ questions: String) throws {
-    try task.stage(stage, "blocked", reason: "Review \(reviewID) asks the developer: \(questions)")
     try task.update { try $0.ask(stage: stage, review: reviewID, questions: questions) }
   }
 
@@ -775,19 +773,6 @@ struct Review {
           "- S4 completed with changes outside the paths \(risks) may touch in its own PR (\(paths)). The session says why they land together: \(why). Check that it holds, and report a finding for a change that belongs in another PR."
         )
       }
-      // Only S6's step runs, each skip with its reason: neither the steps' config nor the idle step's runs at the
-      // developer's stops bear on a candidate
-      for step in state.json["steps"].elements where step["stage"] == "S6" {
-        var line =
-          "- The \(step["name"].string ?? "") step at \(step["stage"].string ?? ""): \(step["status"].string ?? "") (\(step["source"].string ?? ""))"
-        if let reason = step["reason"].string {
-          line += ", \(reason)"
-        }
-        if let log = step["log"].string {
-          line += ", log \(ctx.relative(log))"
-        }
-        lines.append(line)
-      }
       if uiApplies {
         lines.append(
           "- UI/UX applies. The captures of the candidate, each of exactly its source unless it says it was taken earlier:"
@@ -831,8 +816,7 @@ struct Review {
           )
         }
       } else {
-        // The session's reasons as it wrote them: in dev-flow, the second names what the flow page shows that
-        // changed, which the reviewer reads in the diff. The prompt has the reviewer check both against the changes.
+        // The session's reasons as it wrote them, which the prompt has the reviewer check against the changes
         lines.append("- UI/UX doesn't apply, as the session said: \(candidateRecord["ui"]["reason"].string ?? "")")
         let detected = candidateRecord["ui"]["detected"].elements.compactMap(\.string)
         if detected.isEmpty == false {
@@ -841,10 +825,24 @@ struct Review {
           )
         }
       }
+      // One reason passes both of the changelog gate's refusals, so the handoff says which the branch met
       if let changelog = candidateRecord["changelog"]["reason"].string {
-        lines.append(
-          "- The branch adds no changelog entry in Changes/. The session says why it needs none: \(changelog). Check that it holds, and report a finding for a change a project sees that needs one."
+        let changed = ChangesCommand.changedEntries(
+          base: candidateRecord["base"].string ?? "", commit: candidateRecord["commit"].string ?? "", ctx: ctx,
         )
+        let deleted = changed.filter { $0.status == "D" }.map(\.path)
+        if deleted.isEmpty == false {
+          let what = deleted.count == 1 ? "another PR's changelog entry" : "other PRs' changelog entries"
+          lines.append(
+            "- The branch deletes \(deleted.joined(separator: ", ")), waiting in Changes/ for the release, as \(what). The session says why: \(changelog). Check that it holds, as for a revert of that PR, and report a finding for an entry a project still needs."
+          )
+        }
+        let own = ChangesCommand.file(of: ctx.currentBranch ?? "")
+        if changed.contains(where: { $0.status == "A" && $0.path == own }) == false {
+          lines.append(
+            "- The branch adds no changelog entry in Changes/. The session says why it needs none: \(changelog). Check that it holds, and report a finding for a change a project sees that needs one."
+          )
+        }
       }
       if let pages = candidateRecord["pages"]["reason"].string {
         lines.append(

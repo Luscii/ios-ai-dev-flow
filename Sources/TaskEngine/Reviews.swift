@@ -26,8 +26,8 @@ extension TaskState {
         "coverage": coverage,
       ])
     }
-    // The coverage the session gave is this run's to take
-    if review(reviewID)["type"] == "code" {
+    // The coverage the session gave is the run's that takes one, a recheck's: a first review takes none
+    if review(reviewID)["type"] == "code", coverage != .null {
       json["givenCoverage"] = .null
     }
   }
@@ -118,8 +118,7 @@ extension TaskState {
     update(stage: s3) { stage in
       stage["review"] = [
         "id": .int(reviewID), "run": .int(run), "design": design["version"], "sha": design["sha"],
-        "outcome": .string(outcome), "medium": .int(todo.count(where: { $0["severity"].string == "Medium" })),
-        "findings": true,
+        "outcome": .string(outcome), "findings": true,
       ]
     }
     // The send-back is the one return after which S2 completes on the same design, once the developer decides each

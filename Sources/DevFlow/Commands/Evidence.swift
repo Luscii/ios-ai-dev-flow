@@ -188,41 +188,8 @@ public enum EvidenceCommand {
       -h, --help    Show this help message
     """
 
-  static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff"]
   /// The images every browser shows, and so the captures' page: a capture is one of them
   static let shownExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
-
-  /// Takes in what a verify-ui step left in its captures folder: each image under previews/ and simulator/, with
-  /// the caption captions.json ({"<file>": "<text>"}) gives it, as a capture of the worktree's source now, and none
-  /// when an image has no caption or is one a browser doesn't show. Returns how many.
-  static func take(from folder: String, ctx: Context) throws -> Int {
-    let captions = (try? JSON.read(file: URL(fileURLWithPath: "\(folder)/captions.json"))) ?? .null
-    var images: [(String, String, String)] = []
-    for (sub, kind) in [("previews", "preview"), ("simulator", "simulator")] {
-      let files = ((try? FileManager.default.contentsOfDirectory(atPath: "\(folder)/\(sub)")) ?? []).sorted()
-      // Only an image is a capture: a log or a note the step leaves beside them isn't
-      for file in files where Self.imageExtensions.contains((file as NSString).pathExtension.lowercased()) {
-        images.append(
-          ("\(folder)/\(sub)/\(file)", kind, captions[file].string ?? captions["\(sub)/\(file)"].string ?? "")
-        )
-      }
-    }
-    // Every capture is an image a browser shows, with its caption, its label on the captures' page
-    let unshown = Self.unshown(images.map(\.0)).map { String($0.dropFirst(folder.count + 1)) }
-    if unshown.isEmpty == false {
-      throw Failure(
-        "verify-ui left \(unshown.joined(separator: ", ")), which a browser doesn't show, so none of its captures was taken in. Write PNG, JPEG, GIF or WebP"
-      )
-    }
-    let uncaptioned = images.filter(\.2.isEmpty).map { String($0.0.dropFirst(folder.count + 1)) }
-    if uncaptioned.isEmpty == false {
-      throw Failure(
-        "captions.json gives no caption to \(uncaptioned.joined(separator: ", ")), so none of verify-ui's captures was taken in"
-      )
-    }
-    try keep(images, sources: [], ctx: ctx)
-    return images.count
-  }
 
   /// Keeps each image in the task's evidence with its kind and caption, the worktree's source as it is now, and
   /// the sources named

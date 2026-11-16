@@ -611,6 +611,35 @@ expect "The retry takes it, once, and its handoff says the session gave it" test
   -a "$(state '.reviews[0].runs[-1].coverage.scope')" = "targeted" -a "$(state '.givenCoverage')" = "null" \
   -a -n "$(grep -F "Coverage: targeted, since Only the sort changed (the session's, given to flow.sh at S5)" <<< "$HANDOFF")"
 
+# A coverage given before the first code review, which takes none, is kept for the recheck after the fix. A reason
+# alone says why of nothing, so a run given one is refused, and starts no review
+reset
+flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
+to_s6 claude
+flow_from claude --coverage targeted --reason "The fix will touch only the sort" > /dev/null
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+output="$(flow_from claude --reason "Only the store changed")"
+status=$?
+expect "flow.sh --reason with neither --coverage nor --no-hook is refused, and starts no review" test "$status" -eq 1 \
+  -a "$(state '.reviews // [] | length')" = "0" -a "$(state '.stages[6].status')" = "pending" \
+  -a -n "$(grep -F -- "--reason says why of --coverage or --no-hook" <<< "$output")"
+code_answer "[$(finding High)]"
+flow_from claude > /dev/null
+expect "A coverage given before the first code review is kept, since the first review takes none" \
+  test "$(state '.reviews[0].runs[0].coverage')" = "null" -a "$(state '.givenCoverage.scope')" = "targeted"
+task back S4 --reason "Fix F1" > /dev/null
+commit_file Store.swift "// the sort's store"
+task stage S4 completed > /dev/null
+flow_from claude > /dev/null
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+code_answer "[]" "[]" '[{"id": "F1", "status": "fixed", "note": "Sorted on load"}]'
+output="$(flow_from claude)"
+status=$?
+HANDOFF="$(cat "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md")"
+expect "The recheck after the fix takes it, though the fix's files would make it full, and its handoff says the session gave it" \
+  test "$status" -eq 0 -a "$(state '.reviews[0].runs[-1].coverage.scope')" = "targeted" -a "$(state '.givenCoverage')" = "null" \
+  -a -n "$(grep -F "Coverage: targeted, since The fix will touch only the sort (the session's, given to flow.sh at S6)" <<< "$HANDOFF")"
+
 # After a merge with origin/main, a recheck reads only the paths the two candidates' own diffs touch, so another PR's
 # changes aren't the fix, and a test the fix adds, which the size leaves out, doesn't make it full
 reset
@@ -934,13 +963,16 @@ wait "$HOLDER" 2> /dev/null
 expect "A start is refused while another runner holds the lock, and saves nothing" test "$status" -eq 1 \
   -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "One runs at a time" <<< "$output")"
 
-# Only the developer changes the session's settings, never a stage
+# Only the developer changes the session's settings, never a stage, so the stop waits on them as flow.sh's other
+# stops for the developer do
 reset
 flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 output="$(flow_from claude --model claude-sonnet-5-5 --effort medium)"
 status=$?
 expect "A session with other settings than the task saved waits on the developer, and nothing switches" test "$status" -eq 2 \
   -a "$(state '.session.model')" = "claude-opus-5-5" -a "$(state '[.events[] | select(.event == "switch")] | length')" = "0"
+expect "The stop records the wait on the developer, with its message as the reason" \
+  test "$(state '.waiting.reason')" = "This session works as claude-sonnet-5-5, but the task saved claude-opus-5-5. Only the developer changes the model. Ask them, then: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>"
 output="$(flow_from claude --model claude-opus-5-5 --effort high)"
 status=$?
 expect "The saved settings run as usual" test "$status" -eq 0
@@ -1227,12 +1259,23 @@ for round in 1 2; do
   flow_from claude > /dev/null
   task candidate --no-ui --reason "Only the store changed" > /dev/null
   output="$(flow_from claude)"
+  status=$?
 done
+cap="F1 still need action after 2 rounds of fixes, the most without the developer. Ask the developer, and record what they decide: another round, which a fix takes"
+expect "At S7's round cap, S7 stays active, and flow.sh stops for the developer's decision" test "$status" -eq 2 \
+  -a "$(state '.stages[6].status')" = "active" \
+  -a -n "$(grep -F "Next: S7 Independent local review · developer" <<< "$output")" -a -n "$(grep -F "$cap" <<< "$output")"
+# Setting S7 active has no block to lift, so the next stop is still the developer's
+task stage S7 active > /dev/null
+output="$(flow_from claude)"
+status=$?
+expect "and task.sh stage S7 active lifts nothing: the next run stops for them again" test "$status" -eq 2 \
+  -a -n "$(grep -F "$cap" <<< "$output")"
 pace_note "The splits show the pace and the gap"
 output="$(flow_from claude)"
 status=$?
 expect "At S7's round cap, the note's stop names the developer's decision rather than back S1 alone" \
-  test "$(state '.stages[6].status')" = "blocked" \
+  test "$(state '.stages[6].status')" = "active" \
   -a -n "$(grep -F "S7's round cap holds, so a change of the task's scope waits for the developer's decision: another round, which a fix takes" <<< "$output")" \
   -a -n "$(grep -F "Then it goes back to classify the task again, task.sh back S1 --reason <what changed>" <<< "$output")"
 
@@ -1252,7 +1295,8 @@ git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D chore/in-main
 rm -rf "$MAIN/Scripts" "$MAIN/.dev/config.json" "$MAIN/.dev/tasks"
 
-# A session with no way to read its effort starts without one, and a later run records the one it read
+# A session with no way to read its effort starts without one, and a later run records the one it read. Another
+# effort stops for the developer, keeping a wait already open, or recording its own
 reset
 output="$(flow_from claude start --model claude-opus-5-5 --no-ticket --context "$TMP/ticket.md")"
 status=$?
@@ -1269,7 +1313,14 @@ output="$(flow_from claude --effort xhigh)"
 status=$?
 expect "Another effort than the saved one waits on the developer" test "$status" -eq 2 \
   -a -n "$(grep -F "Only the developer changes the effort" <<< "$output")"
-expect "The settings' stop records no wait of its own" test "$(state '[.events[] | select(.event == "wait")] | length')" = "1"
+expect "The settings' stop keeps the wait already open, recording none of its own" \
+  test "$(state '[.events[] | select(.event == "wait")] | length')" = "1" \
+  -a "$(state '.waiting.reason')" = "Which name the Splits section takes"
+task wait end > /dev/null
+output="$(flow_from claude --effort xhigh)"
+status=$?
+expect "With none open, it records the wait, with its message as the reason, as flow.sh's other stops for the developer do" \
+  test "$status" -eq 2 -a "$(state '.waiting.reason')" = "This session works at xhigh, but the task saved high. Only the developer changes the effort. Ask them, then: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
 task switch --model claude-opus-5-5 --effort xhigh --reason "The developer asked for xhigh" > /dev/null
 expect "task.sh switch, which records their answer, ends the wait" test "$(state '.waiting')" = "null" \
   -a "$(state '.session.effort')" = "xhigh"
@@ -1419,6 +1470,13 @@ status=$?
 expect "--no-hook --reason starts it, recorded, and the checklist says why" test "$status" -eq 0 \
   -a "$(state '.hook.none')" = "The developer: this CLI has no hooks" \
   -a -n "$(grep -F "Started without the agents' hook seeing it: The developer: this CLI has no hooks" <<< "$output")"
+# --coverage says why with a reason of its own, so a start whose --reason is --no-hook's takes none
+reset
+output="$(hookless=1 flow_from claude "${START[@]}" --no-hook --reason "The developer: this CLI has no hooks" --coverage targeted)"
+status=$?
+expect "A start with --no-hook takes no --coverage, which would share its reason, and saves nothing" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -F "Say what the recheck covers, and why, on a run of its own: flow.sh --coverage <targeted|full> --reason <why>" <<< "$output")"
 reset
 output="$(flow_from claude "${START[@]}" --no-hook --reason "No hooks here")"
 status=$?

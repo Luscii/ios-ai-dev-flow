@@ -149,11 +149,9 @@ public enum WorktreeCommand {
     Log.write(path)
   }
 
-  /// The scripts that finish a worktree's setup once its files are synced, of those it has. The framework's own
-  /// repository has no thin package to install
+  /// The scripts that finish a worktree's setup once its files are synced, of those it has
   static func setupSteps(_ ctx: Context) -> [(step: String, options: [String])] {
-    let steps: [(step: String, options: [String])] =
-      (ctx.isFramework ? [] : [("install", [])]) + [("generate", ["--auto"])]
+    let steps: [(step: String, options: [String])] = [("install", []), ("generate", ["--auto"])]
     return steps.filter { FileManager.default.isExecutableFile(atPath: "\(ctx.root)/Scripts/\($0.step).sh") }
   }
 

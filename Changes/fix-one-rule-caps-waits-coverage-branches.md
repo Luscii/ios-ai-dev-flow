@@ -1,0 +1,60 @@
+Kind: major
+
+- S7's round cap stops the way S3's does, with nothing blocked:
+  - A third review that still finds something to act on leaves S7 active, and the next step is the developer's, before any recheck, an answered question's included.
+  - `task.sh back` refuses another round until the developer grants one, with `task.sh decide round`, or decides each finding. S8's step at the cap is theirs too.
+  - `task.sh stage S7 active` has no block to lift, where it lifted the cap's without their decision. review.sh exits 2 at the cap as before.
+- `task.sh rootcause` is gone, with the engine's public `TaskState.rootCause(_:reason:)`. A finding that survived two fixes stops only at the round cap, and the checklist already counts each finding's unsuccessful fixes.
+- S3 completes by its findings alone:
+  - `task.sh stage S3 completed --reason` no longer passes a design review's Medium findings, and S3 no longer reads a review that an earlier version recorded without its findings.
+  - The run's record no longer lists an S3 completed over Medium findings, which printed an empty reason after `task.sh decide <id> accept`.
+- The reads of tasks saved before 3.0.0 go:
+  - review.sh no longer falls back to a family's built-in command for a task that saved none.
+  - publish.sh checks the PR's Ticket section for every task.
+- A stage blocked on a review's questions changes only through `task.sh answer`: setting it skipped, completed or active is refused, naming `answer`.
+- No stage is blocked by hand: `task.sh stage <id> blocked` is refused, naming `task.sh wait start`. review.sh writes the questions' block and its questions together.
+- Skipping S7 ends the wait on the developer, as every command that records their answer does. The usages of `task.sh stage S7 skipped` and `flow.sh start --no-hook` ask for the developer's words.
+- flow.sh's stop on a model or effort the task didn't save records its wait, as its other stops for the developer do.
+- `task.sh switch` is for the developer's change. The session's own reading of an effort the task started without goes through `flow.sh --effort`, which ends no wait.
+- A release's timings put its time under its own stages, and count the stages its checklist gives the developer as waiting.
+- `task.sh start --release` is refused in a linked worktree, whose record `merged.sh` removes with it, and on a HEAD that isn't origin/main's.
+- A recheck's coverage comes from the task alone:
+  - A `flow.sh --coverage` given before the first code review is kept for the recheck.
+  - `flow.sh --reason` without `--coverage` or `--no-hook` is refused, where it became the reason of the default coverage. So is `--coverage` with `--no-hook`.
+  - The engine's `next(…)` takes no `coverageGiven`.
+- The default coverage reads the counted files changed since the last candidate reviewed, and an empty list as nothing changed. A candidate that only takes in origin/main is rechecked targeted, where it was rechecked full as "unknown".
+- The PR's Local review:
+  - counts the rounds of fixes as the checklist does;
+  - lists the design review's findings after the code review's, with what became of each;
+  - lists the reasons that passed the candidate's gates, as the run's record words them, for a candidate the developer directed, which no reviewer reads, too.
+- The reviewer's handoff says when a branch deletes another PR's `Changes/` file, besides when it adds none.
+- Every checkout's git hooks run the main checkout's tool, as its agents' hook does. A project's branch whose own tool doesn't build can still commit and push, and a branch that bumps the pin is guarded by main's version until it merges.
+- Five branches of dev-flow's own checkout go:
+  - install's Apple set and doctor's idle warning follow the config alone;
+  - merged.sh reads a release from the merge in every checkout;
+  - suites.sh runs `Scripts/Tool/Tests`, or nothing, and no longer falls back to the root's package;
+  - `wt.sh new` runs install in dev-flow's worktrees too.
+- In dev-flow's checkout, install writes `.github/pull_request_template.md` and `.dev/.gitignore` too, and publish.sh checks a body against the checkout's copy alone.
+- The engine no longer counts `Skills/` and `Docs/development-process.md` itself: dev-flow's `size.counted` names them. A project with a `Skills/` folder of its own stops counting it unless its `size.counted` names it.
+- run-review's skill drops its line for dev-flow's own checkout, whose findings its general rule sends to the same folder.
+- writing-tickets says a review ticket is done once the developer approves its fix tickets.
+- dev-flow's own config drops `ui.detect`, so a change to its flow page is a plain `--no-ui` candidate.
+- The verify-ui step is gone:
+  - no stage runs it, and `task.sh candidate` takes the captures kept with `evidence.sh add`;
+  - doctor asks no config for it;
+  - the engine's `recordCandidate` takes no `step`;
+  - a config that still has `steps.verify-ui` keeps working, since the flow reads it no more.
+- Migration:
+  - Before the bump:
+    - a task at S3 on a design review an earlier version recorded completes S3;
+    - a task blocked at S7's round cap, or at a stage blocked by hand, sets that stage active once the developer decides, with `task.sh stage <id> active`.
+  - After it:
+    - delete `steps.verify-ui` from `.dev/config.json`, as tidying, and any `Scripts/verify-ui.sh`, which nothing runs;
+    - a project whose own `Skills/` folder should count adds it to `size.counted`.
+  - The bump's install rewrites the git hooks.
+
+## History
+
+- **2026-11-16**: dev-flow's own `ui.detect` goes ("Drop it"), against the decision of 2026-11-06, so a change to the flow page is a plain `--no-ui` candidate. The reviewer reads the page's HTML in the diff, and the pages rule already has each change update the page.
+- **2026-11-16**: the verify-ui step goes ("Remove it"). No project gave one, and every config carried its skip.
+- **2026-11-16**: the special-cases review's nine merges and removals land as one ticket ("One ticket, ~200"), over two tickets that would each have sat under the 150-line floor. Every checkout's git hooks run the main checkout's tool, extending the 2026-11-13 decision for dev-flow's own, as 149 did for the agents' hook.

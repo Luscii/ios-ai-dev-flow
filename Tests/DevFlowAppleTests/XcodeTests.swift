@@ -458,7 +458,7 @@ struct PRSizeTests {
   @Test(arguments: [
     "Kit/Sources/Kit/New.swift", "Scripts/new.sh", "Scripts/hooks/pre-commit", "Scripts/kit-dependencies.txt",
     ".swiftlint.yml", "mise.toml", "App/Info.plist", "Kit/Sources/Kit/Resources/prompt-v1.txt", "AGENTS.md",
-    "Docs/development-process.md", ".agents/skills/new-skill/SKILL.md", ".claude/skills/new-skill",
+    ".agents/skills/new-skill/SKILL.md", ".claude/skills/new-skill",
     ".github/pull_request_template.md", "ModelKit/Sources/ModelKit/Models/Schema/Schema_1_4_0.swift",
     ".dev/config.json", ".dev/kit-dependencies.txt",
   ])
@@ -476,7 +476,7 @@ struct PRSizeTests {
     "Kit/Sources/Kit/Resources/de.lproj/Localizable.strings",
     "Kit/Sources/Kit/Resources/de.lproj/Localizable.stringsdict",
     "Kit/Sources/Kit/Resources/Colors.xcassets/Contents.json", "Docs/AppStore/en.txt", "notes.md",
-    "Docs/CloudKitSync.md",
+    "Docs/CloudKitSync.md", "Docs/development-process.md", "Skills/process/new-skill/SKILL.md",
   ])
   func `s, demo fixtures, generated files, snapshots, localizations, docs, and assets don't count`(path: String) {
     #expect(CountedFiles.isCounted(path, project: summit) == false)

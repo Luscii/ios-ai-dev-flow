@@ -239,7 +239,7 @@ public enum PublishCommand {
     // what never goes on a PR. The Flags rule reads the flags the task's config names, as the gates read theirs
     let flags = try flagChanges(ctx, config: state.config, commit: commit)
     let facts = PublishLint.Facts(
-      size: size, ticket: state.ticket.map { $0.isEmpty ? "" : noteName($0) },
+      size: size, ticket: state.ticket.map { $0.isEmpty ? "" : noteName($0) } ?? "",
       schema: state.classifiedRisks.contains("schema"), flags: flags,
     )
     try refuse(
@@ -409,7 +409,6 @@ public enum PublishCommand {
         (text.hasSuffix(".") ? String(text.dropLast()) : text) + "."
       }
     }
-    let rounds = max(state.json["reviewed"].elements.count - 1, 0)
     // The reviewer that ran the review: a later switch of the session leaves it as it was
     let who = state.review(review["id"].int ?? 0)["reviewer"]
     let short = { (value: JSON) in String((value.string ?? "").prefix(7)) }
@@ -455,6 +454,13 @@ public enum PublishCommand {
       lines.append("**Started without the agents' hook**, which saw no start of the task: \(sentence(none))")
       lines.append("")
     }
+    // The reasons that passed the candidate's gates, as the run's record gives them, a directed candidate's too,
+    // which no reviewer reads
+    let escapes = state.lastEscapes
+    if escapes.isEmpty == false {
+      lines += ["**Escapes**, the reasons the candidate's gates passed on:", ""] + escapes.map { "- \(sentence($0))" }
+      lines.append("")
+    }
     if directed != .null {
       lines.append(
         "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: \(sentence(directed["reason"].string ?? ""))"
@@ -487,26 +493,32 @@ public enum PublishCommand {
         ? (answer["ui"]["summary"].string ?? "") : (reviewedCandidate["ui"]["reason"].string ?? "")
       lines.append("- UI/UX: \(outcome("ui")). \(sentence(ui))")
     }
-    lines.append("")
-    lines.append("**Findings**, after \(rounds) round\(rounds == 1 ? "" : "s") of fixes:")
-    lines.append("")
-    let findings = state.json["findings"].elements
-    if findings.isEmpty {
-      lines.append("None.")
-    }
-    for finding in findings {
-      var line =
-        "- \(finding["id"].string ?? "") \(finding["severity"].string ?? ""), \(finding["part"].string == "ui" ? "UI/UX" : "code"), `\(finding["location"].string ?? "")`: \(sentence(finding["evidence"].string ?? "")) "
-      if finding["status"].string == "fixed" {
-        line += "Fixed: \(sentence(finding["notes"].elements.last?["note"].string ?? ""))"
-      } else if finding["decision"]["kind"].string == "accept" {
-        line += "Risk accepted by the developer: \(sentence(finding["decision"]["reason"].string ?? ""))"
-      } else if finding["decision"]["kind"].string == "reject" {
-        line += "Rejected by the developer: \(sentence(finding["decision"]["reason"].string ?? ""))"
-      } else {
-        line += "Deferred: \(finding["remedy"].string ?? "")"
+    // The code review's findings, and the design review's after them, each after its rounds as the checklist counts
+    // them, and with what became of each
+    let lists = [
+      ("Findings", state.json["findings"].elements, state.rounds, "fixes"),
+      ("Design findings", state.json["designFindings"].elements, state.designRounds, "revisions"),
+    ]
+    for (title, findings, rounds, of) in lists where title == "Findings" || findings.isEmpty == false {
+      lines += ["", "**\(title)**, after \(rounds) round\(rounds == 1 ? "" : "s") of \(of):", ""]
+      if findings.isEmpty {
+        lines.append("None.")
       }
-      lines.append(line)
+      for finding in findings {
+        let part = ["ui": "UI/UX", "design": "design"][finding["part"].string ?? ""] ?? "code"
+        var line =
+          "- \(finding["id"].string ?? "") \(finding["severity"].string ?? ""), \(part), `\(finding["location"].string ?? "")`: \(sentence(finding["evidence"].string ?? "")) "
+        if finding["status"].string == "fixed" {
+          line += "Fixed: \(sentence(finding["notes"].elements.last?["note"].string ?? ""))"
+        } else if finding["decision"]["kind"].string == "accept" {
+          line += "Risk accepted by the developer: \(sentence(finding["decision"]["reason"].string ?? ""))"
+        } else if finding["decision"]["kind"].string == "reject" {
+          line += "Rejected by the developer: \(sentence(finding["decision"]["reason"].string ?? ""))"
+        } else {
+          line += "Deferred: \(finding["remedy"].string ?? "")"
+        }
+        lines.append(line)
+      }
     }
     if images.isEmpty == false {
       lines += ["", "**Screenshots** of candidate \(candidate["id"].int ?? 0):", ""]

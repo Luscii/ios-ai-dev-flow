@@ -121,7 +121,7 @@ extension TaskState {
   /// What the task's record shows went wrong, or passed a gate by a reason, each with its time: the checks that
   /// didn't pass, the review runs that didn't answer, the steps that failed, the returns to S4 that fixed no finding,
   /// and every reason given to pass a gate. Read from the record as it is, so nothing is kept twice
-  internal var anomalies: [(at: String, what: String)] {
+  var anomalies: [(at: String, what: String)] {
     var found = [(at: String, what: String)]()
     func add(_ at: JSON, _ what: String) {
       found.append((at.string ?? "", what))
@@ -146,11 +146,10 @@ extension TaskState {
     }
     for event in json["events"].elements {
       let reason = event["reason"].string ?? ""
-      let unchanged = event["unchanged"].elements.compactMap(\.string)
       if event["event"] == "back", event["stage"] == "S4", event["fixing"].elements.isEmpty {
         add(event["at"], "Back to S4\(event["by"] == "developer" ? ", as the developer asked" : ""): \(reason)")
-      } else if event["event"] == "classify", unchanged.isEmpty == false {
-        add(event["at"], "Classified with --logic-unchanged \(unchanged.joined(separator: ", ")): \(reason)")
+      } else if event["event"] == "classify", let escape = Self.escapes(ofClassification: event).first {
+        add(event["at"], escape)
       } else if event["event"] == "ticket-stop" {
         add(
           event["at"],
@@ -170,25 +169,11 @@ extension TaskState {
     }
     // Each of S4's escapes once: the flow's own return to S4 completes it again with the reason that still covers it
     for result in (try? stage("S4")).map({ $0["history"].elements + [$0] }) ?? [] {
-      var escapes = [String]()
-      if let none = result["tests"]["none"].string {
-        let sources = result["tests"]["sources"].elements.compactMap(\.string).joined(separator: ", ")
-        escapes.append("S4 completed with --no-tests for \(sources): \(none)")
-      }
-      if let shared = result["sharedPR"]["reason"].string {
-        let paths = result["sharedPR"]["paths"].elements.compactMap(\.string).joined(separator: ", ")
-        escapes.append("S4 completed with --shared-pr for \(paths): \(shared)")
-      }
-      for escape in escapes where found.contains(where: { $0.what == escape }) == false {
+      for escape in Self.escapes(ofS4: result) where found.contains(where: { $0.what == escape }) == false {
         add(result["at"], escape)
       }
     }
-    // S3 completed over its review's Medium findings, and S7 skipped, each on a reason
-    for result in (try? stage("S3")).map({ $0["history"].elements + [$0] }) ?? []
-    where result["status"] == "completed" && (result["review"]["medium"].int ?? 0) > 0 {
-      let review = "review \(result["review"]["id"].int ?? 0)'s Medium findings"
-      add(result["at"], "S3 completed over \(review) with --reason: \(result["reason"].string ?? "")")
-    }
+    // S7 skipped, on the developer's reason
     for result in (try? stage("S7")).map({ $0["history"].elements + [$0] }) ?? [] where result["status"] == "skipped" {
       add(result["at"], "S7 skipped: \(result["reason"].string ?? "")")
     }
@@ -202,23 +187,64 @@ extension TaskState {
       )
     }
     for candidate in json["candidates"].elements {
-      let id = candidate["id"].int ?? 0
-      let ui = candidate["ui"]
-      if let what = ui["override"].string {
-        add(candidate["at"], "Candidate \(id) passed ui.detect with --no-ui-reason: \(what)")
-      }
-      if let why = ui["previews"]["reason"].string {
-        let uncovered = ui["previews"]["uncovered"].elements.compactMap(\.string).joined(separator: ", ")
-        add(candidate["at"], "Candidate \(id) passed with --no-preview for \(uncovered): \(why)")
-      }
-      if let why = candidate["changelog"]["reason"].string {
-        add(candidate["at"], "Candidate \(id) passed with --no-changelog-reason: \(why)")
-      }
-      if let why = candidate["pages"]["reason"].string {
-        add(candidate["at"], "Candidate \(id) passed with --no-pages-reason: \(why)")
+      for escape in Self.escapes(ofCandidate: candidate) {
+        add(candidate["at"], escape)
       }
     }
     return found
+  }
+
+  /// The reasons that passed the gates behind the last candidate, the classification's, its S4 completion's and its
+  /// own, as the run's record words them, for the PR's report, which shows them for a candidate no reviewer read too
+  public var lastEscapes: [String] {
+    Self.escapes(ofClassification: json["classification"]) + ((try? stage("S4")).map(Self.escapes(ofS4:)) ?? [])
+      + Self.escapes(ofCandidate: lastCandidate)
+  }
+
+  /// The reason a classification passed S4's risk gate with: the risks whose paths the changes touch with their logic
+  /// unchanged
+  static func escapes(ofClassification classification: JSON) -> [String] {
+    let unchanged = classification["unchanged"].elements.compactMap(\.string)
+    return unchanged.isEmpty
+      ? []
+      : [
+        "Classified with --logic-unchanged \(unchanged.joined(separator: ", ")): \(classification["reason"].string ?? "")"
+      ]
+  }
+
+  /// The reasons an S4 completion passed its gates with
+  static func escapes(ofS4 result: JSON) -> [String] {
+    var escapes: [String] = []
+    if let none = result["tests"]["none"].string {
+      let sources = result["tests"]["sources"].elements.compactMap(\.string).joined(separator: ", ")
+      escapes.append("S4 completed with --no-tests for \(sources): \(none)")
+    }
+    if let shared = result["sharedPR"]["reason"].string {
+      let paths = result["sharedPR"]["paths"].elements.compactMap(\.string).joined(separator: ", ")
+      escapes.append("S4 completed with --shared-pr for \(paths): \(shared)")
+    }
+    return escapes
+  }
+
+  /// The reasons a candidate passed its gates with
+  static func escapes(ofCandidate candidate: JSON) -> [String] {
+    let id = candidate["id"].int ?? 0
+    let ui = candidate["ui"]
+    var escapes: [String] = []
+    if let what = ui["override"].string {
+      escapes.append("Candidate \(id) passed ui.detect with --no-ui-reason: \(what)")
+    }
+    if let why = ui["previews"]["reason"].string {
+      let uncovered = ui["previews"]["uncovered"].elements.compactMap(\.string).joined(separator: ", ")
+      escapes.append("Candidate \(id) passed with --no-preview for \(uncovered): \(why)")
+    }
+    if let why = candidate["changelog"]["reason"].string {
+      escapes.append("Candidate \(id) passed with --no-changelog-reason: \(why)")
+    }
+    if let why = candidate["pages"]["reason"].string {
+      escapes.append("Candidate \(id) passed with --no-pages-reason: \(why)")
+    }
+    return escapes
   }
 
   /// A run's status, with its reason when it gives one

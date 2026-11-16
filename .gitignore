@@ -3,15 +3,6 @@
 .swiftpm/
 Package.resolved
 
-# The flow's runtime state in this checkout, which the tool keeps under .dev/
-.dev/tasks/
-.dev/review/
-# The steps approved.sh ran on the developer's yes outside a task
-.dev/approved.log
-
-# This clone's vault, DEV_FLOW_VAULT=<the folder of dev-flow's notes>, which every worktree reads here
-.dev/.env
-
 # Worktrees
 .worktrees/
 

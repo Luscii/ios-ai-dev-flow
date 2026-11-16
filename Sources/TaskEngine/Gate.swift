@@ -15,7 +15,7 @@ extension TaskState {
   /// takes. S10's completion, the merge merged.sh checks, is exempt. A release's stages go in order too, and its
   /// validation, S11, is never skipped.
   public func gate(
-    _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
+    _ id: String, _ status: String, reason _: String, designSha: String, detected: [String], head: String,
     material: [String], tree: String = "", untested: [String] = [], noTests: String = "", changed: [String] = [],
     sharedPR: String = "",
   ) throws {
@@ -72,23 +72,14 @@ extension TaskState {
         try currentDesign(sha: designSha)
         let verdict = designVerdict
         let review = verdict.review
-        let decided = review["findings"].bool == true
-        if review == .null || verdict.blocked || review["outcome"] == "needs-input"
-          || decided == false && review["outcome"] != "accepted"
-        {
+        if review == .null || verdict.blocked || review["outcome"] == "needs-input" {
           throw TaskError(
             "No architecture review accepted design v\(design["version"].int ?? 0). Have it reviewed: review.sh architecture"
           )
         }
-        if decided, verdict.medium > 0 {
+        if verdict.medium > 0 {
           throw TaskError(
             "Review \(review["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <what the developer decided>"
-          )
-        }
-        // A review an earlier version recorded has no findings to decide, so its Medium ones take the reason
-        if decided == false, verdict.medium > 0, reason.isEmpty {
-          throw TaskError(
-            "Review \(review["id"].int ?? 0) has Medium findings. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision: task.sh stage S3 completed --reason <what the developer decided>"
           )
         }
       }
@@ -189,7 +180,7 @@ extension TaskState {
         )
       } else if (review["questions"].int ?? 0) > 0 {
         throw TaskError(
-          "Review \(review["id"].int ?? 0) asks the developer questions. Once answered, record their answer, and flow.sh has it rechecked: task.sh answer \(review["id"].int ?? 0) --reason <what the developer answered>"
+          "Review \(review["id"].int ?? 0)'s questions are answered, and its recheck reads the answer before S7 completes: run flow.sh, which has it rechecked"
         )
       } else if blocking.isEmpty == false {
         throw TaskError(

@@ -67,9 +67,6 @@
         "command": "./Scripts/test.sh"
       }
     ],
-    "verify-ui": {
-      "skip": "The session verifies the UI through the validate-ui skill and keeps its captures with evidence.sh; a verify-ui.sh that captures on its own replaces this"
-    },
     "idle": "./Scripts/simulators.sh shutdown",
     "after-merge": "./Scripts/clean-derived.sh",
     "validate-release": {

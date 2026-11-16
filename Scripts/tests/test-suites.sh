@@ -1,7 +1,7 @@
 #!/bin/bash
 # Regression tests for suites.sh's choice of the Swift tests it runs: the project's Scripts/Tool when it has
-# tests, none for a thin package without them, the package at the root without a Scripts/Tool, and none in the
-# dev-flow repository, whose test check runs them, where its bash suites run four at a time
+# tests, and none otherwise, as for a thin package without them or in the dev-flow repository, whose test check runs
+# them, where its bash suites run four at a time
 #
 # Usage: ./Scripts/tests/test-suites.sh
 
@@ -62,7 +62,7 @@ echo "// the manifest" > "$REPO/Scripts/Tool/Package.swift"
 output="$(suites)"
 status=$?
 expect "A Scripts/Tool with no tests runs none" test "$status" -eq 0 -a ! -e "$TMP/calls.log" \
-  -a -n "$(grep -F "The tool has no tests of its own" <<< "$output")" -a -n "$(grep -F "Every suite passed" <<< "$output")"
+  -a -n "$(grep -F "No Swift tests in Scripts/Tool/Tests to run" <<< "$output")" -a -n "$(grep -F "Every suite passed" <<< "$output")"
 
 # The tool's tests, when it has them
 mkdir -p "$REPO/Scripts/Tool/Tests/ToolTests"
@@ -72,12 +72,12 @@ expect "A Scripts/Tool with tests runs them there" test "$status" -eq 0 \
   -a "$(cat "$TMP/calls.log")" = "swift test --package-path $REPO/Scripts/Tool" \
   -a -n "$(grep -F "The tool's tests passed" <<< "$output")"
 
-# No Scripts/Tool: the package at the root has the tests
-rm -rf "$REPO/Scripts/Tool"
+# No Scripts/Tool: no Swift tests, as in dev-flow's checkout, whose package's are its test check's
+rm -rf "$REPO/Scripts/Tool" "$TMP/calls.log"
 output="$(suites)"
 status=$?
-expect "Without a Scripts/Tool, the package at the root is tested" test "$status" -eq 0 \
-  -a "$(cat "$TMP/calls.log")" = "swift test --package-path $REPO"
+expect "Without a Scripts/Tool, no Swift tests run" test "$status" -eq 0 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "No Swift tests in Scripts/Tool/Tests to run" <<< "$output")"
 
 # The dev-flow repository itself, told by its Sources/DevFlow/Tool.swift: its test check runs the package's Swift
 # tests, so suites.sh doesn't, and its bash suites run four at a time, the largest first, each to its own log,
@@ -109,7 +109,7 @@ done
 output="$(DEV_FLOW_CHECK=suites suites)"
 status=$?
 expect "In the dev-flow repository, four suites run at once, the largest first, reported in their order, and no Swift tests" \
-  test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F "The Swift tests are the test check's, swift test" <<< "$output")" \
+  test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F "No Swift tests in Scripts/Tool/Tests to run" <<< "$output")" \
   -a "$(grep -oE "test-[a-e] (passed|failed)|suite c's log|ran alone|before the largest" <<< "$output")" = "$(printf "test-a passed\ntest-b passed\nsuite c's log\ntest-c failed\ntest-d passed\ntest-e passed")" \
   -a -n "$(grep -F "Script tests failed: test-c" <<< "$output")"
 

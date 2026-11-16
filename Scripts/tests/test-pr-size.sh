@@ -102,7 +102,8 @@ ln -s ../../.agents/skills/new-skill .claude/skills/new-skill
 lines 2 > .github/pull_request_template.md
 lines 11 > Skills/process/new-skill/SKILL.md
 lines 900 > Docs/CloudKitSync.md
-check "scripts, build and tool config, prompts, and the development process, the framework's skills included, count" 0 69 ./Scripts/pr-size.sh
+check "scripts, build and tool config, prompts, and the development process count, but neither the process doc nor a Skills/ folder a project's config doesn't name" \
+  0 50 ./Scripts/pr-size.sh
 
 # A config without the size patterns: no app's layout is a rule, and 2.2.0's frozenSnapshots is read no more
 new_repo
@@ -125,6 +126,16 @@ mkdir -p Templates/Tool/Tests/ToolTests
 lines 12 > Templates/AGENTS.md
 lines 40 > Templates/Tool/Tests/ToolTests/ToolTests.swift
 check "A template size.counted names counts whatever its kind, and a test under it doesn't" 0 12 ./Scripts/pr-size.sh
+
+# dev-flow's own size.counted names its process doc and its generic skills, which the engine leaves to the config
+new_repo
+jq '.size.counted = "^(Templates|Skills)/|^Docs/development-process\\.md$"' .dev/config.json > .dev/next.json \
+  && mv .dev/next.json .dev/config.json
+commit_all "Count the process" && git update-ref refs/remotes/origin/main HEAD
+mkdir -p Docs Skills/process/new-skill
+lines 8 > Docs/development-process.md
+lines 11 > Skills/process/new-skill/SKILL.md
+check "dev-flow's size.counted counts its process doc and its generic skills" 0 19 ./Scripts/pr-size.sh
 
 # An entry of size.uncounted that's a pattern leaves out every path it matches, such as any Kit's copy of one
 # template, beside the prefixes, which still leave out what they start

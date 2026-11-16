@@ -147,7 +147,7 @@ extension TaskState {
   /// Sets a stage's status, one active at a time, through its gate. S4's completion takes the Swift files outside
   /// tests that changed with no test (`untested`), and the session's reason for no test (`noTests`), recorded on S4,
   /// and the paths changed (`changed`), with the session's reason for those a risk's own PR may not touch
-  /// (`sharedPR`). A blocked stage set active, or S3 completed with the developer's decision, ends the wait on them.
+  /// (`sharedPR`). S7 skipped on the developer's decision ends the wait on them, as their answer's lift does.
   /// S4's completion records the worktree's tree (`tree`), which S5's completion and the candidate compare with theirs.
   public mutating func setStage(
     _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
@@ -156,18 +156,18 @@ extension TaskState {
   ) throws {
     let stamp = JSON.string(now)
     let i = try position(id)
-    let unblocked = status == "active" && stages[i]["status"].string == "blocked"
     let other = stages.first { $0["status"].string == "active" && $0["id"].string != id }?["id"].string
     if stages[(i + 1)...].contains(where: { $0["status"].string != "pending" }) {
       throw TaskError("Later stages have results. Return to \(id) with: task.sh back \(id) --reason <why>")
     }
     if status == "active", let other {
       throw TaskError(
-        "\(other) is still active. Complete, skip, or block it first: \(isTicket ? "flow.sh names its step" : "task.sh stage \(other) completed --release <version>")"
+        "\(other) is still active. Complete or skip it first: \(isTicket ? "flow.sh names its step" : "task.sh stage \(other) completed --release <version>")"
       )
     }
-    // A review's questions keep their stage blocked until the developer's answer is recorded, which lifts it
-    if unblocked, let review = stages[i]["asks"]["review"].int {
+    // A review's questions keep their stage blocked until the developer's answer is recorded, which lifts it: no other
+    // status is set over them
+    if status != "blocked", let review = stages[i]["asks"]["review"].int {
       throw TaskError(
         "\(id) is blocked: \(stages[i]["reason"].string ?? ""). Record the developer's answer, which sets \(id) active again: task.sh answer \(review) --reason <what the developer answered>"
       )
@@ -201,10 +201,6 @@ extension TaskState {
       if status != "blocked", stage["asks"] != .null {
         stage["asks"] = .null
       }
-      // The round cap's block, which decide lifts, ends with any other status set
-      if stage["capped"] != .null {
-        stage["capped"] = .null
-      }
       // The tree S4's rules read, which S5 and the candidate hold every later commit to
       if id == "S4", status == "completed" {
         stage["tree"] = .string(tree)
@@ -233,7 +229,7 @@ extension TaskState {
       update(stage: i) { $0["by"] = worker }
     }
     record(event: ["event": "stage", "stage": .string(id), "status": .string(status), "reason": stages[i]["reason"]])
-    if unblocked || (id == "S3" && status == "completed" && reason.isEmpty == false) {
+    if id == "S7", status == "skipped" {
       answered()
     }
   }
@@ -570,7 +566,7 @@ extension TaskState {
   /// (`dropped`), for the reviewer
   public mutating func recordCandidate(
     id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
-    reason: String, step: JSON = .null, detected: [String] = [], override: String = "", previewed: [String] = [],
+    reason: String, detected: [String] = [], override: String = "", previewed: [String] = [],
     noPreview: String = "", dropped: [JSON] = [],
   ) throws {
     let stamp = JSON.string(now)
@@ -597,7 +593,7 @@ extension TaskState {
     let i = try position("S6")
     var ui: JSON =
       noUI
-      ? ["applies": false, "reason": .string(reason)] : ["applies": true, "captures": .array(captures), "step": step]
+      ? ["applies": false, "reason": .string(reason)] : ["applies": true, "captures": .array(captures)]
     if noUI, detected.isEmpty == false {
       ui["detected"] = .array(detected.map { .string($0) })
       ui["override"] = .string(override)
@@ -627,8 +623,8 @@ extension TaskState {
     json["directed"] = .null
   }
 
-  /// The candidate's gates that don't read its captures, which task.sh candidate passes before the verify-ui step
-  /// takes any: S6 active, the tree S4 completed on, and every check passed on the commit
+  /// The candidate's gates that don't read its captures, which task.sh candidate passes before it writes any of the
+  /// candidate's files: S6 active, the tree S4 completed on, and every check passed on the commit
   public func requireCandidate(commit: String, tree: String) throws {
     guard isTicket, stageStatus("S6") == "active" else {
       let next =
@@ -649,12 +645,12 @@ extension TaskState {
   /// (`changelog`), the reason a framework checkout's gate passed it with, for the reviewer
   public mutating func recordCandidate(
     id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
-    reason: String, step: JSON = .null, detected: [String] = [], override: String = "", previewed: [String] = [],
+    reason: String, detected: [String] = [], override: String = "", previewed: [String] = [],
     noPreview: String = "", dropped: [JSON] = [], changelog: String,
   ) throws {
     try recordCandidate(
       id: id, commit: commit, base: base, tree: tree, diff: diff, diffSha: diffSha, captures: captures, noUI: noUI,
-      reason: reason, step: step, detected: detected, override: override, previewed: previewed, noPreview: noPreview,
+      reason: reason, detected: detected, override: override, previewed: previewed, noPreview: noPreview,
       dropped: dropped,
     )
     if changelog.isEmpty == false {
@@ -689,7 +685,6 @@ extension TaskState {
   /// Records a code review's answer on S7, with its findings. Each keeps its id across rechecks, which say
   /// whether it's fixed or remains.
   public mutating func reviewed(reviewID: Int, run: Int, answer: JSON) throws {
-    let stamp = JSON.string(now)
     let candidate = lastCandidate
     // An answer is review.sh's own run of this code review, still running, on the last candidate: no other is
     // recorded
@@ -744,12 +739,6 @@ extension TaskState {
     let handedOff = self.review(reviewID)["runs"].elements.first { $0["run"].int == run }?["ticket"] ?? .null
     if handedOff != .null, handedOff == json["ticketPending"]["revision"] {
       json["ticketPending"] = .null
-    }
-    if capped {
-      let reason =
-        "Review \(reviewID) still finds \(Self.ids(needsAction)) to act on after \(rounds) rounds of fixes, the most without the developer"
-      update(stage: s7) { $0.merge(["status": "blocked", "at": stamp, "reason": .string(reason), "capped": true]) }
-      record(event: ["event": "stage", "stage": "S7", "status": "blocked", "reason": .string(reason)])
     }
     record(event: [
       "event": "reviewed", "review": .int(reviewID), "run": .int(run), "candidate": candidateID,
@@ -903,8 +892,7 @@ extension TaskState {
   // MARK: decide
 
   /// Records what the developer decided: a finding's risk accepted, rejected as wrong, or the ticket extended to fix
-  /// it, or a round past the two allowed, of fixes at S7 or of the design's revisions at S3. Once nothing is over the
-  /// round cap, its block lifts, setting S7 active again
+  /// it, or a round past the two allowed, of fixes at S7 or of the design's revisions at S3
   public mutating func decide(_ id: String, kind: String, reason: String) throws {
     let stamp = JSON.string(now)
     if kind == "round" {
@@ -954,21 +942,19 @@ extension TaskState {
       )
     }
     record(event: ["event": "decide", "finding": .string(id), "kind": .string(kind), "reason": .string(reason)])
-    if let s7 = try? position("S7"), stages[s7]["capped"] == true, capped == false {
-      let worker = by(stage: stages[s7])
-      update(stage: s7) { $0.merge(["status": "active", "reason": .null, "capped": .null, "by": worker, "at": stamp]) }
-      record(event: ["event": "stage", "stage": "S7", "status": "active", "reason": .null])
-    }
     answered()
   }
 
   // MARK: answer
 
-  /// Marks the stage a review's questions blocked as waiting on the developer's answer to them, which only
-  /// `answer` lifts
+  /// Blocks the stage on a review's questions, waiting on the developer's answer to them, which only `answer` lifts:
+  /// the block and its questions in one write, so no block is left without them. A stage is blocked only this way
   public mutating func ask(stage id: String, review reviewID: Int, questions: String) throws {
-    let i = try position(id)
-    update(stage: i) { $0["asks"] = ["review": .int(reviewID), "questions": .string(questions)] }
+    try setStage(
+      id, "blocked", reason: "Review \(reviewID) asks the developer: \(questions)", designSha: "", detected: [],
+      head: "", material: [],
+    )
+    update(stage: try position(id)) { $0["asks"] = ["review": .int(reviewID), "questions": .string(questions)] }
   }
 
   /// Records the developer's answer to a review's questions as theirs, which every later review's handoff lists,
@@ -987,29 +973,6 @@ extension TaskState {
     record(event: ["event": "answer", "review": .int(reviewID), "stage": .string(id), "reason": .string(reason)])
     answered()
     return id
-  }
-
-  // MARK: rootcause
-
-  /// Records the root cause of a finding that survived two fixes
-  public mutating func rootCause(_ id: String, reason: String) throws {
-    let stamp = JSON.string(now)
-    guard openFindings.contains(where: { $0["id"].string == id }) else {
-      throw TaskError("No finding \(id) is open: task.sh status lists the findings")
-    }
-
-    json["findings"] = .array(
-      json["findings"].elements.map { finding in
-        guard finding["id"].string == id else {
-          return finding
-        }
-
-        var finding = finding
-        finding["rootCauses"].append(["attempts": finding["attempts"], "reason": .string(reason), "at": stamp])
-        return finding
-      }
-    )
-    record(event: ["event": "rootcause", "finding": .string(id), "reason": .string(reason)])
   }
 
   // MARK: switch

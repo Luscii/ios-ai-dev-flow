@@ -2,9 +2,9 @@
 import Foundation
 import Testing
 
-/// suites: every bash suite in Scripts/tests, then the tool's Swift tests, each failure named
+/// suites: every bash suite in Scripts/tests, then the tool's Swift tests in Scripts/Tool, each failure named
 struct SuitesTests {
-  @Test func `every suite runs, and the failing ones are named`() throws {
+  @Test func `every suite runs, and the failing ones are named, with no Swift tests outside Scripts/Tool`() throws {
     let fixture = Fixture()
     fixture.write("Scripts/tests/test-first.sh", "#!/bin/bash\necho first\n")
     fixture.write("Scripts/tests/test-second.sh", "#!/bin/bash\necho second >&2\nexit 1\n")
@@ -13,7 +13,7 @@ struct SuitesTests {
     #expect(throws: Failure.self) {
       try SuitesCommand.runAll(fixture.context)
     }
-    #expect(fixture.calls == ["swift test --package-path \(fixture.root)"])
+    #expect(fixture.calls == [])
   }
 
   @Test func `in the framework's own checkout, an engine that doesn't build stops the run before any suite`() throws {

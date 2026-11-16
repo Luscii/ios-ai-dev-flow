@@ -63,16 +63,12 @@ public enum SuitesCommand {
         failed.append(name)
       }
     }
-    // The tool's own tests, Swift Testing in the project's Scripts/Tool. The framework's own package's are its test
-    // check's, so they run once. A thin package with no tests, as the template starts, has nothing to run
+    // The tool's own tests, Swift Testing in the project's Scripts/Tool. A thin package with no tests, as the
+    // template starts, has none to run, nor has dev-flow's checkout, whose package's tests are its test check's
     let tool = "\(ctx.scripts)/Tool"
-    if ctx.isFramework {
-      Log.info("The Swift tests are the test check's, swift test")
-    } else if ctx.fileExists("\(tool)/Package.swift"), ctx.directoryExists("\(tool)/Tests") == false {
-      Log.info("The tool has no tests of its own")
-    } else if logged(
-      ["swift", "test", "--package-path", ctx.directoryExists("\(tool)/Tests") ? tool : ctx.root], ctx, to: log,
-    ) == 0 {
+    if ctx.directoryExists("\(tool)/Tests") == false {
+      Log.info("No Swift tests in Scripts/Tool/Tests to run")
+    } else if logged(["swift", "test", "--package-path", tool], ctx, to: log) == 0 {
       Log.success("The tool's tests passed")
     } else {
       let lines = ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n")

@@ -38,11 +38,8 @@ public enum CountedFiles {
     if path.hasPrefix("Scripts/") || path.hasPrefix("\(Project.folder)/") {
       return true
     }
-    // The development process: the agents' guidance, skills, and settings, and the PR template. Skills/ is where
-    // the framework keeps the generic skills a project links into .agents/
-    if path == "AGENTS.md" || path == "Docs/development-process.md" || path.hasPrefix(".agents/")
-      || path.hasPrefix(".claude/") || path.hasPrefix(".github/") || path.hasPrefix("Skills/")
-    {
+    // The development process: the agents' guidance, skills, and settings, and the PR template
+    if path == "AGENTS.md" || path.hasPrefix(".agents/") || path.hasPrefix(".claude/") || path.hasPrefix(".github/") {
       return true
     }
     // What counts whatever its kind, the paths size.counted matches, such as the prompts a package ships with

@@ -15,9 +15,8 @@ enum Agents {
   static let adapters = ["claude", "codex"]
 
   /// Claude Code's and Codex's, for the claude and gpt families: the variable each one's shell sets, the review
-  /// command a task started before 2.1.0 keeps, since it saved none, the variable its shell gives its session's id
-  /// in, which the agents' hook gets as session_id, and the variable its shell gives the session's effort in, when it
-  /// gives one
+  /// command a start saves when the computer names none, the variable its shell gives its session's id in, which the
+  /// agents' hook gets as session_id, and the variable its shell gives the session's effort in, when it gives one
   static let builtIn: [String: (shell: String, review: String, session: String, effort: String?)] = [
     "claude": ("CLAUDECODE", "claude", "CLAUDE_CODE_SESSION_ID", "CLAUDE_EFFORT"),
     "gpt": ("CODEX_THREAD_ID", "codex", "CODEX_SESSION_ID", nil),

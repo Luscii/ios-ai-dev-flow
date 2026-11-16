@@ -233,9 +233,9 @@ check "pre-push lets a branch's deletion through" 0 - push origin --delete feat/
 git -C "$REPO" tag v1
 check "pre-push lets a tag through" 0 - push origin v1
 
-# In dev-flow's own checkout, as the stand-in is, with no Scripts/Tool/Package.swift, a worktree's hooks run the main
-# checkout's tool on the worktree, with DEV_FLOW_ROOT at its top, and never the worktree's own; a project's run its own.
-# Each tool says here which ran, and where
+# In every checkout, a worktree's hooks run the main checkout's tool on the worktree, with DEV_FLOW_ROOT at its top,
+# and never the worktree's own: dev-flow's, as the stand-in is, with no Scripts/Tool/Package.swift, and a project's,
+# with its own. Each tool says here which ran, and where
 mv "$REPO/Scripts/dev" "$REPO/Scripts/dev.bootstrap"
 printf '#!/bin/bash\necho "main checkout: $DEV_FLOW_ROOT $1" >> "%s/tools.log"\nexec "$(dirname "$0")/dev.bootstrap" "$@"\n' \
   "$TMP" > "$REPO/Scripts/dev"
@@ -253,8 +253,10 @@ WT="$(cd "$TMP/wt" && pwd -P)"
 check "both ran on the worktree, and the worktree's own tool didn't" 0 - test "$(cat "$TMP/tools.log")" \
   = "$(printf 'main checkout: %s pre-commit\nmain checkout: %s pre-push' "$WT" "$WT")"
 mkdir -p "$TMP/wt/Scripts/Tool" && touch "$TMP/wt/Scripts/Tool/Package.swift" && rm "$TMP/tools.log"
-git -C "$TMP/wt" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m x
-check "a project's hook runs its own pinned tool" 0 - test "$(cat "$TMP/tools.log")" = "worktree: pre-commit"
+check "a project's worktree, with a Scripts/Tool of its own, has its commit refused by the main checkout's tool too" 1 \
+  "A commit or merge on 'master' is blocked by the git hooks" \
+  git -C "$TMP/wt" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m x
+check "and never by its own" 0 - test "$(cat "$TMP/tools.log")" = "main checkout: $WT pre-commit"
 git -C "$REPO" worktree remove --force "$TMP/wt"
 git -C "$REPO" branch --quiet -D master
 mv "$REPO/Scripts/dev.bootstrap" "$REPO/Scripts/dev"

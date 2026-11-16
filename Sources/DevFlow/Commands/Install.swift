@@ -167,9 +167,8 @@ struct Setup {
     self.framework = framework
     version = try Framework.version(at: framework)
     isFramework = ctx.isFramework
-    // The Apple set: the block's Apple rules, and Xcode's MCP server for both agents, which the framework's own
-    // checkout never gets
-    let apple = isFramework == false && ctx.project.skills.contains("apple")
+    // The Apple set: the block's Apple rules, and Xcode's MCP server for both agents
+    let apple = ctx.project.skills.contains("apple")
     let read = { (file: String) throws -> String in
       guard let content = try? String(contentsOfFile: "\(framework)/\(file)", encoding: .utf8) else {
         throw Failure("The framework at \(framework) has no \(file)")
@@ -182,12 +181,12 @@ struct Setup {
     let unshimmed = ["deploy", "pre-commit", "pre-push", "pre-tool-use"] + (isFramework ? [] : ["changes"])
     let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
     // The framework's own checkout has its sources in their place: the bootstrap, the git hooks and the doc
-    var items: [Item] =
-      try isFramework
+    var items: [Item] = [.file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\napproved.log\n")]
+    try items +=
+      isFramework
       ? []
       : [
         .link(".dev/framework", target: framework),
-        .file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\napproved.log\n"),
         .file("Scripts/dev", content: read("Scripts/dev"), executable: true),
         .file("Scripts/hooks/pre-commit", content: read("Scripts/hooks/pre-commit"), executable: true),
         .file("Scripts/hooks/pre-push", content: read("Scripts/hooks/pre-push"), executable: true),
@@ -217,11 +216,9 @@ struct Setup {
       }
     }
     if isFramework == false {
-      try items += [
-        .link("Docs/development-process.md", target: "../.dev/framework/Docs/development-process.md"),
-        .file(".github/pull_request_template.md", content: read("Templates/pull_request_template.md")),
-      ]
+      items.append(.link("Docs/development-process.md", target: "../.dev/framework/Docs/development-process.md"))
     }
+    try items.append(.file(".github/pull_request_template.md", content: read("Templates/pull_request_template.md")))
     self.items = items
     let servers = apple ? try read("Templates/mcp-apple.json") : "{}"
     mcpServers = try JSONDecoder().decode(JSON.self, from: Data(servers.utf8))["mcpServers"].fields
@@ -988,9 +985,7 @@ public enum DoctorCommand {
       )
       // An app's simulators stay booted after a task's check, holding the Mac's memory, unless its idle step
       // shuts them down. The step is optional, so this warns
-      if ctx.isFramework == false, ctx.project.skills.contains("apple"),
-        Steps.resolve("idle", config: config, ctx: ctx) == .missing
-      {
+      if ctx.project.skills.contains("apple"), Steps.resolve("idle", config: config, ctx: ctx) == .missing {
         Log.warning(
           "No idle step, so a task's simulators stay booted once its check ends: give steps.idle in \(Project.configFile), \"./Scripts/simulators.sh shutdown\" or {\"skip\": \"<why>\"}"
         )
@@ -1208,8 +1203,7 @@ public enum DoctorCommand {
         problems.append("\(reviewer) at \(effort): \(reviewers.key) models have no \(effort) effort")
       }
     }
-    // The other steps, as the stages resolve them: a command that can run, or a skip with its reason. A project's
-    // platforms have screens, so it has verify-ui or skips it: as config.sh prints them, ios when it lists none
+    // The other steps, as the stages resolve them: a command that can run, or a skip with its reason
     for check in (try? Steps.checks(json)) ?? [] {
       if let problem = commandProblem(check["command"].string ?? "", ctx) {
         problems.append("\(Project.configFile)'s steps.check \(check["name"].string ?? "") runs \(problem)")
@@ -1224,11 +1218,6 @@ public enum DoctorCommand {
         if let problem = commandProblem(command, ctx) {
           problems.append("\(Project.configFile)'s steps.\(name) runs \(problem)")
         }
-
-      case .missing where name == "verify-ui":
-        problems.append(
-          "\(Project.configFile) has no verify-ui step for its platforms, \(ctx.project.platforms.sorted().joined(separator: ", ")): give steps.verify-ui, its command or {\"skip\": \"<why>\"}, or an executable Scripts/verify-ui.sh"
-        )
 
       default:
         break

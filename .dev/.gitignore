@@ -1,0 +1,5 @@
+tasks/
+review/
+framework
+.env
+approved.log

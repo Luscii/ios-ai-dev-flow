@@ -93,9 +93,9 @@ public enum MergedCommand {
     try task.reportRun(recordable: false)
     let log = task.runLog()
     let review = try Merged.review(log, record: task.load().runRecord(log))
-    // The framework's merge that tags its version releases it, which its task line says, read before the worktree
+    // A merge tagged with its changelog's version releases it, which its task line says, read before the worktree
     // is gone
-    let released = ctx.isFramework ? released(ctx, merge: merge, date: date, pr: number) : nil
+    let released = released(ctx, merge: merge, date: date, pr: number)
     if let note, let backlog {
       let size = try PRSizeCommand.count(ctx, commit: head, base: "\(merge)^1")
       try markDone(

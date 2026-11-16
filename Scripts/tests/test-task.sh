@@ -50,6 +50,8 @@ REPO="$(cd "$TMP/worktree" && pwd -P)"
 mkdir -p "$REPO/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/flow.sh" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/review.sh" \
   "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" "$REPO/Scripts/"
+# The main checkout, where a release's task runs, has its own task.sh, and reset writes its configuration
+mkdir -p "$MAIN/Scripts" && cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$MAIN/Scripts/"
 # Written, not copied: a project's pinned checkout of the framework is read-only, and cp would keep its mode,
 # so reset couldn't write the stand-in's config again
 mkdir -p "$REPO/.dev" && cat "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
@@ -82,11 +84,12 @@ jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name
   | .steps["after-merge"] = {skip: "Nothing to clean in a stand-in"} | .steps["validate-release"] = {skip: "A stand-in has no release"}' \
   "$CONFIG" > "$TMP/workflow.json"
 
-# reset: no saved tasks, the repository's configuration, and the stand-in on its ticket's branch, with no
-# changes
+# reset: no saved tasks, the repository's configuration, in the worktree and the main checkout, and the stand-in on
+# its ticket's branch, with no changes
 reset() {
-  rm -rf "$REPO/.dev/tasks"
+  rm -rf "$REPO/.dev/tasks" "$MAIN/.dev/tasks"
   cp "$TMP/workflow.json" "$CONFIG"
+  cp "$TMP/workflow.json" "$MAIN/.dev/config.json"
   git -C "$REPO" checkout --quiet chore/race-screen
   git -C "$REPO" clean --quiet -fd -e Scripts
 }
@@ -162,11 +165,14 @@ at_s6() {
   task stage S6 active > /dev/null
 }
 
-# accept_design: what review.sh records when an architecture review accepts the last design
+# accept_design [medium]: what review.sh records when an architecture review accepts the last design, by its
+# findings, that many of them Medium and open, for a revision or the developer's decision
 accept_design() {
-  jq '(.stages[] | select(.id == "S3")).review = {id: 1, run: 1, design: (.designs | last | .version),
-    sha: (.designs | last | .sha), outcome: "accepted", medium: '"${1:-0}"'}' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
-    && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+  jq --argjson medium "${1:-0}" '(.stages[] | select(.id == "S3")).review = {id: 1, run: 1,
+    design: (.designs | last | .version), sha: (.designs | last | .sha), outcome: "accepted", findings: true}
+    | .designFindings = [range($medium) | {id: "F\(. + 1)", severity: "Medium", status: "open", part: "design",
+      location: "design.md:1", evidence: "The engines share one cache", remedy: "Give each engine its own"}]' \
+    "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 }
 
 # hook_sees <folder> <word>...: the agents' hook as Claude Code runs it before a command run from that folder, with
@@ -178,28 +184,31 @@ hook_sees() {
 }
 
 # task <args...>: the stand-in's task.sh. Its start is a ticket's, a chore's with its note, through flow.sh start,
-# or a release's, through task.sh start --release. It runs as wt new leaves a worktree, with the branch at
+# or a release's, through task.sh start --release. Every call of a release's runs the main checkout's task.sh, where
+# its task runs, at origin/main's head. The start runs as wt new leaves a worktree, with the branch at
 # origin/main's head and its work back on it afterwards, and from a session of the model's family: Claude Code's,
 # which sets CLAUDECODE, for a Claude model, Codex's, which sets CODEX_THREAD_ID, for a GPT one, each after its
 # agents' hook saw the start, with HOOK_SESSION as the session's id, and for an other- model the CLI .dev/.env names,
 # which sets OTHER_CLI and runs no hook. The start's own refusals are at the end, through start_from.
 task() {
+  local root="$REPO"
+  [[ " $* " != *" --release "* ]] || root="$MAIN"
   if [ "${1:-}" != "start" ]; then
-    "$REPO/Scripts/task.sh" "$@" 2>&1
+    "$root/Scripts/task.sh" "$@" 2>&1
     return
   fi
   local branch work status start=("$REPO/Scripts/flow.sh" "$@" --no-ticket --context "$TMP/ticket.md")
-  [[ " $* " != *" --release "* ]] || start=("$REPO/Scripts/task.sh" "$@")
+  [ "$root" = "$REPO" ] || start=("$MAIN/Scripts/task.sh" "$@")
   branch="$(git -C "$REPO" branch --show-current)"
   work="$(git -C "$REPO" rev-parse HEAD)"
   git -C "$REPO" checkout --quiet -B "$branch" origin/main
   if [[ " $* " == *" --model claude-"* ]]; then
-    hook_sees "$REPO" "${start[@]}"
+    hook_sees "$root" "${start[@]}"
     env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" "${start[@]}" 2>&1
   elif [[ " $* " == *" --model other-"* ]]; then
     env -u CLAUDECODE -u CODEX_THREAD_ID -u CLAUDE_EFFORT OTHER_CLI=1 "${start[@]}" 2>&1
   else
-    hook_sees "$REPO" "${start[@]}"
+    hook_sees "$root" "${start[@]}"
     env -u CLAUDECODE -u CLAUDE_EFFORT CODEX_THREAD_ID=thread-test CODEX_SESSION_ID="$HOOK_SESSION" "${start[@]}" 2>&1
   fi
   status=$?
@@ -212,9 +221,9 @@ state() {
   jq -r "$1" "$REPO/.dev/tasks/chore-race-screen.json"
 }
 
-# configure <jq filter>: edits the stand-in's configuration
+# configure <jq filter> [file]: edits the stand-in's configuration, or the one given, as the main checkout's
 configure() {
-  jq "$1" "$CONFIG" > "$TMP/next.json" && mv "$TMP/next.json" "$CONFIG"
+  jq "$1" "${2:-$CONFIG}" > "$TMP/next.json" && mv "$TMP/next.json" "${2:-$CONFIG}"
 }
 
 pass() {
@@ -309,19 +318,27 @@ wedged() {
 
 reset
 refused "A missing model is refused, not guessed" "Never guess them from a settings file" --effort high
-refused "--no-hook needs its reason" "flow.sh start, saying why no agents' hook sees it: flow.sh start … --no-hook --reason <why>" \
+refused "--no-hook needs its reason" \
+  "flow.sh start, saying why no agents' hook sees it: flow.sh start … --no-hook --reason <what the developer said>" \
   --model claude-opus-5-5 --effort high --no-hook
 output="$(task status --no-hook --reason "No hooks here")"
 status=$?
-expect "and goes with the start only" test "$status" -eq 1 -a -n "$(grep -F "start --no-hook --reason <why>" <<< "$output")"
+expect "and goes with the start only" test "$status" -eq 1 -a -n "$(grep -F "start --no-hook --reason <what the developer said>" <<< "$output")"
 output="$(task start --model claude-opus-5-5)"
 status=$?
 expect "A session with no way to read its effort starts without one" test "$status" -eq 0 \
   -a "$(state '.session.effort')" = "null" -a "$(state '.reviewer.effort')" = "high" \
   -a -n "$(grep -F "Session: claude-opus-5-5, effort unknown. Reviewer: gpt-6.1-sol at high." <<< "$output")"
-output="$(task switch --model claude-opus-5-5 --effort high --reason "The session read its effort")"
+# A switch is the developer's change: the session's own read of the effort goes through flow.sh --effort
+output="$(task switch --model claude-opus-5-5 --effort high)"
 status=$?
-expect "The effort is recorded once the session reads it" test "$status" -eq 0 -a "$(state '.session.effort')" = "high" \
+expect "A switch without what the developer asked is refused, naming flow.sh --effort for the session's own read" \
+  test "$status" -eq 1 -a "$(state '.session.effort')" = "null" \
+  -a -n "$(grep -F "Give the new settings and what the developer asked: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>. The session's own read of an effort the task started without is flow.sh --effort <level>" <<< "$output")"
+output="$(task switch --model claude-opus-5-5 --effort high --reason "The developer asked for high")"
+status=$?
+expect "A switch the developer asks for records the effort the task started without" test "$status" -eq 0 \
+  -a "$(state '.session.effort')" = "high" \
   -a "$output" = "The session runs as claude-opus-5-5 at high from S1 on, and the reviewer is gpt-6.1-sol at high. Then run flow.sh again."
 reset
 refused "A model in no family is refused" "model gemini-3 is in no family" --model gemini-3 --effort high
@@ -448,22 +465,31 @@ expect "Each branch's task has its own state" test -f "$REPO/.dev/tasks/chore-ot
   -a "$(task path)" = "$REPO/.dev/tasks/chore-race-screen.json"
 
 # The checklist shows every stage's status, who works it when that isn't the session on the header's settings, and
-# why a stage is skipped or blocked, a routine skip's reason on the classification's line. A change prints one line.
+# why a stage is skipped, a routine skip's reason on the classification's line. A change prints one line. Only a
+# review's questions block a stage, as S7's cases show, so a block set by hand is refused: a question asked in the
+# chat is a wait
 reset
 task start --model claude-opus-5-5 --effort high > /dev/null
 output="$(task classify routine --reason "A fix on an established pattern")"
 expect "A classification prints one line of what it recorded" \
   test "$output" = "S1 completed: routine, so S2 and S3 are skipped. Then run flow.sh again."
-task stage S4 active > /dev/null
+output="$(task stage S4 active)"
+status=$?
+expect "A stage change prints one line of what it recorded" test "$status" -eq 0 \
+  -a "$output" = "S4 is active. Then run flow.sh again."
+before="$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
 output="$(task stage S4 blocked --reason "Waiting for the developer's answer")"
 status=$?
+expect "A stage blocked by hand is refused, naming the wait on the developer, and changes nothing" test "$status" -eq 1 \
+  -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" \
+  -a -n "$(grep -F "A stage is blocked only on a review's questions. To wait on the developer's answer in the chat: task.sh wait start --reason <what's asked>" <<< "$output")"
 expected="chore-race-screen (ticket, started $(state .created))
 Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high.
 Classification: routine: A fix on an established pattern
   [x] S1  Requirements and risk assessment
   [-] S2  Technical design · skipped: routine
   [-] S3  Independent architecture review · skipped: routine
-  [!] S4  Implementation and tests · blocked: Waiting for the developer's answer
+  [>] S4  Implementation and tests
   [ ] S5  Local automated checks
   [ ] S6  Review candidate snapshot
   [ ] S7  Independent local review · reviewer
@@ -471,24 +497,22 @@ Classification: routine: A fix on an established pattern
   [ ] PR  Open or update the PR
   [ ] S9  The developer's review · developer
   [ ] S10 Merge · developer"
-expect "A stage change prints one line of what it recorded" test "$status" -eq 0 \
-  -a "$output" = "S4 blocked: Waiting for the developer's answer. Then run flow.sh again."
 expect "Status renders the checklist" test "$(task status)" = "$expected"
 
 output="$(task stage S5 skipped)"
 status=$?
-expect "Skipping a stage needs a reason" test "$status" -eq 1 -a -n "$(grep -F "Say why S5 is skipped" <<< "$output")"
+expect "Skipping a stage needs a reason" test "$status" -eq 1 \
+  -a -n "$(grep -F "Give the developer's decision: task.sh stage S5 skipped --reason <what the developer decided>" <<< "$output")"
 output="$(task stage S9 done)"
 status=$?
 expect "An unknown status is refused" test "$status" -eq 1
 output="$(task stage S99 active)"
 status=$?
 expect "An unknown stage is refused" test "$status" -eq 1 -a -n "$(grep -F "no stage S99" <<< "$output")"
-task stage S4 active > /dev/null
 output="$(task stage S5 active)"
 status=$?
 expect "Only one stage is active at a time, and the refusal names flow.sh" test "$status" -eq 1 \
-  -a -n "$(grep -F "S4 is still active. Complete, skip, or block it first: flow.sh names its step" <<< "$output")"
+  -a -n "$(grep -F "S4 is still active. Complete or skip it first: flow.sh names its step" <<< "$output")"
 
 # Returning to an earlier stage invalidates the later results, and keeps them as history
 task stage S4 completed > /dev/null
@@ -518,7 +542,7 @@ expect "The checklist counts a result the return invalidated, and not a stage it
   test -n "$(grep -E '\] S5 .*earlier results invalidated: 1' <<< "$output")" \
   -a -z "$(grep -E '\] S6 .*earlier results invalidated' <<< "$output")"
 # Changing an earlier stage's result in any way, not only reopening it, needs back
-for change in "S1 blocked --reason Requirements_changed" "S1 completed" "S2 skipped --reason Again"; do
+for change in "S1 completed" "S2 skipped --reason Again"; do
   before="$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
   # shellcheck disable=SC2086
   output="$(task stage $change)"
@@ -562,8 +586,7 @@ expect "S1 completes only by classifying the task" test "$status" -eq 1 -a -n "$
 output="$(task stage S2 skipped --reason "Small")"
 status=$?
 expect "Only a routine classification skips S2" test "$status" -eq 1 -a -n "$(grep -F "Only a routine classification" <<< "$output")"
-task stage S1 blocked --reason "Waiting for the developer" > /dev/null
-output="$(task stage S4 active)"
+output="$(task stage S4 completed)"
 status=$?
 expect "S4 waits for the classification" test "$status" -eq 1 -a -n "$(grep -F "Classify the task before S4" <<< "$output")"
 output="$(task classify routine)"
@@ -665,7 +688,8 @@ accept_design 1
 output="$(task stage S3 completed)"
 status=$?
 expect "A Medium finding needs the developer's decision" test "$status" -eq 1 -a -n "$(grep -F "give the developer's decision" <<< "$output")"
-task stage S3 completed --reason "The developer accepted one engine per store" > /dev/null
+task decide F1 accept --reason "The developer accepted one engine per store" > /dev/null
+task stage S3 completed > /dev/null
 output="$(task stage S4 active)"
 status=$?
 expect "S4 starts once S3 accepted the design" test "$status" -eq 0
@@ -696,22 +720,25 @@ status=$?
 expect "S4 isn't skipped, so its gate always runs" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "active" \
   -a -n "$(grep -F "S4 isn't skipped" <<< "$output")"
 
-# A stage blocked across a switch records the settings that completed it
+# A stage blocked across a switch, as S7 on a review's questions, records the new settings once it's active again:
+# a GPT session's reviewer is Claude
 reset
-task start --model claude-opus-5-5 --effort high > /dev/null
-task stage S1 blocked --reason "Waiting for the developer" > /dev/null
+at_s6
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+task stage S7 active > /dev/null
+answer '[]' '["Should the splits show the stations?"]' > /dev/null
 task switch --model gpt-6.1-sol --effort xhigh --reason "The developer asked for GPT" > /dev/null
-output="$(task classify routine --reason "A copy change")"
+output="$(task answer 1 --reason "No, the splits show no stations")"
 status=$?
-expect "A stage blocked across a switch records the new settings when it completes" test "$status" -eq 0 \
-  -a "$(state '.stages[0].by | "\(.model) \(.effort)"')" = "gpt-6.1-sol xhigh"
+expect "A stage blocked across a switch records the new settings when the answer sets it active again" \
+  test "$status" -eq 0 -a "$(state '.stages[6] | "\(.status) \(.by.model) \(.by.effort)"')" = "active claude-opus-5-5 high"
 
-# A release has its own S11–S12 checklist, apart from the ticket's
+# A release has its own S11–S12 checklist, apart from the ticket's, in the main checkout
 before="$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
 output="$(task start --release 1.23.0 --model claude-opus-5-5 --effort high)"
 status=$?
 expect "A release saves its own S11–S12 checklist, and its start prints it" test "$status" -eq 0 \
-  -a "$(jq -r '[.stages[].id] | join(" ")' "$REPO/.dev/tasks/release-1.23.0.json")" = "S11 S12" \
+  -a "$(jq -r '[.stages[].id] | join(" ")' "$MAIN/.dev/tasks/release-1.23.0.json")" = "S11 S12" \
   -a -n "$(grep -F "[>] S11 Release validation" <<< "$output")" -a -n "$(grep -F "[ ] S12 Deploy and monitor · developer" <<< "$output")" \
   -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
 output="$(task status --release 1.23)"
@@ -721,49 +748,45 @@ output="$(task --release 1.23.0 status)"
 status=$?
 expect "--release before the command reads as after it" test "$status" -eq 0 \
   -a -n "$(grep -F "S11 Release validation" <<< "$output")"
-branch="$(git -C "$REPO" branch --show-current)"
-work="$(git -C "$REPO" rev-parse HEAD)"
-git -C "$REPO" checkout --quiet -B "$branch" origin/main
-hook_sees "$REPO" "$REPO/Scripts/task.sh" --release 9.9.9 start --model claude-opus-5-5 --effort high
+hook_sees "$MAIN" "$MAIN/Scripts/task.sh" --release 9.9.9 start --model claude-opus-5-5 --effort high
 output="$(env -u CODEX_THREAD_ID CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" \
-  "$REPO/Scripts/task.sh" --release 9.9.9 start --model claude-opus-5-5 --effort high 2>&1)"
+  "$MAIN/Scripts/task.sh" --release 9.9.9 start --model claude-opus-5-5 --effort high 2>&1)"
 status=$?
-git -C "$REPO" checkout --quiet -B "$branch" "$work"
 expect "A release started with --release before start is the call the hook stamped, and starts" test "$status" -eq 0 \
-  -a -e "$REPO/.dev/tasks/release-9.9.9.json"
+  -a -e "$MAIN/.dev/tasks/release-9.9.9.json"
 task stage S11 completed --release 1.23.0 > /dev/null
 task stage S12 active --release 1.23.0 > /dev/null
 output="$(task back S11 --release 1.23.0 --reason "Release validation needs another pass")"
 status=$?
 expect "A release returns to S11, and says so in one line, naming no flow.sh, which doesn't run a release" \
-  test "$status" -eq 0 -a "$(jq -r '[.stages[].status] | join(" ")' "$REPO/.dev/tasks/release-1.23.0.json")" = "active pending" \
+  test "$status" -eq 0 -a "$(jq -r '[.stages[].status] | join(" ")' "$MAIN/.dev/tasks/release-1.23.0.json")" = "active pending" \
   -a "$output" = "Back at S11: its results and every later stage's are invalidated."
 
 # S11 completes only after the project's validate-release step: none is refused, a failure leaves S11 active,
 # a pass completes it, and the skip above was recorded with its reason
 expect "A skipped validate-release is recorded when S11 completes" \
-  test "$(jq -r '.steps[0] | "\(.name) \(.stage) \(.status) \(.reason)"' "$REPO/.dev/tasks/release-1.23.0.json")" = "validate-release S11 skipped A stand-in has no release"
-configure 'del(.steps["validate-release"])'
+  test "$(jq -r '.steps[0] | "\(.name) \(.stage) \(.status) \(.reason)"' "$MAIN/.dev/tasks/release-1.23.0.json")" = "validate-release S11 skipped A stand-in has no release"
+configure 'del(.steps["validate-release"])' "$MAIN/.dev/config.json"
 task start --release 1.24.0 --model claude-opus-5-5 --effort high > /dev/null
 output="$(task stage S11 completed --release 1.24.0)"
 status=$?
 expect "S11 is refused without a validate-release step" test "$status" -eq 1 \
-  -a "$(jq -r '.stages[0].status' "$REPO/.dev/tasks/release-1.24.0.json")" = "active" \
+  -a "$(jq -r '.stages[0].status' "$MAIN/.dev/tasks/release-1.24.0.json")" = "active" \
   -a -n "$(grep -F "This task's config has no validate-release step" <<< "$output")"
-configure '.steps["validate-release"] = "false"'
+configure '.steps["validate-release"] = "false"' "$MAIN/.dev/config.json"
 task start --release 1.25.0 --model claude-opus-5-5 --effort high > /dev/null
 output="$(task stage S11 completed --release 1.25.0)"
 status=$?
 expect "A validate-release that fails leaves S11 active" test "$status" -eq 1 \
-  -a "$(jq -r '.stages[0].status' "$REPO/.dev/tasks/release-1.25.0.json")" = "active" \
-  -a "$(jq -r '.steps[-1].status' "$REPO/.dev/tasks/release-1.25.0.json")" = "failed"
-configure '.steps["validate-release"] = "true"'
+  -a "$(jq -r '.stages[0].status' "$MAIN/.dev/tasks/release-1.25.0.json")" = "active" \
+  -a "$(jq -r '.steps[-1].status' "$MAIN/.dev/tasks/release-1.25.0.json")" = "failed"
+configure '.steps["validate-release"] = "true"' "$MAIN/.dev/config.json"
 task start --release 1.26.0 --model claude-opus-5-5 --effort high > /dev/null
 output="$(task stage S11 completed --release 1.26.0)"
 status=$?
 expect "A validate-release that passes completes S11" test "$status" -eq 0 -a "$(tail -n 1 <<< "$output")" = "S11 completed." \
-  -a "$(jq -r '.stages[0].status' "$REPO/.dev/tasks/release-1.26.0.json")" = "completed" \
-  -a "$(jq -r '.steps[-1] | "\(.name) \(.stage) \(.status)"' "$REPO/.dev/tasks/release-1.26.0.json")" = "validate-release S11 passed"
+  -a "$(jq -r '.stages[0].status' "$MAIN/.dev/tasks/release-1.26.0.json")" = "completed" \
+  -a "$(jq -r '.steps[-1] | "\(.name) \(.stage) \(.status)"' "$MAIN/.dev/tasks/release-1.26.0.json")" = "validate-release S11 passed"
 # A release's stages go in order, its validation isn't skipped, and validate-release runs once nothing else keeps S11
 # from completing
 output="$(task stage S11 skipped --release 1.25.0 --reason "No time")"
@@ -775,11 +798,11 @@ status=$?
 expect "and its S12 waits for S11" test "$status" -eq 1 \
   -a -n "$(grep -F "S11 is active, before S12: a release's stages go in order, so complete S11 first: task.sh stage S11 completed --release <version>" <<< "$output")"
 task stage S12 active --release 1.26.0 > /dev/null
-steps="$(jq -r '.steps | length' "$REPO/.dev/tasks/release-1.26.0.json")"
+steps="$(jq -r '.steps | length' "$MAIN/.dev/tasks/release-1.26.0.json")"
 output="$(task stage S11 completed --release 1.26.0)"
 status=$?
 expect "validate-release runs only once S11 can complete" test "$status" -eq 1 \
-  -a "$(jq -r '.steps | length' "$REPO/.dev/tasks/release-1.26.0.json")" = "$steps" \
+  -a "$(jq -r '.steps | length' "$MAIN/.dev/tasks/release-1.26.0.json")" = "$steps" \
   -a -n "$(grep -F "Later stages have results" <<< "$output")"
 
 # A ticket's task starts with flow.sh, which records its ticket, and task.sh start starts a release's alone
@@ -907,7 +930,7 @@ expect "A release's S12 completion prints its notes, not reviewed yet, and how t
 output="$(task run-review --release 1.27.0 --nothing-to-log --reason "the release's record")"
 status=$?
 expect "A release's review is recorded after its S12, on its own log" test "$status" -eq 0 \
-  -a "$(jq -sr '.[-1].kind' "$REPO/.dev/tasks/release-1.27.0/run.jsonl")" = "review"
+  -a "$(jq -sr '.[-1].kind' "$MAIN/.dev/tasks/release-1.27.0/run.jsonl")" = "review"
 
 # Checks run on a commit, record each result with it, and S5 completes only when every one passed on it
 reset
@@ -1011,6 +1034,10 @@ output="$(task stage S5 completed)"
 status=$?
 expect "Once S4 completes on it, S5 does" test "$status" -eq 0 \
   -a "$(state '.stages[3].tree')" = "$(git -C "$REPO" rev-parse 'HEAD^{tree}')" -a "$(state '.stages[4].status')" = "completed"
+# S6 hasn't started, and S7 waits for the candidate it records
+output="$(task stage S7 active)"
+status=$?
+expect "S7 waits for a candidate" test "$status" -eq 1 -a -n "$(grep -F "S7 reviews the candidate S6 recorded" <<< "$output")"
 task stage S6 active > /dev/null
 commit RaceScreen.swift "// a note at S6"
 task check > /dev/null
@@ -1026,11 +1053,6 @@ CANDIDATE="$(git -C "$REPO" rev-parse HEAD)"
 output="$(task stage S6 completed)"
 status=$?
 expect "S6 completes only by recording the candidate" test "$status" -eq 1 -a -n "$(grep -F "recording the candidate: task.sh candidate" <<< "$output")"
-task stage S6 blocked --reason "Waiting for the captures" > /dev/null
-output="$(task stage S7 active)"
-status=$?
-expect "S7 waits for a candidate" test "$status" -eq 1 -a -n "$(grep -F "S7 reviews the candidate S6 recorded" <<< "$output")"
-task stage S6 active > /dev/null
 output="$(task candidate --no-ui)"
 status=$?
 expect "A candidate without UI says why nothing a screen shows changed" test "$status" -eq 1 \
@@ -1357,138 +1379,32 @@ rm -rf "$REPO/Sources/DevFlow" "$REPO/Changes"
 rmdir "$REPO/Sources" 2> /dev/null
 cp "$TMP/exclude" "$MAIN/.git/info/exclude"
 
-# A visual candidate runs the project's verify-ui step with the commit and a folder for its captures, which go
-# into the evidence once the worktree still holds exactly the commit; a skip leaves the agent's own captures
-mkdir -p "$TMP/steps"
-cat > "$TMP/steps/verify-ui" <<EOF
-#!/bin/bash
-echo "\$DEV_FLOW_CANDIDATE" > "$TMP/steps/candidate"
-printf "shot" > "\$DEV_FLOW_CAPTURES/simulator/home.png"
-echo '{"home.png": "Home"}' > "\$DEV_FLOW_CAPTURES/captions.json"
-EOF
-# with_verify_ui <jq value>: a task at S6 whose config has that verify-ui step
-with_verify_ui() {
-  reset
-  configure ".steps[\"verify-ui\"] = $1"
-  at_s6
-}
-with_verify_ui "\"bash $TMP/steps/verify-ui\""
-output="$(task candidate)"
-status=$?
-expect "verify-ui runs on the candidate, and its captures become the candidate's, with their captions" test "$status" -eq 0 \
-  -a "$(cat "$TMP/steps/candidate")" = "$(git -C "$REPO" rev-parse HEAD)" \
-  -a "$(state '.candidates[0].ui | "\(.applies) \(.captures | length) \(.captures[0].kind) \(.captures[0].caption) \(.step.source) \(.step.status)"')" = "true 1 simulator Home config passed" \
-  -a "$(state '.steps[-1] | "\(.name) \(.stage) \(.status)"')" = "verify-ui S6 passed" \
-  -a -n "$(grep -F "1 capture(s) taken in" <<< "$output")"
-# What another command records while verify-ui runs stays, since the step and the candidate are recorded after it
-cat > "$TMP/steps/verify-ui-asks" <<EOF
-#!/bin/bash
-"$REPO/Scripts/task.sh" wait start --reason "Asked while verify-ui ran" > /dev/null
-printf "shot" > "\$DEV_FLOW_CAPTURES/simulator/home.png"
-echo '{"home.png": "Home"}' > "\$DEV_FLOW_CAPTURES/captions.json"
-EOF
-with_verify_ui "\"bash $TMP/steps/verify-ui-asks\""
-output="$(task candidate)"
-status=$?
-expect "What another command records while verify-ui runs stays, with the step and the candidate after it" \
-  test "$status" -eq 0 -a "$(state '.waiting.reason')" = "Asked while verify-ui ran" \
-  -a "$(state '.candidates | length')" = "1" \
-  -a "$(state '[.events[].event] | "\(index("wait") < index("step")) \(index("step") < index("candidate"))"')" = "true true"
-with_verify_ui '"false"'
-output="$(task candidate)"
-status=$?
-expect "A verify-ui that fails refuses the candidate, with nothing taken in" test "$status" -eq 1 \
-  -a -n "$(grep -F "exited with 1, so no capture was taken in" <<< "$output")" \
-  -a "$(state '.candidates // [] | length')" = "0" -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json" \
-  -a "$(state '.steps[-1].status')" = "failed"
-with_verify_ui '"true"'
-output="$(task candidate)"
-status=$?
-expect "A verify-ui that leaves no image is the refusal of a candidate with no capture" test "$status" -eq 1 \
-  -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0" \
-  -a -n "$(grep -F "evidence.sh add <preview|simulator> <image>... --caption <what it shows>." <<< "$output")"
-# verify-ui runs only once the candidate's own gates pass: S6 active, S4's tree, and every check passed on the commit
-rm -f "$TMP/steps/candidate"
-with_verify_ui "\"bash $TMP/steps/verify-ui\""
-git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Later"
-output="$(task candidate)"
-status=$?
-expect "A candidate its own gates refuse runs no verify-ui, so no capture is taken in" test "$status" -eq 1 \
-  -a ! -e "$TMP/steps/candidate" -a "$(state '[.steps[]? | select(.name == "verify-ui")] | length')" = "0" \
-  -a -n "$(grep -F "didn't pass on $(git -C "$REPO" rev-parse --short=7 HEAD). Run: task.sh check" <<< "$output")"
-with_verify_ui '"echo done > $DEV_FLOW_CAPTURES/simulator/output.txt"'
-output="$(task candidate)"
-status=$?
-expect "Only an image the step leaves is a capture" test "$status" -eq 1 \
-  -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
-cat > "$TMP/steps/verify-ui-uncaptioned" <<EOF
-#!/bin/bash
-printf "shot" > "\$DEV_FLOW_CAPTURES/previews/row.png"
-printf "shot" > "\$DEV_FLOW_CAPTURES/simulator/home.png"
-echo '{"home.png": "Home"}' > "\$DEV_FLOW_CAPTURES/captions.json"
-EOF
-with_verify_ui "\"bash $TMP/steps/verify-ui-uncaptioned\""
-output="$(task candidate)"
-status=$?
-expect "An image captions.json doesn't caption refuses the candidate, naming it, with nothing taken in" test "$status" -eq 1 \
-  -a -n "$(grep -F "captions.json gives no caption to previews/row.png, so none of verify-ui's captures was taken in" <<< "$output")" \
-  -a "$(state '.candidates // [] | length')" = "0" -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
-cat > "$TMP/steps/verify-ui-tiff" <<EOF
-#!/bin/bash
-printf "shot" > "\$DEV_FLOW_CAPTURES/simulator/home.tiff"
-echo '{"home.tiff": "Home"}' > "\$DEV_FLOW_CAPTURES/captions.json"
-EOF
-with_verify_ui "\"bash $TMP/steps/verify-ui-tiff\""
-output="$(task candidate)"
-status=$?
-expect "An image a browser doesn't show refuses the candidate, naming it, with nothing taken in" test "$status" -eq 1 \
-  -a -n "$(grep -F "verify-ui left simulator/home.tiff, which a browser doesn't show, so none of its captures was taken in" <<< "$output")" \
-  -a "$(state '.candidates // [] | length')" = "0" -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
-with_verify_ui "\"git -C $REPO -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m Moved\""
-output="$(task candidate)"
-status=$?
-expect "A verify-ui that moves HEAD refuses the candidate, with nothing taken in" test "$status" -eq 1 \
-  -a -n "$(grep -F "verify-ui moved HEAD" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0" \
-  -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
-git -C "$REPO" reset --quiet --hard HEAD~1
-with_verify_ui "\"touch $REPO/Scratch.swift\""
-output="$(task candidate)"
-status=$?
-expect "A verify-ui that changes the worktree refuses the candidate, with nothing taken in" test "$status" -eq 1 \
-  -a -n "$(grep -F "verify-ui changed the worktree" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0" \
-  -a ! -e "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json"
+# A visual candidate's captures are the ones the session kept with evidence.sh add, and the candidate runs no step for
+# them: a config's verify-ui, which an earlier version ran, is read by nothing
 reset
-configure 'del(.steps["verify-ui"])'
+configure '.steps["verify-ui"] = "false"'
 at_s6
-output="$(task candidate)"
-status=$?
-expect "A project with no verify-ui step is refused the candidate, with the fix named" test "$status" -eq 1 \
-  -a -n "$(grep -F "This task's config has no verify-ui step" <<< "$output")" \
-  -a -n "$(grep -F "give it an executable Scripts/verify-ui.sh, which it runs by convention" <<< "$output")"
-printf '#!/bin/bash\nprintf "shot" > "$DEV_FLOW_CAPTURES/previews/row.png"\necho %s > "$DEV_FLOW_CAPTURES/captions.json"\n' \
-  "'{\"row.png\": \"The row\"}'" > "$REPO/Scripts/verify-ui.sh"
-chmod +x "$REPO/Scripts/verify-ui.sh"
-output="$(task candidate)"
-status=$?
-expect "Scripts/verify-ui.sh supplies the step by convention" test "$status" -eq 0 \
-  -a "$(state '.candidates[0].ui | "\(.captures[0].kind) \(.step.source) \(.step.command)"')" = "preview convention ./Scripts/verify-ui.sh"
-rm "$REPO/Scripts/verify-ui.sh"
-reset
-configure '.steps["verify-ui"] = 5'
-wedged "A verify-ui that's neither a command nor a skip refuses the start" \
-  "steps.verify-ui in .dev/config.json is neither a command nor" --model claude-opus-5-5 --effort high
-with_verify_ui '{skip: "The session verifies the UI itself"}'
 printf "shot" > "$TMP/shot.png"
 "$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Home" > /dev/null 2>&1
 output="$(task candidate)"
 status=$?
-expect "A skipped verify-ui records its reason, and the agent's captures are the candidate's" test "$status" -eq 0 \
-  -a "$(state '.candidates[0].ui | "\(.captures | length) \(.step.source) \(.step.reason)"')" = "1 skip The session verifies the UI itself" \
-  -a "$(state '.steps[-1] | "\(.status) \(.reason)"')" = "skipped The session verifies the UI itself" \
-  -a -n "$(grep -F "verify-ui skipped: The session verifies the UI itself" <<< "$output")"
+expect "A visual candidate takes the captures the session kept, and runs no step, a config's verify-ui included" \
+  test "$status" -eq 0 \
+  -a "$(state '.candidates[0].ui | "\(.applies) \(.captures | length) \(.captures[0].kind) \(.captures[0].caption) \(.step // "none")"')" = "true 1 simulator Home none" \
+  -a "$(state '.steps // [] | length')" = "0" -a -n "$(grep -F "with 1 capture(s)" <<< "$output")"
+# The candidate's gates that read no capture, as every check passed on the commit, pass before it writes anything
+reset
+at_s6
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Later"
+output="$(task candidate)"
+status=$?
+expect "A commit no check passed on is refused its candidate, which writes nothing" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen/candidates" \
+  -a -n "$(grep -F "didn't pass on $(git -C "$REPO" rev-parse --short=7 HEAD). Run: task.sh check" <<< "$output")"
 # A capture an earlier version kept, as HEIC or without a caption, refuses the candidate, naming each, until the
 # session drops it, which the candidate records for the reviewer; alone, once dropped, it leaves no capture
-with_verify_ui '{skip: "The session verifies the UI itself"}'
+reset
+at_s6
 "$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Home" > /dev/null 2>&1
 EVIDENCE="$REPO/.dev/tasks/chore-race-screen/evidence"
 printf "shot" > "$EVIDENCE/2-old.heic"
@@ -1508,7 +1424,8 @@ expect "Once they're dropped, the others are the candidate's, and it records the
   -a "$(state '[.candidates[0].ui.captures[].id] | map(tostring) | join(" ")')" = "1" \
   -a "$(state '[.candidates[0].ui.dropped[] | "\(.id) \(.dropped.reason)"] | join(", ")')" \
   = "2 Kept before captions, 3 Kept before captions"
-with_verify_ui '{skip: "The session verifies the UI itself"}'
+reset
+at_s6
 mkdir -p "$EVIDENCE"
 printf "shot" > "$EVIDENCE/1-old.heic"
 "$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Home" > /dev/null 2>&1
@@ -1528,11 +1445,18 @@ reset
 at_s6
 task candidate --no-ui --reason "Only the store changed" > /dev/null
 
-# S7 completes on a review of that candidate, with no question or blocking finding, while the worktree holds it
+# S7 completes on a review of that candidate, with no question or blocking finding, while the worktree holds it, and
+# is skipped only on the developer's decision. A review's questions block it, as the checklist shows, until the
+# developer's answer is recorded
 task stage S7 active > /dev/null
 output="$(task stage S7 completed)"
 status=$?
 expect "S7 needs a review of the candidate" test "$status" -eq 1 -a -n "$(grep -F "No review covers the candidate" <<< "$output")"
+output="$(task stage S7 skipped)"
+status=$?
+expect "S7 isn't skipped without the developer's decision, which the refusal asks for" test "$status" -eq 1 \
+  -a "$(state '.stages[6].status')" = "active" \
+  -a -n "$(grep -F "Give the developer's decision: task.sh stage S7 skipped --reason <what the developer decided>" <<< "$output")"
 answer "[$(finding High)]" > /dev/null
 output="$(task stage S7 completed)"
 status=$?
@@ -1540,8 +1464,11 @@ expect "A Critical or High finding keeps S7 open" test "$status" -eq 1 -a -n "$(
 answer '[]' '["Should the splits show the stations?"]' "[$(earlier F1 fixed)]" > /dev/null
 output="$(task stage S7 completed)"
 status=$?
-expect "Questions for the developer keep S7 open" test "$status" -eq 1 -a -n "$(grep -F "asks the developer questions" <<< "$output")" \
+expect "Questions for the developer keep S7 open" test "$status" -eq 1 \
+  -a -n "$(grep -F "S7 is blocked: Review 1 asks the developer: Should the splits show the stations?" <<< "$output")" \
   -a -n "$(grep -F "answer 1 --reason <what the developer answered>" <<< "$output")"
+expect "The checklist shows S7 blocked on the review's questions" \
+  test -n "$(task status | grep -F "[!] S7  Independent local review · blocked: Review 1 asks the developer: Should the splits show the stations?")"
 task answer 1 --reason "No, the splits show no stations" > /dev/null
 answer > /dev/null
 echo "// later" >> "$REPO/RaceScreen.swift"
@@ -1573,15 +1500,6 @@ output="$(task published 151 https://github.com/example/summit-ios/pull/151)"
 status=$?
 expect "A PR recorded by hand is refused" test "$status" -eq 1 -a "$(state '.pr')" = "null" \
   -a -n "$(grep -F "Unknown command: published" <<< "$output")"
-
-# A stage a return found blocked, with no review, held no result
-reset
-at_s6
-task stage S6 blocked --reason "Waiting for the captures" > /dev/null
-output="$(task back S4 --reason "A change first")"
-expect "The checklist doesn't count a stage the return found blocked" \
-  test "$(state '.stages[5].history[0].status')" = "blocked" \
-  -a -z "$(grep -E '\] S6 .*earlier results invalidated' <<< "$output")"
 
 # A recheck that also names a finding it remembers from an earlier run, no longer open, passes: it accounts for
 # every open one
@@ -1835,8 +1753,8 @@ output="$(task classify routine --reason "Still routine")"
 status=$?
 expect "Nor can its fix skip the design" test "$status" -eq 1 -a -n "$(grep -F "F1 change the design, so its fix needs a design" <<< "$output")"
 
-# Two rounds of fixes run without the developer, a third review that still needs action stops for them, and a finding
-# that survived two fixes needs its root cause before another
+# Two rounds of fixes run without the developer, and a third review that still needs action stops for them, leaving
+# S7 active, as S3 stops at its cap: no return starts another round until they grant one or decide each finding
 reset
 at_s6
 task candidate --no-ui --reason "Only the store changed" > /dev/null
@@ -1846,30 +1764,33 @@ for round in 1 2; do
   task back S4 --reason "Fix F1, round $round" > /dev/null
   next_candidate
   output="$(answer "[$(finding High F1)]" '[]' "[$(earlier F1 remains)]")"
+  status=$?
 done
-expect "A third review that still needs action blocks S7 for the developer" test "$(state '.stages[6].status')" = "blocked" \
-  -a "$(state '[.events[] | select(.event == "stage" and .stage == "S7")] | last | .status')" = "blocked" \
+expect "A third review that still needs action stops for the developer, and leaves S7 active" test "$status" -eq 2 \
+  -a "$(state '.stages[6].status')" = "active" \
+  -a "$(state '[.events[] | select(.event == "stage" and .stage == "S7")] | last | .status')" = "active" \
   -a "$(state '.findings[0].attempts')" = "2" \
-  -a -n "$(grep -F "Review 1 still finds F1 to act on after 2 rounds of fixes, the most without the developer" <<< "$output")"
+  -a -n "$(grep -F "F1 still need action after 2 rounds of fixes, the most without the developer, so the developer decides: another round" <<< "$output")"
 output="$(task back S4 --reason "A third fix")"
 status=$?
 expect "No third round of fixes without the developer" test "$status" -eq 1 -a -n "$(grep -F "after 2 rounds of fixes, the most without the developer" <<< "$output")"
+# S7 set active, which lifted the cap's block before the developer decided, has nothing to lift
+task stage S7 active > /dev/null
+output="$(task back S4 --reason "A third fix")"
+status=$?
+expect "S7 set active at the cap lifts nothing: it stays active, and the third round still waits for the developer" \
+  test "$status" -eq 1 -a "$(state '.stages[6].status')" = "active" -a "$(state '.stages[3].status')" = "completed" \
+  -a -n "$(grep -F "F1 still need action after 2 rounds of fixes, the most without the developer. Ask the developer:" <<< "$output")"
 output="$(task decide round)"
 status=$?
 expect "A round needs what the developer decided" test "$status" -eq 1 -a "$(state '.grants // [] | length')" = "0"
 task decide round --reason "The developer: one more round" > /dev/null
-output="$(task back S4 --reason "A third fix")"
-status=$?
-expect "A finding that survived two fixes needs its root cause first" test "$status" -eq 1 \
-  -a -n "$(grep -F "F1 survived two fixes. Investigate the root cause" <<< "$output")"
-task rootcause F1 --reason "The sort runs in the view body" > /dev/null
 output="$(task back S4 --reason "Move the sort to the store")"
 status=$?
-expect "The granted round runs once the root cause is recorded" test "$status" -eq 0 -a "$(state '.stages[3].status')" = "active" \
-  -a "$(state '.findings[0].rootCauses[0] | "\(.attempts) \(.reason)"')" = "2 The sort runs in the view body"
+expect "The round the developer grants runs at once" test "$status" -eq 0 -a "$(state '.stages[3].status')" = "active"
 next_candidate
 output="$(answer "[$(finding Medium)]" '[]' "[$(earlier F1 fixed)]")"
-expect "The rounds the developer grants don't reset the count" test "$(state '.stages[6].status')" = "blocked" \
+expect "The rounds the developer grants don't reset the count" test "$(state '.stages[6].status')" = "active" \
   -a -n "$(grep -F "Findings, after 3 of 3 rounds of fixes:" <<< "$output")"
 
 # Only captures of the candidate's source count: an exploratory one, taken before a change to its sources,
@@ -2496,18 +2417,18 @@ status=$?
 expect "A detached HEAD is refused" test "$status" -eq 1 -a -n "$(grep -F "detached HEAD" <<< "$output")"
 
 # The start refuses a session or a worktree that isn't as a task needs it, every problem at once, and saves
-# nothing. These cases run a chore's flow.sh start, or a release's task.sh start, as they are, from Claude Code
-# (claude), after its agents' hook saw the start, or another shell, with the fakes first on the PATH, on a branch fresh
-# from origin/main
+# nothing. These cases run a chore's flow.sh start, or a release's task.sh start in the main checkout, as they are,
+# from Claude Code (claude), after its agents' hook saw the start, or another shell, with the fakes first on the PATH,
+# on a branch fresh from origin/main
 git -C "$REPO" checkout --quiet -B chore/start-gates origin/main
 START="$REPO/.dev/tasks/chore-start-gates.json"
 start_from() {
-  local shell="$1" start=("$REPO/Scripts/flow.sh" start)
+  local shell="$1" root="$REPO" start=("$REPO/Scripts/flow.sh" start)
   shift
-  [[ " $* " != *" --release "* ]] || start=("$REPO/Scripts/task.sh" start)
+  [[ " $* " != *" --release "* ]] || root="$MAIN" start=("$MAIN/Scripts/task.sh" start)
   [[ " $* " == *" --release "* ]] || set -- "$@" --no-ticket --context "$TMP/ticket.md"
   if [ "$shell" = "claude" ]; then
-    hook_sees "$REPO" "${start[@]}" "$@"
+    hook_sees "$root" "${start[@]}" "$@"
     env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" PATH="$TMP/bin:$PATH" \
       "${start[@]}" "$@" 2>&1
   else
@@ -2658,13 +2579,29 @@ output="$(start_from claude --model gpt-6.1-sol --effort high)"
 status=$?
 expect "Every problem shows in one refusal" test "$status" -eq 1 -a ! -e "$START" \
   -a -n "$(grep -F "Nothing was started:" <<< "$output")" -a "$(grep -c '^- ' <<< "$output")" = "2"
+# A release, which validates and ships origin/main's head, starts in the main checkout at that head: a linked
+# worktree, whose record merged.sh removes with it, or a main checkout behind origin/main as the start fetches it,
+# starts nothing
+hook_sees "$REPO" "$REPO/Scripts/task.sh" start --release 1.24.0 --model claude-opus-5-5 --effort high
+output="$(env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" \
+  "$REPO/Scripts/task.sh" start --release 1.24.0 --model claude-opus-5-5 --effort high 2>&1)"
+status=$?
+expect "A release's start in a linked worktree is refused, naming the main checkout, and starts nothing" \
+  test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/release-1.24.0.json" -a ! -e "$MAIN/.dev/tasks/release-1.24.0.json" \
+  -a -n "$(grep -F "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task runs in the main checkout, at origin/main" <<< "$output")"
 output="$(start_from claude --release 1.24.0 --model claude-opus-5-5 --effort high)"
 status=$?
-expect "A release, which has no branch of its own, starts on the family alone" test "$status" -eq 0 \
-  -a -e "$REPO/.dev/tasks/release-1.24.0.json"
+expect "A release's start on a HEAD that isn't origin/main's is refused, naming the fast-forward, and starts nothing" \
+  test "$status" -eq 1 -a ! -e "$MAIN/.dev/tasks/release-1.24.0.json" \
+  -a -n "$(grep -F "HEAD is $(git -C "$MAIN" rev-parse HEAD | cut -c 1-7), not origin/main's head $(git -C "$MAIN" rev-parse origin/main | cut -c 1-7): a release validates and ships what origin/main holds, so bring the main checkout to it first, git merge --ff-only origin/main" <<< "$output")"
+git -C "$MAIN" merge --quiet --ff-only origin/main
+output="$(start_from claude --release 1.24.0 --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A release, which has no branch of its own, starts once the main checkout is at origin/main's head" \
+  test "$status" -eq 0 -a -e "$MAIN/.dev/tasks/release-1.24.0.json"
 output="$(start_from claude --release 1.24.1 --model gpt-6.1-sol --effort high)"
 status=$?
-expect "A release's start still checks the family" test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/release-1.24.1.json"
+expect "A release's start still checks the family" test "$status" -eq 1 -a ! -e "$MAIN/.dev/tasks/release-1.24.1.json"
 
 # A task keeps the config HEAD commits, when it commits one: an edit to it is warned of and left in the worktree, and no
 # variable names another. This case commits the config, which no case after it sees

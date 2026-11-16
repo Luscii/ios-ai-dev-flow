@@ -308,11 +308,7 @@ public enum ChangesCommand {
     if try requireGathered(ctx) {
       return
     }
-    // Each file the branch changes, after its status, a rename as its old path's deletion and its new one's addition
-    let statuses = ctx.paths(["diff", "--name-status", "-z", "--no-renames", base, "HEAD", "--", "\(folder)/"])
-    let changed = stride(from: 0, to: statuses.count - 1, by: 2)
-      .map { (status: statuses[$0], path: statuses[$0 + 1]) }
-      .filter { entries([$0.path]).isEmpty == false }
+    let changed = changedEntries(base: base, commit: "HEAD", ctx: ctx)
     let deleted = changed.filter { $0.status == "D" }.map(\.path)
     guard deleted.isEmpty || reason.isEmpty == false else {
       let what = deleted.count == 1 ? "another PR's entry" : "other PRs' entries"
@@ -345,6 +341,15 @@ public enum ChangesCommand {
         "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: task.sh candidate --no-changelog-reason <why>"
       )
     }
+  }
+
+  /// Each entry file the branch changes from base to commit, after its status, a rename as its old path's deletion
+  /// and its new one's addition
+  static func changedEntries(base: String, commit: String, ctx: Context) -> [(status: String, path: String)] {
+    let statuses = ctx.paths(["diff", "--name-status", "-z", "--no-renames", base, commit, "--", "\(folder)/"])
+    return stride(from: 0, to: statuses.count - 1, by: 2)
+      .map { (status: statuses[$0], path: statuses[$0 + 1]) }
+      .filter { entries([$0.path]).isEmpty == false }
   }
 
   /// Whether HEAD is a release's: its CHANGELOG.md names another first version than its merge base with origin/main

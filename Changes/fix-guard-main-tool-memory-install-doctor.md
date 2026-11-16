@@ -13,7 +13,6 @@ Kind: minor
 - doctor and S5 compare the `.dev/framework` link by physical paths, so a project reached through a symlinked folder passes, where it was blamed on `DEV_FLOW_PATH`.
 - doctor names `./Scripts/dev install` only for the problems install fixes: one it refuses, such as unreadable settings, `disableAllHooks`, Codex's entries from before 3.0.0 or an `AGENTS.md` block with one marker, names its own fix, the block's as install does.
 - doctor fails `disableAllHooks` in `.claude/settings.local.json`, as in `.claude/settings.json`.
-- doctor reads a config's platforms as `config.sh platforms` prints them, `ios` when it lists none, so such a project needs its `verify-ui` step too.
 - The tool's root comes from `DEV_FLOW_ROOT`, which the git hooks set, never from a `PROJECT_ROOT` that another tool, such as direnv, exports.
 - The refusal of an argument of several lines says to give a sentence, as `--reason`'s, `--caption`'s or a note's, on one line, where it said to pass each value as its own argument.
 - The bootstrap's failure line names the build log's real path.

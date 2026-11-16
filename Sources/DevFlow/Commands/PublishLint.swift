@@ -70,8 +70,8 @@ public enum PublishLint {
   struct Facts {
     /// pr-size's count of the candidate
     var size: Int
-    /// The ticket note's name, "" for a task with no ticket, or nil for one that didn't say, before 1.2.0
-    var ticket: String?
+    /// The ticket note's name, or "" for a task with no ticket
+    var ticket: String
     /// Whether the task is classified with the schema risk
     var schema: Bool
     /// What the diff does to the development flags the task's config names, or nil when it names none
@@ -138,11 +138,11 @@ public enum PublishLint {
         )
       }
     }
-    if let ticket = facts.ticket, let text = section("Ticket") {
-      if ticket.isEmpty, firstWord(text) != "None" {
+    if let text = section("Ticket") {
+      if facts.ticket.isEmpty, firstWord(text) != "None" {
         problems.append("Ticket names a ticket, but the task started with --no-ticket: write None")
-      } else if ticket.isEmpty == false, text.contains(ticket) == false {
-        problems.append("Ticket doesn't name the task's ticket note, \(ticket)")
+      } else if facts.ticket.isEmpty == false, text.contains(facts.ticket) == false {
+        problems.append("Ticket doesn't name the task's ticket note, \(facts.ticket)")
       }
     }
     if let text = section("Schema change") {
@@ -347,15 +347,10 @@ extension PublishCommand {
     }
   }
 
-  /// The PR template the body follows: the project's, or the framework's in a checkout without one
+  /// The PR template the body follows, which install copies into every checkout
   static func template(_ ctx: Context) throws -> String {
-    let files =
-      ["\(ctx.root)/.github/pull_request_template.md"]
-      + (ctx.framework.map { ["\($0)/Templates/pull_request_template.md"] } ?? [])
-    for file in files {
-      if let text = try? String(contentsOfFile: file, encoding: .utf8) {
-        return text
-      }
+    if let text = try? String(contentsOfFile: "\(ctx.root)/.github/pull_request_template.md", encoding: .utf8) {
+      return text
     }
     throw Failure(
       "No PR template to check the body against, .github/pull_request_template.md. Run ./Scripts/install.sh"

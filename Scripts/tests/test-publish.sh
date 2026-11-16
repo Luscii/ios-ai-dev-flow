@@ -336,6 +336,26 @@ expect "The report says the task started without the agents' hook, and why" test
   "**Started without the agents' hook**, which saw no start of the task: The developer started it from their terminal." \
   "$TMP/fake/body.md")"
 
+# The report lists the reasons that passed the candidate's gates, as the run's record words them, and the design
+# review's findings after the code's, each after its rounds and with what became of it
+reset
+to_s8 "[]" "[]" --no-ui
+jq '.designFindings = [{id: "F9", severity: "Medium", part: "design", location: "design.md:3", status: "open",
+  evidence: "It shares one cache across races", remedy: "Split it",
+  decision: {kind: "accept", reason: "The developer accepts the shared cache"}}]
+  | .classification.unchanged = ["sync"]' "$REPO/.dev/tasks/chore-race-screen.json" \
+  > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "The report lists the reasons that passed the candidate's gates, the classification's included" test "$status" -eq 0 \
+  -a -n "$(grep -F "**Escapes**, the reasons the candidate's gates passed on:" "$TMP/fake/body.md")" \
+  -a -n "$(grep -F -- "- Classified with --logic-unchanged sync: A fix on an established pattern." "$TMP/fake/body.md")" \
+  -a -n "$(grep -F -- "- S4 completed with --no-tests for RaceScreen.swift: A stand-in's change, with no behavior to test." "$TMP/fake/body.md")"
+expect "and the design review's findings after the code's, with what became of each" \
+  test -n "$(grep -F "**Design findings**, after 0 rounds of revisions:" "$TMP/fake/body.md")" \
+  -a -n "$(grep -F -- "- F9 Medium, design, \`design.md:3\`: It shares one cache across races. Risk accepted by the developer: The developer accepts the shared cache." "$TMP/fake/body.md")" \
+  -a "$(grep -n -F "**Findings**, after" "$TMP/fake/body.md" | cut -d: -f1)" -lt "$(grep -n -F "**Design findings**" "$TMP/fake/body.md" | cut -d: -f1)"
+
 # A candidate whose review the developer skipped passes S8 and is published, with the report saying so
 reset
 to_s7 --no-ui
@@ -471,6 +491,9 @@ expect "The report names the last independent review and its candidate" \
 
 expect "Its outcomes are reported for that candidate" has "- Code: accepted. The splits are sound." "$TMP/fake/body.md"
 expect "No round of fixes is added" has "after 1 round of fixes" "$TMP/fake/body.md"
+expect "The reasons that passed the gates of the candidate the developer directed, which no reviewer read, are reported" \
+  has "- S4 completed with --no-tests for RaceScreen.swift: A stand-in's change, with no behavior to test." "$TMP/fake/body.md"
+expect "and a task with no design finding lists none" test -z "$(grep -F "**Design findings**" "$TMP/fake/body.md")"
 
 # main moved, and the candidate is rebased on it, as opening-pr does for a branch that conflicts: the push
 # replaces the PR's branch, since the branch is where this worktree last saw it

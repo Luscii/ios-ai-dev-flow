@@ -189,7 +189,7 @@ expect "A fetch that fails is refused, and makes no worktree" test "$status" -eq
   -a -n "$(grep -F "Couldn't fetch origin/main" <<< "$output")"
 git -C "$MAIN" remote set-url origin "$TMP/origin.git"
 
-# A stand-in of the framework's own repository, which has no thin package to install, and a config that syncs
+# A stand-in of the framework's own repository, whose worktree installs as a project's does, and a config that syncs
 # nothing, where rsync given only a destination would list it
 FW="$TMP/dev-flow"
 git init --quiet -b main "$FW"
@@ -206,8 +206,8 @@ git -C "$FW" push --quiet origin main
 : > "$TMP/calls.log"
 output="$(WT_FROM="$FW" wt new feat/merged)"
 status=$?
-expect "In the framework's own repository it installs nothing, and generates" test "$status" -eq 0 \
-  -a "$(cat "$TMP/calls.log")" = "generate --auto in $FW/.worktrees/merged, scripts unset"
+expect "In the framework's own repository it installs too, and generates" test "$status" -eq 0 \
+  -a "$(cat "$TMP/calls.log")" = "$(printf 'install in %s\ngenerate --auto in %s, scripts unset' "$FW/.worktrees/merged" "$FW/.worktrees/merged")"
 expect "A config that syncs nothing says so, and lists no files" test -n "$(grep -F "Nothing to sync" <<< "$output")" \
   -a -z "$(grep -F "Tool.swift" <<< "$output")"
 
