@@ -254,7 +254,11 @@ public struct Task {
 
   /// Returns to an earlier stage, as `task.sh back <id> --reason <why>` does from a review
   public func back(to id: String, reason: String) throws {
-    try update { try $0.back(to: id, reason: reason, fixes: [], by: "") }
+    try update {
+      let before = $0
+      try $0.back(to: id, reason: reason, fixes: [], by: "")
+      try holdPR(before)
+    }
   }
 
   /// Runs the checks named, or every configured one, on the commit the worktree holds, recording each result
@@ -408,6 +412,38 @@ public struct Task {
   /// a copy of the state it loaded earlier writes over it: the notes, the hook's denials and the review's outcome
   var runLogPath: String {
     "\(directory)/run.jsonl"
+  }
+
+  /// Marks the task's PR a draft before a return invalidates what it shows, so GitHub refuses its merge until
+  /// publish.sh marks it ready with the next candidate. `before` is the state the return started from. A PR may show
+  /// a candidate once a publish started, which saves the PR stage's start before it changes anything on GitHub, and
+  /// a return since then left the PR a draft. So nothing is called for a task already back, whose last of the two is
+  /// a return, or with no PR recorded. The stage's status doesn't tell them apart: a return to the PR stage leaves it
+  /// active too. Called after the engine took the return and before its state is saved, under the task's lock, which
+  /// publish.sh holds too while it marks a PR ready. Throws when GitHub doesn't mark the draft, so the return is
+  /// refused
+  func holdPR(_ before: TaskState) throws {
+    let last = before.json["events"].elements.last {
+      $0["event"] == "back" || ($0["event"] == "stage" && $0["stage"] == "PR" && $0["status"] == "active")
+    }
+    guard last?["event"] == "stage", let number = before.json["pr"]["number"].int else {
+      return
+    }
+
+    let held = ctx.capture(["gh", "pr", "ready", "\(number)", "--undo"], errorOutput: .merge)
+    guard held.succeeded else {
+      // gh says closed of a merged PR too, and a merged one has nothing to go back to
+      let state = ctx.capture(
+        ["gh", "pr", "view", "\(number)", "--json", "state", "--jq", ".state"], errorOutput: .discard,
+      )
+      throw Failure(
+        state.text == "MERGED"
+          ? "PR #\(number) is merged, so the task has nothing to go back to: review the run, then record the merge with ./Scripts/merged.sh"
+          : "GitHub didn't mark PR #\(number) a draft, so it still shows ready at the candidate this return would invalidate, and the task stays where it is: \(held.text). Run this again once GitHub takes it."
+      )
+    }
+
+    Log.info("PR #\(number) is a draft until the next publish.sh, so it can't merge at what the task went back from")
   }
 
   /// At S4's completion and S5: a config every reader takes for the defaults, or one a ticket's or a release's start
@@ -711,7 +747,7 @@ public enum TaskCommand {
     // --release <version> before the command reads as it does after it
     let arguments = released(arguments)
     // Every command answers --help, with the risks a classification takes from .dev/config.json
-    guard let command = arguments.first, arguments.contains("-h") == false, arguments.contains("--help") == false else {
+    guard let command = arguments.first, asksUsage(arguments) == false else {
       let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
       let risks = (config?["risks"].fields ?? [:]).sorted { $0.key < $1.key }.map { risk in
         "  \(risk.key)\(String(repeating: " ", count: max(12 - risk.key.count, 1)))\(risk.value["title"].string ?? "")"
@@ -803,8 +839,15 @@ public enum TaskCommand {
       case "--nothing-to-log":
         nothingToLog = true
 
+      // -- ends the options, as in POSIX tools: what follows is text, as a note that starts with a dash
+      case "--":
+        positional += rest
+        rest = []
+
       case _ where argument.hasPrefix("-"):
-        throw Failure("Unknown option: \(argument)")
+        throw Failure(
+          "Unknown option: \(argument). A text that starts with a dash goes after --: task.sh note -- \"<text>\""
+        )
 
       default:
         positional.append(argument)
@@ -981,11 +1024,13 @@ public enum TaskCommand {
           "Only the developer directs a change, and it fixes no finding, since the reviewer rechecks a fix: task.sh back <id> --by developer --reason <the developer's words>"
         )
       }
+      let before = state
       try state.back(to: id, reason: reason, fixes: fixes, by: by)
       // A return to classify or design the task again takes the ticket's note as it is now
       if ["S1", "S2"].contains(id) {
         _ = try task.takeTicketChange(&state, by: "back \(id)", reason: reason)
       }
+      try task.holdPR(before)
       try task.save(state)
       let fixing = fixes.isEmpty ? "" : ", fixing \(fixes.joined(separator: ", "))"
       task.recorded("Back at \(id)\(fixing): its results and every later stage's are invalidated")
@@ -1029,6 +1074,7 @@ public enum TaskCommand {
       let reviewed = state.stageStatus("S7") == "completed"
       if reviewed {
         let why = "The ticket's note changed after the review, which reads it: \(reason)"
+        let before = state
         do {
           try state.back(to: "S7", reason: why, fixes: [], by: "")
         } catch {
@@ -1037,6 +1083,8 @@ public enum TaskCommand {
             material: task.material(state),
           )
         }
+        // After the catch, which takes the engine's refusal of the return, not GitHub's of the draft
+        try task.holdPR(before)
       }
       try task.save(state)
       task.recorded(
@@ -1309,7 +1357,7 @@ public enum TaskCommand {
       switch --model <id> [--effort <level>] --reason <why>  Record at once a change of the session's model or effort: the developer's, or after a usage limit
       timings                                   Show where the task's time went
         --summary                               In one line
-      note "<what happened>"                    Note at once what broke or needed a workaround, for the run's review
+      note [--] "<what happened>"               Note at once what broke or needed a workaround, for the run's review
       run-review                                List the run's notes and anomalies
         --logged <note>                         Record the run's review: each ticket it logged
         --nothing-to-log --reason <what it looked at>  Record the run's review: nothing to log
@@ -1318,17 +1366,25 @@ public enum TaskCommand {
 
     Options:
       --release <version>  A release's task, in the main checkout
+      --                   End the options: what follows is text, as a note that starts with a dash
       -h, --help           Show this help message
     """
 
-  /// A call's arguments with each leading --release <version> after the rest, where it reads as it does before the
-  /// command. The agents' hook reads a call through it too (DevelopersWords), so both read the same command
+  /// A call's arguments with each leading --release <version> right after the command, where it reads as it does
+  /// before it, among the options a -- ends. The agents' hook reads a call through it too (DevelopersWords), so both
+  /// read the same command
   static func released(_ arguments: [String]) -> [String] {
     var lead = 0
     while lead + 2 < arguments.count, arguments[lead] == "--release" {
       lead += 2
     }
-    return Array(arguments[lead...] + arguments[..<lead])
+    return lead == 0 ? arguments : [arguments[lead]] + arguments[..<lead] + arguments[(lead + 1)...]
+  }
+
+  /// Whether a call only asks for the usage: -h or --help among its options, which a -- ends. The agents' hook reads
+  /// a call through it too (DevelopersWords), so a call it takes for the usage is one task.sh runs nothing of
+  static func asksUsage(_ arguments: [String]) -> Bool {
+    arguments.prefix { $0 != "--" }.contains { $0 == "-h" || $0 == "--help" }
   }
 
   static func compact(_ json: JSON) -> String {

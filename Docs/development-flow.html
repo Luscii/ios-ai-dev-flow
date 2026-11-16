@@ -365,6 +365,8 @@
           <div class="top"><span class="num">S9</span><span class="chip o-developer">developer</span><h3>The developer's review</h3></div>
           <p>You read the PR: the code, the report and, for a visual change, its screenshots. Nothing merges without you.</p>
           <p>A change you ask for, done exactly as asked, goes back to S4 and skips the reviewer, since you'll look at it again on the same PR. A fix that goes further than you asked gets a recheck from the reviewer, as does a fix of what a PR review you asked for found, since the agent chose how to fix it. Every later push goes through <code>publish.sh</code> again, which keeps your edits to the PR's description and writes the new size in it.</p>
+          <p>While the task is back, the PR is a draft: the return marks it one on GitHub, which won't merge a draft, so the PR can't merge at what the task went back from. <code>publish.sh</code> marks it ready again with the next candidate, as it does for any PR it updates.</p>
+          <div class="gate"><b>The gate refuses</b><span>A return when GitHub doesn't mark the PR a draft, with the task left where it was. For a PR that already merged, it names <code>merged.sh</code>.</span></div>
           <div class="gate"><b>The guard refuses</b><span>An agent approving or merging the PR: the agents' hook denies both before the command runs.</span></div>
           <div class="run"><b>Run, for a change you asked for</b><pre><code>./Scripts/task.sh back S4 --by developer --reason "Rename the button as asked"</code></pre></div>
         </article>

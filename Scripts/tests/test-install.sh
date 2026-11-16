@@ -1009,6 +1009,25 @@ expect "and doctor names it as install does, after the link install fixes, which
   && ! grep -qF "has no dev-flow block" <<< "$output" && grep -qF "2 problem(s). ./Scripts/dev install fixes the first 1" <<< "$output"'
 cp "$TMP/agents.saved" "$PROJECT/AGENTS.md"
 
+# An AGENTS.md or a Codex config that isn't UTF-8, as a Latin-1 é makes one, read as empty, and install replaced it
+# with the flow's block alone: install refuses it, naming the file, and writes nothing to it, and doctor names it too
+cp "$PROJECT/.codex/config.toml" "$TMP/codex.saved"
+for file in AGENTS.md .codex/config.toml; do
+  printf "The project's own, caf\xe9 au lait.\n" > "$PROJECT/$file"
+  cp "$PROJECT/$file" "$TMP/latin1"
+  output="$(dev install)"
+  status=$?
+  expect "install refuses a $file that isn't UTF-8, and writes nothing to it" '[ "$status" -eq 1 ] \
+    && grep -qF "$file isn'"'"'t UTF-8, so install can'"'"'t merge the flow'"'"'s block into it without losing its text: save it as UTF-8, then install again" <<< "$output" \
+    && cmp -s "$PROJECT/$file" "$TMP/latin1"'
+  output="$(dev doctor)"
+  status=$?
+  expect "and doctor names $file as not UTF-8, not as lacking the block" '[ "$status" -eq 1 ] \
+    && grep -qF "$file isn'"'"'t UTF-8" <<< "$output" && ! grep -qF "has no dev-flow block" <<< "$output"'
+  cp "$TMP/agents.saved" "$PROJECT/AGENTS.md"
+  cp "$TMP/codex.saved" "$PROJECT/.codex/config.toml"
+done
+
 # The build names the Apple commands use, which the config leaves out: Xcode's defaults from the app's name and
 # bundle id, the config's once it sets them, and the app's scheme for its tests when it sets no test scheme
 build_names() {

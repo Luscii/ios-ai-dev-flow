@@ -97,13 +97,23 @@ case "\$*" in
     while [ "\$#" -gt 1 ] && [ "\$1" != "--jq" ]; do shift; done
     jq -r "\$2" <<< "\$prs"
     ;;
+  "pr view"*"--json state"*) cat "$TMP/fake/pr-state" 2> /dev/null || echo OPEN ;;
   "pr view"*) cat "$TMP/fake/body.md" ;;
   "api graphql"*)
     for arg in "\$@"; do case "\$arg" in number=*) echo "\${arg#number=}" >> "$TMP/viewed.log" ;; esac; done
     ;;
+  # A PR marked ready, or with --undo a draft: with ready-fails, GitHub refuses it. during-ready is what a case does
+  # once GitHub marked it, such as a disk that then refuses the task's save
+  "pr ready"*)
+    if [ -e "$TMP/fake/ready-fails" ]; then echo "GraphQL: Could not mark the pull request" >&2; exit 1; fi
+    echo "\$*" >> "$TMP/calls.log"
+    [ ! -s "$TMP/fake/during-ready" ] || bash "$TMP/fake/during-ready"
+    ;;
   "pr create"* | "pr edit"*)
     if [ -e "$TMP/fake/create-fails" ]; then echo "pull request create failed: Head ref must be a branch" >&2; exit 1; fi
     echo "\$*" >> "$TMP/calls.log"
+    # What a case does while gh updates the PR, as another session's return
+    [ ! -s "$TMP/fake/during-edit" ] || bash "$TMP/fake/during-edit"
     while [ "\$#" -gt 0 ]; do
       case "\$1" in
         --body-file) cp "\$2" "$TMP/fake/body.md" ;;
@@ -118,13 +128,21 @@ case "\$*" in
 esac
 EOF
 chmod +x "$TMP/bin/gh"
+# A stand-in git for publish.sh, which runs what a case does while publish pushes, during-push, then the real git
+cat > "$TMP/bin/git" <<EOF
+#!/bin/bash
+if [ "\$1" = push ] && [ -s "$TMP/fake/during-push" ]; then bash "$TMP/fake/during-push"; fi
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$TMP/bin/git"
 
 printf 'not a screenshot\n' > "$TMP/after.png"
 printf '# Ticket\n\nThe race screen shows the splits.\n' > "$TMP/ticket.md"
 printf -- '---\nstatus: ready-for-agent\nestimate: 200\n---\n\n# Race screen\n' > "$TMP/race-screen-01.md"
 
+# task <args...>: the stand-in's task.sh, with the stand-in gh, which a return asks to mark the PR a draft
 task() {
-  "$REPO/Scripts/task.sh" "$@" 2>&1
+  env PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" "$@" 2>&1
 }
 
 # hook_sees <folder> <word>...: the agents' hook as Claude Code runs it before a command run from that folder, with
@@ -373,6 +391,150 @@ expect "The report says the review was skipped, and why" \
   has "**Independent review**: skipped by the developer's decision. The developer skipped the review for this PR." "$TMP/fake/body.md"
 expect "The report has no review outcomes to give" test -z "$(grep -F -- "- Code:" "$TMP/fake/body.md")" \
   -a -n "$(grep -F "**Findings**, after 0 rounds of fixes:" "$TMP/fake/body.md")"
+
+# A return marks the PR a draft, which GitHub doesn't merge, and the update that follows marks it ready again, once gh
+# updated it. A first publish opens a PR that is ready already
+stage_of() {
+  state ".stages[] | select(.id == \"$1\") | .status"
+}
+reset
+to_s8 "[]" "[]" --no-ui
+publish --title "Publish the review package" --body "$TMP/template.md" > /dev/null
+expect "A first publish marks nothing ready: the PR it opens is" test -z "$(grep "^pr ready" "$TMP/calls.log")"
+task stage S9 active > /dev/null
+output="$(task back S4 --reason "The developer's PR review found a gap")"
+status=$?
+expect "A return from the developer's review marks the PR a draft, and says until when" test "$status" -eq 0 \
+  -a "$(grep -c "^pr ready 151 --undo$" "$TMP/calls.log")" = "1" \
+  -a -n "$(grep -F "PR #151 is a draft until the next publish.sh, so it can't merge at what the task went back from" <<< "$output")"
+output="$(task back S1 --reason "The fix changes the task's scope")"
+status=$?
+expect "A second return calls GitHub for nothing: the PR is a draft already" test "$status" -eq 0 \
+  -a "$(grep -c "^pr ready" "$TMP/calls.log")" = "1"
+task classify routine --reason "A fix on an established pattern" > /dev/null
+task stage S4 active > /dev/null
+to_s8 "[]" "[]" --no-ui
+output="$(publish --body "$TMP/template.md")"
+status=$?
+expect "The update marks the PR ready for review, after gh updated it" test "$status" -eq 0 \
+  -a "$(tail -n 2 "$TMP/calls.log" | cut -d' ' -f1-3 | tr '\n' ';')" = "pr edit 151;pr ready 151;" \
+  -a "$(stage_of PR)" = "completed" -a "$(state '.publications[-1].complete')" = "true"
+# GitHub doesn't mark it ready: the PR is updated and still a draft, so the publication isn't complete
+task stage S9 active > /dev/null
+task back S4 --reason "Another gap" > /dev/null
+to_s8 "[]" "[]" --no-ui
+touch "$TMP/fake/ready-fails"
+output="$(publish --body "$TMP/template.md")"
+status=$?
+rm "$TMP/fake/ready-fails"
+expect "An update GitHub doesn't mark ready is recorded incomplete, and says the PR is still a draft" test "$status" -eq 1 \
+  -a "$(state '.publications[-1].complete')" = "false" -a "$(stage_of PR)" = "active" \
+  -a -n "$(grep -F "PR #151 is updated, but GitHub didn't mark it ready for review, so it's still a draft: GraphQL: Could not mark the pull request. Run this again." <<< "$output")"
+output="$(publish --body "$TMP/template.md")"
+status=$?
+expect "and the next run marks it ready and completes the publication" test "$status" -eq 0 \
+  -a "$(tail -n 1 "$TMP/calls.log")" = "pr ready 151" -a "$(state '.publications[-1].complete')" = "true"
+# A return to the PR stage itself leaves the stage active, as a publish's start does, with the task back all the
+# same: the update that follows marks the PR ready, and a return after another one to the PR stage calls GitHub for
+# nothing, even while GitHub would refuse, since the PR is a draft already
+task stage S9 active > /dev/null
+: > "$TMP/calls.log"
+task back PR --reason "The PR's body needs its new size" > /dev/null
+output="$(publish --body "$TMP/template.md")"
+status=$?
+expect "An update after a return to the PR stage finds the PR a draft, and marks it ready" test "$status" -eq 0 \
+  -a "$(cut -d' ' -f1-4 "$TMP/calls.log" | tr '\n' ';')" = "pr ready 151 --undo;pr edit 151 --body-file;pr ready 151;"
+task stage S9 active > /dev/null
+: > "$TMP/calls.log"
+task back PR --reason "Its screenshots too" > /dev/null
+touch "$TMP/fake/ready-fails"
+output="$(task back S4 --reason "A gap found before the update")"
+status=$?
+rm "$TMP/fake/ready-fails"
+expect "A return after one to the PR stage calls GitHub for nothing, which would refuse: the PR is a draft already" \
+  test "$status" -eq 0 -a "$(cat "$TMP/calls.log")" = "pr ready 151 --undo" -a "$(stage_of S4)" = "active"
+to_s8 "[]" "[]" --no-ui
+publish --body "$TMP/template.md" > /dev/null
+
+# A return and a publish at once: both hold the task's lock around what they change on GitHub and in the task, so one
+# runs wholly before the other. Here the publish is first: a return that starts while gh updates the PR waits for
+# the lock, so it has called nothing by the time the update ends, and then marks the PR a draft
+task stage S9 active > /dev/null
+task back S4 --reason "A third gap" > /dev/null
+to_s8 "[]" "[]" --no-ui
+: > "$TMP/calls.log"
+rm -f "$TMP/back.status"
+cat > "$TMP/fake/during-edit" <<EOF
+("$REPO/Scripts/task.sh" back S4 --reason "A return while publish.sh runs" > "$TMP/back.out" 2>&1
+  echo "\$?" > "$TMP/back.status") > /dev/null 2>&1 < /dev/null &
+sleep 1
+grep -c -- "--undo" "$TMP/calls.log" > "$TMP/undo-during"
+EOF
+output="$(publish --body "$TMP/template.md")"
+status=$?
+rm "$TMP/fake/during-edit"
+for _ in $(seq 100); do [ -e "$TMP/back.status" ] && break; sleep 0.1; done
+expect "A return started while publish.sh updates the PR waits for it, then marks the PR a draft" test "$status" -eq 0 \
+  -a "$(cat "$TMP/undo-during")" = "0" -a "$(cat "$TMP/back.status")" = "0" \
+  -a "$(cut -d' ' -f1-4 "$TMP/calls.log" | tr '\n' ';')" = "pr edit 151 --body-file;pr ready 151;pr ready 151 --undo;" \
+  -a "$(stage_of S4)" = "active" -a "$(stage_of PR)" = "pending"
+# The return is first: one that runs once publish.sh saved the PR stage's start, as during its push, is found by
+# publish.sh's check under the lock, which then opens, updates and marks nothing
+to_s8 "[]" "[]" --no-ui
+: > "$TMP/calls.log"
+echo "'$REPO/Scripts/task.sh' back S4 --reason 'A return during the push' > '$TMP/back.out' 2>&1" > "$TMP/fake/during-push"
+output="$(publish --body "$TMP/template.md")"
+status=$?
+rm "$TMP/fake/during-push"
+expect "A return during publish.sh's push leaves it publishing nothing, with the PR a draft" test "$status" -eq 1 \
+  -a "$(cat "$TMP/calls.log")" = "pr ready 151 --undo" -a "$(stage_of S4)" = "active" \
+  -a -n "$(grep -F "The task went back while publish.sh ran, so candidate $(state '.candidates[-1].id') isn't published: go through the flow again." <<< "$output")"
+# The save fails after GitHub marked the PR ready, as on a full disk: the task has no record of the publication, and
+# a return marks the PR a draft all the same, since the PR stage's start was saved before GitHub changed
+to_s8 "[]" "[]" --no-ui
+: > "$TMP/calls.log"
+echo "chmod a-w '$REPO/.dev/tasks'" > "$TMP/fake/during-ready"
+output="$(publish --body "$TMP/template.md")"
+status=$?
+chmod u+w "$REPO/.dev/tasks"
+rm "$TMP/fake/during-ready"
+expect "A publication whose save fails after GitHub marked the PR ready fails, recording nothing of it" \
+  test "$status" -eq 1 -a -n "$(grep -F "The task's state couldn't be saved" <<< "$output")" \
+  -a "$(stage_of PR)" = "active" -a "$(state '.publications[-1].candidate')" != "$(state '.candidates[-1].id')" \
+  -a "$(tail -n 1 "$TMP/calls.log")" = "pr ready 151"
+output="$(task back S4 --reason "A return after the failed save")"
+status=$?
+expect "and a return then marks the PR a draft, by the publish's start and the number an earlier publish recorded" \
+  test "$status" -eq 0 -a "$(tail -n 1 "$TMP/calls.log")" = "pr ready 151 --undo"
+# GitHub doesn't mark the draft: the return is refused, with the task where it was. A merged PR's refusal names
+# merged.sh, since gh says closed of a merged PR too
+to_s8 "[]" "[]" --no-ui
+publish --body "$TMP/template.md" > /dev/null
+task stage S9 active > /dev/null
+before="$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
+touch "$TMP/fake/ready-fails"
+output="$(task back S4 --reason "A gap")"
+status=$?
+expect "A return whose draft GitHub refuses is refused, with gh's answer, and changes nothing of the task" \
+  test "$status" -eq 1 -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" \
+  -a -n "$(grep -F "GitHub didn't mark PR #151 a draft, so it still shows ready at the candidate this return would invalidate, and the task stays where it is: GraphQL: Could not mark the pull request. Run this again once GitHub takes it." <<< "$output")"
+echo MERGED > "$TMP/fake/pr-state"
+output="$(task back S4 --reason "A gap")"
+status=$?
+rm "$TMP/fake/ready-fails" "$TMP/fake/pr-state"
+expect "A return on a merged PR is refused, naming merged.sh" test "$status" -eq 1 \
+  -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" \
+  -a -n "$(grep -F "PR #151 is merged, so the task has nothing to go back to: review the run, then record the merge with ./Scripts/merged.sh" <<< "$output")"
+# A task that recorded no PR returns without GitHub, a first publish that opened none included
+reset
+to_s8 "[]" "[]" --no-ui
+touch "$TMP/fake/create-fails"
+publish --title "Publish the review package" --body "$TMP/template.md" > /dev/null
+rm "$TMP/fake/create-fails"
+output="$(task back S4 --reason "A gap found before the PR opened")"
+status=$?
+expect "A return from a first publish that opened no PR calls GitHub for nothing" test "$status" -eq 0 \
+  -a "$(stage_of PR)" = "pending" -a "$(state '.pr')" = "null" -a ! -e "$TMP/calls.log"
 
 # A PR opened by hand for the branch, which the task hasn't recorded, is updated rather than duplicated
 reset

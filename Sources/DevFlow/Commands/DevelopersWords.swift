@@ -95,11 +95,10 @@ enum DevelopersWords {
       return Call(name: name, words: [arguments[1]] + size)
 
     case "task.sh":
-      // Read as TaskCommand.run reads it: each leading --release <version> after the command, any -h or --help only
-      // printing the usage, and each valued option taking the next word
+      // Read as TaskCommand.run reads it: each leading --release <version> after the command, a -h or --help among
+      // the options only printing the usage, each valued option taking the next word, and -- ending the options
       arguments = TaskCommand.released(arguments)
-      guard let command = arguments.first, arguments.contains("-h") == false, arguments.contains("--help") == false
-      else {
+      guard let command = arguments.first, TaskCommand.asksUsage(arguments) == false else {
         return nil
       }
 
@@ -112,6 +111,9 @@ enum DevelopersWords {
           let value = rest.popFirst()
           reasons += argument == "--reason" ? [value].compactMap(\.self) : []
           by += argument == "--by" ? [value].compactMap(\.self) : []
+        } else if argument == "--" {
+          positional += rest
+          break
         } else if argument.hasPrefix("-") == false {
           positional.append(argument)
         }

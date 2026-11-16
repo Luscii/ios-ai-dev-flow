@@ -293,6 +293,13 @@ struct DevelopersWordsTests {
     ("./Scripts/task.sh decide F1 accept --reason A --reason B", "task.sh decide", ["A", "B"]),
     ("./Scripts/task.sh decide F1 accept", "task.sh decide", []),
     ("./Scripts/task.sh decide F1 accept --reason", "task.sh decide", []),
+    // After --, a word is text, as task.sh reads it: --help asks for no usage there, and skipped is a stage's status
+    ("./Scripts/task.sh decide F1 accept --reason \"Use B\" -- --help", "task.sh decide", ["Use B"]),
+    ("./Scripts/task.sh --release 5.0.0 decide round --reason \"One more\" -- -h", "task.sh decide", ["One more"]),
+    ("./Scripts/task.sh stage S7 --reason \"Skip it\" -- skipped", "task.sh stage", ["Skip it"]),
+    ("./Scripts/task.sh stage --reason \"Skip it\" -- S7 skipped --reason text", "task.sh stage", ["Skip it"]),
+    // A -- that is an option's value ends nothing
+    ("./Scripts/task.sh decide F1 accept --reason -- --by developer", "task.sh decide", ["--"]),
   ])
   func `a checked call is found by any path, as dev's command, after --release and behind a wrapper`(
     command: String, name: String, words: [String],
@@ -302,18 +309,36 @@ struct DevelopersWordsTests {
 
   @Test func `task.sh and the hook read a call's leading --release options alike`() {
     #expect(
-      TaskCommand.released(["--release", "5.0.0", "decide", "round"]) == ["decide", "round", "--release", "5.0.0"]
+      TaskCommand.released(["--release", "5.0.0", "decide", "round"]) == ["decide", "--release", "5.0.0", "round"]
     )
     #expect(
       TaskCommand.released(["--release", "1", "--release", "2", "status"]) == [
         "status", "--release", "1", "--release", "2",
       ]
     )
+    // Right after the command, so before a -- that ends the options
+    #expect(
+      TaskCommand.released(["--release", "5.0.0", "note", "--", "-x"]) == ["note", "--release", "5.0.0", "--", "-x"]
+    )
     // A pair with no command after it stays, for the command to refuse
-    #expect(TaskCommand.released(["--release", "1", "--release", "2"]) == ["--release", "2", "--release", "1"])
+    #expect(TaskCommand.released(["--release", "1", "--release", "2"]) == ["--release", "--release", "1", "2"])
     #expect(TaskCommand.released(["--release", "1"]) == ["--release", "1"])
     #expect(TaskCommand.released(["status", "--release", "1"]) == ["status", "--release", "1"])
     #expect(TaskCommand.released([]).isEmpty)
+  }
+
+  @Test func `task.sh and the hook take -h or --help for the usage only among a call's options, which -- ends`() {
+    #expect(TaskCommand.asksUsage(["decide", "--help"]))
+    #expect(TaskCommand.asksUsage(["decide", "F1", "accept", "--reason", "x", "-h"]))
+    #expect(TaskCommand.asksUsage(["note", "-h", "--", "text"]))
+    #expect(TaskCommand.asksUsage(TaskCommand.released(["--release", "5.0.0", "note", "--help"])))
+    #expect(TaskCommand.asksUsage(["note", "--", "--help"]) == false)
+    #expect(TaskCommand.asksUsage(["note", "--", "-h", "was", "missing"]) == false)
+    #expect(TaskCommand.asksUsage(TaskCommand.released(["--release", "5.0.0", "note", "--", "--help"])) == false)
+    // A -- that is an option's value ends the reading too, and task.sh then refuses --help as an unknown option
+    #expect(TaskCommand.asksUsage(["decide", "F1", "accept", "--reason", "--", "--help"]) == false)
+    #expect(TaskCommand.asksUsage(["status"]) == false)
+    #expect(TaskCommand.asksUsage([]) == false)
   }
 
   @Test func `xargs running another program, or named in a call's words, leaves the call as it reads`() {
@@ -346,6 +371,13 @@ struct DevelopersWordsTests {
     "./Scripts/task.sh stage S4 completed --reason \"$WHY\"",
     "./Scripts/task.sh stage S4 completed --no-tests --reason skipped",
     "./Scripts/task.sh note \"decide F1 accept --reason x\"",
+    // After --, --by developer and skipped are text, so the return and the status aren't the developer's
+    "./Scripts/task.sh back S4 --reason \"The review found F1\" -- --by developer",
+    "./Scripts/task.sh stage S4 completed --reason why -- skipped",
+    "./Scripts/task.sh note -- --reason \"a note's text\"",
+    "./Scripts/task.sh note -- decide F1 accept --reason x",
+    // Before --, --help asks for the usage, whatever follows
+    "./Scripts/task.sh decide --help -- F1 accept --reason x",
     "./Scripts/task.sh wait start --reason \"Which size?\"",
     // A checked command only mentioned, and another script
     "echo ./Scripts/task.sh decide F1 accept --reason x",

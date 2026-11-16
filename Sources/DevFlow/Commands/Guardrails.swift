@@ -290,8 +290,8 @@ public enum PreToolUseCommand {
         let name = (word as NSString).lastPathComponent
         var call = Array(words[(index + 1)...])
         // task.sh reads a leading --release <version> as it reads it after the command, and so is the call stamped
-        if name == "task.sh", call.first == "--release", call.count > 2 {
-          call = Array(call.dropFirst(2)) + call.prefix(2)
+        if name == "task.sh" {
+          call = TaskCommand.released(call)
         }
         if ["flow.sh", "task.sh"].contains(name), call.first == "start" {
           let script = resolve(word, from: folder, home: home) as NSString

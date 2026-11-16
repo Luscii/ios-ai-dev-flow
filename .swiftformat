@@ -34,7 +34,6 @@
 --enable wrapEnumCases
 --enable wrapGuardStatementBodies
 --enable wrapIfExpressionBodies
---enable wrapIfStatementBodies
 --enable wrapMultilineConditionalAssignment
 --enable wrapMultilineFunctionChains
 --enable wrapSwitchCases
@@ -62,3 +61,5 @@
 
 # hoistTry moves a try out of a ternary's branch to before its condition, which doesn't parse
 --disable hoistTry
+# wrapIfStatementBodies wraps a trailing closure in an if's condition as if it were the if's body, which doesn't parse
+--disable wrapIfStatementBodies

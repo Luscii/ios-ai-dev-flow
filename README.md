@@ -32,7 +32,7 @@ Three roles share the work: the **session** (the agent working the ticket), the 
 | S7 | The reviewer reviews the candidate. A fix goes back to S4 and comes round again. | reviewer |
 | S8 | Final gate: nothing changed since the review, and no finding is left to fix | session |
 | PR | `publish.sh` opens the PR, with a report of everything above | session |
-| S9 | The developer reviews the PR | developer |
+| S9 | The developer reviews the PR. A change sends the task back, which marks the PR a draft until `publish.sh` updates it, so it can't merge at what the task went back from | developer |
 | S10 | The developer merges. The session reviews the run for the flow's own problems, then `merged.sh` records the merge, closes the ticket and cleans up | developer |
 
 A release has a checklist of its own, S11 (release validation) and S12 (deploy and monitor). dev-flow's own release runs none: its version is its tag, which `merged.sh` makes on the merge.
@@ -85,7 +85,7 @@ To set a project up:
 3. Run `./Scripts/dev install`. It sets the checkout up on the pinned version: the shims, the git hooks and the agents' hooks, `.dev/.gitignore`, the skills, the process doc, the templates, the dev-flow block of `AGENTS.md`, and Claude's auto memory off (`autoMemoryEnabled: false`), so no flow rule lives in an agent's private memory. It writes through a symlinked file, and changes nothing when the project has its own file where a shim, a git hook or a skill goes, its own `core.hooksPath`, or no `.dev/config.json`, naming what to move. Running it again changes nothing.
 4. Run `./Scripts/dev doctor` to check the setup. Commit what install wrote on a branch of its own, since the hooks install just set up refuse a commit on `main`, push it with `git push --no-verify`, since they pass only `publish.sh`'s pushes, and merge its PR.
 
-The project keeps `.dev/` and `Scripts/` at its repository's top, where git runs the hooks from: install and doctor refuse a project in a subfolder, whose hooks would never run.
+The project keeps `.dev/` and `Scripts/` at its repository's top, where git runs the hooks from: install and doctor refuse a project in a subfolder, whose hooks would never run. They also refuse an `AGENTS.md` or a `.codex/config.toml` that isn't UTF-8, which install can't merge the flow's block into without losing the project's text: save it as UTF-8.
 
 From then on, `dev config <key>` gives the skills the project's values, and `dev doctor` names whatever is missing or behind. Each clone sets its vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. A task's state lives in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`; git ignores all of them, and `.dev/.env`.
 

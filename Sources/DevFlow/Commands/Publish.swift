@@ -284,21 +284,44 @@ public enum PublishCommand {
       }
       arguments += ["--body-file", "body.md"]
     }
-    // gh's errors are read, so a run that publishes nothing names its cause, and shown when it publishes all the same
-    let published = ctx.capture(arguments + attachments, in: directory)
-    let errors = published.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let url = url(in: published.text) else {
-      throw Failure("gh didn't publish the candidate: \(errors.isEmpty ? published.text : errors)")
-    }
+    // gh opens or updates the PR and marks it ready, and the publication is recorded, all under the task's lock,
+    // which a return holds too while it marks the PR a draft (Task.holdPR). So one runs wholly before the other: a
+    // return that came first is found here, and nothing is opened or marked ready for the candidate it invalidated,
+    // and one that comes after finds the PR to mark
+    var link = ""
+    var uploaded = false
+    var draft: String?
+    try task.update { current in
+      guard current.stageStatus("PR") == "active", current.lastCandidate["id"] == candidate["id"] else {
+        throw Failure(
+          "The task went back while publish.sh ran, so candidate \(candidateID) isn't published: go through the flow again."
+        )
+      }
 
-    if errors.isEmpty == false {
-      Log.write(errors, to: .stderr)
-    }
+      // gh's errors are read, so a run that publishes nothing names its cause, and shown when it publishes all the
+      // same
+      let published = ctx.capture(arguments + attachments, in: directory)
+      let errors = published.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let url = url(in: published.text) else {
+        throw Failure("gh didn't publish the candidate: \(errors.isEmpty ? published.text : errors)")
+      }
 
-    pr = String(url.split(separator: "/").last ?? "")
-    // A PR whose attachments partly failed is still saved, so the next run updates it rather than opening
-    // another, and gets the same housekeeping, since the candidate is pushed either way
-    try task.update { try $0.published(number: Int(pr) ?? 0, url: url, complete: published.succeeded) }
+      if errors.isEmpty == false {
+        Log.write(errors, to: .stderr)
+      }
+      // A PR it updated is marked ready, whoever made it a draft, a return or the developer. One just opened is ready
+      if pr.isEmpty == false {
+        let ready = ctx.capture(["gh", "pr", "ready", pr], errorOutput: .merge)
+        draft = ready.succeeded ? nil : ready.text
+      }
+      (link, uploaded) = (url, published.succeeded)
+      pr = String(url.split(separator: "/").last ?? "")
+      // A PR whose attachments partly failed, or that GitHub didn't mark ready, is still saved, so the next run
+      // updates it rather than opening another, and gets the same housekeeping, since the candidate is pushed
+      // either way
+      try current.published(number: Int(pr) ?? 0, url: url, complete: uploaded && draft == nil)
+    }
+    let url = link
 
     // GitHub can be slow to show the push, which mark-viewed waits for: its failure is reported once the review
     // material is written, since the PR is published either way
@@ -331,7 +354,12 @@ public enum PublishCommand {
         in: review,
       )
     }
-    if published.succeeded == false {
+    if let draft {
+      throw Failure(
+        "PR #\(pr) is updated, but GitHub didn't mark it ready for review, so it's still a draft: \(draft). Run this again."
+      )
+    }
+    if uploaded == false {
       let options = screenshots.lazy.map { "--screenshot '\($0.replacing("'", with: #"'\''"#))'" }.joined(
         separator: " "
       )

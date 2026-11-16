@@ -132,6 +132,8 @@ case "\$*" in
     echo "\$*" >> "$TMP/gh.log"
     echo "https://github.com/example/summit-ios/pull/151"
     ;;
+  # A PR marked ready by publish.sh, or with --undo a draft by a return, which ready.log keeps
+  "pr ready"*) echo "\$*" >> "$TMP/ready.log" ;;
   *) echo "unexpected gh \$*" >&2; exit 1 ;;
 esac
 EOF
@@ -162,7 +164,8 @@ design_answer() {
 
 # reset: no saved task, a clean worktree, and reviewers that accept a code review at once
 reset() {
-  rm -rf "$REPO/.dev/tasks" "$MAIN/.dev/.env" "$TMP/calls.log" "$TMP/checks.log" "$TMP/gh.log" "$TMP/fake/fail-"* \
+  rm -rf "$REPO/.dev/tasks" "$MAIN/.dev/.env" "$TMP/calls.log" "$TMP/checks.log" "$TMP/gh.log" "$TMP/ready.log" \
+    "$TMP/fake/fail-"* \
     "$TMP/fake/wait-"* "$TMP/fake/fork-"* "$TMP/fake/during"
   git -C "$REPO" checkout --quiet -B chore/race-screen origin/main
   git -C "$REPO" clean --quiet -fd -e Scripts
@@ -212,8 +215,9 @@ flow_from() {
   return "$status"
 }
 
+# task <args...>: the stand-in's task.sh, with the stand-in gh, which a return asks to mark the PR a draft
 task() {
-  "$REPO/Scripts/task.sh" "$@" 2>&1
+  env PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" "$@" 2>&1
 }
 
 state() {
@@ -369,11 +373,13 @@ expect "Their review records no wait on them, since S9 counts as their time alre
 output="$(flow_from claude)"
 status=$?
 expect "Running again publishes nothing more and still waits on the developer" test "$status" -eq 2 -a "$(wc -l < "$TMP/gh.log" | tr -d ' ')" = "1"
-says "task.sh back S4 --by developer"
-expect "S9 says how to record a change the developer asks for" test $? -eq 0
+says "task.sh back S4 --by developer --reason <the developer's words>" \
+  && says "Either marks the PR a draft until publish.sh marks it ready with the next candidate, and is refused when GitHub doesn't take the draft"
+expect "S9 says how to record a change the developer asks for, in their words, and that a return makes the PR a draft" test $? -eq 0
 
 # A change the developer asks for at S9, exactly as asked, passes S7 without the reviewer
 task back S4 --by developer --reason "Rename the Splits section" > /dev/null
+expect "The return marks the PR a draft" test "$(cat "$TMP/ready.log")" = "pr ready 151 --undo"
 commit "// renamed"
 task stage S4 completed > /dev/null
 flow_from claude > /dev/null
@@ -383,11 +389,15 @@ output="$(flow_from claude)"
 status=$?
 expect "The change the developer asked for passes S7 without the reviewer, and the PR is the session's to update" test "$status" -eq 0 \
   -a "$(state '.stages[6].status')" = "completed" -a "$(state '.stages[7].status')" = "completed" \
-  -a "$(wc -l < "$TMP/calls.log" | tr -d ' ')" = "$CALLS" -a -n "$(grep -F "Update PR #151" <<< "$output")"
+  -a "$(wc -l < "$TMP/calls.log" | tr -d ' ')" = "$CALLS" \
+  -a -n "$(grep -F "Update PR #151 with the candidate, which marks it ready for review again: publish.sh" <<< "$output")"
 # It keeps that pass through the flow's own return to S4 after a late commit, which ends no wait the session opened
 body
-(cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh --body "$TMP/template.md" > /dev/null 2>&1)
+output="$(cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh --title "Race screen" --body "$TMP/template.md" 2>&1)"
+status=$?
+expect "The update marks the PR ready again" test "$status" -eq 0 -a "$(tail -n 1 "$TMP/ready.log")" = "pr ready 151"
 task back S4 --by developer --reason "Shorten the title" > /dev/null
+READY="$(cat "$TMP/ready.log")"
 commit "// shortened"
 task stage S4 completed > /dev/null
 flow_from claude > /dev/null
@@ -399,6 +409,8 @@ expect "The flow's own return after a late commit keeps the developer's directio
   test "$status" -eq 0 -a "$(state '.stages[5].status')" = "active" -a "$(state '.directed.reason')" = "Shorten the title" \
   -a "$(state '.waiting.reason')" = "Which title the screen takes" \
   -a "$(state '[.events[] | select(.event == "back")][-1].by')" = "flow"
+expect "The flow's own return asks GitHub for nothing: the task was back, and its PR a draft, already" \
+  test "$(cat "$TMP/ready.log")" = "$READY" -a "$(tail -n 1 "$TMP/ready.log")" = "pr ready 151 --undo"
 task wait end > /dev/null
 task candidate --no-ui --reason "Only the title changed" > /dev/null
 output="$(flow_from claude)"
@@ -1141,6 +1153,19 @@ output="$(task run-review)"
 expect "The run's review lists the stops and the changes taken, with their diffs" \
   test -n "$(grep -F "flow.sh stopped at S1: the ticket's note changed ($TASK_DIR/ticket-changes/1.diff)" <<< "$output")" \
   -a -n "$(grep -F "The ticket's note changed, taken at PR by task.sh ticket: Names who the gap is between" <<< "$output")"
+# A change of the note taken while the developer reviews the PR returns the task to S7 too, so it marks the PR a
+# draft, as task.sh back does
+body
+sed -i '' "3s/.*/$(basename "$NOTE" .md)/" "$TMP/template.md"
+(cd "$REPO" && env PATH="$TMP/bin:$PATH" ./Scripts/publish.sh --title "Race pace" --body "$TMP/template.md" > /dev/null 2>&1)
+flow_from claude > /dev/null
+pace_note "The splits show the pace and the gap, in seconds, between the first two runners"
+rm -f "$TMP/ready.log"
+output="$(task ticket --reason "Names which runners, as the criterion meant")"
+status=$?
+expect "A note's change taken at the developer's review returns to S7 and marks the PR a draft" test "$status" -eq 0 \
+  -a "$(state '.stages[6].status')" = "active" -a "$(state '.stages[] | select(.id == "PR") | .status')" = "pending" \
+  -a "$(cat "$TMP/ready.log")" = "pr ready 151 --undo"
 
 # The note is compared before every step: one edited while S7's review runs stops the run once its answer is recorded,
 # before S7 completes, and once the change is taken, the same candidate gets the targeted recheck

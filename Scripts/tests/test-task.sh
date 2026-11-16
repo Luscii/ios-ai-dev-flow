@@ -69,6 +69,8 @@ case "\$*" in
   "pr list"*) echo null ;;
   "pr create"*) echo "https://github.com/example/summit-ios/pull/151" ;;
   "pr view"*headRefOid*) git -C "$REPO" rev-parse HEAD ;;
+  # A return asks for the PR to be a draft, which pr-ready.log keeps
+  "pr ready"*) echo "\$*" >> "$TMP/pr-ready.log" ;;
   "api graphql"*) ;;
   *) echo "unexpected gh \$*" >&2; exit 1 ;;
 esac
@@ -899,6 +901,30 @@ expect "Two outcomes at once: one is recorded, the other refused, and the log ho
   -a "$(jq -s '[.[] | select(.kind == "review")] | length' "$RUNLOG")" = "1" \
   -a -n "$(cat "$TMP/first.out" "$TMP/second.out" | grep -F "The run's review is recorded already")"
 
+# -- ends the options, as in POSIX tools, so a note's text can start with a dash: without it the text is refused as
+# an unknown option, and the refusal names --
+reset
+task start --model claude-opus-5-5 --effort high > /dev/null
+output="$(task note "--coverage was dropped at S6")"
+status=$?
+expect "A note that starts with a dash is refused as an option, saying to put it after --, and notes nothing" \
+  test "$status" -eq 1 -a ! -s "$RUNLOG" \
+  -a -n "$(grep -F 'Unknown option: --coverage was dropped at S6. A text that starts with a dash goes after --: task.sh note -- "<text>"' <<< "$output")"
+task note -- "--coverage was dropped at S6" > /dev/null
+task note -- --help > /dev/null
+task note -- -h --reason "isn't an option here" > /dev/null
+expect "After --, a note takes its text whole: one that starts with a dash, --help, and an option's name" test \
+  "$(jq -sr '[.[] | .text] | join(" | ")' "$RUNLOG")" = "--coverage was dropped at S6 | --help | -h --reason isn't an option here"
+task classify routine --reason "A fix on an established pattern" > /dev/null
+output="$(task back S1 --reason "Reads as text" -- --by developer)"
+status=$?
+expect "After --, another command's option is text too, so a return isn't the developer's, which needs a PR" \
+  test "$status" -eq 0 -a "$(state '.directed')" = "null" -a "$(state '.stages[0].status')" = "active"
+output="$(task note --help -- "text")"
+expect "Before --, --help prints the usage, which shows -- for a note and among the options" \
+  test -n "$(grep -F 'note [--] "<what happened>"' <<< "$output")" \
+  -a -n "$(grep -F -- "--                   End the options: what follows is text" <<< "$output")"
+
 # A log with fragments a write cut short leaves, one in the middle of a character, still reads every whole entry
 # around them, an earlier review among them
 reset
@@ -920,12 +946,15 @@ expect "Fragments in the log, one mid-character, leave the notes and the review 
 # A release's S12, once completed, prints the run's record and outcome, which the release's own record keeps after it
 task start --release 1.27.0 --model claude-opus-5-5 --effort high > /dev/null
 task note --release 1.27.0 "The archive's upload stalled" > /dev/null
+# A leading --release reads as an option of the command's, before the -- that ends them
+task --release 1.27.0 note -- "-x was refused" > /dev/null
 task stage S11 completed --release 1.27.0 > /dev/null
 task stage S12 active --release 1.27.0 > /dev/null
 output="$(task stage S12 completed --release 1.27.0)"
 status=$?
 expect "A release's S12 completion prints its notes, not reviewed yet, and how to record the review" \
   test "$status" -eq 0 -a -n "$(grep -F "Note at S11: The archive's upload stalled" <<< "$output")" \
+  -a -n "$(grep -F "Note at S11: -x was refused" <<< "$output")" \
   -a -n "$(grep -F "The run's review: not reviewed" <<< "$output")" -a -n "$(grep -F "Record it once reviewed" <<< "$output")"
 output="$(task run-review --release 1.27.0 --nothing-to-log --reason "the release's record")"
 status=$?
@@ -1625,12 +1654,16 @@ for stage in S2 S3; do
   expect "A routine task's back $stage is refused, naming back S1" test "$status" -eq 1 \
     -a -n "$(grep -F "A routine task skips S2 and S3. To design it: task.sh back S1 --reason <why>, then task.sh classify design" <<< "$output")"
 done
+expect "A return the task refuses asks GitHub for nothing, so the PR stays as it is" test ! -e "$TMP/pr-ready.log"
 output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
 status=$?
 expect "A change the developer asks for is recorded for the next candidate" \
   test "$status" -eq 0 -a "$(state '.directed.reason')" = "The developer: sort the splits by station" \
   -a "$(state '[.events[] | select(.event == "back")][-1].by')" = "developer" \
   -a -n "$(task status | grep -F "Next candidate: the change the developer asked for")"
+expect "and its return marks the PR a draft, as any return from a published candidate does" \
+  test "$(cat "$TMP/pr-ready.log")" = "pr ready 151 --undo" \
+  -a -n "$(grep -F "PR #151 is a draft until the next publish.sh" <<< "$output")"
 task stage S4 completed > /dev/null
 task stage S5 completed > /dev/null
 task stage S6 active > /dev/null
@@ -1641,6 +1674,8 @@ task stage S4 completed > /dev/null
 task stage S5 completed > /dev/null
 task stage S6 active > /dev/null
 task back S4 --by developer --reason "The developer: sort the splits by station" > /dev/null
+expect "A task already back, whose PR is a draft, asks GitHub for nothing more" \
+  test "$(wc -l < "$TMP/pr-ready.log" | tr -d ' ')" = "1"
 next_candidate
 output="$(task stage S7 completed)"
 status=$?

@@ -631,9 +631,17 @@ struct Setup {
   }
 
   /// A project's file with the flow's block replaced, or added at the end after the project's own lines, and
-  /// whether that changed it: AGENTS.md's block, or Codex's, whose markers follow a TOML comment's `# `
+  /// whether that changed it: AGENTS.md's block, or Codex's, whose markers follow a TOML comment's `# `. A file that
+  /// isn't UTF-8 throws: read as empty it would be replaced by the block alone, and read lossily (text(at:)) its
+  /// other bytes would be written back as U+FFFD
   func merged(_ file: String, _ block: String, marker: String = "") throws -> (text: String, changed: Bool) {
-    let existing = (try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? ""
+    let bytes = FileManager.default.contents(atPath: "\(ctx.root)/\(file)") ?? Data()
+    guard let existing = String(data: bytes, encoding: .utf8) else {
+      throw Failure(
+        "\(file) isn't UTF-8, so install can't merge the flow's block into it without losing its text: save it as UTF-8, then install again"
+      )
+    }
+
     // None of the markers, or one of each with the opening first: a lone one would make the block swallow the
     // project's own text between it and the next install's
     let openings = existing.ranges(of: marker + Self.opening).count

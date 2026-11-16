@@ -122,7 +122,7 @@ extension TaskState {
       if id == "PR", pr != .null {
         return turn(
           "session", "PR",
-          "Update PR #\(pr["number"].int ?? 0) with the candidate: publish.sh [--screenshot <capture id>]...",
+          "Update PR #\(pr["number"].int ?? 0) with the candidate, which marks it ready for review again: publish.sh [--screenshot <capture id>]...",
         )
       }
       if id == "PR" {
@@ -325,7 +325,7 @@ extension TaskState {
     case "S9":
       return turn(
         "developer", "S9",
-        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""); only they merge. A change they ask for, exactly as asked: task.sh back S4 --by developer --reason <what they asked>, whose candidate passes S7 without a review. One that goes further: task.sh back S4 --reason <why>",
+        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""); only they merge. A change they ask for, exactly as asked: task.sh back S4 --by developer --reason <the developer's words>, whose candidate passes S7 without a review. One that goes further: task.sh back S4 --reason <why>. Either marks the PR a draft until publish.sh marks it ready with the next candidate, and is refused when GitHub doesn't take the draft",
       )
 
     case let id:
