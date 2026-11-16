@@ -2,6 +2,179 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 5.0.1
+
+A fix that the 5.0.0 release's run logged: `changes.sh release` lists a migration whose steps are all bullets nested under its `- Migration:` line as bullets of the version's `### Migration`, where it wrote an empty bullet over them for the release's author to fill in. No project migrates.
+
+- `changes.sh release` lists a migration whose `- Migration:` line has no text, and whose steps are bullets nested under it, as bullets of the version's `### Migration`: each one level up, with a capital first, and what's nested under it one level up too. It wrote an empty bullet over them, which the release's author filled in by hand. Prose under such a line is the bullet's text, and a `- Migration:` with nothing after it or under it is left out, as a bare none is.
+
+## 5.0.0
+
+The agents' hook checks the developer's words, every checkout's guard runs the main checkout's tool, and the rules the 4.0.1 audit found meeting in special cases are one rule each, with the fixes the audit and the runs' reviews logged. A `--reason` that records the developer's words, `approved.sh`'s and `task.sh`'s `answer`, `decide`, `back --by developer` and a stage's skip, quotes what they typed or answered in the turn, in Claude Code and in Codex: the hook denies a paraphrase. The agents' hook and the git hooks of every checkout run the main checkout's tool, built from `main`, so neither a branch's edits nor a build of its own that fails decides whether its session is guarded, and install turns off Claude's auto memory in every checkout. The hook denies the removals that took a task's records past it, and reads a call behind `timeout`, `xargs` or another wrapper as the call it runs. A design review's findings keep their ids, as a code review's do, so the developer accepts or rejects one and a recheck that starts afresh still sees them. S7's round cap stops as S3's does, a recheck's coverage comes from the task alone, a return from a published candidate marks the PR a draft until the next publish, and the PR's Local review lists the design's findings and the reasons that passed the candidate's gates. `approved.sh` pushes an app's release tag on the developer's yes. An app's Kit compiles at its own minimum, every `simctl` call the scripts make has a limit, and inside an S5 check a wait on the checkout's own simulators fails at once.
+
+It's a major version for the changes of three of its PRs. A design review's answer gives each finding an `id` and an `earlier` list, and `recordArchitectureReview` takes that answer. The engine's simulator lookups throw when simctl fails or doesn't answer. And `task.sh rootcause`, a stage blocked by hand, `task.sh stage S3 completed --reason` over Medium findings, the verify-ui step and the reads of tasks saved before 3.0.0 are gone, while the engine counts a project's own `Skills/` folder only when its `size.counted` names it. A project migrates only what the Migration below says applies to it: before the bump, a task at S3 on an earlier version's design review completes it, and one blocked at S7's round cap or by hand sets its stage active once the developer decides; after it, `steps.verify-ui` goes from `.dev/config.json`. The bump's `dev install` rewrites the AGENTS.md block, the git hooks and the agents' guard entries, and writes `autoMemoryEnabled: false`, which the bump's PR commits, and Codex asks each developer to trust the hook again, with `/hooks`. That install is refused in a project with a git hook of its own in `Scripts/hooks/`, a `core.hooksPath` of its own, or an `AGENTS.md` or a `.codex/config.toml` that isn't UTF-8, until the developer moves the hooks or saves the file as UTF-8.
+
+- A design review's findings keep their ids, as a code review's do, from one count both reviews share, and `task.sh status` lists them under their own line. Every design recheck, a new review's as a resumed one's, is handed the open ones in its handoff, and an answer that doesn't say of each whether the new version fixes it is refused, as a code review's is. So a recheck that starts afresh, after two runs that failed the same way, a `task.sh switch`, or with a project's review script that names no session, no longer forgets the High finding it's meant to see fixed.
+- `task.sh decide <id> <accept|reject> --reason <what the developer decided>` records the developer's decision on a design finding. Once they reject each finding that sent a design back, S2 and S3 complete on that same design, with no new design or review. Any other return to S2, as for a code finding that changes the design, or a change of the ticket's scope, still waits for a new design and its review. A design finding takes no `extend`: a change of scope found at S2 or S3 is the review's question.
+- The developer accepts a Medium design finding's risk with `task.sh decide <id> accept`, where it was `task.sh stage S3 completed --reason`. At S3's round cap with only Medium findings, `flow.sh` stops for the developer, offering another round or their decision on each finding, before any revision.
+- A design review's answer gives each finding an `id`, empty for a new one, and an `earlier` list, as the code review's does, in the architecture schema review.sh writes.
+- TaskEngine's API: `recordArchitectureReview(reviewID:run:design:outcome:medium:)` becomes `recordArchitectureReview(reviewID:run:design:answer:) -> String`, which records the findings, returns the outcome, and returns the task to S2 itself on a send-back. `openDesignFindings` and `designNeedsAction` are new.
+- `evidence.sh add` and `drop` hold the task's lock from their read of the captures' record to their write, so captures kept at once, by two subagents or calls made in parallel, each keep their entry, id and image, where the last write used to drop the others.
+- `task.sh check` takes the worktree's runner lock, as `review.sh` does: run while a background `flow.sh` runs, it's refused, naming the runner, where the two runs used to write one log and each record pointed at it.
+- A review run that never finished, as one killed, is listed among the run's anomalies, and a hangup is handled as an interrupt is: the run is recorded as interrupted, and the tool exits 130.
+- `approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>` records the developer's approval whenever the count is past the limit, whatever the size is now, so a yes to 600 given at 450 still holds once the review's fixes pass 500. A count within the limit records nothing, and says so.
+- `publish.sh` without `--body` writes `pr-size.sh`'s count in the kept body's Size, so an update after the count changed keeps the developer's edits to the body on GitHub, which passing the body again with `--body` replaced.
+- `pr-size.sh` and S4's risk detection fetch `origin/main` before taking the merge base, so a branch pulled after GitHub's "Update branch" is counted against main as it is, and another PR's lines and risks aren't taken for the branch's own. A fetch that fails warns, and the count is taken from the local ref.
+- After a push git refused, `flow.sh`'s next stop says so and names the remedy, where it said the PR was "published, but not all of it" and sent the session back to the same refusal. `publish.sh` adopts only an open PR from the repository's own branch, never a fork's of the same name.
+- `merged.sh` run again, after a step failed, records S10 and runs the after-merge step once. It reads a bump of the thin package's pin against `main` before the merge, so a rebase merge whose bump is in an earlier copy still installs. A branch git doesn't delete after the worktree's removal no longer skips the pull and the install: the branch is named, and the run exits 1.
+- In dev-flow's own repository, a release's merge left untagged warns that its version stays in `CHANGELOG.md` with no tag, pinned by the template, and that the next release is named after it, and asks the developer whether to release that one now.
+- A `flow.sh --coverage <targeted|full> --reason <why>` given on a run that stops before S7's review, as the run after S4 does at S6 for the candidate, is kept on the task until a recheck's run takes it, its handoff saying so. A run whose reviewer can't be prepared, as when Codex's MCP listing fails, keeps it for its retry. It used to be dropped without a word.
+- At S7's round cap, the stop and `task.sh back`'s refusal say that a fix takes `task.sh decide round`, plus `decide <id> extend` for a finding beyond the ticket, and that `accept` or `reject` decides a finding: `extend` alone left the stop as it was. While the cap holds, the ticket note's stop names the decision a return waits for, rather than `back S1`, which the cap refuses.
+- A candidate recorded again on the commit a finding was last seen on counts no failed fix of it, which the checklist shows.
+- S8's refusal of a changed diff or captures, for a candidate the developer directed, names `task.sh back S6 --by developer` beside `back S6 --reason`.
+- The code review's handoff lists the developer's approvals and their decisions on the design's findings, with their reasons, only the ticket's note the task holds now rather than one `task.sh ticket --path` replaced too, and no idle step's runs.
+- A finding whose location names several files, such as `A.swift:12; B.swift:40`, counts each of them for the recheck's coverage.
+- `task.sh switch --model <id>` without `--effort` keeps the saved effort when the new model's family takes it.
+- `approved.sh` and a size approval end the wait on the developer they answer, as `decide` and `answer` do.
+- `flow.sh --help` gives `CLAUDE_EFFORT` as the start's fallback only. A later run whose turn runs at another effort warns, naming `task.sh switch`, without stopping, since Claude Code raises the effort for a single turn.
+- A fix the developer asks for after a PR review they asked for, such as another agent's, takes `task.sh back S4 --reason <why>` and a targeted recheck, as AGENTS.md's block says now.
+- The process doc and the help say what the code does: a ticket note changed during a review doesn't fail it, as the next step and `publish.sh` stop on it; `review.sh`'s exit 2 is the developer's; a commit after the candidate names `back S5`; every file in `.dev/` counts toward the size; and the `--no-hook` refusal no longer offers a start of the developer's own, which the family gate refuses.
+- The agents' hook denies the removals that took a task's records past it, each with a denial that names `merged.sh`, which removes them once the PR merges, and the developer:
+  - `git worktree remove` of a worktree that holds them, by its path or by its last parts, as git finds it. Git counts no ignored file, so it removed one without `--force`.
+  - an `rm` or an `mv` of an existing checkout's `.dev` or root that holds them, as `rm -rf .worktrees/<x>` or `mv .dev .dev.bak`;
+  - `git stash -a` and `--all` in such a checkout, a stash whose first word is an option read as the push git makes of it;
+  - a brace's or a glob's spelling of a removal there, as `mv .dev/tasks{,.bak}`, `rm -rf .dev/{tasks,review}` and `rm -rf .dev/task*`, while `rm .dev/*.log` still passes.
+- A call behind `timeout`, `nice`, `caffeinate`, `xargs` or `mise exec … --` reads as the call it runs, the wrapper's options read as getopt reads them, clusters included. So `approved.sh` behind one is denied to a subagent, which it passed. For the session it runs, where the hook used to read its step and deny it.
+- On a PR's reviews endpoint, `gh api` reads only the `event=` field, in every spelling of a field option. So a COMMENT review's inline comments pass whatever their paths and text name, such as `Merged.swift`, while an APPROVE, on `…/reviews` or `…/reviews/<id>/events`, is still denied.
+- A mention of `@claude` or `@codex`, in any case, in a `gh` call that writes, such as a comment, a review or an issue, is denied, as `publish.sh` already refuses one in a PR's body. A read, such as `gh search`, a view or a list, passes.
+- A `gh` command's help, `--help` or `-h` right after it, passes, where `gh pr create --help` was denied as opening a PR.
+- A `cd` in a `( … )` subshell no longer moves where the hook stamps a later start, which that start then refused.
+- A project's release tag: on the developer's yes, `approved.sh --reason "<their words>" -- git push <remote> v<version>` pushes one `v<version>` tag of a commit on `origin/main`, as `refs/tags/<tag>` with `--no-follow-tags`, so `push.followTags` sends no other tag beside it, and records it like its other steps.
+  - It refuses any other tag or ref, more than one, and every tag in dev-flow's own checkout, where `merged.sh` tags each version.
+  - The Apple block says the agent pushes the release's tag that way, where it left the push to the developer.
+  - The hook's and `approved.sh`'s messages say who tags what, where they said `merged.sh` makes every version's tag.
+- `approved.sh`'s `gh` steps run with `GH_REPO` set to origin's repository, as every other `gh` call the flow makes does. In a clone with an `upstream` remote, gh could take upstream's repository for theirs.
+- The README's "What it guards" and the process doc say:
+  - what the hook denies of a PR's edits and of the repository's settings;
+  - that the `gh api` rule reads the command's words, not a payload from `--input`, a file or a substitution;
+  - what else the hook doesn't read, a folder above a checkout among it.
+- Every checkout's agents' hook runs the main checkout's tool, built from `main`, in Claude's settings and in Codex's block, as dev-flow's own did, so neither a branch's edits nor a build of its own that fails decides whether its session is guarded. A branch that bumps the pin guards with `main`'s version until it merges.
+  - install replaces an earlier version's guard entry, 4.0.1's of the worktree's own tool among them, where it would have kept it beside the new one as the project's own, and the hook would have run twice. It also replaces a guard entry whose timeout is under 600 seconds or missing, which doctor now fails.
+  - When the main checkout's tool can't build, the call runs, as before, and the hook now tells the agent so, with the build log's path, through the `additionalContext` both CLIs give it.
+- install writes `autoMemoryEnabled: false` in every checkout's `.claude/settings.json`, among the project's own keys, so Claude neither reads nor writes its auto memory there and no flow rule lives in an agent's private memory. doctor fails a checkout without it.
+- install refuses, changing nothing:
+  - a project's own git hook at `Scripts/hooks/<name>`, told by the tool's call every version's hook makes, as it refuses a project's own shim;
+  - a `core.hooksPath` set to another folder, whose hooks the flow's would stop running, naming it for the developer;
+  - a project with no `.dev/config.json`, where it removed every skill link.
+- install writes through a symlinked file it manages, such as `AGENTS.md` linked to `CLAUDE.md`, and leaves one whose target already holds its text, where it replaced the link with a copy.
+- install removes a shim of a command the tool no longer has, which doctor and S5 name.
+- doctor and S5 compare the `.dev/framework` link by physical paths, so a project reached through a symlinked folder passes, where it was blamed on `DEV_FLOW_PATH`.
+- doctor names `./Scripts/dev install` only for the problems install fixes: one it refuses, such as unreadable settings, `disableAllHooks`, Codex's entries from before 3.0.0 or an `AGENTS.md` block with one marker, names its own fix, the block's as install does.
+- doctor fails `disableAllHooks` in `.claude/settings.local.json`, as in `.claude/settings.json`.
+- The tool's root comes from `DEV_FLOW_ROOT`, which the git hooks set, never from a `PROJECT_ROOT` that another tool, such as direnv, exports.
+- The refusal of an argument of several lines says to give a sentence, as `--reason`'s, `--caption`'s or a note's, on one line, where it said to pass each value as its own argument.
+- The bootstrap's failure line names the build log's real path.
+- `dev deploy` with an argument it doesn't take exits 1. `suites.sh` stops when the engine doesn't build, where every suite then failed on its own build.
+- No message hands the developer a command: the start's refusal of HEAD's broken config, and `merged.sh`'s warning for a main checkout it can't update, say to ask the developer.
+- `flow.sh --context` refuses a file in the worktree that git neither tracks nor ignores, which would have gone into the PR.
+- The README names `approved` among the commands and `.dev/.gitignore` among the files install writes, both configs' `about` say a ticket's task starts with `flow.sh start`, and `opening-pr` fetches and rebases with `git -C`.
+- `build.sh --kit` compiles a Kit for `<arch>-apple-ios-simulator`, with no version, so the Kit compiles at its own `platforms:` minimum, as the app's build compiles it, and an API newer than that minimum fails without `#available`. The SDK's version in the triple passed what the app's build refused, a fix round later. It also removes a `Package.resolved` it made that git neither tracks nor ignores, which left the worktree changed for S5.
+- Each S5 check's command runs with `DEV_FLOW_CHECK`, the check's name, in its environment, so what it runs can tell that only the check's log shows its output.
+- Inside an S5 check, a wait for a simulator slot whose holders include the worktree's own simulators, with every booted simulator listed, fails at once, naming them and `./Scripts/simulators.sh shutdown`, so `flow.sh` prints the remedy in seconds. It waited up to 30 minutes, its lines in the check's log alone. It shuts none down itself, and no step moves.
+- A wait that passes after more than a third of its limit, 10 minutes, notes itself on the checkout's task, with how long it waited and which simulators held the slots, so `task.sh run-review` lists the time it cost.
+- Every `simctl` listing the scripts read stops after 30 seconds, and their `install`, `uninstall` and `launch` after 5 minutes. A listing that fails or doesn't answer fails the script, naming it, where it hung for good or read as an empty listing:
+  - `simulators.sh shutdown` and `delete` read one listing before they change anything, and fail when simctl can't list, so the idle step records a failure where it recorded a pass with the simulators still booted;
+  - a lookup that fails never makes a second simulator of the checkout's name.
+- `run.sh` fails when an uninstall fails and `simctl listapps` still lists the app, or can't list, since the uninstall erases the app's data; an app that wasn't installed passes. A failed install or launch names its simctl call.
+- A simulator already booted skips the Mac's lock, where it waited out another script's turn, and the wait's line says what the lock's holder is doing, counting the booted simulators or booting one, with its process, script and checkout, where it always said another script was booting one.
+- `run.sh --mac` and `--device` name `./Scripts/build.sh --mac` and `--device` when there's no such build.
+- A build for a destination other than the app's default, such as `build.sh --device`, goes into a build gate folder of its own beside the gate's, so one that fails leaves the default destination's verified build, which `run.sh` installs and `--products` prints. A failed device build deleted the simulator's.
+- `run.sh` and `simulators.sh boot` open Simulator in the background, without taking the focus.
+- `generate.sh --auto` regenerates the workspace when any file git lists is added, removed or renamed, so a resource a target's glob takes is in it, where it noticed Swift files only.
+- `build.sh` and `test.sh` take a scheme only from the Schemes section of `xcodebuild -list`, as doctor does, so a target's or a configuration's name no longer passes.
+- The process doc, the Apple block and validate-ui say to free the checkout's own simulators once no check is using them, as the wait says. validate-ui hands the notifications prompt's shutdown back to the session and says the idle step runs at `flow.sh`'s stops for the developer. The process doc puts a UI run's result bundle in the gate's tests folder.
+- S7's round cap stops the way S3's does, with nothing blocked:
+  - A third review that still finds something to act on leaves S7 active, and the next step is the developer's, before any recheck, an answered question's included.
+  - `task.sh back` refuses another round until the developer grants one, with `task.sh decide round`, or decides each finding. S8's step at the cap is theirs too.
+  - `task.sh stage S7 active` has no block to lift, where it lifted the cap's without their decision. review.sh exits 2 at the cap as before.
+- `task.sh rootcause` is gone, with the engine's public `TaskState.rootCause(_:reason:)`. A finding that survived two fixes stops only at the round cap, and the checklist already counts each finding's unsuccessful fixes.
+- S3 completes by its findings alone:
+  - `task.sh stage S3 completed --reason` no longer passes a design review's Medium findings, and S3 no longer reads a review that an earlier version recorded without its findings.
+  - The run's record no longer lists an S3 completed over Medium findings, which printed an empty reason after `task.sh decide <id> accept`.
+- The reads of tasks saved before 3.0.0 go:
+  - review.sh no longer falls back to a family's built-in command for a task that saved none.
+  - publish.sh checks the PR's Ticket section for every task.
+- A stage blocked on a review's questions changes only through `task.sh answer`: setting it skipped, completed or active is refused, naming `answer`.
+- No stage is blocked by hand: `task.sh stage <id> blocked` is refused, naming `task.sh wait start`. review.sh writes the questions' block and its questions together.
+- Skipping S7 ends the wait on the developer, as every command that records their answer does. The usages of `task.sh stage S7 skipped` and `flow.sh start --no-hook` ask for the developer's words.
+- flow.sh's stop on a model or effort the task didn't save records its wait, as its other stops for the developer do.
+- `task.sh switch` is for the developer's change. The session's own reading of an effort the task started without goes through `flow.sh --effort`, which ends no wait.
+- A release's timings put its time under its own stages, and count the stages its checklist gives the developer as waiting.
+- `task.sh start --release` is refused in a linked worktree, whose record `merged.sh` removes with it, and on a HEAD that isn't origin/main's.
+- A recheck's coverage comes from the task alone:
+  - A `flow.sh --coverage` given before the first code review is kept for the recheck.
+  - `flow.sh --reason` without `--coverage` or `--no-hook` is refused, where it became the reason of the default coverage. So is `--coverage` with `--no-hook`.
+  - The engine's `next(…)` takes no `coverageGiven`.
+- The default coverage reads the counted files changed since the last candidate reviewed, and an empty list as nothing changed. A candidate that only takes in origin/main is rechecked targeted, where it was rechecked full as "unknown".
+- The PR's Local review:
+  - counts the rounds of fixes as the checklist does;
+  - lists the design review's findings after the code review's, with what became of each;
+  - lists the reasons that passed the candidate's gates, as the run's record words them, for a candidate the developer directed, which no reviewer reads, too.
+- The reviewer's handoff says when a branch deletes another PR's `Changes/` file, besides when it adds none.
+- Every checkout's git hooks run the main checkout's tool, as its agents' hook does. A project's branch whose own tool doesn't build can still commit and push, and a branch that bumps the pin is guarded by main's version until it merges.
+- Five branches of dev-flow's own checkout go:
+  - install's Apple set and doctor's idle warning follow the config alone;
+  - merged.sh reads a release from the merge in every checkout;
+  - suites.sh runs `Scripts/Tool/Tests`, or nothing, and no longer falls back to the root's package;
+  - `wt.sh new` runs install in dev-flow's worktrees too.
+- In dev-flow's checkout, install writes `.github/pull_request_template.md` and `.dev/.gitignore` too, and publish.sh checks a body against the checkout's copy alone.
+- The engine no longer counts `Skills/` and `Docs/development-process.md` itself: dev-flow's `size.counted` names them. A project with a `Skills/` folder of its own stops counting it unless its `size.counted` names it.
+- run-review's skill drops its line for dev-flow's own checkout, whose findings its general rule sends to the same folder.
+- writing-tickets says a review ticket is done once the developer approves its fix tickets.
+- dev-flow's own config drops `ui.detect`, so a change to its flow page is a plain `--no-ui` candidate.
+- The verify-ui step is gone:
+  - no stage runs it, and `task.sh candidate` takes the captures kept with `evidence.sh add`;
+  - doctor asks no config for it;
+  - the engine's `recordCandidate` takes no `step`;
+  - a config that still has `steps.verify-ui` keeps working, since the flow reads it no more.
+- The agents' hook checks each `--reason` that records the developer's words against the session's transcript, Claude Code's and Codex 0.165.0's: `approved.sh`'s, with the value its size step gives `PR_SIZE_OVERRIDE`, and `task.sh`'s `answer`, `decide`, `back --by developer` and `stage <id> skipped`.
+  - The whole reason must be in what the developer typed or answered in the current turn, at word boundaries, ignoring case, runs of whitespace and the kind of quote marks. A paraphrase is denied, and the denial says to ask them or to quote their words exactly.
+  - In Claude Code, the turn is their last typed message, one typed while the agent works included, without its pastes, and their answers to `AskUserQuestion` after it: the options picked, the text typed and the notes.
+  - In Codex, it's the messages they typed in the hook's turn, the answers in a reply to a question, and Plan mode's chosen labels and notes. A paste counts there, since Codex's transcript doesn't mark one.
+  - The hook also denies a call whose words a variable or a command substitution holds, every `task.sh`, `approved.sh` and `dev` call that `xargs` runs, a subagent's call, and a call whose transcript it can't read, each naming why.
+  - `task.sh approve` and `task.sh switch` aren't checked.
+- The checked commands' usage and refusals name `--reason <the developer's words>`, in place of `<what the developer decided>`, `<what the developer answered>` and `<what the developer asked>`.
+- A ticket split after its task started is narrowed in place: its note keeps the part the task goes on with, the rest goes into new ticket notes and task lines, the next `flow.sh` stops on the note's change, and the task takes the note as it is now. The process doc and the writing-tickets skill say so.
+- `format.sh` leaves no file broken when Apple swift-format can't read what SwiftFormat wrote: it puts every file back as the run found it, with its date, names the files SwiftFormat had changed, and says that `swiftformat --lint <file>` names the rule that wrote each. It still exits 1.
+  - dev-flow's own `.swiftformat` turns off `wrapIfStatementBodies`, which wrapped a trailing closure in an `if`'s condition as if it were the `if`'s body. A project whose `.swiftformat` enables the rule can turn it off the same way.
+- install refuses a project's `AGENTS.md` or `.codex/config.toml` that isn't UTF-8, naming the file and saying to save it as UTF-8, and writes nothing. It read such a file as empty, and replaced it with the flow's block alone. doctor names the file the same way, in place of "AGENTS.md has no dev-flow block".
+- `--` ends the options of every `task.sh` command, as in POSIX tools, so a note's text can start with a dash: `task.sh note -- "--coverage was dropped at S6"`. Without it, the text was refused as an unknown option, whose refusal now names `--`.
+  - After `--`, `-h` and `--help` are text too, and a `--release <version>` before the command still reads as its option.
+  - The agents' hook reads a `task.sh` call the same way, so a word after `--` neither makes a call the developer's nor hides one.
+- A return from a published candidate marks the PR a draft on GitHub, which doesn't merge one, so a PR can't merge at what its task went back from: `task.sh back`, with or without `--by developer`, and `task.sh ticket` after the review. `publish.sh` marks the PR ready again with the next candidate.
+  - When GitHub doesn't mark the draft, unreachable, the PR closed, or on a plan without drafts, the return is refused and the task stays where it is. A merged PR's refusal names `merged.sh`.
+  - `publish.sh` marks ready every PR it updates, one the developer set to draft by hand included. It opens or updates the PR, marks it ready and records the publication under the task's lock, which a return holds too, so the two never interleave.
+  - A task already back, and one that recorded no PR, return without a call to GitHub. A PR the task never recorded isn't held, as a first publish that opened the PR and couldn't save its record leaves until `publish.sh` runs again.
+- The S9 step's hint names `task.sh back S4 --by developer --reason <the developer's words>`, as the checked commands' usage does.
+- `suites.sh` gives every suite it runs nothing as its input, `/dev/null`, whatever its own is: each bash suite, the engine's build and the tool's Swift tests. A command in a suite that reads its input by mistake ends at once, where a run started from an agent's background shell, which leaves the input open, waited for good.
+- Two cases of dev-flow's own `test-xcode-project.sh` assert again: `run.sh` fails with no install when `simctl listapps` fails after a failed uninstall, and stops an install that doesn't answer at its limit. Their labels ended their quotes at an apostrophe, so both were one call that checked nothing.
+
+### Migration
+
+- A project whose own review command, `DEV_FLOW_REVIEW_<FAMILY>`, writes a design review's answer itself, rather than handing its model the schema in `DEV_FLOW_REVIEW_SCHEMA`, adds each finding's `id`, empty for a new one, and the `earlier` list, empty with no earlier finding, before its next design review. A project's own code that calls `recordArchitectureReview` passes the answer in place of the outcome and the count.
+- None to run: the bump's install writes the new guard entries and `autoMemoryEnabled: false`. Codex asks each developer to trust the hook again, with `/hooks`, since its entry changed. A project with a git hook of its own in `Scripts/hooks/`, or a `core.hooksPath` of its own, gets the bump's install refused until the developer moves them.
+- A thin package's own command that calls `Simulators.check`, `running`, `exists`, `udid(of:)`, `createLike` or `resolveDefault`, or `TestOptions.resolveTestSimulator` or `resolveTestWatch`, adds `try`: they throw when simctl fails or doesn't answer. Nothing else to do: each checkout's next `generate.sh --auto` regenerates its workspace once, and its next device or Mac build is a full one.
+- For a task in progress, the verify-ui step and a project's own `Skills/` folder:
+  - Before the bump:
+    - a task at S3 on a design review an earlier version recorded completes S3;
+    - a task blocked at S7's round cap, or at a stage blocked by hand, sets that stage active once the developer decides, with `task.sh stage <id> active`.
+  - After it:
+    - delete `steps.verify-ui` from `.dev/config.json`, as tidying, and any `Scripts/verify-ui.sh`, which nothing runs;
+    - a project whose own `Skills/` folder should count adds it to `size.counted`.
+  - The bump's install rewrites the git hooks.
+- None. Record a decision with the developer's words as they gave them in the turn: an option's label, a part of their message, or a note.
+- None, with two exceptions. A project whose `AGENTS.md` or `.codex/config.toml` isn't UTF-8 saves it as UTF-8 before its next install. On a GitHub plan without draft pull requests, a return after the PR opens is refused, and the flow has no escape for it yet.
+
 ## 4.0.1
 
 A fix that a run's review logged: a reviewer signs in to the session's accounts with no line in `.dev/.env`. A review's clean environment takes `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, the config folders claude and codex sign in under, from the session's shell whenever it sets them, so `DEV_FLOW_REVIEWER_ENV` no longer needs to name them in each checkout. No project migrates: the bump's `dev install` rewrites the AGENTS.md block and Codex's, and the bump's PR commits what it writes. A `DEV_FLOW_REVIEWER_ENV` that names only these two can go.

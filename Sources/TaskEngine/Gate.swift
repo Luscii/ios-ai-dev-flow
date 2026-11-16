@@ -15,7 +15,7 @@ extension TaskState {
   /// takes. S10's completion, the merge merged.sh checks, is exempt. A release's stages go in order too, and its
   /// validation, S11, is never skipped.
   public func gate(
-    _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
+    _ id: String, _ status: String, reason _: String, designSha: String, detected: [String], head: String,
     material: [String], tree: String = "", untested: [String] = [], noTests: String = "", changed: [String] = [],
     sharedPR: String = "",
   ) throws {
@@ -54,9 +54,12 @@ extension TaskState {
       let sentBack = try stage("S3")["history"].elements.contains {
         $0["review"]["sha"] == design["sha"] && $0["review"]["outcome"].string == "changes-required"
       }
-      if sentBack {
+      // A design sent back goes on as it is only on the developer's decision on each finding that blocked it
+      if sentBack, resolvedSendBack == false {
+        let sent = json["designSentBack"]
+        let decidable = sent["design"] == design["version"] && sent["sha"] == design["sha"]
         throw TaskError(
-          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: task.sh design <file>"
+          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: task.sh design <file>\(decidable ? ". Or the developer rejects each finding that blocked it: task.sh decide <id> reject --reason <the developer's words>" : "")"
         )
       }
 
@@ -67,15 +70,16 @@ extension TaskState {
       }
       if status == "completed" {
         try currentDesign(sha: designSha)
-        let review = try stage("S3")["review"]
-        if review["sha"] != design["sha"] || review["outcome"].string != "accepted" {
+        let verdict = designVerdict
+        let review = verdict.review
+        if review == .null || verdict.blocked || review["outcome"] == "needs-input" {
           throw TaskError(
             "No architecture review accepted design v\(design["version"].int ?? 0). Have it reviewed: review.sh architecture"
           )
         }
-        if (review["medium"].int ?? 0) > 0, reason.isEmpty {
+        if verdict.medium > 0 {
           throw TaskError(
-            "Review \(review["id"].int ?? 0) has Medium findings. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision: task.sh stage S3 completed --reason <what the developer decided>"
+            "Review \(review["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <the developer's words>"
           )
         }
       }
@@ -160,12 +164,12 @@ extension TaskState {
       {
         if head != candidate["commit"].string {
           throw TaskError(
-            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>\(Self.directedBack)"
+            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>\(Self.directedBack("S5"))"
           )
         }
         if blocking.isEmpty == false {
           throw TaskError(
-            "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <what the developer decided>"
+            "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <the developer's words>"
           )
         }
       } else if review == .null || review["commit"] != recorded {
@@ -176,11 +180,11 @@ extension TaskState {
         )
       } else if (review["questions"].int ?? 0) > 0 {
         throw TaskError(
-          "Review \(review["id"].int ?? 0) asks the developer questions. Once answered, record their answer, and flow.sh has it rechecked: task.sh answer \(review["id"].int ?? 0) --reason <what the developer answered>"
+          "Review \(review["id"].int ?? 0)'s questions are answered, and its recheck reads the answer before S7 completes: run flow.sh, which has it rechecked"
         )
       } else if blocking.isEmpty == false {
         throw TaskError(
-          "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <what the developer decided>"
+          "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <the developer's words>"
         )
       }
 
@@ -215,9 +219,10 @@ extension TaskState {
     }
   }
 
-  /// A directed candidate's way back after a later commit, beside the session's own
-  static let directedBack =
-    ", or for a change the developer asked for, exactly as asked: task.sh back S5 --by developer --reason <what the developer asked>"
+  /// A directed candidate's way back to the stage given, beside the session's own
+  static func directedBack(_ stage: String) -> String {
+    ", or for a change the developer asked for, exactly as asked: task.sh back \(stage) --by developer --reason <the developer's words>"
+  }
 
   /// S4's rules read the worktree's tree it completed on, so S5 and the candidate refuse another, which goes back
   /// through them
@@ -254,7 +259,7 @@ extension TaskState {
     let short = (commit.string ?? "").prefix(7)
     if head != commit.string {
       let after = reviewCovers ? "review \(review["id"].int ?? 0) of" : "candidate \(candidate["id"].int ?? 0),"
-      let directed = candidate["directed"] != .null ? Self.directedBack : ""
+      let directed = candidate["directed"] != .null ? Self.directedBack("S5") : ""
       throw TaskError(
         "The worktree changed after \(after) \(short). Check the change from S5: task.sh back S5 --reason <why>\(directed)"
       )
@@ -265,8 +270,9 @@ extension TaskState {
     }
     let recordedMaterial = [candidate["diffSha"]] + candidate["ui"]["captures"].elements.map { $0["sha"] }
     if material.map(JSON.string) != recordedMaterial {
+      let directed = candidate["directed"] != .null ? Self.directedBack("S6") : ""
       throw TaskError(
-        "Candidate \(candidate["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>"
+        "Candidate \(candidate["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>\(directed)"
       )
     }
     if isDesignTask {
@@ -279,7 +285,7 @@ extension TaskState {
     }
     if needsAction.isEmpty == false {
       throw TaskError(
-        "\(Self.ids(needsAction)) still need action: a fix (task.sh back S4 --reason <why>), or the developer's decision: task.sh decide <id> <accept|reject> --reason <what the developer decided>"
+        "\(Self.ids(needsAction)) still need action: a fix (task.sh back S4 --reason <why>), or the developer's decision: task.sh decide <id> <accept|reject> --reason <the developer's words>"
       )
     }
   }

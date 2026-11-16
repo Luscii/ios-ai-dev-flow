@@ -1,6 +1,7 @@
 @testable import DevFlow
 @testable import DevFlowApple
 import Foundation
+import TaskEngine
 import Testing
 
 /// The limit on booted simulators and what a listing counts toward it. Scripts/tests/test-simulators.sh and
@@ -35,6 +36,85 @@ struct SimulatorSlotsTests {
       refusal?.message
         == "\(fixture.root)/home/.config/dev-flow/settings:2: DEV_FLOW_SIMULATORS=\(value) isn't a whole number from 1 up"
     )
+  }
+
+  @Test func `the Mac's lock says what its holder is doing while that process runs, and nothing once it's emptied`()
+    throws
+  {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    let lock = try #require(try SimulatorSlots.lock(ctx))
+    defer { close(lock) }
+    SimulatorSlots.tell(lock, "booting a simulator", ctx)
+    let said = SimulatorSlots.holder(ctx)
+    #expect(said?.hasPrefix("booting a simulator: process \(getpid()), ") == true)
+    #expect(said?.contains(", in \(ctx.root), since ") == true)
+    SimulatorSlots.tell(lock, nil, ctx)
+    #expect(SimulatorSlots.holder(ctx) == nil)
+    // A holder that ended without emptying it, as an interrupted one does, says nothing
+    try "2147483646\ncounting the booted simulators: process 2147483646, run.sh, in /x, since 10:00:00"
+      .write(toFile: SimulatorSlots.lockPath(ctx), atomically: false, encoding: .utf8)
+    #expect(SimulatorSlots.holder(ctx) == nil)
+  }
+
+  @Test func `a wait that passes after a third of its limit notes itself on the task, with what held the slots`()
+    throws
+  {
+    let fixture = Fixture()
+    fixture.repository(branch: "feat/lamp")
+    // One slot, which Summit holds until the second the file names, the other sets listing nothing
+    fixture.write("home/.config/dev-flow/settings", "DEV_FLOW_SIMULATORS=1\n")
+    fixture.fakeTool(
+      "xcrun",
+      """
+      [ "$2" != "--set" ] || exit 1
+      echo "== Devices =="
+      [ "$(date +%s)" -ge "$(cat "\(fixture.root)/until")" ] || echo "    Summit (B81C59EE-A8F0-44F0-B1CC-1023FEAC68C6) (Booted) "
+      """,
+    )
+    let ctx = fixture.context.with(["DEV_FLOW_SLOT_TIMEOUT": "4", "DEV_FLOW_SLOT_REPORT": "0.3", "DEV_FLOW_CHECK": nil])
+    let task = try DevFlow.Task.current(ctx)
+    let config = try JSONDecoder().decode(JSON.self, from: Data(Fixture.config.utf8))
+    try task.save(
+      TaskState.start(
+        task: task.name, kind: "ticket", branch: "feat/lamp", model: "claude-opus-5-5", effort: "high", config: config,
+        now: "2026-11-16T10:00:00Z",
+      )
+    )
+    // Held for over 2 seconds, past a third of the 4-second limit
+    fixture.write("until", "\(Int(Date().timeIntervalSince1970) + 3)\n")
+    let messages = Log.Capture()
+    let admitted = try Log.$capture.withValue(messages) { try SimulatorSlots.admit([], ctx) { _, _, _ in } }
+    #expect(admitted && messages.contains("Couldn't note") == false)
+    let notes = task.runLog().entries.filter { $0["kind"] == "note" }.compactMap { $0["text"].string }
+    #expect(notes.count == 1)
+    #expect(notes.first?.hasPrefix("Waited 2s for a simulator slot (") == true)
+    #expect(notes.first?.hasSuffix("), which these held: Summit") == true)
+  }
+
+  @Test func `an app is installed when simctl listapps lists it, and a listing that fails or can't be read can't say`()
+    throws
+  {
+    let fixture = Fixture()
+    fixture.fakeTool(
+      "xcrun",
+      """
+      [ ! -e "\(fixture.root)/fails" ] || { echo "No devices are booted." >&2; exit 149; }
+      [ ! -e "\(fixture.root)/garbled" ] || { echo "{ not a list"; exit 0; }
+      printf '%s\\n' '{' '    "com.apple.mobilesafari" =     {' '        CFBundleIdentifier = "com.apple.mobilesafari";' \\
+        '    };' '}'
+      """,
+    )
+    let ctx = fixture.context
+    #expect(try Simulators.installed("com.apple.mobilesafari", on: "U", ctx))
+    #expect(try Simulators.installed("com.example.lantern", on: "U", ctx) == false)
+    fixture.write("fails", "")
+    let failed = #expect(throws: Failure.self) { try Simulators.installed("com.example.lantern", on: "U", ctx) }
+    #expect(failed?.message == "xcrun simctl listapps U failed: No devices are booted.")
+    fixture.remove("fails")
+    fixture.write("garbled", "")
+    let garbled = #expect(throws: Failure.self) { try Simulators.installed("com.example.lantern", on: "U", ctx) }
+    #expect(garbled?.message == "Couldn't read the apps xcrun simctl listapps U lists")
   }
 
   @Test func `a listing's booted and booting simulators count, by name and UDID, and no other`() {

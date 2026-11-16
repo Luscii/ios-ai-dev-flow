@@ -140,10 +140,11 @@ fake() {
   printf '%s\n' "$2" > "$TMP/fake/$1"
 }
 
-# finding <severity> [evidence]: one finding of a review result, as an architecture review gives it
+# finding <severity> [evidence] [id]: one finding of a review result, as an architecture review gives it, new unless it
+# has an id
 finding() {
-  echo "{\"severity\": \"$1\", \"location\": \"RaceScreen.swift:1\", \"evidence\": \"${2:-The struct is empty}\",
-    \"expected\": \"The screen shows the race\", \"remedy\": \"Add its body\"}"
+  echo "{\"id\": \"${3:-}\", \"severity\": \"$1\", \"location\": \"RaceScreen.swift:1\",
+    \"evidence\": \"${2:-The struct is empty}\", \"expected\": \"The screen shows the race\", \"remedy\": \"Add its body\"}"
 }
 
 # code_finding <severity> [evidence] [id]: one finding of a code review result, new unless it has an id
@@ -262,9 +263,9 @@ at_s3() {
   task stage S3 active > /dev/null
 }
 
-# verdict <findings> [questions]: the architecture result the reviewers answer with
+# verdict <findings> [questions] [earlier]: the architecture result the reviewers answer with
 verdict() {
-  fake answer "{\"summary\": \"The design\", \"findings\": $1, \"questions\": ${2:-[]}}"
+  fake answer "{\"summary\": \"The design\", \"findings\": $1, \"earlier\": ${3:-[]}, \"questions\": ${2:-[]}}"
 }
 
 calls() {
@@ -472,8 +473,8 @@ expect "It's told to ask the developer which remedy too" \
 expect "The architecture prompt carries the S2 checklist itself" grep -qF "Check that it answers the S2 checklist: the isolation contract of each actor or @MainActor type (what it hides from synchronous callers, and what crosses its boundary); the lifetime of every piece of state" "$TMP/calls.log"
 output="$(review_from other resume 1)"
 expect "Resuming a claude review resumes its session" test "$(grep -A1 -xF -- --resume "$TMP/calls.log" | tail -1)" = "$SESSION_ID"
-# Only the recheck's own findings decide S3, so one that only says a High finding remains would pass the design
-expect "An architecture recheck lists again, as findings, the earlier ones it leaves unresolved" grep -qF "list again as findings the earlier ones it leaves unresolved, since only this answer's findings count, and any new ones" "$TMP/calls.log"
+# A design's findings keep their ids, so a recheck says of each earlier one whether it's fixed, as a code recheck does
+expect "An architecture recheck says of each earlier finding whether it's fixed, and lists each that remains" grep -qF "say in earlier which of the earlier findings the handoff lists are fixed and which remain, list each that remains under its id, and report any new ones" "$TMP/calls.log"
 
 # A claude run that fails before reaching the model, as on an expired login, leaves no session to resume
 reset gpt-6.1-sol high
@@ -507,7 +508,7 @@ expect "An architecture review needs the ticket and decisions" test "$status" -e
   -a "$(state '.reviews // [] | length')" = "0"
 
 # A High finding sends the design back to S2, where the same design can't be sent again
-verdict '[{"severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
+verdict '[{"id": "", "severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
   "expected": "A lightweight migration from 1.3.0", "remedy": "Add Schema_1_4_0 and its stage"}]'
 output="$(review_from claude architecture --context "$TMP/ticket.md")"
 status=$?
@@ -520,14 +521,8 @@ expect "A blocking finding returns the task to S2" test "$status" -eq 0 \
   -a "$(state '[.stages[1:4][] | .status] | join(" ")')" = "active pending pending" \
   -a "$(state '.stages[2].history[-1].review | "\(.outcome) \(.design)"')" = "changes-required 1" \
   -a -n "$(grep -F "sent design v1 back with blocking findings, so the task is at S2 again." <<< "$output")" \
-  -a -n "$(grep -xF -- "- High, at Storage: RaceGoal has no migration stage. Expected: A lightweight migration from 1.3.0. Remedy: Add Schema_1_4_0 and its stage." <<< "$output")" \
+  -a -n "$(grep -xF -- "- F1 High, at Storage: RaceGoal has no migration stage. Expected: A lightweight migration from 1.3.0. Remedy: Add Schema_1_4_0 and its stage." <<< "$output")" \
   -a -z "$(grep -F '"remedy"' <<< "$output")"
-task stage S2 blocked --reason "Waiting" > /dev/null
-output="$(task stage S3 active)"
-status=$?
-expect "S3 can't review the sent-back design while S2 is blocked" test "$status" -eq 1 \
-  -a "$(state '.stages[2].status')" = "pending" -a -n "$(grep -F "Complete S2 first" <<< "$output")"
-task stage S2 active > /dev/null
 task design "$TMP/design.md" > /dev/null
 output="$(task stage S2 completed)"
 status=$?
@@ -542,8 +537,9 @@ output="$(task stage S4 active)"
 status=$?
 expect "S4 waits for the revised design's review" test "$status" -eq 1
 task stage S3 active > /dev/null
-verdict '[{"severity": "Low", "location": "Storage", "evidence": "No index on raceID",
-  "expected": "Fetches by race are indexed", "remedy": "Add #Index on raceID"}]'
+verdict '[{"id": "", "severity": "Low", "location": "Storage", "evidence": "No index on raceID",
+  "expected": "Fetches by race are indexed", "remedy": "Add #Index on raceID"}]' '[]' \
+  '[{"id": "F1", "status": "fixed", "note": "Schema_1_4_0 and its stage"}]'
 output="$(review_from claude resume 1)"
 status=$?
 called "resume" && called "thread-7" && grep -qF -- "- The design to review, version 3:" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
@@ -561,6 +557,44 @@ output="$(task stage S4 active)"
 status=$?
 expect "Once the developer approves, S4 starts on the accepted design" test "$status" -eq 0 \
   -a "$(state '.approvals[0] | "\(.risk) \(.design)"')" = "schema 3"
+
+# The code review's handoff lists the developer's approvals and their decisions on the design's findings, with their
+# reasons, and no idle step's run
+reset claude-opus-5-5 high
+at_s3
+verdict "[$(finding Medium "The cache outlives the race")]"
+review_from claude architecture --context "$TMP/ticket.md" > /dev/null
+task decide F1 accept --reason "The developer accepts the cache's risk" > /dev/null
+task stage S3 completed > /dev/null
+task approve schema --reason "The developer approved the RaceGoal model in chat" > /dev/null
+for stage in S4 S5; do
+  task stage "$stage" active > /dev/null
+  [ "$stage" = "S5" ] && task check > /dev/null
+  task stage "$stage" completed > /dev/null
+done
+task stage S6 active > /dev/null
+task candidate --no-ui --reason "Only the store changed" > /dev/null
+task stage S7 active > /dev/null
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/2/handoff.md"
+expect "The code review's handoff lists the developer's approval and their decision on a design finding" \
+  test -n "$(grep -xF -- "- The developer approved design v1 for a SwiftData schema or migration change: The developer approved the RaceGoal model in chat" "$HANDOFF")" \
+  -a -n "$(grep -xF -- "- The developer decided design finding F1: accept, The developer accepts the cache's risk" "$HANDOFF")" \
+  -a -z "$(grep -F "idle step" "$HANDOFF")"
+
+# A run's context is its own: a file only an earlier run was given isn't listed for the next, as a ticket's note
+# task.sh ticket --path replaced isn't
+reset claude-opus-5-5 high
+at_s7
+fake exit 1
+review_from claude code --context "$TMP/spec.md" > /dev/null
+fake exit 0
+review_from claude resume 1 > /dev/null
+HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
+expect "A run's context lists its own files only, not one an earlier run was given" \
+  test "$(state '.reviews[0].runs | length')" = "2" -a -z "$(grep -F "$(copy_of "$TMP/spec.md")" "$HANDOFF")" \
+  -a -n "$(grep -F "$(copy_of "$TMP/ticket.md")" "$HANDOFF")" \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen/reviews/1/context/$(copy_of "$TMP/spec.md")"
 
 # A design edited after its review isn't covered by it, or by the developer's approval
 reset claude-opus-5-5 high
@@ -605,13 +639,17 @@ expect "An edited copy of the design isn't reviewed" test "$status" -eq 1 -a ! -
 # A blocking finding sends the design back even when the reviewer also has questions, which block S2
 reset claude-opus-5-5 high
 at_s3
-verdict '[{"severity": "Critical", "location": "Storage", "evidence": "Goals are deleted on migration",
+verdict '[{"id": "", "severity": "Critical", "location": "Storage", "evidence": "Goals are deleted on migration",
   "expected": "Goals survive", "remedy": "Keep the goals table"}]' '["Should old goals convert to race goals?"]'
 output="$(review_from claude architecture --context "$TMP/ticket.md")"
 status=$?
 expect "A blocking finding with questions sends the design back, and blocks S2 for the developer" test "$status" -eq 2 \
   -a "$(state '.stages[1] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should old goals convert to race goals?" \
   -a "$(state '.stages[2].history[-1].review.outcome')" = "changes-required"
+output="$(task stage S3 active)"
+status=$?
+expect "S3 can't review the sent-back design while S2 is blocked" test "$status" -eq 1 \
+  -a "$(state '.stages[2].status')" = "pending" -a -n "$(grep -F "Complete S2 first" <<< "$output")"
 task answer 1 --reason "No, old goals stay time goals" > /dev/null
 task design "$TMP/design.md" > /dev/null
 output="$(task stage S2 completed)"
@@ -621,11 +659,31 @@ printf '# Design\nA RaceGoal model, with Schema_1_4_0 and its migration stage.\n
 task design "$TMP/design.md" > /dev/null
 task stage S2 completed > /dev/null
 task stage S3 active > /dev/null
-verdict '[]'
+verdict '[]' '[]' '[{"id": "F1", "status": "fixed", "note": "The goals table stays"}]'
 review_from claude resume 1 > /dev/null
 expect "The revised design's review lists the developer's answer, with the question it answers" grep -qxF -- \
   "- Review 1 asked the developer: Should old goals convert to race goals? The developer answered: No, old goals stay time goals" \
   "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
+
+# A design review started afresh after a send-back is handed the open design findings, and its answer that leaves one
+# out is refused, as a code review's is
+reset claude-opus-5-5 high
+at_s3
+verdict "[$(finding High "One cache for every race")]"
+review_from claude architecture --context "$TMP/ticket.md" > /dev/null
+printf '# Design\nA cache per race.\n' > "$TMP/design.md"
+task design "$TMP/design.md" > /dev/null
+task stage S2 completed > /dev/null
+task stage S3 active > /dev/null
+verdict '[]'
+output="$(review_from claude architecture --context "$TMP/ticket.md")"
+status=$?
+grep -qxF -- "- Earlier finding F1, High (design), at RaceScreen.swift:1: One cache for every race" \
+  "$REPO/.dev/tasks/chore-race-screen/reviews/2/handoff.md" \
+  && grep -qF "In earlier, say of each earlier finding the handoff lists whether it's fixed or remains" "$TMP/calls.log"
+expect "A new design review is handed the open design findings, and told to say what became of each" test $? -eq 0
+expect "Its answer that leaves one out is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "Its answer accounts for earlier findings [], not [F1]: each is fixed or remains" <<< "$output")"
 
 # A Claude shell can't review a GPT-owned task: Claude would be reviewing as its own family
 reset gpt-6.1-sol high
@@ -820,7 +878,12 @@ expect "A reviewer with questions stops with exit 2, and blocks S7" test "$statu
 output="$(task stage S7 active)"
 status=$?
 expect "The question keeps S7 blocked until the developer's answer is recorded" test "$status" -eq 1 \
-  -a "$(state '.stages[6].status')" = "blocked" -a -n "$(grep -F "answer 1 --reason <what the developer answered>" <<< "$output")"
+  -a "$(state '.stages[6].status')" = "blocked" -a -n "$(grep -F "answer 1 --reason <the developer's words>" <<< "$output")"
+output="$(task stage S7 skipped --reason "The developer skips the review")"
+status=$?
+expect "Nor does a skip of S7 lift its questions: refused, naming the answer that does" test "$status" -eq 1 \
+  -a "$(state '.stages[6].status')" = "blocked" \
+  -a -n "$(grep -F "Record the developer's answer, which sets S7 active again: task.sh answer 1 --reason <the developer's words>" <<< "$output")"
 output="$(task answer 1 --reason "Yes, under each split")"
 status=$?
 expect "The developer's answer is recorded as theirs, and sets S7 active again" test "$status" -eq 0 \
@@ -921,6 +984,24 @@ output="$(review_from claude resume 1)"
 status=$?
 called "thread-7"
 expect "An interrupted review resumes" test $? -eq 0 -a "$status" -eq 0 -a "$(state '.reviews[0].runs[1].status')" = "answered"
+
+# A hangup, as when the terminal running the review closes, is handled as an interrupt: the run is recorded as
+# interrupted rather than left running
+reset claude-opus-5-5 high
+at_s7
+fake wait 30
+env -u CLAUDECODE PATH="$TMP/bin:$PATH" "$REPO/Scripts/review.sh" code --context "$TMP/ticket.md" > "$TMP/hung-up.out" 2>&1 &
+launcher=$!
+for _ in $(seq 1 300); do
+  grep -q thread-7 "$REPO/.dev/tasks/chore-race-screen/reviews/1/run-1.out" 2> /dev/null && break
+  sleep 0.1
+done
+kill -HUP "$launcher"
+wait "$launcher"
+status=$?
+expect "A review hung up on is recorded as interrupted, and exits 130" test "$status" -eq 130 \
+  -a "$(state '.reviews[0].runs[0].status')" = "interrupted"
+: > "$TMP/fake/wait"
 
 # A recheck repeats the UI/UX rule when an earlier run of its review was sent the other one, as a first run on a
 # no-UI candidate whose answer was refused, so the resumed session doesn't go on leaving ui's findings empty
@@ -1081,14 +1162,23 @@ for round in 1 2; do
   status=$?
 done
 expect "A third review that still has findings stops for the developer" test "$status" -eq 2 \
-  -a "$(state '.stages[6].status')" = "blocked" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
-  -a -n "$(grep -F "after 2 rounds of fixes, the most without the developer, so the developer decides" <<< "$output")" \
+  -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
+  -a -n "$(grep -F "Candidate 3: code changes required, UI/UX not applicable. F1 still need action after 2 rounds of fixes, the most without the developer, so the developer decides" <<< "$output")" \
   -a -n "$(grep -F "Review the whole candidate again" "$TMP/calls.log")"
-expect "Its stop names both of the developer's decisions" test -n "$(grep -F "so the developer decides: another round, task.sh decide round --reason <what the developer decided>, or each finding, task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>." <<< "$output")"
+expect "Its stop names both of the developer's decisions, and that a fix takes the round" test -n "$(grep -F "so the developer decides: another round, which a fix takes, task.sh decide round --reason <the developer's words>, with task.sh decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>." <<< "$output")"
+expect "At the round cap S7 stays active, since the cap stops for the developer without blocking it" \
+  test "$(state '.stages[6].status')" = "active"
+output="$(task back S4 --reason "Fix F1 again")"
+status=$?
+expect "back's refusal at the cap names the same decisions" test "$status" -eq 1 \
+  -a -n "$(grep -F "Ask the developer: another round, which a fix takes, task.sh decide round" <<< "$output")"
 output="$(task decide round --reason "One more round")"
 status=$?
-expect "The round the developer grants sets S7 active again, with no stage S7 active" test "$status" -eq 0 \
-  -a "$(state '.stages[6].status')" = "active" -a "$(state '.grants[0].stage')" = "S7"
+s7="$(state '.stages[6].status')"
+back="$(task back S4 --reason "Fix F1 in the round granted")"
+expect "The round the developer grants leaves S7 active, and the fix takes it" test "$status" -eq 0 -a "$s7" = "active" \
+  -a "$(state '.grants[0].stage')" = "S7" -a "$(state '.stages[3].status')" = "active" \
+  -a -n "$(grep -F "Back at S4" <<< "$back")"
 
 # review.sh run as its own command takes the worktree's flow lock, so no second runner reviews the candidate
 reset claude-opus-5-5 high
@@ -1107,8 +1197,9 @@ expect "review.sh is refused while another runner holds the worktree's lock" tes
 # S3 counts its rounds as S7 does: a design sent back after two revisions stops at S2 for the developer, with exit 2
 reset claude-opus-5-5 high
 at_s3
-verdict '[{"severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
+high='[{"id": "", "severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
   "expected": "A lightweight migration from 1.3.0", "remedy": "Add Schema_1_4_0 and its stage"}]'
+verdict "$high"
 for version in 1 2 3; do
   if [ "$version" -eq 1 ]; then
     output="$(review_from claude architecture --context "$TMP/ticket.md")"
@@ -1117,18 +1208,20 @@ for version in 1 2 3; do
     task design "$TMP/design.md" > /dev/null
     task stage S2 completed > /dev/null
     task stage S3 active > /dev/null
+    # Each revision fixes the last one's High finding, and has one of its own
+    verdict "$high" '[]' "[{\"id\": \"F$((version - 1))\", \"status\": \"fixed\", \"note\": \"Revised\"}]"
     output="$(review_from claude resume 1)"
   fi
   status=$?
 done
 expect "A design sent back after two revisions stops at S2 for the developer" test "$status" -eq 2 \
   -a "$(state '.stages[1].status')" = "active" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
-  -a -n "$(grep -F "Design v3 still needs a revision after 2 rounds, the most without the developer, so the developer decides: another round, task.sh decide round --reason <what the developer decided>." <<< "$output")"
+  -a -n "$(grep -F "Design v3 still needs a revision after 2 rounds, the most without the developer, so the developer decides: another round, task.sh decide round --reason <the developer's words>." <<< "$output")"
 printf '# Design\nRevision 4.\n' > "$TMP/design.md"
 output="$(task design "$TMP/design.md")"
 status=$?
 expect "Its next version waits for the round they grant" test "$status" -eq 1 -a "$(state '.designs | length')" = "3" \
-  -a -n "$(grep -F "Ask the developer for another round: task.sh decide round --reason <what the developer decided>" <<< "$output")"
+  -a -n "$(grep -F "Ask the developer for another round: task.sh decide round --reason <the developer's words>" <<< "$output")"
 task decide round --reason "One more revision" > /dev/null
 output="$(task design "$TMP/design.md")"
 status=$?
@@ -1315,6 +1408,61 @@ code_result "[]"
 review_from claude code --context "$TMP/ticket.md" > /dev/null
 expect "The handoff shows why the branch changes neither page that describes the flow, for the reviewer to check" \
   grep -qxF -- "- The branch adds its changelog entry and changes neither README.md nor Docs/development-flow.html, which describe the flow. The session says why neither describes what it changed: The README says nothing of the splits. Check that it holds, and report a finding for what either page says that the change makes wrong." "$HANDOFF"
+# One --no-changelog-reason passes both of the changelog gate's refusals, so the handoff says which the branch met: a
+# deletion of another PR's entry waiting in Changes/, as a revert of that PR makes, and no entry of its own. The
+# stand-in is dev-flow's checkout while it has Sources/DevFlow/Tool.swift, so the candidate passes the real gate, and
+# these cases leave the branch, origin/main and the excludes as they found them
+case_head="$(git -C "$REPO" rev-parse HEAD)"
+cp "$MAIN/.git/info/exclude" "$TMP/exclude"
+printf '/Sources/DevFlow/Tool.swift\n' >> "$MAIN/.git/info/exclude"
+# framework_s7 <candidate option>...: the routine task at S7 in dev-flow's checkout, its candidate recorded through
+# the changelog gate with these options
+framework_s7() {
+  mkdir -p "$REPO/Sources/DevFlow" && echo "// The tool" > "$REPO/Sources/DevFlow/Tool.swift"
+  task classify routine --reason "A fix on an established pattern" > /dev/null
+  for stage in S4 S5; do
+    task stage "$stage" active > /dev/null
+    [ "$stage" = "S5" ] && task check > /dev/null
+    task stage "$stage" completed > /dev/null
+  done
+  task stage S6 active > /dev/null
+  task candidate --no-ui --reason "Only the store changed" "$@" > /dev/null
+  task stage S7 active > /dev/null
+}
+# Another PR's entry reaches origin/main, and the branch takes it in, then deletes it
+mkdir -p "$MAIN/Changes" && printf 'Kind: patch\n\n- Other\n' > "$MAIN/Changes/feat-other.md"
+git -C "$MAIN" add Changes
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Another PR's entry"
+git -C "$MAIN" push --quiet origin HEAD:main
+git -C "$REPO" fetch --quiet origin main
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com merge --quiet --no-edit origin/main
+git -C "$REPO" rm --quiet Changes/feat-other.md
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Revert feat/other"
+reset claude-opus-5-5 high
+framework_s7 --no-changelog-reason "It reverts feat/other"
+code_result "[]"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+deletes="- The branch deletes Changes/feat-other.md, waiting in Changes/ for the release, as another PR's changelog entry. The session says why: It reverts feat/other. Check that it holds, as for a revert of that PR, and report a finding for an entry a project still needs."
+grep -qxF -- "$deletes" "$HANDOFF" \
+  && grep -qxF -- "- The branch adds no changelog entry in Changes/. The session says why it needs none: It reverts feat/other. Check that it holds, and report a finding for a change a project sees that needs one." "$HANDOFF"
+expect "With --no-changelog-reason, the handoff names another PR's entry the branch deletes, and says it adds none of its own" \
+  test $? -eq 0 -a "$(state '.candidates[-1].changelog.reason')" = "It reverts feat/other"
+mkdir -p "$REPO/Changes" && printf 'Kind: patch\n\n- The race screen shows the splits\n' > "$REPO/Changes/chore-race-screen.md"
+git -C "$REPO" add Changes
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The changelog entry"
+reset claude-opus-5-5 high
+framework_s7 --no-changelog-reason "It reverts feat/other" --no-pages-reason "The README says nothing of the splits"
+code_result "[]"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+grep -qxF -- "$deletes" "$HANDOFF" && ! grep -qF "The branch adds no changelog entry" "$HANDOFF"
+expect "and only a branch that adds none of its own is said to add none" \
+  test $? -eq 0 -a "$(state '.candidates[-1].changelog.reason')" = "It reverts feat/other"
+git -C "$REPO" reset --quiet --hard "$case_head"
+git -C "$MAIN" reset --quiet --hard "$BASE"
+git -C "$MAIN" push --quiet --force origin HEAD:main
+git -C "$REPO" fetch --quiet origin main
+cp "$TMP/exclude" "$MAIN/.git/info/exclude"
+rm -rf "$REPO/Sources"
 reset claude-opus-5-5 high
 printf "shot" > "$TMP/splits.png"
 at_s7 "$TMP/splits.png"
@@ -1400,20 +1548,6 @@ output="$(review_from claude code --context "$TMP/ticket.md")"
 status=$?
 expect "A script that edits the worktree fails the run" test "$status" -eq 1 \
   -a -n "$(grep -F "It changed the worktree" <<< "$output")"
-# A task 2.0.0 started has no saved command, and keeps its family's built-in: codex, whatever .dev/.env says
-reset claude-opus-5-5 high
-jq 'del(.reviewCommand)' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
-  && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
-at_s7
-code_result "[]"
-fake exit 1
-review_from claude code --context "$TMP/ticket.md" > /dev/null
-echo "DEV_FLOW_REVIEW_GPT=$TMP/bin/review-other" > "$MAIN/.dev/.env"
-fake exit 0
-output="$(review_from claude resume 1 --context "$TMP/ticket.md")"
-status=$?
-expect "A task started before 2.1.0 resumes its codex review through codex after .dev/.env names a script" \
-  test "$status" -eq 0 -a "$(sed -n 1p "$TMP/calls.log" | cut -d' ' -f1)" = "codex" -a "$(sed -n 3p "$TMP/calls.log")" = "resume"
 # A reviewer of the session's own family, with the config's reason: the handoff says so
 reset claude-opus-5-5 high
 reviewed_as claude claude-opus-5-5 "Only Claude is set up here"

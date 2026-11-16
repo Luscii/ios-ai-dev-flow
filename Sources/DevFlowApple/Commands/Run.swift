@@ -175,7 +175,7 @@ public enum RunCommand {
     if let name = target.simulator {
       simulator = name
     } else {
-      guard let name = Simulators.resolveDefault(ctx) else {
+      guard let name = try Simulators.resolveDefault(ctx) else {
         throw Exit(1)
       }
 
@@ -250,13 +250,19 @@ public enum RunCommand {
       throw Exit(1)
     }
 
+    // It erases the app's data, so one that fails lets the install go on only once simctl lists no such app, as for
+    // one that was never installed, which some Xcode versions fail
     Log.debug("Uninstalling old version...")
-    ctx.run(["xcrun", "simctl", "uninstall", udid, bundle], errorOutput: FileHandle.nullDevice)
+    if try Simulators.simctl(["uninstall", udid, bundle], ctx, errorOutput: FileHandle.nullDevice) != 0,
+      try Simulators.installed(bundle, on: udid, ctx)
+    {
+      throw Failure("xcrun simctl uninstall \(udid) \(bundle) failed, and the app is still installed, with its data")
+    }
 
     Log.step("Installing app...")
-    guard ctx.run(["xcrun", "simctl", "install", udid, appPath]) == 0 else {
-      Log.error("Failed to install app")
-      throw Exit(1)
+    let installed = try Simulators.simctl(["install", udid, appPath], ctx)
+    guard installed == 0 else {
+      throw Failure("Couldn't install the app: xcrun simctl install \(udid) \(appPath) exited with \(installed)")
     }
 
     Log.success("App installed successfully")
@@ -279,12 +285,9 @@ public enum RunCommand {
       Log.info("Development flags on: \(flags)")
       variables["SIMCTL_CHILD_\(prefix)_DEVELOPMENT_FLAGS"] = flags
     }
-    let launched = ctx.with(variables).run(
-      ["xcrun", "simctl", "launch", udid, bundle], output: FileHandle.nullDevice,
-    )
+    let launched = try Simulators.simctl(["launch", udid, bundle], ctx.with(variables), output: FileHandle.nullDevice)
     guard launched == 0 else {
-      Log.error("Failed to launch app")
-      throw Exit(1)
+      throw Failure("Couldn't launch the app: xcrun simctl launch \(udid) \(bundle) exited with \(launched)")
     }
 
     Log.duration("App deployment", since: start)

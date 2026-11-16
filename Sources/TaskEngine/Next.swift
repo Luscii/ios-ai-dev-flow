@@ -3,18 +3,15 @@ import Foundation
 extension TaskState {
   /// What the task needs next, and who does it, for flow.sh: a flow step is one flow.sh takes itself, through
   /// task.sh and review.sh, and the session's turn and the developer's stop it, with what to do
-  public func next(designSha: String, head: String, tree: String, coverageGiven: Bool, changed: [String]) throws -> JSON
-  {
-    try next(
-      designSha: designSha, head: head, tree: tree, coverageGiven: coverageGiven, changed: changed, uncounted: [],
-    )
+  public func next(designSha: String, head: String, tree: String, changed: [String]) throws -> JSON {
+    try next(designSha: designSha, head: head, tree: tree, changed: changed, uncounted: [])
   }
 
-  /// As next(designSha:head:tree:coverageGiven:changed:), with the paths changed since the last candidate reviewed
-  /// that the size leaves out, such as a test a fix adds, which never make its recheck full
-  public func next(
-    designSha: String, head: String, tree: String, coverageGiven: Bool, changed: [String], uncounted: [String],
-  ) throws -> JSON {
+  /// As next(designSha:head:tree:changed:), with the paths changed since the last candidate reviewed that the size
+  /// leaves out, such as a test a fix adds, which never make its recheck full
+  public func next(designSha: String, head: String, tree: String, changed: [String], uncounted: [String]) throws
+    -> JSON
+  {
     func turn(_ actor: String, _ stage: String?, _ say: String) -> JSON {
       ["actor": .string(actor), "stage": stage.map { .string($0) } ?? .null, "say": .string(say)]
     }
@@ -47,15 +44,19 @@ extension TaskState {
       return result
     }
 
-    // What the findings that need action wait on: the developer for a fix beyond the ticket, and the session otherwise
+    // What the findings that need action wait on: the developer past the rounds they allow, as at S3, or for a fix
+    // beyond the ticket, and the session otherwise
     func fix(_ stage: String) -> JSON {
+      if let cap = fixCap {
+        return turn("developer", stage, "\(cap). Ask the developer, and record what they decide: \(Self.roundCap)")
+      }
       let todo = needsAction
       let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
       let designStage = isDesignTask ? "S2" : "S1"
       if beyond.isEmpty == false {
         return turn(
           "developer", stage,
-          "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer, and record their answer: task.sh decide <id> <extend|accept|reject> --reason <what the developer decided>",
+          "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer, and record their answer: task.sh decide <id> <extend|accept|reject> --reason <the developer's words>",
         )
       }
       let designFindings = todo.filter { $0["route"].string == "design" }
@@ -67,7 +68,7 @@ extension TaskState {
       }
       return turn(
         "session", stage,
-        "Fix \(Self.ids(todo)): task.sh back S4 --reason <why>, then fix them, commit, and complete S4. A Medium one can go to the developer instead: task.sh decide <id> accept --reason <what the developer decided>",
+        "Fix \(Self.ids(todo)): task.sh back S4 --reason <why>, then fix them, commit, and complete S4. A Medium one can go to the developer instead: task.sh decide <id> accept --reason <the developer's words>",
       )
     }
 
@@ -97,32 +98,19 @@ extension TaskState {
     }
     let pr = json["pr"]
     // The PR to open, while the task has none: at the PR stage's turn, or after a first publish that stopped
-    let opening = turn(
-      "session", "PR",
-      "Open the PR: publish.sh --title <title> --body <the filled-in PR template> [--screenshot <capture id>]...",
-    )
+    let open = "publish.sh --title <title> --body <the filled-in PR template> [--screenshot <capture id>]..."
+    let opening = turn("session", "PR", "Open the PR: \(open)")
 
     guard isTicket else {
       return turn("session", nil, "A release works its S11–S12 with task.sh --release <version>, not flow.sh")
     }
 
-    if let blocked {
+    // A stage is blocked only on a review's questions, which the developer's recorded answer lifts
+    if let blocked, let review = blocked["asks"]["review"].int {
       let id = blocked["id"].string ?? ""
-      if let review = blocked["asks"]["review"].int {
-        return turn(
-          "developer", id,
-          "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record their answer, which sets \(id) active again: task.sh answer \(review) --reason <what the developer answered>. Then run flow.sh",
-        )
-      }
-      if blocked["capped"] == true {
-        return turn(
-          "developer", id,
-          "\(id) is blocked: \(blocked["reason"].string ?? ""). Ask the developer, and record what they decide, which sets \(id) active again: \(Self.roundCap). Then run flow.sh",
-        )
-      }
       return turn(
         "developer", id,
-        "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record it, set \(id) active again (task.sh stage \(id) active), and run flow.sh",
+        "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record their answer, which sets \(id) active again: task.sh answer \(review) --reason <the developer's words>. Then run flow.sh",
       )
     }
     guard let active else {
@@ -134,7 +122,7 @@ extension TaskState {
       if id == "PR", pr != .null {
         return turn(
           "session", "PR",
-          "Update PR #\(pr["number"].int ?? 0) with the candidate: publish.sh [--screenshot <capture id>]...",
+          "Update PR #\(pr["number"].int ?? 0) with the candidate, which marks it ready for review again: publish.sh [--screenshot <capture id>]...",
         )
       }
       if id == "PR" {
@@ -165,8 +153,12 @@ extension TaskState {
       if let cap = designCap {
         return turn(
           "developer", "S2",
-          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <what the developer decided>",
+          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <the developer's words>",
         )
+      }
+      // A design sent back goes on as it is once the developer decided each finding that blocked it
+      if design != .null, design["sha"].string == designSha, resolvedSendBack {
+        return step("S2", "complete")
       }
       // S2 hands its design to review once one is recorded after S2 last became active, so a design sent back,
       // or one a fix returns to, waits for its revision
@@ -189,20 +181,28 @@ extension TaskState {
       )
 
     case "S3":
-      let record = try stage("S3")["review"]
+      let verdict = designVerdict
+      let record = verdict.review
       if design["sha"].string != designSha {
         return turn(
           "session", "S3",
           "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded. Record it again from S2: task.sh back S2 --reason <why>",
         )
       }
-      if record["sha"] != design["sha"] || record["outcome"].string == "needs-input" {
+      if record == .null || record["outcome"].string == "needs-input" {
         return review("S3", "architecture")
       }
-      if (record["medium"].int ?? 0) > 0 {
+      // Past the rounds the developer allows, a Medium finding is theirs too: another round, or their decision on each
+      if verdict.medium > 0, let cap = designCap {
+        return turn(
+          "developer", "S3",
+          "\(cap). Ask the developer: another round, task.sh decide round --reason <the developer's words>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>",
+        )
+      }
+      if verdict.medium > 0 {
         return turn(
           "session", "S3",
-          "Review \(record["id"].int ?? 0) has Medium findings. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh stage S3 completed --reason <what the developer decided>",
+          "Review \(record["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh decide <id> accept --reason <the developer's words>",
         )
       }
       return step("S3", "complete")
@@ -246,29 +246,33 @@ extension TaskState {
       }
       return turn(
         "session", "S6",
-        "Record the candidate: task.sh candidate, which takes verify-ui's captures and those kept with evidence.sh add <preview|simulator> <image>... --caption <what it shows>. When nothing a screen shows changed: task.sh candidate --no-ui --reason <why>, plus --no-ui-reason <what keeps every screen the same> if the changes match ui.detect",
+        "Record the candidate: task.sh candidate, which takes the captures kept with evidence.sh add <preview|simulator> <image>... --caption <what it shows>. When nothing a screen shows changed: task.sh candidate --no-ui --reason <why>, plus --no-ui-reason <what keeps every screen the same> if the changes match ui.detect",
       )
 
     case "S7":
       let record = try stage("S7")["review"]
-      // The coverage a run of this candidate saved, so a recheck that stopped resumes without asking again: a run
-      // started since it was recorded, as one of an earlier candidate on its commit is that candidate's
-      let saved =
-        json["reviews"]
+      // The coverage the last run of this candidate took, when it never answered, so a recheck that failed or stopped
+      // resumes without asking again: a run started since it was recorded, as one of an earlier candidate on its
+      // commit is that candidate's
+      let last = json["reviews"]
         .elements
         .filter { $0["type"].string == "code" }
         .flatMap { $0["runs"].elements }
-        .filter {
-          $0["candidate"] == candidate["commit"] && $0["coverage"] != .null
-            && ($0["started"].string ?? "") >= (candidate["at"].string ?? "")
+        .last {
+          $0["candidate"] == candidate["commit"] && ($0["started"].string ?? "") >= (candidate["at"].string ?? "")
         }
-        .last?["coverage"] ?? .null
+      let saved = last?["status"].isIn("failed", "interrupted", "running") == true ? last?["coverage"] ?? .null : .null
       let reviewed = json["reviewed"].elements
       // A change of the ticket's note no review has had yet passes neither way below: the reviewer reads it first
       let ticket = json["ticketPending"]
       // The change the developer asked for, exactly as asked, passes without the reviewer
       if ticket == .null, candidate["directed"] != .null, record == .null || record["commit"] != candidate["commit"] {
         return blocking.isEmpty ? step("S7", "complete") : fix("S7")
+      }
+      // Past the rounds the developer allows, what this candidate's review left to act on waits on them before any
+      // recheck, an answered question's included
+      if fixCap != nil, record["commit"] == candidate["commit"] {
+        return fix("S7")
       }
       // A change of the ticket's note taken while the review's findings need action goes to their fix first, whose
       // review reads it
@@ -278,30 +282,22 @@ extension TaskState {
         return blocking.isEmpty && ticket == .null ? step("S7", "complete") : fix("S7")
       }
       var result = review("S7", "code")
-      if ticket != .null, reviewed.last == candidate["id"], coverageGiven == false {
+      // The coverage the session gave flow.sh, kept until a recheck's run takes it, then the one a run that never
+      // answered took, then the flow's own
+      if json["givenCoverage"] != .null {
+        result["coverage"] = json["givenCoverage"]
+      } else if saved != .null {
+        result["coverage"] = saved
+      } else if ticket != .null, reviewed.last == candidate["id"] {
         result["coverage"] = [
           "scope": "targeted",
           "reason": .string(
             "The ticket's note changed after candidate \(candidate["id"].int ?? 0)'s review, taken at \(ticket["stage"].string ?? "") by \(ticket["by"].string ?? ""): \(ticket["reason"].string ?? "")"
           ),
         ]
-      } else if reviewed.isEmpty == false, reviewed.last != candidate["id"], coverageGiven == false, saved == .null {
-        let last = json["candidates"].elements.first { $0["id"] == reviewed.last } ?? .null
+      } else if reviewed.isEmpty == false, reviewed.last != candidate["id"] {
         // What the size leaves out, such as a test a fix adds, never makes it full
-        let counted = changed.filter { uncounted.contains($0) == false }
-        if last["commit"] == candidate["commit"] {
-          let reason = "Candidate \(candidate["id"].int ?? 0) is candidate \(last["id"].int ?? 0)'s commit"
-          result["coverage"] = ["scope": "targeted", "reason": .string("\(reason), so its code didn't change")]
-        } else if counted.isEmpty, changed.isEmpty == false {
-          let paths = changed.joined(separator: ", ")
-          result["coverage"] = [
-            "scope": "targeted", "reason": .string("The fix changes only what the size leaves out: \(paths)"),
-          ]
-        } else {
-          result["coverage"] = defaultCoverage(changed: counted)
-        }
-      } else {
-        result["coverage"] = saved
+        result["coverage"] = defaultCoverage(changed: changed.filter { uncounted.contains($0) == false })
       }
       return result
 
@@ -309,6 +305,15 @@ extension TaskState {
       return needsAction.isEmpty ? step("S8", "complete") : fix("S8")
 
     case "PR":
+      // A push git refused published nothing, and another run of publish.sh is refused the same way until its cause
+      // is taken care of
+      let pushed = json["events"].elements.last { $0["event"].isIn("published", "push-refused") }
+      if pushed?["event"] == "push-refused", pushed?["candidate"] == candidate["id"] {
+        return turn(
+          "session", "PR",
+          "git refused publish.sh's push of candidate \(candidate["id"].int ?? 0), so nothing was published. A push refused as stale means origin's \(json["branch"].string ?? "branch") has commits this worktree doesn't, such as one the developer added on GitHub: ask the developer, then take them in, git pull --rebase origin \(json["branch"].string ?? "<branch>"), and go through the flow again. Otherwise, once git can push, \(pr == .null ? "open the PR: \(open)" : "run publish.sh again")",
+        )
+      }
       if pr == .null {
         return opening
       }
@@ -320,7 +325,7 @@ extension TaskState {
     case "S9":
       return turn(
         "developer", "S9",
-        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""); only they merge. A change they ask for, exactly as asked: task.sh back S4 --by developer --reason <what they asked>, whose candidate passes S7 without a review. One that goes further: task.sh back S4 --reason <why>",
+        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""); only they merge. A change they ask for, exactly as asked: task.sh back S4 --by developer --reason <the developer's words>, whose candidate passes S7 without a review. One that goes further: task.sh back S4 --reason <why>. Either marks the PR a draft until publish.sh marks it ready with the next candidate, and is refused when GitHub doesn't take the draft",
       )
 
     case let id:
@@ -328,23 +333,26 @@ extension TaskState {
     }
   }
 
-  /// What a recheck covers unless the session says: targeted when the fix changes only files the findings
-  /// name, which gets the earlier findings and the changes since the last candidate reviewed, and full otherwise
+  /// What a recheck covers unless the session says, from the counted files changed since the last candidate reviewed:
+  /// targeted when none changed, or only files the findings name, each file of a location that names several, which
+  /// gets the earlier findings and the changes since that candidate, and full otherwise
   public func defaultCoverage(changed: [String]) -> JSON {
-    let named = json["findings"]
-      .elements
-      .compactMap { $0["location"].string?.split(separator: ":", maxSplits: 1).first }
-      .map(String.init)
-      .filter { $0.isEmpty == false }
+    let locations: [Substring] = json["findings"].elements.flatMap { finding in
+      (finding["location"].string ?? "").split { $0 == ";" || $0 == "," }
+    }
+    let named = locations.compactMap { location -> String? in
+      location.trimmingCharacters(in: .whitespaces).split(separator: ":", maxSplits: 1).first.map(String.init)
+    }
+    .filter { $0.isEmpty == false }
     let beyond = changed.filter { path in named.contains { path == $0 || path.hasSuffix("/" + $0) } == false }
-    if changed.isEmpty == false, beyond.isEmpty {
+    if changed.isEmpty {
+      return ["scope": "targeted", "reason": "No counted file changed since the last candidate reviewed"]
+    }
+    if beyond.isEmpty {
       return [
         "scope": "targeted",
         "reason": .string("The fix changes only files the findings name: \(changed.joined(separator: ", "))"),
       ]
-    }
-    if changed.isEmpty {
-      return ["scope": "full", "reason": "The changes since the last candidate reviewed are unknown"]
     }
     return [
       "scope": "full",

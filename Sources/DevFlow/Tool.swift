@@ -130,14 +130,14 @@ public enum Tool {
     if let index = arguments.indices.dropFirst().first(where: { arguments[$0].contains("\n") }) {
       let joined = arguments[index]
       let first = joined.split(separator: "\n", omittingEmptySubsequences: true).first ?? ""
-      // The option the value went with, which may take a file's path, as publish.sh --body does, rather than a list
+      // The option the value went with, which may take a file's path, as publish.sh --body does, a sentence, as
+      // --reason does, or a list
       let option =
         joined.hasPrefix("--") && joined.contains("=")
         ? String(joined.prefix { $0 != "=" })
         : index > 1 && arguments[index - 1].hasPrefix("-") ? arguments[index - 1] : nil
-      let after = option.map { " after \($0). If \($0) takes a file, pass the file's path. Otherwise pass" } ?? ". Pass"
       Log.error(
-        "An argument holds several lines, starting \"\(first)\"\(after) each value as its own argument: zsh doesn't split an unquoted $list, so give them through xargs or one by one"
+        "An argument holds several lines, starting \"\(first)\"\(option.map { " after \($0)" } ?? ""). Give a sentence, as --reason's, --caption's or a note's, on one line, a file by its path, and a list one value per argument: zsh doesn't split an unquoted $list, so give them through xargs or one by one"
       )
       return 1
     }

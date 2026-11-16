@@ -177,5 +177,11 @@ struct PrivateLayerTests {
     #expect(Setup.landing("config/codex/config.toml", leaf: true, ctx) == nil)
     #expect(Setup.landing("Scripts/hooks/pre-commit", leaf: true, ctx) == nil)
     #expect(Setup.landing(".claude/settings.json", leaf: true, ctx) == nil)
+    // A dangling link's target too, which the write makes, past a .. its spelling has
+    try files.createSymbolicLink(
+      atPath: "\(fixture.root)/AGENTS.local.md", withDestinationPath: "config/gone/../agents.md",
+    )
+    #expect(Setup.landing("AGENTS.local.md", leaf: true, ctx) == "config/agents.md")
+    #expect(Setup.landing("AGENTS.local.md", leaf: false, ctx) == nil)
   }
 }

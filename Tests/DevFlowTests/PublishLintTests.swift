@@ -150,13 +150,11 @@ struct PublishLintBodyTests {
     #expect(PublishLint.body(body(ticket: "[[gates-02-publish]]"), template: template, facts: facts) == [])
   }
 
-  @Test func `a task with no ticket says None, and one that didn't say isn't checked`() {
+  @Test func `a task with no ticket says None`() {
     var none = facts
     none.ticket = ""
     #expect(PublishLint.body(body(ticket: "None."), template: template, facts: none) == [])
     #expect(PublishLint.body(body(ticket: "gates-02-publish"), template: template, facts: none).count == 1)
-    none.ticket = nil
-    #expect(PublishLint.body(body(ticket: "Anything"), template: template, facts: none) == [])
   }
 
   @Test func `schema change follows the classification`() {

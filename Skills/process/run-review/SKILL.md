@@ -41,8 +41,6 @@ It lists the run's notes and anomalies, oldest first. Add what this session saw 
 - **dev-flow's**: the `dev` tool's commands and the scripts that run them, the git hooks and the agents' hook, the generic skills and `Docs/development-process.md`, which `.dev/framework` links, the AGENTS.md block `dev install` writes, and the templates.
 - **The project's**: its `.dev/config.json` (its checks, risks, steps and size rules), its own step scripts, its notes in `.dev/` (`skills/`, `datasets.md`, `platforms.md`), the skills only it has, and its AGENTS.md outside the block.
 
-In dev-flow's own checkout, every finding is dev-flow's, logged in the folder `./Scripts/config.sh vault` prints there.
-
 ## 4. Ask, only with findings
 
 With no finding, ask nothing, and record what the review looked at (step 6). With findings, ask the developer which to log, as one question whose options are the findings, the costliest first, each saying what happened and whose backlog it goes to, with several answers allowed (Claude's `AskUserQuestion`, or the chat without one). A single finding is asked as log it or not. Past four, the same call asks a second question for the next four, and so on.

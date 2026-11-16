@@ -70,13 +70,18 @@ hook_sees() {
     "$@" | "$DEV_FLOW_TOOL" pre-tool-use
 }
 
-# hook <agent id, or empty for the session's own call> <command>: the agents' hook given a Bash call in the worktree
+# The session's transcript as Claude Code writes it, where the developer typed their yes
+printf '%s\n' '{"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "Yes, go up to 650"}}' \
+  > "$TMP/transcript.jsonl"
+
+# hook <agent id, or empty for the session's own call> <command>: the agents' hook given a Bash call in the worktree,
+# with the session's transcript
 hook() {
   python3 -I -c 'import json, sys
 call = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s", "cwd": sys.argv[1],
-  "tool_input": {"command": sys.argv[3]}}
+  "transcript_path": sys.argv[4], "tool_input": {"command": sys.argv[3]}}
 call.update({"agent_id": sys.argv[2]} if sys.argv[2] else {})
-print(json.dumps(call))' "$REPO" "$1" "$2" | "$DEV_FLOW_TOOL" pre-tool-use 2>&1
+print(json.dumps(call))' "$REPO" "$1" "$2" "$TMP/transcript.jsonl" | "$DEV_FLOW_TOOL" pre-tool-use 2>&1
 }
 
 # approved <folder> <args...>: the folder's own approved.sh, with the fake gh first on the PATH
@@ -198,6 +203,28 @@ expect "a tag only the remote holds stays, since its name is no branch there, wh
   test -n "$(git --git-dir="$TMP/origin.git" tag --list v8)" \
   -a "$(state '.approved[-1].command | join(" ")')" = "git push origin --delete refs/heads/v8"
 
+# A project's release tag, of a commit on origin/main, through the pre-push hook, which lets a tag through. It goes as
+# refs/tags/<tag>, alone, whatever push.followTags says, and a tag of a commit main doesn't have is refused before
+# anything is pushed
+git -C "$REPO" tag v1.2.0 origin/main
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com tag -a v1.1.0 -m "1.1.0" origin/main
+git -C "$REPO" config push.followTags true
+output="$(approved "$REPO" --reason "Yes, tag 1.2.0" -- git push origin v1.2.0)"
+status=$?
+git -C "$REPO" config --unset push.followTags
+expect "a project's release tag of a main commit is pushed alone on the developer's yes, and the task records it" \
+  test "$status" -eq 0 \
+  -a "$(git --git-dir="$TMP/origin.git" rev-parse --verify --quiet refs/tags/v1.2.0)" = "$(git -C "$MAIN" rev-parse origin/main)" \
+  -a -z "$(git --git-dir="$TMP/origin.git" tag --list v1.1.0)" \
+  -a "$(state '.approved[-1] | "\(.command | join(" ")) \(.status) \(.reason)"')" = "git push --no-follow-tags origin refs/tags/v1.2.0 0 Yes, tag 1.2.0"
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Unreleased"
+git -C "$REPO" tag v1.3.0
+output="$(approved "$REPO" --reason "Yes, tag 1.3.0" -- git push origin v1.3.0)"
+status=$?
+expect "a tag of a commit main doesn't have is refused, and nothing is pushed" \
+  test "$status" -eq 1 -a -z "$(git --git-dir="$TMP/origin.git" tag --list v1.3.0)" \
+  -a -n "$(grep -F "isn't on origin/main" <<< "$output")"
+
 # A size past the limit: the size check run with the developer's words, which records their approval up to its count
 mkdir -p "$REPO/Kit/Sources/Kit"
 for i in $(seq 1 600); do echo "let value$i = $i"; done > "$REPO/Kit/Sources/Kit/Big.swift"
@@ -249,6 +276,20 @@ expect "within the limit too, a count below the size measured fails the check an
   test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" \
   -a -n "$(grep -F "PR size: 400 / 300 added lines of logic and infrastructure, past the 350 lines the developer approved" <<< "$output")"
 
+# A yes to a count past the limit, given while the size is still within it, holds once the review's fixes get there;
+# a count within the limit records nothing, and says so
+output="$(approved "$REPO" --reason "Up to 480" -- PR_SIZE_OVERRIDE="Up to 480" ./Scripts/pr-size.sh --up-to 480)"
+status=$?
+expect "a count within the limit records nothing, and says so" \
+  test "$status" -eq 0 -a "$(state '.sizeApprovals | length')" = "2" \
+  -a -n "$(grep -F "Nothing is recorded: 480 lines are within the 500-line limit" <<< "$output")"
+reason="Up to 700, for the review's fixes"
+output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh --up-to 700)"
+status=$?
+expect "a count past the limit, given while the size is within it, is recorded up to that count" \
+  test "$status" -eq 0 -a "$(state '.sizeApprovals[-1] | "\(.count) \(.reason)"')" = "700 $reason" \
+  -a -n "$(grep -F "pass up to 700 lines" <<< "$output")" -a -n "$(grep -F "PR size: 400 / 300" <<< "$output")"
+
 # The agents' hook around it
 output="$(hook "" "./Scripts/approved.sh --reason \"Yes\" -- PR_SIZE_OVERRIDE=\"Yes\" ./Scripts/pr-size.sh")"
 status=$?
@@ -261,9 +302,60 @@ output="$(hook "agent-1" "./Scripts/approved.sh --reason \"Yes\" -- gh release d
 status=$?
 expect "the hook denies approved.sh in a subagent's call" \
   test "$status" -eq 2 -a -n "$(grep -F "hand the step back to it" <<< "$output")"
+output="$(hook "agent-1" "timeout 600 ./Scripts/approved.sh --reason \"Yes\" -- PR_SIZE_OVERRIDE=\"Yes\" ./Scripts/pr-size.sh --up-to 650")"
+status=$?
+expect "the hook denies approved.sh behind a wrapper in a subagent's call too" \
+  test "$status" -eq 2 -a -n "$(grep -F "hand the step back to it" <<< "$output")"
+output="$(hook "" "nice ./Scripts/approved.sh --reason \"Yes\" -- git push origin --delete feat/old")"
+status=$?
+expect "and passes the session's own call behind one, whose step approved.sh reads" test "$status" -eq 0
 output="$(hook "agent-1" "git status")"
 status=$?
 expect "a subagent's other calls pass as before" test "$status" -eq 0
+# The developer's words, as the session's transcript holds them for the turn
+output="$(hook "" "./Scripts/approved.sh --reason \"yes,  go up to 650\" -- PR_SIZE_OVERRIDE=\"Go up to 650\" ./Scripts/pr-size.sh --up-to 650")"
+status=$?
+expect "the hook passes the developer's words in the reason and in the size's value, whatever their case and spacing" \
+  test "$status" -eq 0 -a -z "$output"
+output="$(hook "" "./Scripts/approved.sh --reason \"The developer approved it\" -- gh release delete v1")"
+status=$?
+expect "the hook denies approved.sh with words the developer didn't say in the turn, naming them, on the task's run log" \
+  test "$status" -eq 2 \
+  -a -n "$(grep -F "approved.sh records the developer's words, and \"The developer approved it\" is in none of their messages or answers of this turn" <<< "$output")" \
+  -a "$(jq -sr '[.[] | select(.kind == "denial")][-1] | (.command | startswith("./Scripts/approved.sh --reason")) and (.reason | contains("quote their words exactly"))' "$REPO/.dev/tasks/feat-approved-test/run.jsonl")" = true
+output="$(hook "" "./Scripts/approved.sh --reason \"Yes\" -- PR_SIZE_OVERRIDE=\"approved\" ./Scripts/pr-size.sh --up-to 650")"
+status=$?
+expect "and a size step whose PR_SIZE_OVERRIDE isn't their words" \
+  test "$status" -eq 2 -a -n "$(grep -F "and \"approved\" is in none" <<< "$output")"
+output="$(hook "agent-1" "./Scripts/task.sh decide F1 accept --reason \"Yes\"")"
+status=$?
+expect "the hook denies a subagent's record of the developer's decision too, naming its command" test "$status" -eq 2 \
+  -a -n "$(grep -F "task.sh decide records the developer's words, which only the session that asked them heard: hand the step back to it" <<< "$output")"
+output="$(hook "agent-1" "./Scripts/task.sh --release 5.0.0 --release 5.0.0 decide round --reason \"Yes\"")"
+status=$?
+expect "and one after repeated leading --release options, which task.sh reads past" test "$status" -eq 2 \
+  -a -n "$(grep -F "task.sh decide records the developer's words, which only the session that asked them heard" <<< "$output")"
+# xargs gives the call it runs words the hook can't read, so none of the three runs behind it
+fed="printf '%s\\n' 'task decide round --reason invented' | xargs ./Scripts/dev"
+output="$(hook "" "$fed")"
+status=$?
+expect "the hook denies dev given its checked command by xargs, as a call it can't read" test "$status" -eq 2 \
+  -a -n "$(grep -F "The hook can't read this dev call, which may record the developer's words" <<< "$output")"
+output="$(hook "agent-1" "$fed")"
+status=$?
+expect "and in a subagent's call, as a step to hand back" test "$status" -eq 2 \
+  -a -n "$(grep -F "hand the step back to it" <<< "$output")"
+output="$(hook "" "printf '%s\\n' ignored | xargs ./Scripts/task.sh --help")"
+status=$?
+expect "a help call behind xargs is denied too, as the developer decided, saying to write the call out" \
+  test "$status" -eq 2 -a -n "$(grep -F "xargs runs it, which gives it words. Write the call out as plain words, in a call of its own" <<< "$output")"
+output="$(hook "" "./Scripts/task.sh decide --help; ./Scripts/approved.sh --help")"
+status=$?
+expect "while one written out passes, for task.sh and for approved.sh" test "$status" -eq 0 -a -z "$output"
+output="$(hook "" "./Scripts/task.sh --release 5.0.0 --release 5.0.0 decide round --reason \"One more round\"")"
+status=$?
+expect "the session's own, after them, is checked against the developer's words" test "$status" -eq 2 \
+  -a -n "$(grep -F "task.sh decide records the developer's words, and \"One more round\" is in none" <<< "$output")"
 
 # Failures, against the real ones
 chmod a-w "$REPO/.dev/tasks"
@@ -352,7 +444,7 @@ expect "past the count approved, the check by the bootstrap names the approval b
 output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/pr-size.sh --up-to 750)"
 status=$?
 expect "approved.sh refuses the team's own pr-size.sh, which records nothing, naming the check by the bootstrap" \
-  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" -a -z "$(grep -F "The team counts" <<< "$output")" \
+  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "3" -a -z "$(grep -F "The team counts" <<< "$output")" \
   -a -n "$(grep -F 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size [--up-to <count>]' <<< "$output")"
 output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/dev pr-size --up-to 750)"
 status=$?

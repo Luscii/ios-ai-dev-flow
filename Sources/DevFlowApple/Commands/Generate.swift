@@ -29,7 +29,7 @@ public enum GenerateCommand {
         let stamped = try? String(contentsOfFile: "\(workspace)/\(sourcesStamp)", encoding: .utf8)
         if needsGeneration == false, stamped != sources {
           needsGeneration = true
-          Log.info("A Swift file was added, removed or renamed since the workspace was generated")
+          Log.info("A file was added, removed or renamed since the workspace was generated")
         }
         if needsGeneration == false {
           Log.info("Workspace up to date, skipping generation")
@@ -72,12 +72,13 @@ public enum GenerateCommand {
   /// Where the workspace keeps the files its globbed targets took in
   static let sourcesStamp = ".globbed-sources"
 
-  /// The Swift files git lists, tracked or untracked and not ignored, that exist, as one sorted list of paths. A
-  /// target's glob is expanded when the workspace is generated, so a file added, removed or renamed since isn't in
-  /// it: #163's checks passed with three test files that never compiled. Every file counts, so a glob a helper
-  /// builds with string interpolation is covered too, and git lists a deleted file until its deletion is staged
+  /// The files git lists, tracked or untracked and not ignored, that exist, as one sorted list of paths. A target's
+  /// glob, of its sources or its resources, is expanded when the workspace is generated, so a file added, removed or
+  /// renamed since isn't in it: #163's checks passed with three test files that never compiled. Every file counts,
+  /// so a glob a helper builds with string interpolation is covered too, at the cost of a generation for a file no
+  /// glob takes, and git lists a deleted file until its deletion is staged
   static func globbedSources(_ ctx: Context) -> String {
-    let listed = ctx.gitOutput(["ls-files", "-co", "--exclude-standard", "-z", "--", "*.swift"])
+    let listed = ctx.gitOutput(["ls-files", "-co", "--exclude-standard", "-z"])
     return listed.stdout
       .split(separator: "\0")
       .map(String.init)

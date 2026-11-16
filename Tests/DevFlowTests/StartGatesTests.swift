@@ -60,8 +60,15 @@ struct StartGatesTests {
     )
   }
 
-  @Test func `a release's start checks only the family, by the config's prefix`() {
-    let (_, ctx) = AgentsTests.context(["CLAUDECODE": "1"])
+  @Test func `a release's start checks the family, by the config's prefix, and its main checkout at origin/main`() {
+    let (fixture, ctx) = AgentsTests.context(["CLAUDECODE": "1"])
+    // The main checkout at origin/main's head, as a fetch finds it
+    fixture.repository()
+    fixture.git(["checkout", "-q", "main"])
+    let origin = "\(fixture.root)/home/origin.git"
+    fixture.git(["init", "-q", "--bare", origin])
+    fixture.git(["--git-dir=\(origin)", "fetch", "-q", fixture.root, "main:main"])
+    fixture.git(["remote", "add", "origin", origin])
     let config = JSON.object(["families": .object(["claude": .object(["modelPrefix": .string("anthropic-")])])])
     #expect(StartGates.problems(model: "anthropic-opus", branch: nil, config: config, ctx: ctx).problems.isEmpty)
     let refused = StartGates.problems(
@@ -69,6 +76,10 @@ struct StartGatesTests {
     )
     #expect(refused.problems.count == 1)
     #expect(refused.developer == false)
+    // A commit origin/main doesn't hold is no release's
+    fixture.git(["commit", "-q", "--allow-empty", "-m", "Local"])
+    let ahead = StartGates.problems(model: "anthropic-opus", branch: nil, config: config, ctx: ctx).problems
+    #expect(ahead.count == 1 && ahead[0].contains("not origin/main's head") && ahead[0].contains("git merge --ff-only"))
   }
 
   @Test func `a ticket's reviewer needs a review command this computer can run`() throws {

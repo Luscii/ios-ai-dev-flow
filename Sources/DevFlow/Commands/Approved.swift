@@ -43,9 +43,10 @@ public enum ApprovedCommand {
       )
     }
 
-    // The step, with the terminal's input and output, from the folder it was given in. Neither publish's marker nor
-    // a size approval reaches it but the one its words set
-    var environment = ctx.environment
+    // The step, with the terminal's input and output, from the folder it was given in, a gh step on origin's
+    // repository as every gh call the flow makes. Neither publish's marker nor a size approval reaches it but the one
+    // its words set
+    var environment = step.first == "gh" ? ctx.githubEnvironment : ctx.environment
     environment[PrePushCommand.marker] = nil
     environment["PR_SIZE_OVERRIDE"] = nil
     let status = Shell.stream(["/usr/bin/env"] + step, in: ctx.callerDirectory, environment: environment)
@@ -113,6 +114,7 @@ public enum ApprovedCommand {
       gh api -X PATCH repos/<owner>/<repo> [-F <key>=<value>]...                          The repository's settings
       gh repo edit [<repo>] --<setting>[=<value>]...                                      The repository's settings
       git [-C <folder>] push <remote> --delete <branch>...                                A branch's removal, not main's
+      git [-C <folder>] push <remote> v<version>                                          A project's release tag, of a main commit
       gh release create <tag> --verify-tag [<flags>] | gh release delete <tag>            A release of a tag that exists
 
     Options:
@@ -122,10 +124,11 @@ public enum ApprovedCommand {
 
   /// What approved.sh runs, for a refusal of anything else
   static let steps =
-    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh --up-to <count>), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), and a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>). Run any other command yourself, as the hook lets it through, or ask the developer."
+    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh --up-to <count>), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), a project's release tag (git push <remote> v<version>), and a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>). Run any other command yourself, as the hook lets it through, or ask the developer."
 
   /// The words approved.sh runs for the step, or why it won't: as given, but a branch's removal names each branch as
-  /// refs/heads/<name>, so a tag of the same name on the remote, which this clone may not hold, is never what goes
+  /// refs/heads/<name>, so a tag of the same name on the remote, which this clone may not hold, is never what goes,
+  /// and a release's tag goes as refs/tags/<tag>, never a branch of its name, with --no-follow-tags
   static func checked(_ words: [String], from folder: String, ctx: Context) -> Result<[String], Failure> {
     if let refusal = refusal(of: words, from: folder, ctx: ctx) {
       return .failure(Failure(refusal))
@@ -135,24 +138,29 @@ public enum ApprovedCommand {
     }
 
     // The refspecs come after the remote, the first word past push that isn't a flag, since none of push's flags
-    // here takes a value
+    // here takes a value. One that neither --delete nor a colon removes is a release's tag
     let push = words.dropFirst().first == "-C" ? 3 : 1
+    let deleting = words.contains { ["--delete", "-d"].contains($0) }
     var remote = true
-    return .success(
-      words.indices.map { index in
-        let word = words[index]
-        guard index > push, word.hasPrefix("-") == false else {
-          return word
-        }
-        guard remote == false else {
-          remote = false
-          return word
-        }
-
-        let deleted = word.hasPrefix(":")
-        let branch = deleted ? String(word.dropFirst()) : word
-        return (deleted ? ":" : "") + (branch.hasPrefix("refs/heads/") ? branch : "refs/heads/\(branch)")
+    let named = words.indices.map { index in
+      let word = words[index]
+      guard index > push, word.hasPrefix("-") == false else {
+        return word
       }
+      guard remote == false else {
+        remote = false
+        return word
+      }
+
+      let deleted = word.hasPrefix(":")
+      let name = deleted ? String(word.dropFirst()) : word
+      let kind = deleting || deleted ? "refs/heads/" : "refs/tags/"
+      return (deleted ? ":" : "") + (name.hasPrefix(kind) ? name : kind + name)
+    }
+    // A release's tag goes alone, whatever push.followTags says: no annotated tag its commit reaches goes with it
+    return .success(
+      named.contains { $0.hasPrefix("refs/tags/") }
+        ? Array(named[...push]) + ["--no-follow-tags"] + named[(push + 1)...] : named
     )
   }
 
@@ -301,7 +309,8 @@ public enum ApprovedCommand {
 
     case ("release", "create"):
       let hints = [
-        "--target": "it makes the tag at a commit, and a version's tag is merged.sh's, made once on the merge"
+        "--target":
+          "it makes the tag at a commit: push the tag first, as merged.sh does dev-flow's and git push <remote> v<version> a project's"
       ]
       let read = parse(
         Array(words.dropFirst(2)),
@@ -317,7 +326,7 @@ public enum ApprovedCommand {
       }
       guard parsed.uses["--verify-tag"]?.count == 1 else {
         return
-          "gh release create takes --verify-tag, so gh refuses a tag that doesn't exist: a version's tag is merged.sh's, made once on the merge."
+          "gh release create takes --verify-tag, so gh refuses a tag that doesn't exist: merged.sh pushes dev-flow's version tags, and git push <remote> v<version> a project's release tag."
       }
       guard parsed.positionals.count == 1 else {
         return "gh release create takes its tag alone, with no files to upload."
@@ -328,7 +337,7 @@ public enum ApprovedCommand {
     case ("release", "delete"):
       let read = parse(
         Array(words.dropFirst(2)), [Flag("--yes", "-y"), Flag("--repo", "-R", valued: true)],
-        hints: ["--cleanup-tag": "it deletes the tag, which is merged.sh's"],
+        hints: ["--cleanup-tag": "it deletes the tag, which no step removes"],
       )
       guard case .success(let parsed) = read else {
         return refused(read)
@@ -379,8 +388,9 @@ public enum ApprovedCommand {
     return nil
   }
 
-  /// git's step: removing branches from one of the repository's remotes, by name, none of them main, each run as
-  /// refs/heads/<name>, so never a tag. The pre-push hook still runs, and lets a deletion through
+  /// git's steps, to one of the repository's remotes, by its name: removing branches, by name, none of them main, each
+  /// run as refs/heads/<name>, so never a tag, or pushing a project's release tag. The pre-push hook still runs, and
+  /// lets a deletion and a tag through
   private static func git(_ words: [String], from start: String, ctx: Context) -> String? {
     // -C <folder> is git's only global option here, before push
     var words = words
@@ -396,8 +406,9 @@ public enum ApprovedCommand {
     let read = parse(
       Array(words.dropFirst()), [Flag("--delete", "-d"), Flag("--quiet", "-q")],
       hints: [
-        "--no-verify": "it skips the git hooks", "--tags": "a version's tag is merged.sh's",
-        "--follow-tags": "a version's tag is merged.sh's", "--all": "main changes only through a merged PR",
+        "--no-verify": "it skips the git hooks", "--tags": "it pushes every tag: give the release's alone",
+        "--follow-tags": "it pushes more tags: give the release's alone",
+        "--all": "main changes only through a merged PR",
         "--mirror": "main changes only through a merged PR",
         "--receive-pack": "it runs a program of its own", "--exec": "it runs a program of its own",
       ],
@@ -416,14 +427,13 @@ public enum ApprovedCommand {
     }
 
     let deleting = parsed.uses["--delete"] != nil
-    for refspec in parsed.positionals.dropFirst() {
+    let refspecs = parsed.positionals.dropFirst()
+    if deleting == false, let tag = refspecs.first(where: { $0.hasPrefix(":") == false }) {
+      return release(tag, alone: refspecs.count == 1, in: folder, ctx: ctx)
+    }
+    for refspec in refspecs {
       var branch = refspec
       if deleting == false {
-        guard branch.hasPrefix(":") else {
-          return
-            "A branch push is publish.sh's, after its gate: approved.sh only removes a branch, with --delete or :<branch>."
-        }
-
         branch.removeFirst()
       }
       if branch.hasPrefix("refs/heads/") {
@@ -438,6 +448,40 @@ public enum ApprovedCommand {
         return "\(branch) changes only through a merged PR."
       }
     }
+    return nil
+  }
+
+  /// A project's release tag, as the developer's yes allows it: one v<version> tag, alone, of a commit on origin/main
+  /// as it is now, never in dev-flow's checkout, whose versions merged.sh tags on a release's merge
+  private static func release(_ refspec: String, alone: Bool, in folder: String, ctx: Context) -> String? {
+    let tag = refspec.hasPrefix("refs/tags/") ? String(refspec.dropFirst("refs/tags/".count)) : refspec
+    guard tag.wholeMatch(of: /v\d+(\.\d+)*/) != nil else {
+      return
+        "A branch push is publish.sh's, after its gate: approved.sh removes a branch, with --delete or :<branch>, and pushes a project's release tag, v<version>."
+    }
+    guard alone else {
+      return "approved.sh pushes one release tag, with nothing else: git push <remote> v<version>."
+    }
+
+    let top = ctx.git(["rev-parse", "--show-toplevel"], in: folder) ?? folder
+    let checkout = Context(root: top, scripts: "\(top)/Scripts", callerDirectory: top, environment: ctx.environment)
+    guard checkout.isFramework == false else {
+      return "merged.sh tags dev-flow's versions, once on a release's merge, so approved.sh pushes no tag here."
+    }
+    guard let commit = ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\(tag)^{commit}"], in: folder) else {
+      return "There's no tag \(tag) here: tag the release's commit first, with git tag \(tag) <commit>."
+    }
+
+    let fetch = ctx.gitOutput(["fetch", "--quiet", "origin", "main"], in: folder)
+    if fetch.succeeded == false {
+      Log.warning(
+        "Couldn't fetch origin main, so \(tag) is checked against origin/main as this checkout last fetched it: \(fetch.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+      )
+    }
+    guard ctx.gitOutput(["merge-base", "--is-ancestor", commit, "origin/main"], in: folder).succeeded else {
+      return "\(tag) tags \(commit.prefix(7)), which isn't on origin/main: a release's tag is of a main commit."
+    }
+
     return nil
   }
 

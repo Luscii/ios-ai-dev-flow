@@ -70,8 +70,8 @@ public enum PublishLint {
   struct Facts {
     /// pr-size's count of the candidate
     var size: Int
-    /// The ticket note's name, "" for a task with no ticket, or nil for one that didn't say, before 1.2.0
-    var ticket: String?
+    /// The ticket note's name, or "" for a task with no ticket
+    var ticket: String
     /// Whether the task is classified with the schema risk
     var schema: Bool
     /// What the diff does to the development flags the task's config names, or nil when it names none
@@ -107,6 +107,20 @@ public enum PublishLint {
     return problems
   }
 
+  /// The body with the first count in its Size section, which body(_:template:facts:) reads, made the one given
+  static func sized(_ body: String, count: Int) -> String {
+    var lines = body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    guard let heading = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "## Size" }) else {
+      return body
+    }
+
+    let end = lines[(heading + 1)...].firstIndex { $0.hasPrefix("## ") } ?? lines.endIndex
+    if let line = lines[(heading + 1)..<end].firstIndex(where: { $0.contains(/\d+/) }) {
+      lines[line] = lines[line].replacing(/\d+/, with: String(count), maxReplacements: 1)
+    }
+    return lines.joined(separator: "\n")
+  }
+
   /// The body's sections against the template's headings and the facts of the candidate
   static func body(_ body: String, template: String, facts: Facts) -> [String] {
     var problems: [String] = []
@@ -129,11 +143,11 @@ public enum PublishLint {
         )
       }
     }
-    if let ticket = facts.ticket, let text = section("Ticket") {
-      if ticket.isEmpty, firstWord(text) != "None" {
+    if let text = section("Ticket") {
+      if facts.ticket.isEmpty, firstWord(text) != "None" {
         problems.append("Ticket names a ticket, but the task started with --no-ticket: write None")
-      } else if ticket.isEmpty == false, text.contains(ticket) == false {
-        problems.append("Ticket doesn't name the task's ticket note, \(ticket)")
+      } else if facts.ticket.isEmpty == false, text.contains(facts.ticket) == false {
+        problems.append("Ticket doesn't name the task's ticket note, \(facts.ticket)")
       }
     }
     if let text = section("Schema change") {
@@ -352,11 +366,12 @@ extension PublishCommand {
     }
   }
 
-  /// The PR template the body follows: the project's, or the framework's in a checkout without one
+  /// The PR template the body follows, which install copies into every checkout but a private layer's, which follows
+  /// its team's, or the framework's when the team has none
   static func template(_ ctx: Context) throws -> String {
     let files =
       ["\(ctx.root)/.github/pull_request_template.md"]
-      + (ctx.framework.map { ["\($0)/Templates/pull_request_template.md"] } ?? [])
+      + (Setup.isPrivate(ctx) ? ctx.framework.map { ["\($0)/Templates/pull_request_template.md"] } ?? [] : [])
     for file in files {
       if let text = try? String(contentsOfFile: file, encoding: .utf8) {
         return text

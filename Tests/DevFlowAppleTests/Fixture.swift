@@ -37,7 +37,7 @@ final class Fixture: @unchecked Sendable {
     var environment = ProcessInfo.processInfo.environment
     environment["PATH"] = "\(root)/bin:\(environment["PATH"] ?? "/usr/bin:/bin")"
     environment["HOME"] = "\(root)/home"
-    environment["PROJECT_ROOT"] = nil
+    environment["DEV_FLOW_ROOT"] = nil
     environment["DEV_FLOW_SCRIPTS"] = nil
     environment["DEBUG"] = nil
     // A test run started by a git hook or alias would otherwise point every git call at the real repository

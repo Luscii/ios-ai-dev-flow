@@ -8,8 +8,11 @@ public enum DeployCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    guard Usage.asked(arguments) == false, arguments.isEmpty else {
+    if Usage.asked(arguments) {
       throw Usage.show(usage)
+    }
+    if let extra = arguments.first {
+      throw Failure("Unknown option: \(extra)")
     }
 
     let config: JSON

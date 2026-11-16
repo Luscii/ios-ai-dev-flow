@@ -1,5 +1,5 @@
 {
-  "about": "The dev-flow repository's own flow: who works each stage of a task, and who reviews. Every stage a session owns runs on the session's own model and effort, saved when task.sh starts the task. Only reviews run on the reviewer below, of another family unless its reason says why the session's own. A task with any of the risks below needs a design and its architecture review before it's implemented: detect is what the changes show it by. Checks are the project scripts S5 runs on the candidate's commit, from the worktree's root. A task keeps the config HEAD commits when it starts: an edit here applies to the tasks started after it's committed, except the stages' titles, which every task shows from here. See \"Task progress\" in Docs/development-process.md.",
+  "about": "The dev-flow repository's own flow: who works each stage of a task, and who reviews. Every stage a session owns runs on the session's own model and effort, saved when the task starts: flow.sh start for a ticket's, task.sh start for a release's. Only reviews run on the reviewer below, of another family unless its reason says why the session's own. A task with any of the risks below needs a design and its architecture review before it's implemented: detect is what the changes show it by. Checks are the project scripts S5 runs on the candidate's commit, from the worktree's root. A task keeps the config HEAD commits when it starts: an edit here applies to the tasks started after it's committed, except the stages' titles, which every task shows from here. See \"Task progress\" in Docs/development-process.md.",
   "project": {
     "name": "dev-flow",
     "platforms": [
@@ -14,7 +14,7 @@
     "target": 300,
     "limit": 500,
     "uncounted": [],
-    "counted": "^Templates/",
+    "counted": "^(Templates|Skills)/|^Docs/development-process\\.md$",
     "snapshots": null
   },
   "sync": [],
@@ -80,14 +80,10 @@
         "command": "./Scripts/suites.sh"
       }
     ],
-    "verify-ui": { "skip": "No candidate takes captures: a command-line tool, whose flow page is reviewed as its HTML" },
     "idle": "./Scripts/simulators.sh shutdown",
     "after-merge": "./Scripts/simulators.sh delete",
     "validate-release": { "skip": "A version is its tag, made on the merge" },
     "deploy": { "skip": "A version is its tag, made on the merge" }
-  },
-  "ui": {
-    "detect": "^Docs/development-flow\\.html$"
   },
   "risks": {
     "config": {

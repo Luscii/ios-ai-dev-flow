@@ -119,9 +119,10 @@ expect "A project's checkout is refused, since it keeps no changelog" \
 
 # Zeta merges first, as a fast-forward, and the release's branch takes it in. Then mid and alpha merge, as merge
 # commits, both from main after zeta, so their files are added side by side: an order other than their names'.
-# Mid's migration is a bare none, and alpha's a step with a command block, which the release lists after the entries.
+# Zeta's migration is all in nested bullets, which the release lists one level up, mid's is a bare none, and alpha's a
+# step with a command block: the release lists them after the entries.
 # Both merges are signed, as GitHub signs its own, here with an SSH key
-zeta='Kind: minor\n\n- Zeta'"'"'s entry\n\n## History\n\n- **2026-11-07**: zeta'"'"'s decision\n'
+zeta='Kind: minor\n\n- Zeta'"'"'s entry\n- Migration:\n  - before the bump, run y;\n  - After it, run z.\n\n## History\n\n- **2026-11-07**: zeta'"'"'s decision\n'
 pr feat/zeta ff "$zeta"
 g "$REPO" pull --quiet --ff-only origin main
 g "$GH" checkout --quiet -b feat/mid main
@@ -207,7 +208,7 @@ g "$REPO" config log.showSignature true
 output="$(release)"
 status=$?
 g "$REPO" config --unset log.showSignature
-expected_changelog="$(printf '# Changelog\n\nThe intro.\n\n## 1.3.0\n\n- Zeta'"'"'s entry\n- Mid'"'"'s entry\n- Alpha'"'"'s fix\n  - Its detail\n\n### Migration\n\n- Run x after the bump:\n\n  ```sh\n  x\n  ```\n\n## 1.2.0\n\n- First')"
+expected_changelog="$(printf '# Changelog\n\nThe intro.\n\n## 1.3.0\n\n- Zeta'"'"'s entry\n- Mid'"'"'s entry\n- Alpha'"'"'s fix\n  - Its detail\n\n### Migration\n\n- Before the bump, run y;\n- After it, run z.\n- Run x after the bump:\n\n  ```sh\n  x\n  ```\n\n## 1.2.0\n\n- First')"
 expected_history="$(printf '# History\n\nThe intro.\n\n- **2026-11-07**: alpha'"'"'s decision\n- **2026-11-07**: zeta'"'"'s decision\n- **2026-11-06**: mid'"'"'s decision\n  - Its part\n\n- **2026-11-01**: an old decision')"
 expect "The release names the version from the largest kind, and prints it, with log.showSignature set" \
   test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "1.3.0"
@@ -239,7 +240,7 @@ expect "After the revert and the merge, one run gathers every file into one vers
   -a "$(grep -c '^## ' "$REPO/CHANGELOG.md")" = "2" -a "$(grep -c "^## 1.3.0" "$REPO/CHANGELOG.md")" = "0" \
   -a "$(grep -cF -- "- Zeta's entry" "$REPO/CHANGELOG.md")" = "1" \
   -a "$(sed -n '/^## 2.0.0/,/^## 1.2.0/p' "$REPO/CHANGELOG.md" | grep '^- ' | tr '\n' '|')" \
-  = "- Zeta's entry|- Mid's entry|- Alpha's fix|- Late's entry|- Run x after the bump:|" \
+  = "- Zeta's entry|- Mid's entry|- Alpha's fix|- Late's entry|- Before the bump, run y;|- After it, run z.|- Run x after the bump:|" \
   -a "$(grep -c "^- \*\*2026-11-0[67]\*\*" "$REPO/Docs/development-history.md")" = "3"
 
 echo ""

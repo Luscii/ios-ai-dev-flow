@@ -3,7 +3,7 @@ import Foundation
 /// Where a command runs: the project root every command works from, the Scripts folder beside the tool (its
 /// configuration, schemas, hooks and tests), the folder the command was called from, for files given relative
 /// to it, and the environment its tools run with. The test suites give their stand-in checkouts copies of the
-/// scripts and set PROJECT_ROOT, so no command assumes the checkout it was built in.
+/// scripts and set DEV_FLOW_ROOT, so no command assumes the checkout it was built in.
 public struct Context: Sendable {
   // MARK: Lifecycle
 
@@ -96,14 +96,15 @@ public struct Context: Sendable {
   }
 
   /// The Scripts folder the bootstrap named in DEV_FLOW_SCRIPTS, or Scripts under the current folder, and the root
-  /// PROJECT_ROOT names when it's set, or the Scripts folder's parent, as common.sh resolved them
+  /// DEV_FLOW_ROOT names when it's set, as the git hooks set it for the main checkout's tool, or the Scripts folder's
+  /// parent. Never PROJECT_ROOT, which another tool, such as direnv, may export for its own use
   public static func fromEnvironment(_ environment: [String: String] = ProcessInfo.processInfo.environment)
     -> Context
   {
     let current = FileManager.default.currentDirectoryPath
     let scripts = environment["DEV_FLOW_SCRIPTS"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(current)/Scripts"
     let root =
-      environment["PROJECT_ROOT"].flatMap { $0.isEmpty ? nil : $0 } ?? (scripts as NSString).deletingLastPathComponent
+      environment["DEV_FLOW_ROOT"].flatMap { $0.isEmpty ? nil : $0 } ?? (scripts as NSString).deletingLastPathComponent
     return Context(root: root, scripts: scripts, callerDirectory: current, environment: environment)
   }
 

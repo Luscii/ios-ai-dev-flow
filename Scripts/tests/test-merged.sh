@@ -628,11 +628,14 @@ git -C "$MAIN" worktree unlock "$WT"
 stopped="$(grep -F "The run's review:" "$NOTE")"
 run task.sh note "The worktree was locked"
 run task.sh run-review --nothing-to-log --reason "the record, with the lock noted"
+ran="$(grep -c "after-merge in" "$TMP/after/calls.log")"
 output="$(merged)"
 status=$?
 comment="PR #151, merged as \`${MERGE:0:7}\`: 3 counted lines against the estimate of 250."
 expect "The run after it removes the worktree, with one stamp on the line and one comment on the note" \
   '[ "$status" -eq 0 ] && ticked race-splits-01-screen && done_with race-splits-01-screen "$comment" && gone'
+expect "and runs the after-merge step, which passed on the run before, no more" \
+  '[ "$ran" = "1" ] && [ "$(grep -c "after-merge in" "$TMP/after/calls.log")" = "1" ]'
 reviewed="The run's review: nothing to log, having looked at the record, with the lock noted."
 expect "and writes the run's review again, as recorded since the run that stopped" \
   '[ "$stopped" = "The run'"'"'s review: not reviewed." ] && grep -qxF "$reviewed" "$NOTE" \
@@ -708,6 +711,39 @@ expect "A merge that changed the pin runs the main checkout's install.sh once it
   && says "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: $MAIN/Scripts/install.sh" \
   && gone'
 unbump
+# A branch git doesn't delete, once the worktree is removed, is left and named, and the main checkout is pulled and set
+# up all the same, since no worktree is left to run merged.sh again in
+clean
+ready race-kept race-splits-01-screen 173
+bump 1.8.0
+merge
+git -C "$MAIN" checkout --quiet -B main HEAD~1
+touch "$MAIN/.git/refs/heads/feat/race-kept.lock"
+output="$(merged)"
+status=$?
+rm -f "$MAIN/.git/refs/heads/feat/race-kept.lock"
+expect "A branch git doesn't delete is named, with the main checkout pulled and set up all the same, and exit 1" \
+  '[ "$status" -eq 1 ] && [ ! -e "$WT" ] && git -C "$MAIN" rev-parse --verify --quiet refs/heads/feat/race-kept > /dev/null \
+    && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ "$(cat "$TMP/installs.log")" = "install in $MAIN at $MERGE" ] \
+    && says "Its branch is left, as git didn'"'"'t delete it: git -C $MAIN branch -D feat/race-kept" \
+    && says "End your reply by asking the developer to run /compact"'
+unbump
+# A rebase merge whose pin bump is in an earlier copy than the last installs too, as the bump is read against main
+# before the merge
+clean
+ready race-pin-copy race-splits-01-screen 174
+bump 1.9.0
+echo "struct Later {}" > "$WT/Summit/Later.swift"
+git -C "$WT" add -A && git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Later"
+BEFORE="$(git -C "$MAIN" rev-parse HEAD)"
+merge rebase
+git -C "$MAIN" checkout --quiet -B main "$BEFORE"
+output="$(merged)"
+status=$?
+expect "A rebase merge whose pin bump is in an earlier copy runs the main checkout's install.sh" '[ "$status" -eq 0 ] \
+  && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ "$(cat "$TMP/installs.log")" = "install in $MAIN at $MERGE" ] \
+  && gone'
+unbump
 # A main checkout on another branch, or one whose main can't fast-forward, is named with the commands, the install's
 # after the pull's, and nothing runs there
 clean
@@ -719,7 +755,7 @@ output="$(merged)"
 status=$?
 expect "A main checkout on another branch is named with the pull and the install to run, and nothing runs" \
   '[ "$status" -eq 0 ] && [ ! -e "$TMP/installs.log" ] && [ "$(git -C "$MAIN" branch --show-current)" = "elsewhere" ] \
-    && says "not main, so it wasn'"'"'t pulled: git -C $MAIN switch main && git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" \
+    && says "not main, so it wasn'"'"'t pulled: ask the developer whether to switch it to main, and on their yes run git -C $MAIN switch main && git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" \
     && gone'
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D elsewhere
@@ -734,7 +770,8 @@ output="$(merged)"
 status=$?
 expect "A main checkout that can't fast-forward is named with the pull and the install to run, and nothing runs" \
   '[ "$status" -eq 0 ] && [ ! -e "$TMP/installs.log" ] \
-    && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" && gone'
+    && says "t fast-forward to origin/main, which commits or changes of its own stop: ask the developer how to bring it there" \
+    && says "then run git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" && gone'
 unbump
 
 # A private layer's merges are its team's, whatever their method (Docs/fork-options.md): a merge commit there is
@@ -814,6 +851,7 @@ expect "A merge that tags no version leaves its task line without a release" '[ 
   && grep -qxF -- "- [x] Feature: Splits export [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01 ✅ 2026-11-04" "$BACKLOG"'
 expect "A main checkout on another branch is warned of and left on it, with nothing pulled" \
   'says "The main checkout has elsewhere checked out, not main, so it wasn" \
+    && says "t pulled: ask the developer whether to switch it to main, and on their yes run git -C $MAIN switch main" \
     && [ "$(git -C "$MAIN" branch --show-current)" = "elsewhere" ] && [ "$(git -C "$MAIN" rev-parse elsewhere)" = "$MERGE" ] && gone'
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D elsewhere
@@ -845,7 +883,7 @@ local_main="$(git -C "$MAIN" rev-parse main)"
 output="$(merged)"
 status=$?
 expect "A main checkout that can't fast-forward is warned of and left as it was, with the merge recorded" \
-  '[ "$status" -eq 0 ] && says "The main checkout" && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main" \
+  '[ "$status" -eq 0 ] && says "The main checkout" && says "then run git -C $MAIN pull --ff-only origin main" \
     && [ "$(git -C "$MAIN" rev-parse main)" = "$local_main" ] && ticked race-splits-01-screen && gone'
 git -C "$MAIN" checkout --quiet -B main origin/main
 
@@ -1232,7 +1270,7 @@ merge squash
 output="$(merged)"
 status=$?
 expect "A merge that holds a changelog file isn't tagged, naming it, and its record finishes" '[ "$status" -eq 0 ] \
-  && says "PR #173'"'"'s merge names 1.14.0, but holds Changes/fix-later.md, which it didn'"'"'t gather, so 1.14.0 isn'"'"'t tagged: the next release gathers them" \
+  && says "PR #173'"'"'s merge names 1.14.0, but holds Changes/fix-later.md, which it didn'"'"'t gather, so 1.14.0 isn'"'"'t tagged. CHANGELOG.md keeps 1.14.0 with no tag, and Templates/Tool/Package.swift pins it, which no project can fetch, and the next changes.sh release gathers them as the version after it. Ask the developer whether to release that version now, or to leave 1.14.0 untagged until the next release" \
   && [ -z "$(git -C "$TMP/origin.git" tag -l 1.14.0)" ] && [ -z "$(git -C "$MAIN" tag -l 1.14.0)" ] \
   && ticked race-splits-01-screen && gone'
 

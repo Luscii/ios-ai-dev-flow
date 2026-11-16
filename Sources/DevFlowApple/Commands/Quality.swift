@@ -126,6 +126,8 @@ public enum FormatCommand {
     // argument's line, and SwiftFormat moves that paren to its own line on the next pass: the pair settles on
     // its second pass, so the files are formatted until a pass changes none of them, in three at most
     let original = hashes(of: files)
+    // Each file as the run found it, to put back when Apple swift-format refuses what SwiftFormat wrote
+    let contents = files.reduce(into: [String: Data]()) { $0[$1] = FileManager.default.contents(atPath: $1) }
     let dates = files.reduce(into: [String: Date]()) { dates, file in
       dates[file] = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date
     }
@@ -138,9 +140,24 @@ public enum FormatCommand {
       }
 
       Log.success("SwiftFormat complete")
+      let written = hashes(of: files).filter { before[$0.key] != $0.value }.keys.sorted()
       Log.step("Running Apple swift-format...")
       guard ctx.run(appleArguments + files) == 0 else {
+        // A SwiftFormat rule can write Swift that doesn't parse, which swift-format then refuses, leaving every file
+        // SwiftFormat changed in its style: the run puts each file back as it found it, with its date
+        for (file, data) in contents where FileManager.default.contents(atPath: file) != data {
+          try data.write(to: URL(fileURLWithPath: file))
+          if let date = dates[file] {
+            try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file)
+          }
+        }
         Log.error(appleFailure)
+        Log.info(
+          "Every file is as it was before the run."
+            + (written.isEmpty
+              ? ""
+              : " SwiftFormat had changed \(written.joined(separator: ", ")): swiftformat --lint <file> names the rule that wrote each.")
+        )
         throw Exit(1)
       }
 
@@ -174,7 +191,8 @@ public enum FormatCommand {
     Format Swift code using SwiftFormat and Apple swift-format. With files, formats
     only those, skipping any that format.sh never formats, such as generated code.
     Runs the pair until a pass changes no file, three passes at most, since each
-    rewraps what the other wrapped.
+    rewraps what the other wrapped. When Apple swift-format fails, every file is
+    put back as the run found it.
 
     Options:
       -h, --help    Show this help message
