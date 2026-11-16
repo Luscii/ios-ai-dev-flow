@@ -497,19 +497,23 @@ struct Setup {
   }
 
   /// Where a write to a path lands once the links among its folders are followed, and the path's own for a file
-  /// written through it (leaf): a tracked .codex that links to config/codex puts .codex/config.toml in
-  /// config/codex, which git lists under that name alone. Nil when it lands on the path itself, or outside the
-  /// checkout, where no file is this repository's
+  /// written through it (leaf), as save(_:to:) writes it, a dangling link's target included: a tracked .codex that
+  /// links to config/codex puts .codex/config.toml in config/codex, which git lists under that name alone. Nil when
+  /// it lands on the path itself, or outside the checkout, where no file is this repository's
   static func landing(_ path: String, leaf: Bool, _ ctx: Context) -> String? {
-    var folder = leaf ? path : (path as NSString).deletingLastPathComponent
+    var folder =
+      leaf ? target(of: "\(ctx.root)/\(path)") : "\(ctx.root)/\((path as NSString).deletingLastPathComponent)"
     var rest = leaf ? [] : [(path as NSString).lastPathComponent]
     // What isn't there yet is made under the deepest folder that is
-    while folder.isEmpty == false, FileManager.default.fileExists(atPath: "\(ctx.root)/\(folder)") == false {
+    while folder != "/", FileManager.default.fileExists(atPath: folder) == false {
       rest.insert((folder as NSString).lastPathComponent, at: 0)
       folder = (folder as NSString).deletingLastPathComponent
     }
     let root = WorktreeCommand.physical(ctx.root)
-    let whole = ([WorktreeCommand.physical("\(ctx.root)/\(folder)")] + rest).joined(separator: "/")
+    // The folder that's there has no link left, so a .. after it, as a link's target may spell one, is its parent
+    let whole = rest.reduce(WorktreeCommand.physical(folder)) { folder, part in
+      part == ".." ? (folder as NSString).deletingLastPathComponent : part == "." ? folder : "\(folder)/\(part)"
+    }
     guard whole.hasPrefix(root + "/") else {
       return nil
     }

@@ -1408,6 +1408,27 @@ git -C "$TEAM" rm --quiet -f Scripts/lint.sh Scripts/retired.sh
 team_commit "Drop the team's shims"
 team install > /dev/null
 
+# A dangling link to a tracked file the team deleted without staging: install writes a file through its link, to a
+# target that isn't there too, so the layer refuses that target, and makes nothing
+mkdir -p "$TEAM/config"
+echo '{}' > "$TEAM/config/claude.json"
+git -C "$TEAM" add -f config/claude.json
+team_commit "The team's Claude settings"
+rm "$TEAM/config/claude.json"
+mv "$TEAM/.claude/settings.json" "$TMP/settings.kept"
+ln -s ../config/claude.json "$TEAM/.claude/settings.json"
+output="$(team install)"
+status=$?
+expect "A private layer refuses a tracked file behind a dangling link, and writes nothing through it" '[ "$status" -eq 1 ] \
+  && grep -qF "config/claude.json" <<< "$(grep -F "the private layer never writes or removes a tracked file" <<< "$output")" \
+  && [ ! -e "$TEAM/config/claude.json" ] && [ "$(git -C "$TEAM" status --porcelain)" = " D config/claude.json" ]'
+rm "$TEAM/.claude/settings.json"
+mv "$TMP/settings.kept" "$TEAM/.claude/settings.json"
+git -C "$TEAM" rm --quiet --cached config/claude.json
+team_commit "Drop the team's Claude settings"
+rmdir "$TEAM/config" 2> /dev/null
+team install > /dev/null
+
 # wt.sh new there: the worktree has no config, bootstrap or shim of its own, since git tracks none of them. It syncs
 # from the main checkout's config, the config included, installs by the bootstrap, and runs the project's generate
 # command, not the team's generate.sh --auto, which refuses the option
