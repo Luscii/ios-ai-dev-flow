@@ -113,6 +113,23 @@ expect "In the dev-flow repository, four suites run at once, the largest first, 
   -a "$(grep -oE "test-[a-e] (passed|failed)|suite c's log|ran alone|before the largest" <<< "$output")" = "$(printf "test-a passed\ntest-b passed\nsuite c's log\ntest-c failed\ntest-d passed\ntest-e passed")" \
   -a -n "$(grep -F "Script tests failed: test-c" <<< "$output")"
 
+# A suite's input is empty, whatever this run's is: a command that reads it by mistake ends at once, where the open
+# input of an agent's background shell would keep it waiting for good. Here this run's is a FIFO nothing writes to
+rm "$REPO/Scripts/tests/"test-[a-e].sh
+cat > "$REPO/Scripts/tests/test-f.sh" <<'SUITE'
+#!/bin/bash
+started=$SECONDS
+read -r -t 5 _
+[ "$((SECONDS - started))" -lt 3 ] || { echo "test-f's input was left open"; exit 1; }
+SUITE
+mkfifo "$TMP/open-input"
+exec 3<> "$TMP/open-input"
+output="$(suites <&3)"
+status=$?
+exec 3>&-
+expect "A suite that reads its input finds it empty, in a run whose own input stays open" test "$status" -eq 0 \
+  -a -n "$(grep -F "test-f passed" <<< "$output")"
+
 echo ""
 if [ "$failures" -eq 0 ]; then
   echo "All suites tests passed"

@@ -1104,13 +1104,13 @@ expect "One that fails with no such app listed, as for an app never installed, g
 touch "$TMP/listapps-fails"
 run run.sh
 rm "$TMP/listapps-fails" "$TMP/uninstall-fails"
-expect "and one whose listapps fails, which can'"'"'t say the app is gone, fails run.sh with no install" '[ "$status" -eq 1 ] \
+expect "and one whose listapps fails, which can't say the app is gone, fails run.sh with no install" '[ "$status" -eq 1 ] \
   && grep -qF "xcrun simctl listapps $LANTERN failed: exit 1" "$TMP/output" && ! grep -q "^xcrun simctl install " "$TMP/calls.log"'
 touch "$TMP/install-hangs"
 started=$SECONDS
 DEV_FLOW_SIMCTL_TIMEOUT=1 run run.sh
 rm "$TMP/install-hangs"
-expect "An install that doesn'"'"'t answer is stopped at its limit, failing run.sh, naming it, with nothing left running" \
+expect "An install that doesn't answer is stopped at its limit, failing run.sh, naming it, with nothing left running" \
   '[ "$status" -eq 1 ] && [ "$((SECONDS - started))" -lt 20 ] && [ -z "$(/usr/bin/pgrep -f "$TMP/test-sleep")" ] \
   && grep -qE "xcrun simctl install $LANTERN .*/Lantern\.app didn.t answer in 1 seconds" "$TMP/output"'
 touch "$TMP/launch-fails"

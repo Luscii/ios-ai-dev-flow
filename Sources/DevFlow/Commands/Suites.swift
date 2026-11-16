@@ -87,13 +87,15 @@ public enum SuitesCommand {
     Usage: suites.sh
 
     Runs the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests, Scripts/Tool's.
+    Each runs with nothing as its input, whatever this run's is.
     In dev-flow's own checkout, four suites run at once, each to its own log, and swift test runs the Swift tests.
 
     Options:
       -h, --help    Show this help message
     """
 
-  /// A command with both outputs in a log file
+  /// A command with both outputs in a log file and nothing as its input, so one that reads it by mistake ends at once,
+  /// where this run's own input, left open as an agent's background shell leaves it, would keep it waiting for good
   static func logged(_ arguments: [String], _ ctx: Context, to log: String) -> Int32 {
     FileManager.default.createFile(atPath: log, contents: nil)
     guard let handle = FileHandle(forWritingAtPath: log) else {
@@ -101,7 +103,10 @@ public enum SuitesCommand {
     }
 
     defer { try? handle.close() }
-    return Shell.stream(arguments, in: ctx.root, environment: ctx.environment, output: handle, errorOutput: handle)
+    return Shell.stream(
+      arguments, in: ctx.root, environment: ctx.environment, output: handle, errorOutput: handle,
+      input: FileHandle.nullDevice,
+    )
   }
 }
 
