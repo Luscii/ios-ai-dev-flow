@@ -255,6 +255,33 @@ public enum ChangesCommand {
     return released
   }
 
+  /// A migration bullet as the version's list takes it: without its "Migration: ", and with a capital first. One with
+  /// no text on its line takes it from the lines under it: bullets go one level up, each a bullet of the list with a
+  /// capital of its own, and prose is the bullet's text. With nothing under it, it's left out, as a bare none is
+  static func migration(_ bullet: [String]) -> [String] {
+    let capital = { (text: Substring) in "- " + text.prefix(1).uppercased() + text.dropFirst() }
+    var text = bullet[0].dropFirst("- Migration:".count).drop { $0 == " " }
+    var under = bullet.dropFirst()
+    if text.allSatisfy(\.isWhitespace) {
+      under = under.drop { $0.allSatisfy(\.isWhitespace) }
+      guard let first = under.first else {
+        return []
+      }
+
+      let indent = first.prefix { $0 == " " }.count
+      text = first.dropFirst(indent)
+      if text.hasPrefix("- ") {
+        let lines = under.map { line in
+          let line = line.dropFirst(min(indent, line.prefix { $0 == " " }.count))
+          return line.hasPrefix("- ") ? capital(line.dropFirst(2)) : String(line)
+        }
+        return [lines.joined(separator: "\n")]
+      }
+      under = under.dropFirst()
+    }
+    return [([capital(text)] + under).joined(separator: "\n")]
+  }
+
   /// The entries without their migration bullets, and the bullets that say more than none, in the same order, each
   /// without its "Migration: ", which the heading says. A migration bullet is a line "- Migration: …" at column 0,
   /// with the indented lines after it and the blank lines between them, up to the next line at column 0. An entry
@@ -273,9 +300,7 @@ public enum ChangesCommand {
         let bullet = Array(lines[start..<end])
         lines.removeSubrange(start..<end)
         if bullet.count > 1 || bullet[0].wholeMatch(of: /- Migration: [Nn][Oo][Nn][Ee]\.?[ \t]*/) == nil {
-          let text = bullet[0].dropFirst("- Migration:".count).drop { $0 == " " }
-          let first = "- " + text.prefix(1).uppercased() + text.dropFirst()
-          migrations.append(([first] + bullet.dropFirst()).joined(separator: "\n"))
+          migrations += migration(bullet)
         }
       }
       let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
