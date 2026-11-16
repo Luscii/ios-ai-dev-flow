@@ -46,7 +46,7 @@ done
 
 run_sh() {
   rm -f "$TMP/calls.log"
-  PATH="$TMP/bin:$PATH" PROJECT_ROOT="" "$REPO/Scripts/run.sh" "$@" 2>&1
+  PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="" "$REPO/Scripts/run.sh" "$@" 2>&1
 }
 
 pass() {

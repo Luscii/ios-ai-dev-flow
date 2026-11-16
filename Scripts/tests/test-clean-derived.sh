@@ -65,7 +65,7 @@ printf '%s\n' "Summit merged|00000001-0000-0000-0000-000000000000" "Summit merge
 
 # clean <checkout>: run that checkout's copy of the script
 clean() {
-  PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" "$1/Scripts/clean-derived.sh" > "$TMP/output" 2>&1
+  PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" "$1/Scripts/clean-derived.sh" > "$TMP/output" 2>&1
 }
 
 pass() {

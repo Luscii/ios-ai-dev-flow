@@ -5,4 +5,5 @@
 # checkout it's in, whose task holds the size the developer approved.
 TOP="$(git rev-parse --show-toplevel)"
 if [ -f "$TOP/Scripts/Tool/Package.swift" ]; then TOOL="$TOP"; else TOOL="$(git rev-parse --path-format=absolute --git-common-dir)/.."; fi
-PROJECT_ROOT="$TOP" exec "$TOOL/Scripts/dev" pre-push "$@"
+# PROJECT_ROOT too, for a main checkout's tool built before it read DEV_FLOW_ROOT
+DEV_FLOW_ROOT="$TOP" PROJECT_ROOT="$TOP" exec "$TOOL/Scripts/dev" pre-push "$@"

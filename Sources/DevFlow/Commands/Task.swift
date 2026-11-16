@@ -541,7 +541,7 @@ public struct Task {
       _ = try TaskState.validate(config: config, kind: kind)
     } catch {
       gates.problems.append(
-        "\(error). It's HEAD's \(Project.configFile), which every start reads, so no task can start to fix it: the developer fixes it on a branch of their own, pushes it with git push --no-verify, since the pre-push hook passes only publish's pushes, and merges its PR. Then start again"
+        "\(error). It's HEAD's \(Project.configFile), which every start reads, so no task can start to fix it: ask the developer to fix it on a branch they push themselves, since the pre-push hook passes only publish's pushes, and to merge its PR. Then start again"
       )
       gates.developer = true
     }

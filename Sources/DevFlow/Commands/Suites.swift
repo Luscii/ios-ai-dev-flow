@@ -25,7 +25,7 @@ public enum SuitesCommand {
     // own, and a size override or publish's marker given to this gate, which no suite's cases expect
     // Nothing of this run reaches the suites, DEV_FLOW_TOOL least of all: each tests the tool its stand-ins build
     let suiteContext = ctx.with([
-      "PROJECT_ROOT": nil, "SCRIPT_DIR": nil, "DEV_FLOW_SCRIPTS": nil, "PR_SIZE_OVERRIDE": nil, "DEV_FLOW_TOOL": nil,
+      "DEV_FLOW_ROOT": nil, "SCRIPT_DIR": nil, "DEV_FLOW_SCRIPTS": nil, "PR_SIZE_OVERRIDE": nil, "DEV_FLOW_TOOL": nil,
       PrePushCommand.marker: nil,
     ])
     var failed: [String] = []
@@ -35,9 +35,11 @@ public enum SuitesCommand {
       .sorted()
     // In the framework's own checkout, whose suites each write only inside their own folder, four run at once on the
     // engine built before them, the largest first, so the slowest don't start last, each to its own log, read in
-    // order. A project's run one after another
-    if ctx.isFramework {
-      _ = logged(["\(ctx.scripts)/dev", "engine"], suiteContext, to: log)
+    // order. A project's run one after another. An engine that doesn't build stops the run, since each suite would
+    // fail on its own build of it
+    if ctx.isFramework, logged(["\(ctx.scripts)/dev", "engine"], suiteContext, to: log) != 0 {
+      Log.write((try? String(contentsOfFile: log, encoding: .utf8)) ?? "")
+      throw Failure("The engine didn't build, so no suite ran")
     }
     let runs = suites.map { SuiteRun(["bash", "\(tests)/\($0)"], suiteContext, log: "\(log)-\($0)") }
     let sizes = suites.map {

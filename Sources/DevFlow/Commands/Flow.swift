@@ -64,6 +64,13 @@ public enum FlowCommand {
             throw Failure("--context needs a file's path: no file is at \(file)")
           }
 
+          // A note of the session's in the worktree, which git neither tracks nor ignores, would go into the PR
+          if ctx.git(["ls-files", "--others", "--exclude-standard", "--", file])?.isEmpty == false {
+            throw Failure(
+              "--context's \(file) is in the worktree, which git neither tracks nor ignores, so it would go into the PR: keep it outside the worktree, as in the session's scratchpad"
+            )
+          }
+
           context.append(file)
         }
 

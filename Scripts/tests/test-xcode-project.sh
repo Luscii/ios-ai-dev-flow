@@ -261,7 +261,7 @@ run() {
   local script="$1"
   shift
   : > "$TMP/calls.log"
-  (cd "${CHECKOUT:-$REPO}" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" \
+  (cd "${CHECKOUT:-$REPO}" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" \
     DEV_FLOW_BOOT_MARGIN="${DEV_FLOW_BOOT_MARGIN:-0}" "./Scripts/$script" "$@") > "$TMP/output" 2>&1
   status=$?
 }
@@ -806,7 +806,7 @@ ln -s /bin/sleep "$TMP/test-sleep"
 interrupted() {
   : > "$TMP/calls.log"
   touch "$TMP/test-waits"
-  (cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SHUTDOWN_TIMEOUT=2 \
+  (cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SHUTDOWN_TIMEOUT=2 \
     ./Scripts/test.sh > "$TMP/output" 2>&1) &
   local runner=$!
   for _ in $(seq 300); do
@@ -838,7 +838,7 @@ sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
 run test.sh
 expect "Nor does it hold the lock" '[ "$status" -eq 0 ] && ! grep -qF "Waiting for another test run" "$TMP/output"'
 touch "$TMP/test-waits"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > /dev/null 2>&1) &
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh > /dev/null 2>&1) &
 FIRST=$!
 for _ in $(seq 300); do
   [ "$(state_of "$TESTS")" = "Booted" ] && break
@@ -846,7 +846,7 @@ for _ in $(seq 300); do
 done
 (sleep 2; rm "$TMP/test-waits"; /usr/bin/pkill -f "$TMP/test-sleep") &
 : > "$TMP/calls.log"
-(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
 status=$?
 wait "$FIRST"
 expect "A second run on the simulator waits for the first, naming it, then runs and shuts it down" '[ "$status" -eq 0 ] \
@@ -856,7 +856,7 @@ expect "A second run on the simulator waits for the first, naming it, then runs 
 # A run interrupted while it shuts its simulator down, after xcodebuild, still shuts it down
 touch "$TMP/shutdown-hangs-once"
 : > "$TMP/calls.log"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > "$TMP/output" 2>&1) &
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh > "$TMP/output" 2>&1) &
 RUNNER=$!
 for _ in $(seq 300); do
   grep -q "^xcrun simctl shutdown" "$TMP/calls.log" && break
@@ -872,9 +872,9 @@ expect "A run interrupted during its own shutdown of the simulator shuts it down
 # Two runs started together in a checkout with no test simulator yet make one between them, and run on it in turn
 sed -i '' '/^    Lantern Tests (/d' "$TMP/devices"
 : > "$TMP/calls.log"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > "$TMP/first" 2>&1) &
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh > "$TMP/first" 2>&1) &
 FIRST=$!
-(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
 status=$?
 wait "$FIRST"
 first=$?
@@ -949,10 +949,10 @@ expect "A listing that never answers fails the run at the wait's limit, with not
 # Two runs started together with one slot free: one boots its simulator, under the Mac's lock, and the other waits
 touch "$TMP/boot-slow" "$TMP/test-waits"
 : > "$TMP/calls.log"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
   ./Scripts/test.sh > "$TMP/first" 2>&1) &
 FIRST=$!
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
   ./Scripts/test.sh --simulator MiniLantern > "$TMP/second" 2>&1) &
 SECOND=$!
 for _ in $(seq 300); do
@@ -1034,10 +1034,10 @@ mark "$LANTERN" Shutdown
 touch "$TMP/boot-slow"
 : > "$TMP/calls.log"
 : > "$TMP/times"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh \
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh \
   > "$TMP/first" 2>&1) &
 FIRST=$!
-(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh) \
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh) \
   > "$TMP/output" 2>&1
 status=$?
 wait "$FIRST"

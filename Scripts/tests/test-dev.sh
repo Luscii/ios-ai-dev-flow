@@ -114,14 +114,17 @@ expect "sources back at a version built before run it with no build" $? 0 2 "v1 
 
 set_version "$WORKTREE" broken
 dev "$WORKTREE" hello
-expect "a build that fails stops with its log" $? 1 3 "$BUILDING
+expect "a build that fails stops with its log, by its path" $? 1 3 "$BUILDING
 error: broken
-❌ The tool didn't build. Its log: Scripts/Tool/.build/build.log"
-# The package's last binary is v1's, which must not stand in for the broken sources
-dev "$WORKTREE" hello
-expect "and keeps nothing for its sources, so the next run builds again" $? 1 4 "$BUILDING
+❌ The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log."
+# The package's last binary is v1's, which must not stand in for the broken sources. The agents' hook's call runs, and
+# the agent is told why, in the context both CLIs give it from a hook's additionalContext
+dev "$WORKTREE" pre-tool-use
+expect "and keeps nothing for its sources, so the next run builds again, which lets the agents' hook's call run, saying why" \
+  $? 0 4 "$BUILDING
 error: broken
-❌ The tool didn't build. Its log: Scripts/Tool/.build/build.log"
+❌ The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log.
+{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"dev-flow's guardrails didn't check this call, which runs unguarded: The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log. Tell the developer.\"}}"
 
 # Twenty versions built before any of these, the oldest first
 for minute in $(seq 10 29); do
@@ -189,7 +192,7 @@ v1 hello"
 dev "$MAIN" hello
 expect "while the pinned build stays" $? 0 10 "v1 hello"
 DEV_FLOW_PATH="$TMP/nowhere" dev "$MAIN" hello
-expect "an override that names no folder is refused" $? 1 10 "❌ DEV_FLOW_PATH names no folder: $TMP/nowhere"
+expect "an override that names no folder is refused" $? 1 10 "❌ DEV_FLOW_PATH names no folder: $TMP/nowhere."
 
 echo ""
 if [ "$failures" -eq 0 ]; then

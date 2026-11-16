@@ -234,10 +234,10 @@ git -C "$REPO" tag v1
 check "pre-push lets a tag through" 0 - push origin v1
 
 # In dev-flow's own checkout, as the stand-in is, with no Scripts/Tool/Package.swift, a worktree's hooks run the main
-# checkout's tool on the worktree, with PROJECT_ROOT at its top, and never the worktree's own; a project's run its own.
+# checkout's tool on the worktree, with DEV_FLOW_ROOT at its top, and never the worktree's own; a project's run its own.
 # Each tool says here which ran, and where
 mv "$REPO/Scripts/dev" "$REPO/Scripts/dev.bootstrap"
-printf '#!/bin/bash\necho "main checkout: $PROJECT_ROOT $1" >> "%s/tools.log"\nexec "$(dirname "$0")/dev.bootstrap" "$@"\n' \
+printf '#!/bin/bash\necho "main checkout: $DEV_FLOW_ROOT $1" >> "%s/tools.log"\nexec "$(dirname "$0")/dev.bootstrap" "$@"\n' \
   "$TMP" > "$REPO/Scripts/dev"
 git -C "$REPO" worktree add --quiet -b master "$TMP/wt"
 mkdir -p "$TMP/wt/Scripts/hooks"

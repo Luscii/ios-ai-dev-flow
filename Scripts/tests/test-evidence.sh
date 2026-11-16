@@ -180,15 +180,15 @@ status=$?
 expect "An argument of several lines is refused, and says how to pass them" test "$status" -eq 1 \
   -a -n "$(grep -F 'An argument holds several lines, starting "RaceScreen.swift"' <<< "$output")" \
   -a -n "$(grep -F "xargs" <<< "$output")"
-expect "It names the option the value went with, which may take a file's path instead" \
-  test -n "$(grep -F '"RaceScreen.swift" after --sources. If --sources takes a file, pass the file'"'"'s path. Otherwise pass each value as its own argument' <<< "$output")"
+expect "It names the option the value went with, and how a sentence, a file and a list each go" \
+  test -n "$(grep -F '"RaceScreen.swift" after --sources. Give a sentence, as --reason'"'"'s, --caption'"'"'s or a note'"'"'s, on one line, a file by its path, and a list one value per argument' <<< "$output")"
 output="$(evidence add simulator "$TMP/shots/race-light.png" --caption "Both" "--sources=$(printf 'RaceScreen.swift\nRaceSplits.swift')")"
 expect "One given as --option=value names its option too" \
-  test -n "$(grep -F '"--sources=RaceScreen.swift" after --sources. If --sources takes a file' <<< "$output")"
+  test -n "$(grep -F '"--sources=RaceScreen.swift" after --sources. Give a sentence' <<< "$output")"
 output="$(evidence add simulator "$(printf '%s\n%s' "$TMP/shots/race-light.png" "$TMP/shots/race-dark.png")" --caption "Both")"
 status=$?
 expect "One that follows no option reads as before" test "$status" -eq 1 \
-  -a -n "$(grep -F ". Pass each value as its own argument" <<< "$output")" -a -z "$(grep -F " after " <<< "$output")"
+  -a -n "$(grep -F '.png". Give a sentence' <<< "$output")" -a -z "$(grep -F " after " <<< "$output")"
 
 # Captures kept at once, as by two subagents, each keep their entry, under an id of their own, with their own image:
 # each add holds the task's lock from its read of the record to its write

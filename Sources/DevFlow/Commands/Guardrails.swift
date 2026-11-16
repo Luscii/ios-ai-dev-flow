@@ -8,8 +8,8 @@ import TaskEngine
 /// only the developer or publish.sh makes, and a write of a task's records. A shell call or a patch it can't read is
 /// denied too, since it can't tell whether the call is allowed, and so is a guarded word beside grammar it doesn't
 /// read. A start it lets through is stamped in the start's worktree, with the session's id, for the start to see
-/// that its session's CLI runs the hook. When the tool itself can't run, the families let the command run, as the
-/// developer decided on 2026-11-05.
+/// that its session's CLI runs the hook. Every checkout's hook runs the main checkout's tool, and when that tool can't
+/// run, the families let the command run, as the developer decided on 2026-11-05: the bootstrap tells the agent so.
 public enum PreToolUseCommand {
   // MARK: Public
 

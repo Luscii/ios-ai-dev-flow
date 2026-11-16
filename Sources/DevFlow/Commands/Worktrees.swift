@@ -124,7 +124,7 @@ public enum WorktreeCommand {
 
     // Its own config, pin and root: the scripts' bootstrap sets the root from the worktree's own Scripts folder
     let worktree = Context(root: path, scripts: "\(path)/Scripts", callerDirectory: path, environment: ctx.environment)
-      .with(["PROJECT_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
+      .with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
     // What's left once a step fails, as one command line: each step by the worktree's path, with its options
     let steps = [(step: "sync-worktrees", options: [path])] + setupSteps(worktree)
     let left = { (first: Int) in

@@ -348,7 +348,7 @@ public enum MergedCommand {
   /// main checked out, whatever upstream it configures, and set up again with its install.sh when the merge changed
   /// the thin package's pin from main's before it, as a rebase merge's earlier copy may: the pull alone would run the
   /// bump's tool, which another checkout built, on the version before's skills and doc. Anything else is warned of
-  /// with the commands to run: the merge is recorded either way
+  /// as a question for the developer, with the commands to run on their yes: the merge is recorded either way
   private static func pull(_ main: String, merge: String, before: String, _ ctx: Context) {
     let branch = ctx.git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: main) ?? "a detached HEAD"
     let install = "\(main)/Scripts/install.sh"
@@ -358,18 +358,20 @@ public enum MergedCommand {
     let command = "git -C \(main) pull --ff-only origin main" + (bumped ? " && \(install)" : "")
     if branch != "main" {
       Log.warning(
-        "The main checkout has \(branch) checked out, not main, so it wasn't pulled: git -C \(main) switch main && \(command)"
+        "The main checkout has \(branch) checked out, not main, so it wasn't pulled: ask the developer whether to switch it to main, and on their yes run git -C \(main) switch main && \(command)"
       )
     } else if ctx.gitOutput(["pull", "--ff-only", "--quiet", "origin", "main"], in: main, errorOutput: .terminal)
       .succeeded == false
     {
-      Log.warning("The main checkout's main didn't fast-forward to origin/main: \(command)")
+      Log.warning(
+        "The main checkout's main didn't fast-forward to origin/main, which commits or changes of its own stop: ask the developer how to bring it there, then run \(command)"
+      )
     } else if bumped {
       Log.step(
         "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: \(install)"
       )
       // As wt.sh new runs a worktree's: on the main checkout's own scripts, root and pin
-      if ctx.with(["PROJECT_ROOT": nil, "DEV_FLOW_SCRIPTS": nil]).run([install], in: main) != 0 {
+      if ctx.with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil]).run([install], in: main) != 0 {
         Log.warning("The main checkout's install didn't finish: once fixed, run \(install)")
       }
     }

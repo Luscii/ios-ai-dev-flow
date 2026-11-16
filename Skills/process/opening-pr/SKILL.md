@@ -22,8 +22,8 @@ The UI steps use the apple set's `validate-ui` skill and its `ux-design` skill. 
 ## 2. Resolve conflicts with main
 
 ```bash
-git fetch origin
-git merge-tree --write-tree origin/main HEAD > /dev/null || git rebase origin/main
+git -C <worktree> fetch origin
+git -C <worktree> merge-tree --write-tree origin/main HEAD > /dev/null || git -C <worktree> rebase origin/main
 ```
 
 Rebase only on a conflict, and before the candidate (S6): a rebase makes a new candidate, whose checks and review start over. `task.sh candidate` and `publish.sh` refuse a conflicting branch, naming its files.

@@ -292,6 +292,15 @@ expect "Start says the session's settings once, in the header, who works the act
 ! says "MCP" && ! says "attach screenshots"
 expect "Start warns of nothing Xcode's MCP server needs, since the project's agents don't use it" test $? -eq 0
 expect "Start keeps the context for every review" test "$(state '.context[0]')" = "$TMP/ticket.md"
+# A context file in the worktree that git neither tracks nor ignores would go into the PR: refused, naming it, while
+# one git tracks, such as a spec the repository commits, is taken
+echo "The chore's why" > "$REPO/chore-note.md"
+output="$(flow_from claude --context "$REPO/chore-note.md")"
+status=$?
+expect "A context file in the worktree that git neither tracks nor ignores is refused, since it would go into the PR" \
+  test "$status" -eq 1 -a -n "$(grep -F "chore-note.md is in the worktree, which git neither tracks nor ignores" <<< "$output")"
+expect "and isn't kept" test "$(state '.context | length')" = 1
+rm "$REPO/chore-note.md"
 
 task classify routine --reason "A fix on an established pattern" > /dev/null
 output="$(flow_from claude)"

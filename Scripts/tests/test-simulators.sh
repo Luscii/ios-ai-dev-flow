@@ -156,7 +156,7 @@ EOF
 simulators() {
   local checkout="$1"
   shift
-  (cd "$checkout" && PATH="$TMP/bin:$PATH" PROJECT_ROOT="" ./Scripts/simulators.sh "$@" 2>&1)
+  (cd "$checkout" && PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="" ./Scripts/simulators.sh "$@" 2>&1)
 }
 
 # calls <simctl command>: how many times the stand-in ran it
@@ -336,13 +336,13 @@ expect "Without an iOS runtime with an iPad Pro, the iPad can't be created" test
 # logs.sh streams the log of the checkout's simulator, where the app logs, and the Mac's with --mac
 cp "$SCRIPTS/logs.sh" "$WORKTREE/Scripts/"
 reset
-output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" PROJECT_ROOT="" ./Scripts/logs.sh 2>&1)"
+output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="" ./Scripts/logs.sh 2>&1)"
 status=$?
 R="$(udid_of "Summit race")"
 expect "logs.sh streams the worktree's simulator's log" test "$status" -eq 0 -a -n "$R" \
   -a -n "$(grep -F "xcrun simctl spawn $R log stream --predicate process == \"Summit\"" "$TMP/calls.log")"
 : > "$TMP/calls.log"
-output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" PROJECT_ROOT="" ./Scripts/logs.sh --mac 2>&1)"
+output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="" ./Scripts/logs.sh --mac 2>&1)"
 status=$?
 expect "logs.sh --mac streams the Mac's log" test "$status" -eq 0 -a "$(calls spawn)" = "0" \
   -a -n "$(grep -F "log stream --predicate process == \"Summit\"" "$TMP/calls.log")"
@@ -444,7 +444,7 @@ printf '%s\n' "Summit race|$RACE|$PHONE_TYPE|$IOS" "Summit climb|$CLIMB|$PHONE_T
   "Summit Tests|$TESTS|$PHONE_TYPE|$IOS" >> "$TMP/devices"
 # waiting [<variable>=<value>...]: simulators.sh wait in the main checkout, or in $CHECKOUT
 waiting() {
-  (cd "${CHECKOUT:-$MAIN}" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
+  (cd "${CHECKOUT:-$MAIN}" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
     DEV_FLOW_SLOT_REPORT=0.6 "$@" ./Scripts/simulators.sh wait 2>&1)
 }
 booted "$SUMMIT_UDID" "$RACE" "$CLIMB"
@@ -679,7 +679,7 @@ expect "Once the holder ends, however it ends, the lock is free" test "$status" 
 # booting [<argument>...]: simulators.sh boot in the worktree, waiting up to $TIMEOUT seconds for a slot, 2 by
 # default, and $MARGIN seconds after its own boot, none by default
 booting() {
-  (cd "$WORKTREE" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT="${TIMEOUT:-2}" \
+  (cd "$WORKTREE" && env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SLOT_TIMEOUT="${TIMEOUT:-2}" \
     DEV_FLOW_SLOT_REPORT=0.6 DEV_FLOW_BOOT_MARGIN="${MARGIN:-0}" ./Scripts/simulators.sh boot "$@" 2>&1)
 }
 booted "$SUMMIT_UDID"

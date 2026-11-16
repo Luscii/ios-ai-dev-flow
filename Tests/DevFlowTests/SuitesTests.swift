@@ -16,6 +16,18 @@ struct SuitesTests {
     #expect(fixture.calls == ["swift test --package-path \(fixture.root)"])
   }
 
+  @Test func `in the framework's own checkout, an engine that doesn't build stops the run before any suite`() throws {
+    let fixture = Fixture()
+    fixture.write("Sources/DevFlow/Tool.swift", "")
+    fixture.write("Scripts/tests/test-first.sh", "#!/bin/bash\necho first >> \"\(fixture.root)/calls.log\"\n")
+    fixture.write("Scripts/dev", "#!/bin/bash\necho \"dev $*\" >> \"\(fixture.root)/calls.log\"\nexit 1\n")
+    chmod("\(fixture.root)/Scripts/dev", 0o755)
+    #expect(throws: Failure.self) {
+      try SuitesCommand.runAll(fixture.context)
+    }
+    #expect(fixture.calls == ["dev engine"])
+  }
+
   @Test func `a project's thin package has the Swift tests, and a passing run throws nothing`() throws {
     let fixture = Fixture()
     fixture.write("Scripts/tests/test-first.sh", "#!/bin/bash\nexit 0\n")

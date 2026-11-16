@@ -304,7 +304,7 @@ wedged() {
   output="$(task start "$@")"
   status=$?
   expect "$name" test "$status" -eq 2 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "$message" <<< "$output")" \
-    -a -n "$(grep -F "It's HEAD's .dev/config.json, which every start reads, so no task can start to fix it: the developer fixes it on a branch of their own, pushes it with git push --no-verify" <<< "$output")"
+    -a -n "$(grep -F "It's HEAD's .dev/config.json, which every start reads, so no task can start to fix it: ask the developer to fix it on a branch they push themselves" <<< "$output")"
 }
 
 reset
@@ -1743,10 +1743,14 @@ for change in "S9 completed" "S10 completed" "S10 active"; do
     -a -n "$(grep -F "which only merged.sh records" <<< "$output")"
 done
 
-# dev deploy runs the project's deploy step, and only when asked: a skip or none is refused
+# dev deploy runs the project's deploy step, and only when asked: a skip or none is refused, and so is an argument
 deploy() {
-  (cd "$REPO" && DEV_FLOW_SCRIPTS="$REPO/Scripts" "$DEV_FLOW_TOOL" deploy 2>&1)
+  (cd "$REPO" && DEV_FLOW_SCRIPTS="$REPO/Scripts" "$DEV_FLOW_TOOL" deploy "$@" 2>&1)
 }
+output="$(deploy now)"
+status=$?
+expect "A deploy given an argument it doesn't take is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "Unknown option: now" <<< "$output")"
 configure '.steps.deploy = {skip: "Nothing ships from here"}'
 output="$(deploy)"
 status=$?

@@ -749,7 +749,7 @@ output="$(merged)"
 status=$?
 expect "A main checkout on another branch is named with the pull and the install to run, and nothing runs" \
   '[ "$status" -eq 0 ] && [ ! -e "$TMP/installs.log" ] && [ "$(git -C "$MAIN" branch --show-current)" = "elsewhere" ] \
-    && says "not main, so it wasn'"'"'t pulled: git -C $MAIN switch main && git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" \
+    && says "not main, so it wasn'"'"'t pulled: ask the developer whether to switch it to main, and on their yes run git -C $MAIN switch main && git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" \
     && gone'
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D elsewhere
@@ -764,7 +764,8 @@ output="$(merged)"
 status=$?
 expect "A main checkout that can't fast-forward is named with the pull and the install to run, and nothing runs" \
   '[ "$status" -eq 0 ] && [ ! -e "$TMP/installs.log" ] \
-    && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" && gone'
+    && says "t fast-forward to origin/main, which commits or changes of its own stop: ask the developer how to bring it there" \
+    && says "then run git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" && gone'
 unbump
 
 # The main checkout has no worktree to remove, for a task started there before the start refused it: one started in
@@ -832,6 +833,7 @@ expect "A merge that tags no version leaves its task line without a release" '[ 
   && grep -qxF -- "- [x] Feature: Splits export [[race-splits-02-export|Export]] 🔼 🆔 rs-02 ⛔ rs-01 ✅ 2026-11-04" "$BACKLOG"'
 expect "A main checkout on another branch is warned of and left on it, with nothing pulled" \
   'says "The main checkout has elsewhere checked out, not main, so it wasn" \
+    && says "t pulled: ask the developer whether to switch it to main, and on their yes run git -C $MAIN switch main" \
     && [ "$(git -C "$MAIN" branch --show-current)" = "elsewhere" ] && [ "$(git -C "$MAIN" rev-parse elsewhere)" = "$MERGE" ] && gone'
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D elsewhere
@@ -863,7 +865,7 @@ local_main="$(git -C "$MAIN" rev-parse main)"
 output="$(merged)"
 status=$?
 expect "A main checkout that can't fast-forward is warned of and left as it was, with the merge recorded" \
-  '[ "$status" -eq 0 ] && says "The main checkout" && says "t fast-forward to origin/main: git -C $MAIN pull --ff-only origin main" \
+  '[ "$status" -eq 0 ] && says "The main checkout" && says "then run git -C $MAIN pull --ff-only origin main" \
     && [ "$(git -C "$MAIN" rev-parse main)" = "$local_main" ] && ticked race-splits-01-screen && gone'
 git -C "$MAIN" checkout --quiet -B main origin/main
 
