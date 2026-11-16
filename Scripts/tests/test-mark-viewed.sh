@@ -72,7 +72,7 @@ reset_fakes() {
   {"path": "LocalizationKit/Sources/LocalizationKit/Resources/de.lproj/Localizable.strings", "viewerViewedState": "VIEWED"},
   {"path": "Docs/CloudKitSync.md", "viewerViewedState": "UNVIEWED"},
   {"path": "Scripts/pr-size.sh", "viewerViewedState": "UNVIEWED"},
-  {"path": "Skills/process/opening-pr/SKILL.md", "viewerViewedState": "UNVIEWED"},
+  {"path": ".agents/skills/race-screen/SKILL.md", "viewerViewedState": "UNVIEWED"},
   {"path": "AGENTS.md", "viewerViewedState": "UNVIEWED"}
 ], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}}
 JSON

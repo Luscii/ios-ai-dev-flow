@@ -4,5 +4,6 @@
 # pre-push. --no-verify is the developer's way around it. ./Scripts/setup-hooks.sh installs it. It runs the tool
 # pre-commit runs, on the checkout it's in.
 TOP="$(git rev-parse --show-toplevel)"
-if [ -f "$TOP/Scripts/Tool/Package.swift" ]; then TOOL="$TOP"; else TOOL="$(git rev-parse --path-format=absolute --git-common-dir)/.."; fi
-PROJECT_ROOT="$TOP" exec "$TOOL/Scripts/dev" pre-commit "$@"
+TOOL="$(git rev-parse --path-format=absolute --git-common-dir)/.."
+# PROJECT_ROOT too, for a main checkout's tool built before it read DEV_FLOW_ROOT
+DEV_FLOW_ROOT="$TOP" PROJECT_ROOT="$TOP" exec "$TOOL/Scripts/dev" pre-commit "$@"

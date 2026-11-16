@@ -381,6 +381,7 @@ public enum Shell {
     // exec, and a shell can't trap a signal it started with ignored
     signal(SIGINT, SIG_DFL)
     signal(SIGTERM, SIG_DFL)
+    signal(SIGHUP, SIG_DFL)
     let argv = (["env"] + arguments).map { strdup($0) } + [nil]
     let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
     execve("/usr/bin/env", argv, envp)
@@ -458,22 +459,23 @@ public enum Shell {
 
 // MARK: - Interrupts
 
-/// The session's interruption, Ctrl-C or a TERM, taken over at the start. Most tools a command runs share its
+/// The session's interruption, Ctrl-C, a TERM or a hangup, taken over at the start. Most tools a command runs share its
 /// process group, so the terminal's Ctrl-C reaches them on its own. Either signal is passed on as a TERM to each
 /// tool still running and everything under it: to the whole group of a tool that leads its own, a check or one
 /// with a time limit, as the scripts' traps killed a check's whole group, which takes in a process the tool forks
 /// while the interruption is under way, and to each other process ps lists under the tools. Whatever is left after
 /// ten seconds is killed. Then the cleanups the commands pushed run, newest first, and the tool exits with 130, as
-/// the traps did for either signal. A command that was waiting on a tool holds until then, rather than go on as if
+/// the traps did for each signal. A command that was waiting on a tool holds until then, rather than go on as if
 /// the tool had failed.
 public final class Interrupts: @unchecked Sendable {
   // MARK: Public
 
   public static let shared: Interrupts = .init()
 
-  /// Takes over SIGINT and SIGTERM, once. The tools a command runs get the default handling back.
+  /// Takes over SIGINT, SIGTERM and SIGHUP, once, so a review whose terminal closes records how it ended. The tools
+  /// a command runs get the default handling back.
   public func install() {
-    for number in [SIGINT, SIGTERM] {
+    for number in [SIGINT, SIGTERM, SIGHUP] {
       signal(number, SIG_IGN)
       let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
       source.setEventHandler { [self] in fire() }

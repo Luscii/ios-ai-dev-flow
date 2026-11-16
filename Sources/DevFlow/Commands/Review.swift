@@ -98,8 +98,8 @@ public enum ReviewCommand {
       --coverage <targeted|full> --reason <why>  What a fix's code review covers, and why
       -h, --help                                 Show this help message
 
-    Exits 0 when the reviewer answered, which doesn't mean the review passed, 2 when it needs the developer or the
-    session, 130 when interrupted, and 1 on failure.
+    Exits 0 when the reviewer answered, which doesn't mean the review passed, 2 when it needs the developer, 130 when
+    interrupted, and 1 on failure.
     """
 }
 
@@ -124,9 +124,9 @@ struct Review {
     }
     model = reviewer["model"].string ?? ""
     effort = reviewer["effort"].string ?? ""
-    // The command the task saved at its start, or the built-in its family had for a task started before 2.1.0
+    // The command the task saved at its start
     let family = reviewer["family"].string ?? ""
-    guard let saved = state.json["reviewCommand"].string ?? Agents.builtIn[family]?.review else {
+    guard let saved = state.json["reviewCommand"].string else {
       throw Failure(
         "No command reviews as \(model) on this computer: set \(Agents.key("REVIEW", family))=<command> in \(ctx.vaultFile)"
       )
@@ -365,6 +365,8 @@ struct Review {
 
   /// The review, from the handoff to the reviewer's answer and what it decides; returns the exit code
   mutating func perform() throws -> Int32 {
+    // The context of this run only, so a ticket's note task.sh ticket --path replaced isn't listed beside its new one
+    try? FileManager.default.removeItem(atPath: "\(directory)/context")
     try FileManager.default.createDirectory(atPath: "\(directory)/context", withIntermediateDirectories: true)
     if design != .null {
       designCopy = "\(directory)/design-v\(design["version"].int ?? 0).md"
@@ -376,8 +378,7 @@ struct Review {
         )
       }
     }
-    // A newer copy of a file replaces the one an earlier run read. Each copy's name starts with a hash of the file's
-    // path, so two files of one name keep a copy each
+    // Each copy's name starts with a hash of the file's path, so two files of one name keep a copy each
     for file in context {
       let source = file.hasPrefix("/") ? file : "\(ctx.root)/\(file)"
       let copy =
@@ -410,6 +411,8 @@ struct Review {
     let schema = "\(directory)/\(type)-review.schema.json"
     try ReviewSchemas.text(for: type).write(toFile: schema, atomically: true, encoding: .utf8)
     let cleanEnvironment = Review.environment(ctx)
+    // The run's coverage, which a run that fails keeps too, for the next to take
+    let coverageRecord: JSON = coverage.isEmpty ? .null : ["scope": .string(coverage), "reason": .string(why)]
     let arguments: [String]
     do {
       arguments = try reviewerArguments(handoff: handoff, schema: schema, environment: cleanEnvironment)
@@ -419,7 +422,7 @@ struct Review {
       try task.update {
         $0.startRun(
           reviewID: reviewID, run: run, candidate: commit, design: design, handoff: handoff, result: resultPath,
-          log: logPath, coverage: .null,
+          log: logPath, coverage: coverageRecord,
         )
       }
       return finish("failed", (error as? Failure)?.message ?? "\(error)", 1)
@@ -444,7 +447,6 @@ struct Review {
         )
       }
     }
-    let coverageRecord: JSON = coverage.isEmpty ? .null : ["scope": .string(coverage), "reason": .string(why)]
     try task.update {
       $0.startRun(
         reviewID: reviewID, run: run, candidate: commit, design: design, handoff: handoff, result: resultPath,
@@ -550,26 +552,24 @@ struct Review {
     }
     let refused = denied.isEmpty ? "" : " It was refused: \(denied)."
 
-    // The architecture result decides S3: a Critical or High finding sends the design back to S2, questions
-    // block the task for the developer, a Medium finding is the session's to revise unless they accept its risk, and
-    // otherwise flow.sh completes S3. What to do next is flow.sh's to say, so the messages give only the outcome.
+    // The architecture result decides S3, as the engine records it with its findings: a Critical or High one sends
+    // the design back to S2, questions block the task for the developer, a Medium one is the session's to revise
+    // unless they accept its risk, and otherwise flow.sh completes S3. What to do next is flow.sh's to say, so the
+    // messages give only the outcome.
     if type == "architecture" {
-      let findings = result["findings"].elements
-      let outcome =
-        findings.contains { $0["severity"].isIn("Critical", "High") }
-        ? "changes-required" : (questions.isEmpty == false ? "needs-input" : "accepted")
-      let medium = findings.count(where: { $0["severity"].string == "Medium" })
-      // A refused answer, as one of a design recorded again since, fails its run, as a code review's does
+      var outcome = ""
+      // A refused answer, as one that loses an earlier finding or one of a design recorded again since, fails its
+      // run, as a code review's does
       do {
         try task.update {
-          try $0.recordArchitectureReview(
-            reviewID: reviewID, run: run, design: design, outcome: outcome, medium: medium,
-          )
+          outcome = try $0.recordArchitectureReview(reviewID: reviewID, run: run, design: design, answer: result)
         }
       } catch let error as TaskError {
         return finish("failed", error.message, 1, refused: true)
       }
-      digest = [result["summary"].string ?? ""] + findings.map(line)
+      let state = try task.load()
+      digest = findingsDigest(result, state, key: "designFindings", parts: ["design"])
+      let medium = state.designNeedsAction.count(where: { $0["severity"].string == "Medium" })
       let version = "design v\(design["version"].int ?? 0)"
       switch outcome {
       case "needs-input":
@@ -577,7 +577,6 @@ struct Review {
         return finish("needs-input", "It asks the developer: \(questions) S3 is blocked until they're answered.", 2)
 
       case "changes-required":
-        try task.back(to: "S2", reason: "Architecture review \(reviewID) sent \(version) back")
         if questions.isEmpty == false {
           try ask(at: "S2", questions)
           return finish(
@@ -590,7 +589,7 @@ struct Review {
         if let cap = try task.load().designCap {
           return finish(
             "needs-input",
-            "It sent \(version) back with blocking findings. \(cap), so the developer decides: another round, task.sh decide round --reason <what the developer decided>.\(refused)",
+            "It sent \(version) back with blocking findings. \(cap), so the developer decides: another round, task.sh decide round --reason <the developer's words>.\(refused)",
             2,
           )
         }
@@ -615,7 +614,7 @@ struct Review {
       return finish("failed", "\(error)", 1)
     }
     let state = try task.load()
-    digest = codeDigest(result, state)
+    digest = findingsDigest(result, state, key: "findings", parts: ["code", "ui"])
     let s7 = try state.stage("S7")
     let outcomes = ["code", "ui"]
       .lazy
@@ -632,17 +631,16 @@ struct Review {
         2,
       )
     }
-    if s7["status"].string == "blocked" {
+    if let cap = state.fixCap {
       return finish(
         "needs-input",
-        "Candidate \(candidateID): \(outcomes). \(s7["reason"].string ?? ""), so the developer decides: \(TaskState.roundCap).",
-        2,
+        "Candidate \(candidateID): \(outcomes). \(cap), so the developer decides: \(TaskState.roundCap).", 2,
       )
     }
     return finish("answered", "Candidate \(candidateID): \(outcomes).\(refused)", 0)
   }
 
-  /// A finding on one line: an architecture review's has no id, route or scope
+  /// A finding on one line: an architecture review's has no route or scope
   func line(_ finding: JSON) -> String {
     let close = { (text: String) in text.hasSuffix(".") ? text : text + "." }
     var traits = [finding["severity"].string ?? ""] + [finding["route"].string].compactMap(\.self)
@@ -653,16 +651,18 @@ struct Review {
       "- \(finding["id"].string.map { "\($0) " } ?? "")\(traits.joined(separator: ", ")), at \(finding["location"].string ?? ""): \(close(finding["evidence"].string ?? "")) Expected: \(close(finding["expected"].string ?? "")) Remedy: \(close(finding["remedy"].string ?? ""))"
   }
 
-  /// A code review's answer as the session reads it, once the engine recorded it: its summaries, and a line for each
-  /// finding it reports, under the id the engine gave it, with the note on one that remains, and on each it found fixed
-  func codeDigest(_ result: JSON, _ state: TaskState) -> [String] {
+  /// A review's answer as the session reads it, once the engine recorded it: its summaries, and a line for each
+  /// finding it reports, under the id the engine gave it, with the note on one that remains, and on each it found
+  /// fixed. A design review's findings are its answer's own, under `key` in the task
+  func findingsDigest(_ result: JSON, _ state: TaskState, key: String, parts: [String]) -> [String] {
     var lines = [result["summary"].string ?? ""]
-    let listed = Set(["code", "ui"].flatMap { result[$0]["findings"].elements.compactMap { $0["id"].string } })
-    for part in ["code", "ui"] {
+    let answered = { (part: String) in part == "design" ? result["findings"] : result[part]["findings"] }
+    let listed = Set(parts.flatMap { answered($0).elements.compactMap { $0["id"].string } })
+    for part in parts {
       if let summary = result[part]["summary"].string, summary.isEmpty == false {
         lines.append("\(part == "ui" ? "UI/UX" : "Code"): \(summary)")
       }
-      for finding in state.json["findings"].elements where finding["part"].string == part {
+      for finding in state.json[key].elements where finding["part"].string == part {
         let note = finding["notes"].elements.last ?? .null
         let now = note["review"].int == reviewID && note["run"].int == run
         if finding["review"].int == reviewID, finding["run"].int == run {
@@ -679,7 +679,6 @@ struct Review {
 
   /// Blocks the stage on the review's questions, until the developer's answer is recorded: task.sh answer
   func ask(at stage: String, _ questions: String) throws {
-    try task.stage(stage, "blocked", reason: "Review \(reviewID) asks the developer: \(questions)")
     try task.update { try $0.ask(stage: stage, review: reviewID, questions: questions) }
   }
 
@@ -751,6 +750,12 @@ struct Review {
       )
     }
     lines += state.approvedSteps.map { "- \(TaskState.approvedLine($0))" }
+    lines += state.json["approvals"].elements.map {
+      "- The developer approved design v\($0["design"].int ?? 0) for \(state.titles(of: [$0["risk"].string ?? ""])): \($0["reason"].string ?? "")"
+    }
+    lines += state.json["designFindings"].elements.filter { $0["decision"] != .null }.map {
+      "- The developer decided design finding \($0["id"].string ?? ""): \($0["decision"]["kind"].string ?? ""), \($0["decision"]["reason"].string ?? "")"
+    }
     lines += state.json["extended"].elements.map {
       "- The developer extended the ticket at \($0["stage"].string ?? ""): \($0["reason"].string ?? ""). A change it covers is within the ticket."
     }
@@ -774,18 +779,6 @@ struct Review {
         lines.append(
           "- S4 completed with changes outside the paths \(risks) may touch in its own PR (\(paths)). The session says why they land together: \(why). Check that it holds, and report a finding for a change that belongs in another PR."
         )
-      }
-      // Only the step runs the task recorded, each skip with its reason: the steps' config bears on no candidate
-      for step in state.json["steps"].elements {
-        var line =
-          "- The \(step["name"].string ?? "") step at \(step["stage"].string ?? ""): \(step["status"].string ?? "") (\(step["source"].string ?? ""))"
-        if let reason = step["reason"].string {
-          line += ", \(reason)"
-        }
-        if let log = step["log"].string {
-          line += ", log \(ctx.relative(log))"
-        }
-        lines.append(line)
       }
       if uiApplies {
         lines.append(
@@ -830,8 +823,7 @@ struct Review {
           )
         }
       } else {
-        // The session's reasons as it wrote them: in dev-flow, the second names what the flow page shows that
-        // changed, which the reviewer reads in the diff. The prompt has the reviewer check both against the changes.
+        // The session's reasons as it wrote them, which the prompt has the reviewer check against the changes
         lines.append("- UI/UX doesn't apply, as the session said: \(candidateRecord["ui"]["reason"].string ?? "")")
         let detected = candidateRecord["ui"]["detected"].elements.compactMap(\.string)
         if detected.isEmpty == false {
@@ -840,10 +832,24 @@ struct Review {
           )
         }
       }
+      // One reason passes both of the changelog gate's refusals, so the handoff says which the branch met
       if let changelog = candidateRecord["changelog"]["reason"].string {
-        lines.append(
-          "- The branch adds no changelog entry in Changes/. The session says why it needs none: \(changelog). Check that it holds, and report a finding for a change a project sees that needs one."
+        let changed = ChangesCommand.changedEntries(
+          base: candidateRecord["base"].string ?? "", commit: candidateRecord["commit"].string ?? "", ctx: ctx,
         )
+        let deleted = changed.filter { $0.status == "D" }.map(\.path)
+        if deleted.isEmpty == false {
+          let what = deleted.count == 1 ? "another PR's changelog entry" : "other PRs' changelog entries"
+          lines.append(
+            "- The branch deletes \(deleted.joined(separator: ", ")), waiting in Changes/ for the release, as \(what). The session says why: \(changelog). Check that it holds, as for a revert of that PR, and report a finding for an entry a project still needs."
+          )
+        }
+        let own = ChangesCommand.file(of: ctx.currentBranch ?? "")
+        if changed.contains(where: { $0.status == "A" && $0.path == own }) == false {
+          lines.append(
+            "- The branch adds no changelog entry in Changes/. The session says why it needs none: \(changelog). Check that it holds, and report a finding for a change a project sees that needs one."
+          )
+        }
       }
       if let pages = candidateRecord["pages"]["reason"].string {
         lines.append(
@@ -857,17 +863,15 @@ struct Review {
         "- The changes since candidate \(reviewed["id"].int ?? 0), the last one reviewed: \(ctx.relative(since))"
       )
     }
-    // Earlier findings keep their ids, so the review says what became of each
-    if type == "code" {
-      for finding in state.openFindings {
-        var line =
-          "- Earlier finding \(finding["id"].string ?? ""), \(finding["severity"].string ?? "") (\(finding["part"].string ?? "")), at \(finding["location"].string ?? ""): \(finding["evidence"].string ?? "")"
-        if finding["decision"] != .null {
-          line +=
-            " The developer decided: \(finding["decision"]["kind"].string ?? ""), \(finding["decision"]["reason"].string ?? "")"
-        }
-        lines.append(line)
+    // Earlier findings keep their ids, so the review says what became of each, a design review's as a code review's
+    for finding in type == "code" ? state.openFindings : state.openDesignFindings {
+      var line =
+        "- Earlier finding \(finding["id"].string ?? ""), \(finding["severity"].string ?? "") (\(finding["part"].string ?? "")), at \(finding["location"].string ?? ""): \(finding["evidence"].string ?? "")"
+      if finding["decision"] != .null {
+        line +=
+          " The developer decided: \(finding["decision"]["kind"].string ?? ""), \(finding["decision"]["reason"].string ?? "")"
       }
+      lines.append(line)
     }
     // What the developer answered a review's questions, which no other review asked, and its recheck may not recall
     for answer in state.json["answers"].elements {
@@ -911,7 +915,8 @@ struct Review {
       uiApplies
       ? "UI/UX applies: report under ui your findings on the captures the handoff lists, judged against \(guidelines)."
       : "UI/UX doesn't apply: leave ui's findings empty, check the session's reasons the handoff gives against the changes, and report as a code finding one that doesn't hold."
-    let listed = type == "code" && (try? task.load())?.openFindings.isEmpty == false
+    let loaded = try? task.load()
+    let listed = (type == "code" ? loaded?.openFindings : loaded?.openDesignFindings)?.isEmpty == false
     let rubric =
       "Rate each finding's severity by its impact: Critical for data loss, security, or a broken build or flow; High for an acceptance criterion unmet, or a bug users hit; Medium for a defect worth fixing here; Low for polish."
     var prompt = """
@@ -923,7 +928,8 @@ struct Review {
       prompt += """
         Examine the technical design the handoff names before it's implemented: the approach, module boundaries, data and its storage, shared contracts, and risks, against the ticket's acceptance criteria, the code it touches, and \(vision).
         Check that it answers the S2 checklist: the isolation contract of each actor or @MainActor type (what it hides from synchronous callers, and what crosses its boundary); the lifetime of every piece of state (who owns what outlives a view, and what a recreated view loses); and for each failure it injects, whether it matches the real one (a throw before or after the mutation, and what each leaves behind).
-        Answer only with the JSON your output schema asks for, with findings empty if you found none. \(rubric) Critical and High send the design back, Medium needs a fix or the developer's decision, and Low can wait. Give each finding its location in the design or the code, the evidence, the expected behavior, and the remedy you recommend.
+        Answer only with the JSON your output schema asks for, with findings empty if you found none. \(rubric) Critical and High send the design back, Medium needs a fix or the developer's decision, and Low can wait. Give each finding its location in the design or the code, the evidence, the expected behavior, the remedy you recommend, and its id: \(listed ? "the earlier finding's, as the handoff lists it, when that one remains, and empty for a new one" : "empty, since the handoff lists no earlier finding").
+        \(listed ? "In earlier, say of each earlier finding the handoff lists whether it's fixed or remains, with what changed or why it remains." : "Leave earlier empty.")
         Put in questions what only the developer can decide: a product ambiguity, a scope decision, an approval such as a schema's model design, or the choice between a finding's remedies when they differ in what the product does. Your review doesn't replace those approvals.
         """
     } else if run == 1 {
@@ -941,7 +947,7 @@ struct Review {
     } else if type == "architecture" {
       // A recheck runs in the reviewer's own session, which holds the first run's rules: it says only what's new
       prompt =
-        "Read \(read) again: it names the design to review now, and any new context. Your first prompt's rules still hold. Continue your architecture review where it stopped. If you finished it, review that design: list again as findings the earlier ones it leaves unresolved, since only this answer's findings count, and any new ones, and say in the summary which earlier ones it resolves."
+        "Read \(read) again: it names the design to review now, and any new context. Your first prompt's rules still hold. Continue your architecture review where it stopped, or if you finished it, review that design: say in earlier which of the earlier findings the handoff lists are fixed and which remain, list each that remains under its id, and report any new ones."
     } else {
       prompt =
         "Read \(read) again: it names the candidate to review now, and any new context. Your first prompt's rules still hold. Continue your code review where it stopped, or if you finished it, review the new candidate: say in earlier which of the earlier findings the handoff lists are fixed and which remain, list each that remains under its id, and report any new ones."
@@ -1103,6 +1109,12 @@ struct Review {
       return false
     }
 
+    // Both reviews say of each earlier finding whether it's fixed or remains
+    let earlier =
+      result["earlier"].array != nil
+      && result["earlier"].elements.allSatisfy {
+        $0["id"].string != nil && $0["status"].isIn("fixed", "remains") && $0["note"].string != nil
+      }
     if type == "code" {
       for part in ["code", "ui"] {
         guard result[part]["summary"].string != nil, validFindings(result[part]["findings"]),
@@ -1117,12 +1129,10 @@ struct Review {
         return false
       }
 
-      return result["earlier"].array != nil
-        && result["earlier"].elements.allSatisfy {
-          $0["id"].string != nil && $0["status"].isIn("fixed", "remains") && $0["note"].string != nil
-        }
+      return earlier
     }
-    return validFindings(result["findings"])
+    return validFindings(result["findings"]) && result["findings"].elements.allSatisfy { $0["id"].string != nil }
+      && earlier
   }
 
   /// Records how the run ended, and reports it to the session; returns the exit code. An answer the flow refused is

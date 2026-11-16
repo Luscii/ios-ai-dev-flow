@@ -147,7 +147,11 @@ public enum EvidenceCommand {
         throw Failure("Give the captures to drop, by id, and why: evidence.sh drop <id>... --reason <why>")
       }
 
-      // Each keeps its entry and its image, so the ids stay, and dropping one again replaces its reason
+      // Each keeps its entry and its image, so the ids stay, and dropping one again replaces its reason. Under the
+      // task's lock, as keep's write is
+      let task = try Task.current(ctx)
+      try task.lock()
+      defer { task.unlock() }
       var manifest = (try? JSON.read(file: URL(fileURLWithPath: manifestPath))) ?? .null
       for id in positional {
         guard let index = manifest.elements.firstIndex(where: { id == "\($0["id"].int ?? 0)" }) else {
@@ -184,58 +188,30 @@ public enum EvidenceCommand {
       -h, --help    Show this help message
     """
 
-  static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff"]
   /// The images every browser shows, and so the captures' page: a capture is one of them
   static let shownExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
-
-  /// Takes in what a verify-ui step left in its captures folder: each image under previews/ and simulator/, with
-  /// the caption captions.json ({"<file>": "<text>"}) gives it, as a capture of the worktree's source now, and none
-  /// when an image has no caption or is one a browser doesn't show. Returns how many.
-  static func take(from folder: String, ctx: Context) throws -> Int {
-    let captions = (try? JSON.read(file: URL(fileURLWithPath: "\(folder)/captions.json"))) ?? .null
-    var images: [(String, String, String)] = []
-    for (sub, kind) in [("previews", "preview"), ("simulator", "simulator")] {
-      let files = ((try? FileManager.default.contentsOfDirectory(atPath: "\(folder)/\(sub)")) ?? []).sorted()
-      // Only an image is a capture: a log or a note the step leaves beside them isn't
-      for file in files where Self.imageExtensions.contains((file as NSString).pathExtension.lowercased()) {
-        images.append(
-          ("\(folder)/\(sub)/\(file)", kind, captions[file].string ?? captions["\(sub)/\(file)"].string ?? "")
-        )
-      }
-    }
-    // Every capture is an image a browser shows, with its caption, its label on the captures' page
-    let unshown = Self.unshown(images.map(\.0)).map { String($0.dropFirst(folder.count + 1)) }
-    if unshown.isEmpty == false {
-      throw Failure(
-        "verify-ui left \(unshown.joined(separator: ", ")), which a browser doesn't show, so none of its captures was taken in. Write PNG, JPEG, GIF or WebP"
-      )
-    }
-    let uncaptioned = images.filter(\.2.isEmpty).map { String($0.0.dropFirst(folder.count + 1)) }
-    if uncaptioned.isEmpty == false {
-      throw Failure(
-        "captions.json gives no caption to \(uncaptioned.joined(separator: ", ")), so none of verify-ui's captures was taken in"
-      )
-    }
-    try keep(images, sources: [], ctx: ctx)
-    return images.count
-  }
 
   /// Keeps each image in the task's evidence with its kind and caption, the worktree's source as it is now, and
   /// the sources named
   static func keep(_ images: [(path: String, kind: String, caption: String)], sources: [String], ctx: Context) throws {
     let (_, directory, manifestPath) = try paths(ctx)
-    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-    if ctx.fileExists(manifestPath) == false {
-      try "[]".write(toFile: manifestPath, atomically: true, encoding: .utf8)
-    }
     // The tree of this worktree as it is now, uncommitted and untracked files included
     guard let tree = ctx.snapshotTree() else {
       throw Failure("Couldn't read the source this worktree shows, so no capture was kept")
     }
 
     let head = ctx.headCommit ?? ""
+    // Under the task's lock from the manifest's read to its write, so captures kept at once each keep their entry,
+    // id and image
+    let task = try Task.current(ctx)
+    try task.lock()
+    defer { task.unlock() }
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    if ctx.fileExists(manifestPath) == false {
+      try "[]".write(toFile: manifestPath, atomically: true, encoding: .utf8)
+    }
+    var manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
     for image in images {
-      var manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
       let id = manifest.elements.count + 1
       let file = "\(id)-\((image.path as NSString).lastPathComponent)"
       try? FileManager.default.removeItem(atPath: "\(directory)/\(file)")

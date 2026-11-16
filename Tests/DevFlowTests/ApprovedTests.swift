@@ -79,10 +79,10 @@ struct ApprovedTests {
     #expect(refusal("rm -rf .dev")?.hasPrefix("approved.sh runs only the steps a developer's yes allows") == true)
     #expect(refusal("git push origin --delete main")?.contains("only through a merged PR") == true)
     #expect(refusal("git push origin --delete refs/tags/v9")?.contains("isn't a branch") == true)
-    #expect(refusal("git push --tags origin")?.contains("a version's tag is merged.sh's") == true)
+    #expect(refusal("git push --tags origin")?.contains("it pushes every tag: give the release's alone") == true)
     #expect(refusal("git push origin HEAD")?.contains("publish.sh's") == true)
     #expect(refusal("git push --no-verify origin --delete x")?.contains("it skips the git hooks") == true)
-    #expect(refusal("gh release create v9 --verify-tag --target main")?.contains("merged.sh's") == true)
+    #expect(refusal("gh release create v9 --verify-tag --target main")?.contains("push the tag first") == true)
     #expect(refusal("gh release create v9 --verify-tag=false")?.contains("--verify-tag takes no value") == true)
     #expect(refusal("gh release create v9 -t --verify-tag")?.contains("takes --verify-tag") == true)
     #expect(refusal("gh api -X PATCH repos/o/r --input f")?.contains("can't read") == true)
@@ -105,6 +105,60 @@ struct ApprovedTests {
     #expect(step("git push origin :feat/old") == ["git", "push", "origin", ":refs/heads/feat/old"])
     #expect(step("gh repo edit --enable-squash-merge") == ["gh", "repo", "edit", "--enable-squash-merge"])
     #expect(step("git push origin --delete main") == nil)
+  }
+
+  @Test func `a project's release tag of a main commit goes alone, as refs/tags, and never in dev-flow's checkout`()
+    throws
+  {
+    let fixture = Fixture()
+    fixture.repository()
+    let origin = "\(fixture.root)/home/origin.git"
+    fixture.git(["init", "-q", "--bare", origin])
+    fixture.git(["--git-dir=\(origin)", "fetch", "-q", fixture.root, "main:main"])
+    fixture.git(["remote", "add", "origin", origin])
+    fixture.git(["tag", "v1.2.0", "main"])
+    fixture.git(["commit", "-q", "--allow-empty", "-m", "Unreleased"])
+    fixture.git(["tag", "v1.3.0"])
+    let refusal = { (step: String) in
+      ApprovedCommand.refusal(of: ShellCommands(step).commands[0], from: fixture.root, ctx: fixture.context)
+    }
+    #expect(refusal("git push origin v1.2.0") == nil)
+    #expect(refusal("git push -q origin refs/tags/v1.2.0") == nil)
+    let step = ApprovedCommand.checked(["git", "push", "origin", "v1.2.0"], from: fixture.root, ctx: fixture.context)
+    #expect(try step.get() == ["git", "push", "--no-follow-tags", "origin", "refs/tags/v1.2.0"])
+    let quiet = ApprovedCommand.checked(
+      ["git", "-C", ".", "push", "-q", "origin", "v1.2.0"], from: fixture.root, ctx: fixture.context,
+    )
+    #expect(try quiet.get() == ["git", "-C", ".", "push", "--no-follow-tags", "-q", "origin", "refs/tags/v1.2.0"])
+    // A commit main doesn't have, a tag that doesn't exist, more than one ref, and a ref that isn't v<version>
+    #expect(refusal("git push origin v1.3.0")?.contains("isn't on origin/main") == true)
+    #expect(refusal("git push origin v2.0.0")?.contains("There's no tag v2.0.0 here") == true)
+    #expect(refusal("git push origin v1.2.0 v1.3.0")?.contains("one release tag, with nothing else") == true)
+    #expect(refusal("git push origin v1.2.0 :feat/old")?.contains("one release tag, with nothing else") == true)
+    for step in ["git push origin release-1.2", "git push origin +v1.2.0", "git push origin v1.2.0:v1.2.0"] {
+      #expect(refusal(step)?.contains("A branch push is publish.sh's") == true, "\(step)")
+    }
+    // dev-flow's own checkout, whose versions merged.sh tags on a release's merge
+    let framework = Fixture()
+    framework.write("Sources/DevFlow/Tool.swift", "")
+    framework.repository()
+    framework.git(["remote", "add", "origin", "https://example.com/dev-flow.git"])
+    framework.git(["tag", "v4.0.2"])
+    #expect(
+      ApprovedCommand.refusal(
+        of: ["git", "push", "origin", "v4.0.2"], from: framework.root, ctx: framework.context,
+      )?.hasPrefix("merged.sh tags dev-flow's versions") == true
+    )
+  }
+
+  @Test func `a gh step runs on origin's repository, as every gh call the flow makes`() throws {
+    let fixture = Fixture()
+    fixture.fakeTool("gh", #"echo "${GH_REPO:-none}" >> "$(dirname "$0")/../calls.log""#)
+    fixture.repository()
+    fixture.git(["remote", "add", "origin", "https://github.com/example/app.git"])
+    fixture.git(["remote", "add", "upstream", "https://github.com/other/app.git"])
+    try ApprovedCommand.run(["--reason", "Yes", "--", "gh", "release", "delete", "v9", "--yes"], ctx: fixture.context)
+    #expect(fixture.calls == ["github.com/example/app"])
   }
 
   // MARK: Private

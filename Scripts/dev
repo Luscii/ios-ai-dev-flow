@@ -9,13 +9,27 @@
 #        ./Scripts/dev engine                  (prints the built tool's path, for the test suites)
 #
 # DEV_FLOW_TOOL names a built tool, as the suites do for their stand-in copies of the scripts. The tool reads
-# this folder from DEV_FLOW_SCRIPTS, and the project root from PROJECT_ROOT when it's set, or this folder's
+# this folder from DEV_FLOW_SCRIPTS, and the project root from DEV_FLOW_ROOT when it's set, or this folder's
 # parent. DEV_FLOW_PATH names a folder of the framework's sources a project's package builds against instead
 # of the pinned tag, to try a change before it's tagged; nothing about it is committed. See "Task progress" in
 # Docs/development-process.md.
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+COMMAND="${1:-}"
+
+# A tool that can't run: exit 1, but for the agents' hook, whose call runs unguarded, as the developer decided on
+# 2026-11-05, with the reason in its context, which both CLIs give the agent from a hook's additionalContext
+fail() {
+  echo "❌ $1" >&2
+  if [ "$COMMAND" = "pre-tool-use" ]; then
+    local reason="dev-flow's guardrails didn't check this call, which runs unguarded: $1 Tell the developer."
+    reason="${reason//\\/\\\\}"
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "%s"}}\n' "${reason//\"/\\\"}"
+    exit 0
+  fi
+  exit 1
+}
 
 if [ -n "${DEV_FLOW_TOOL:-}" ]; then
   TOOL="$DEV_FLOW_TOOL"
@@ -25,7 +39,7 @@ else
     PRODUCT="tool"
     WHERE="Scripts/Tool"
     if [ -n "${DEV_FLOW_PATH:-}" ]; then
-      FRAMEWORK="$(cd "$DEV_FLOW_PATH" 2> /dev/null && pwd -P)" || { echo "❌ DEV_FLOW_PATH names no folder: $DEV_FLOW_PATH" >&2; exit 1; }
+      FRAMEWORK="$(cd "$DEV_FLOW_PATH" 2> /dev/null && pwd -P)" || fail "DEV_FLOW_PATH names no folder: $DEV_FLOW_PATH."
       WHERE="Scripts/Tool on $FRAMEWORK"
     fi
   else
@@ -54,13 +68,11 @@ else
     if ! env -i HOME="$HOME" PATH="$PATH:/usr/bin:/bin" TMPDIR="${TMPDIR:-/tmp}" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
       ${FRAMEWORK:+DEV_FLOW_PATH="$FRAMEWORK"} swift build -c release --package-path "$PACKAGE" --product "$PRODUCT" > "$PACKAGE/.build/build.log" 2>&1; then
       tail -n 20 "$PACKAGE/.build/build.log" >&2
-      echo "❌ The tool didn't build. Its log: $WHERE/.build/build.log" >&2
-      exit 1
+      fail "The tool, $WHERE, didn't build. Its log: $PACKAGE/.build/build.log."
     fi
     # A source edited while it built makes a build of neither version, which nothing caches or runs
     if [ "$(sources)" != "$SOURCES" ]; then
-      echo "❌ The sources changed while the tool built, so the build is of neither version: run the command again, which builds them as they are now." >&2
-      exit 1
+      fail "The sources changed while the tool built, so the build is of neither version: run the command again, which builds them as they are now."
     fi
     # Built in this checkout's own .build, so builds stay incremental and two checkouts never build in one
     # folder, then copied in under another name and renamed, so a checkout running it never runs half a file.

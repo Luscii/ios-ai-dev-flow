@@ -80,9 +80,6 @@
         "command": "./Scripts/test.sh"
       }
     ],
-    "verify-ui": {
-      "skip": "The session verifies the UI through the validate-ui skill and keeps its captures with evidence.sh"
-    },
     "after-merge": "./Scripts/clean-derived.sh"
   },
   "ui": {

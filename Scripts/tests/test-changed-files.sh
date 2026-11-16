@@ -67,7 +67,7 @@ run_script() {
   local script="$1"
   shift
   : > "$TMP/calls.log"
-  PATH="$TMP/bin:$PATH" PROJECT_ROOT="$REPO" "$SCRIPTS/$script" "$@" 2>&1
+  PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="$REPO" "$SCRIPTS/$script" "$@" 2>&1
 }
 
 # expect_calls <name> <expected calls.log, lines joined by spaces> <script> [args...]

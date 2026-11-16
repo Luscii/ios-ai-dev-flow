@@ -62,7 +62,7 @@ extension TaskState {
       let next: String? =
         switch event["event"].string ?? "" {
         case "start":
-          "S1"
+          stages.first?["id"].string
 
         case "stage":
           switch event["status"].string {
@@ -126,7 +126,8 @@ extension TaskState {
     }
     return Timings(
       spent: spent, visits: visits, total: end - first,
-      waiting: (spent["blocked"] ?? 0) + (spent["waiting"] ?? 0) + (spent["S9"] ?? 0) + (spent["S10"] ?? 0),
+      waiting: (spent["blocked"] ?? 0) + (spent["waiting"] ?? 0)
+        + stages.filter { $0["owner"] == "developer" }.compactMap { spent[$0["id"].string ?? ""] }.reduce(0, +),
       reviewRuns: reviewRuns, reviewTime: reviewTime, checkRuns: checks.count, checkTime: checks.reduce(0, +),
     )
   }

@@ -16,9 +16,18 @@ failures=0
 # fails stops the suite here
 DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 export DEV_FLOW_TOOL
-# Stand-ins for the reviewers' CLIs, which a start checks this computer can run
+# Stand-ins for the reviewers' CLIs, which a start checks this computer can run. Codex answers a review with a
+# design review's question for the developer, in the result file the review gives it
 mkdir -p "$TMP/agents"
-printf '#!/bin/bash\n[[ " $* " == *" mcp list "* ]] && echo "[]"\nexit 0\n' > "$TMP/agents/codex"
+cat > "$TMP/agents/codex" <<EOF
+#!/bin/bash
+[[ " \$* " == *" mcp list "* ]] && echo "[]" && exit 0
+while [ "\$#" -gt 0 ]; do
+  [ "\$1" = "-o" ] && answer_file="\$2"
+  shift
+done
+echo '{"summary": "The design", "findings": [], "earlier": [], "questions": ["Which splits show?"]}' > "\$answer_file"
+EOF
 printf '#!/bin/bash\n' > "$TMP/agents/claude"
 chmod +x "$TMP/agents/codex" "$TMP/agents/claude"
 export PATH="$TMP/agents:$PATH"
@@ -49,6 +58,7 @@ cp -R "$MAIN/Scripts" "$LINKED/"
 mkdir -p "$LINKED/.dev"
 TASK="$LINKED/.dev/tasks/chore-race.json"
 printf '# Chore\n\nThe race screen idles.\n' > "$TMP/chore.md"
+printf '# Design\n\nA store for the splits.\n' > "$TMP/design.md"
 
 pass() {
   echo "ok:   $1"
@@ -111,12 +121,11 @@ idles() {
   state "[.steps[] | select(.name == \"idle\" and .status == \"$1\")] | length"
 }
 
-# stop [<variable>=<value>...]: flow.sh's stop for the developer, at a blocked S4, which records no wait, with those
-# variables
+# stop [<variable>=<value>...]: flow.sh's stop for the developer at S3, which the design review's question blocks, as
+# review.sh records it, so the stop records no wait, with those variables
 stop() {
-  task classify routine --reason "A fix on an established pattern" > /dev/null
-  task stage S4 active > /dev/null
-  task stage S4 blocked --reason "The developer chooses the splits" > /dev/null
+  task classify design --reason "A new store for the splits" > /dev/null
+  task design "$TMP/design.md" > /dev/null
   output="$(cd "$LINKED" && env "$@" ./Scripts/flow.sh 2>&1)"
   status=$?
 }
@@ -131,15 +140,12 @@ output="$(task wait end)"
 status=$?
 expect "Nor does the wait's end" test "$status" -eq 0 -a "$(ran)" = "0"
 
-# flow.sh's stop for the developer, at a blocked stage, which records no wait
-task classify routine --reason "A fix on an established pattern" > /dev/null
-task stage S4 active > /dev/null
-task stage S4 blocked --reason "The developer chooses the splits" > /dev/null
-output="$(cd "$LINKED" && ./Scripts/flow.sh 2>&1)"
-status=$?
-expect "flow.sh's stop for the developer runs the step, at a blocked stage too" test "$status" -eq 2 \
-  -a "$(ran)" = "1" -a "$(state '.waiting')" = "null" \
-  -a "$(state '.steps[-1] | "\(.name) \(.stage) \(.status)"')" = "idle S4 passed"
+# flow.sh's stop for the developer, at a stage a review's questions block, which records no wait
+stop
+expect "flow.sh's stop for the developer runs the step, at a stage a review's questions block too" \
+  test "$status" -eq 2 -a "$(ran)" = "1" -a "$(state '.waiting')" = "null" \
+  -a "$(state '.stages[2] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Which splits show?" \
+  -a "$(state '.steps[-1] | "\(.name) \(.stage) \(.status)"')" = "idle S3 passed"
 output="$(cd "$LINKED" && ./Scripts/flow.sh 2>&1)"
 status=$?
 expect "Run again at the same stop, it runs the step again" test "$status" -eq 2 -a "$(ran)" = "2"
@@ -151,6 +157,16 @@ expect "What another command records while the step runs stays, beside the step'
   -a "$(state '.waiting.reason')" = "Asked while idle ran" -a "$(idles passed)" = "3"
 task wait end > /dev/null
 echo "echo ran >> \"$TMP/idle.log\"" > "$TMP/idle"
+
+# flow.sh's stop on another effort than the task saved is a stop for the developer like the others: its wait, and
+# the step
+begin
+task classify routine --reason "A fix on an established pattern" > /dev/null
+output="$(cd "$LINKED" && env -u CLAUDE_EFFORT ./Scripts/flow.sh --effort max 2>&1)"
+status=$?
+expect "flow.sh's stop on another effort than the task saved runs the step too, beside its wait" test "$status" -eq 2 \
+  -a "$(ran)" = "1" -a "$(idles passed)" = "1" -a -n "$(grep -F "This session works at max, but the task saved high" <<< "$output")" \
+  -a "$(state '.waiting.reason | startswith("This session works at max, but the task saved high")')" = "true"
 
 # The candidate
 begin

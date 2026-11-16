@@ -73,7 +73,7 @@ The viewed ticks still follow the built-in rules. A project whose command counts
 
 ### `pr.draft`
 
-`publish.sh` opens a new PR as a draft. Only the developer marks it ready, and an update never changes that.
+`publish.sh` opens a new PR as a draft. Only the developer marks it ready, and an update never changes that: `publish.sh` marks ready none of the PRs it updates, as it does without the option. A return, `task.sh back`, still marks the PR a draft, as upstream's does, so a PR the developer had marked ready can't merge at the candidate the task went back from. They mark it ready again once the next candidate is published, as the developer decided on 2026-11-16.
 
 ### `pr.title`
 
@@ -89,7 +89,7 @@ With `"local"`, the PR's body carries no local review report, and neither of its
 
 - **On the PR**, `publish.sh` writes two sections of its own after the body's, each only when it has something to show:
   - `## Screenshots`: the captures chosen with `--screenshot`.
-  - `## Follow-ups`: each finding that was neither fixed nor decided, with its place, what was found and its remedy. It names no reviewer, model, severity or finding number.
+  - `## Follow-ups`: each finding of the code review and of the design review that was neither fixed nor decided, with its place, what was found and its remedy. It names no reviewer, model, severity or finding number.
 - **A PR template can't use those two headings**, since an update replaces what's under them.
 - **For the developer's review**, the full report is in `.dev/review/<PR>/report.md` in the worktree. If it can't be written, `publish.sh` says so, and running it again writes it.
 - **After the merge**, `merged.sh` puts the full report in the ticket's note, quoted under the merge's comment. It builds it from the task's record, so the note has it even when the file is missing.
@@ -105,7 +105,7 @@ The agents' hook, for both families, also denies:
 - `gh pr ready`, `gh pr comment`, `gh pr review` in any form, and `gh issue comment`.
 - Any `gh api` call but a plain read: one with a method, a field or an input option, and every GraphQL call, reads included.
 
-An agent reads a PR with `gh pr view` and plain `gh api` GETs. The option is the main checkout's: a worktree whose own config leaves it out or turns it off doesn't loosen it. A step `approved.sh` runs on the developer's yes, such as a change of the repository's settings, is theirs rather than an agent's trace: the hook reads an `approved.sh` call only up to the script, as upstream's does, and `approved.sh` runs no comment, review or ready mark.
+An agent reads a PR with `gh pr view` and plain `gh api` GETs. The option is the main checkout's: a worktree whose own config leaves it out or turns it off doesn't loosen it. A step `approved.sh` runs on the developer's yes, such as a change of the repository's settings, is theirs rather than an agent's trace: the hook reads an `approved.sh` call only up to the script, as upstream's does, and `approved.sh` runs no comment, review or ready mark. The flow's own marks aren't an agent's either: a return marks the PR a draft, and `publish.sh` marks it ready on an update unless `pr.draft` is set.
 
 ## Running as a private layer
 
@@ -141,12 +141,12 @@ The target's products name the same package: `.product(name: "DevFlow", package:
 
 ### `install.private`
 
-Install writes and removes no file git tracks, and keeps what it writes out of `git status`. The option is the main checkout's: every worktree of the clone is private when its config says so, even one whose own copy of the config is missing or edited.
+Install writes and removes no file git tracks, and keeps what it writes out of `git status`. The option is the main checkout's: every worktree of the clone is private when its config says so, even one whose own copy of the config is edited. One whose copy is missing is refused, as upstream refuses any checkout with no config, until `sync-worktrees.sh` brings it.
 
 - **No PR template** is written. `publish.sh` checks the body against the team's, or the framework's when the team has none.
-- **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, and the command is `./Scripts/dev build`. The commands table in the flow's rules names it that way. A team's own `Scripts/pr-size.sh` makes the size check `./Scripts/dev pr-size` too: the check's message names it so, and `approved.sh` runs a size past the limit by that call, refusing the team's script, which records no approval.
+- **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, even one that is a shim it tracked, and the command is `./Scripts/dev build`. The commands table in the flow's rules names it that way. A team's own `Scripts/pr-size.sh` makes the size check `./Scripts/dev pr-size` too: the check's message names it so, and `approved.sh` runs a size past the limit by that call, refusing the team's script, which records no approval.
 - **`flow.sh` and `task.sh` are never left out**, since the agents' hook reads a task's start by those names. A tracked file at either path stops install.
-- **Any other tracked file where install writes or removes stops it** before anything is written, naming each: the bootstrap, a hook, a link, a file it merges the flow's entries into, a link or a chain hook it would remove, and anything under `Scripts/Tool`.
+- **Any other tracked file where install writes or removes stops it** before anything is written, naming each: the bootstrap, a hook, a link, a file it merges the flow's entries into, a link, a chain hook or a shim of a command the tool no longer has, which it would remove, and anything under `Scripts/Tool`.
 - **A link among a destination's folders is followed.** When a tracked `.codex` links to `config/codex`, install's block would land in `config/codex/config.toml`, so a tracked file there stops install too. A link that leads out of the checkout isn't checked, since no file there is the repository's.
 - **The flow's rules go in `AGENTS.local.md`**, not `AGENTS.md`. The team's `AGENTS.md` points at it, or the project's agents read it some other way.
 - **The repository's GitHub settings are the team's.** `doctor.sh` checks none of them, and `merged.sh` records a PR merged by any method without a warning.
@@ -163,6 +163,7 @@ Install sets `core.hooksPath` to `Scripts/hooks`, which stops a team's own hooks
 - The project's hook runs next, with the same arguments, and `pre-push` with the same input. Its exit status is the hook's.
 - A hook only the project has, such as `post-checkout` or `post-merge`, is passed through.
 - The folder is a plain path from the root, such as `hooks`, of letters, digits, `.`, `_`, `-` and `/`, and not `Scripts/hooks`.
+- A `core.hooksPath` that names the folder, as a team's own setup leaves it, doesn't stop install, as one that names any other folder does: install sets it to `Scripts/hooks`, whose chain hooks go on running the folder's.
 - A hook the project adds later is reported by `doctor.sh` until install runs. A chain hook the config no longer asks for, after the folder changes or the option goes, is removed by install.
 
 The option works with or without `install.private`.
@@ -199,7 +200,7 @@ A sync goes through the flow like a ticket, with these steps in order:
 6. **Design it (S2–S3)**: the design is the merge's conflict resolutions, and the architecture review checks them.
 7. **Commit the merge (S4)**: `git commit` makes the merge commit, with the fork's `main` and the release as its parents. A test for a resolution goes in the same commit or after it.
 8. **Have the developer approve the size** before the candidate. A sync counts upstream's added lines, so it nearly always passes the limit, and only the developer approves that: ask them for a count, and on their yes run `./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>` in the worktree, which records their approval on the task up to that count.
-9. **Record the candidate** with `task.sh candidate --no-ui --reason <why> --no-changelog-reason <why>`, since the fork makes no releases and keeps no `Changes/` file. When the release changed the flow page, it also takes `--no-ui-reason <what the page shows that changed>`.
+9. **Record the candidate** with `task.sh candidate --no-ui --reason <why> --no-changelog-reason <why>`, since the fork makes no releases and keeps no `Changes/` file.
 10. **Publish, and merge as a merge commit**: the PR's body says so, and the developer picks "Create a merge commit" on GitHub. A squash would leave the fork's `main` without upstream's commits, so the next sync would have no common history to merge from, and every file both sides changed would conflict again. So in the fork's own checkout, `doctor.sh` expects GitHub to allow merge commits, and names them when it doesn't, with the command that allows them. The other settings it checks are upstream's.
 11. **Review the run and record the merge**, as for any PR: the `run-review` skill, then `./Scripts/merged.sh`. In the framework's own checkout, S10 tags the merge commit with the first version `CHANGELOG.md` names. A sync's merge instead brings in upstream's released commits, whose tags the clone fetched at step 1:
     - `merged.sh` pushes each of them that `origin` lacks, unchanged, and tags the merge with none, so a tag names the same commit in both repositories. A tag `origin` has already, such as one pushed by hand, is left as it is.

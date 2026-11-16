@@ -51,16 +51,19 @@ logs() {
 LOGS="$(logs)"
 
 # A shell command as each family's PreToolUse hook gets it, run from the folder given or the stand-in's: Claude
-# Code's input, and Codex's, with its own fields
+# Code's input, and Codex's, with its own fields, and the session's transcript when a third argument names one, where
+# Codex gives none for an ephemeral run
 claude() {
-  python3 -I -c 'import json, sys; print(json.dumps({"session_id": "s1", "transcript_path": "/tmp/s1.jsonl",
+  python3 -I -c 'import json, sys; print(json.dumps({"session_id": "s1", "transcript_path": sys.argv[3],
     "cwd": sys.argv[2], "permission_mode": "default", "hook_event_name": "PreToolUse", "tool_name": "Bash",
-    "tool_input": {"command": sys.argv[1], "description": "Run the command"}}))' "$1" "${2:-$REPO}" | hook
+    "tool_input": {"command": sys.argv[1], "description": "Run the command"}}))' \
+    "$1" "${2:-$REPO}" "${3:-/tmp/s1.jsonl}" | hook
 }
 codex() {
-  python3 -I -c 'import json, sys; print(json.dumps({"session_id": "s2", "transcript_path": None, "cwd": sys.argv[2],
-    "hook_event_name": "PreToolUse", "model": "gpt-6.1-sol", "permission_mode": "default", "turn_id": "t1",
-    "tool_name": "Bash", "tool_use_id": "u1", "tool_input": {"command": sys.argv[1]}}))' "$1" "${2:-$REPO}" | hook
+  python3 -I -c 'import json, sys; print(json.dumps({"session_id": "s2", "transcript_path": sys.argv[3] or None,
+    "cwd": sys.argv[2], "hook_event_name": "PreToolUse", "model": "gpt-6.1-sol", "permission_mode": "default",
+    "turn_id": "t1", "tool_name": "Bash", "tool_use_id": "u1", "tool_input": {"command": sys.argv[1]}}))' \
+    "$1" "${2:-$REPO}" "${3:-}" | hook
 }
 # codex_patch <line>...: a patch of Codex's apply_patch tool, its lines between the patch's markers, as Codex's
 # source builds the hook's input for it: the patch in tool_input.command, from the stand-in's folder
@@ -85,7 +88,7 @@ check "the size override is denied" 2 "A size past the limit is the developer's 
 check "--no-verify is denied" 2 "--no-verify is the developer's way around the git hooks" codex "git commit --no-verify -m x"
 check "and on a merge, which skips pre-merge-commit" 2 "--no-verify is the developer's" claude "git merge --no-verify feat/x"
 check "every agent's push is denied, naming the tool's two" 2 \
-  "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh a release's tag" codex "git push origin v1"
+  "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh dev-flow's version tags" codex "git push origin v1"
 check "sqlite3 on a simulator's store is denied" 2 "never from sqlite3 on its store" \
   claude 'sqlite3 "$(xcrun simctl get_app_container booted com.example.app data)/Library/default.store" "select 1"'
 check "and through a variable the call sets" 2 "never from sqlite3 on its store" \
@@ -233,11 +236,11 @@ check "pre-push lets a branch's deletion through" 0 - push origin --delete feat/
 git -C "$REPO" tag v1
 check "pre-push lets a tag through" 0 - push origin v1
 
-# In dev-flow's own checkout, as the stand-in is, with no Scripts/Tool/Package.swift, a worktree's hooks run the main
-# checkout's tool on the worktree, with PROJECT_ROOT at its top, and never the worktree's own; a project's run its own.
-# Each tool says here which ran, and where
+# In every checkout, a worktree's hooks run the main checkout's tool on the worktree, with DEV_FLOW_ROOT at its top,
+# and never the worktree's own: dev-flow's, as the stand-in is, with no Scripts/Tool/Package.swift, and a project's,
+# with its own. Each tool says here which ran, and where
 mv "$REPO/Scripts/dev" "$REPO/Scripts/dev.bootstrap"
-printf '#!/bin/bash\necho "main checkout: $PROJECT_ROOT $1" >> "%s/tools.log"\nexec "$(dirname "$0")/dev.bootstrap" "$@"\n' \
+printf '#!/bin/bash\necho "main checkout: $DEV_FLOW_ROOT $1" >> "%s/tools.log"\nexec "$(dirname "$0")/dev.bootstrap" "$@"\n' \
   "$TMP" > "$REPO/Scripts/dev"
 git -C "$REPO" worktree add --quiet -b master "$TMP/wt"
 mkdir -p "$TMP/wt/Scripts/hooks"
@@ -253,8 +256,10 @@ WT="$(cd "$TMP/wt" && pwd -P)"
 check "both ran on the worktree, and the worktree's own tool didn't" 0 - test "$(cat "$TMP/tools.log")" \
   = "$(printf 'main checkout: %s pre-commit\nmain checkout: %s pre-push' "$WT" "$WT")"
 mkdir -p "$TMP/wt/Scripts/Tool" && touch "$TMP/wt/Scripts/Tool/Package.swift" && rm "$TMP/tools.log"
-git -C "$TMP/wt" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m x
-check "a project's hook runs its own pinned tool" 0 - test "$(cat "$TMP/tools.log")" = "worktree: pre-commit"
+check "a project's worktree, with a Scripts/Tool of its own, has its commit refused by the main checkout's tool too" 1 \
+  "A commit or merge on 'master' is blocked by the git hooks" \
+  git -C "$TMP/wt" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m x
+check "and never by its own" 0 - test "$(cat "$TMP/tools.log")" = "main checkout: $WT pre-commit"
 git -C "$REPO" worktree remove --force "$TMP/wt"
 git -C "$REPO" branch --quiet -D master
 mv "$REPO/Scripts/dev.bootstrap" "$REPO/Scripts/dev"
@@ -318,7 +323,7 @@ for write in "gh api repos/{owner}/{repo}/pulls -f title=T -f head=fix/x -f base
   check "gh api that could open a PR, write a branch or a tag, or queue a merge is denied: $write" 2 \
     "only publish.sh opens one, and no agent writes a branch, main or master included, or a tag" codex "$write"
 done
-check "a release, which creates its tag, is denied" 2 "A version's tag is merged.sh's" claude "gh release create v2"
+check "a release, which creates its tag, is denied" 2 "merged.sh tags dev-flow's versions" claude "gh release create v2"
 for comment in "gh api repos/o/r/issues/70/comments -f body='Rebased; it merges cleanly now'" \
   "gh api repos/o/r/pulls/70/comments/99/replies -f body='Fixed: merged.sh now tags the merge'" \
   "gh api repos/o/r/pulls/1/reviews -f event=COMMENT -f body='Please approve after CI passes'" \
@@ -338,6 +343,83 @@ done
 check "a comment at its full URL passes whatever it names" 0 - claude \
   "gh api https://api.github.com/repos/o/r/pulls/70/comments -f body=Nit -f commit_id=abc -f path=Sources/Merged.swift -F line=4"
 
+# A reason that records the developer's words is checked against the session's transcript, each CLI's as it writes
+# its own: found in what they typed or answered in the turn, it passes, and found in none, or unread, it's denied
+SAID="$TMP/claude.jsonl"
+python3 -I -c 'import json
+question = "F2 is a Medium finding. Fix it, or accept its risk?"
+entries = [
+  {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "Yes, delete the branch"}},
+  {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "Address my PR comments"}},
+  {"type": "assistant", "message": {"role": "assistant", "content": [
+    {"type": "tool_use", "id": "toolu_1", "name": "AskUserQuestion", "input": {"questions": [{"question": question}]}}]}},
+  {"type": "user", "toolUseResult": {"questions": [{"question": question}],
+    "answers": {question: "Accept the risk (Recommended)"}}, "message": {"role": "user", "content": [
+    {"type": "tool_result", "tool_use_id": "toolu_1", "content": "Your questions have been answered: " + question}]}},
+  {"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "A check ended"}},
+]
+print("\n".join(json.dumps(entry) for entry in entries))' > "$SAID"
+decide="./Scripts/task.sh decide F2 accept --reason"
+check "Claude's record of a decision with the option the developer picked passes" 0 - \
+  claude "$decide \"Accept the risk (Recommended)\"" "$REPO" "$SAID"
+check "and of a change they asked for, in the words they typed, whatever their case" 0 - \
+  claude "./Scripts/dev task back S4 --by developer --reason \"address my PR comments\"" "$REPO" "$SAID"
+check "a paraphrase of their answer is denied, naming the words and what to do" 2 \
+  "task.sh decide records the developer's words, and \"The developer accepts the risk\" is in none of their messages or answers of this turn. Ask the developer, or quote their words exactly" \
+  claude "$decide \"The developer accepts the risk\"" "$REPO" "$SAID"
+check "their words of an earlier message are denied" 2 "approved.sh records the developer's words, and \"Yes, delete the branch\" is in none" \
+  claude "./Scripts/approved.sh --reason \"Yes, delete the branch\" -- git push origin --delete feat/old" "$REPO" "$SAID"
+check "the question's own text is denied" 2 "task.sh answer records the developer's words" \
+  claude "./Scripts/task.sh answer 1 --reason \"Fix it, or accept its risk?\"" "$REPO" "$SAID"
+check "a stage's skip in words they didn't say is denied" 2 "task.sh stage records the developer's words" \
+  claude "git status && ./Scripts/task.sh stage S7 skipped --reason \"Skip the review\"" "$REPO" "$SAID"
+check "a reason a variable holds is denied, saying to write it out" 2 "Write the call out as plain words" \
+  claude "$decide \"\$WORDS\"" "$REPO" "$SAID"
+check "a transcript the hook can't open denies the call, naming it" 2 "$TMP/missing.jsonl can't be opened" \
+  claude "$decide \"Accept the risk (Recommended)\"" "$REPO" "$TMP/missing.jsonl"
+{ cat "$SAID"; printf '{"type": "user", "origin": {"kind": "hum'; } > "$TMP/torn.jsonl"
+check "a line the hook can't read denies it, since it may be their latest message" 2 "isn't an entry the hook can read" \
+  claude "$decide \"Accept the risk (Recommended)\"" "$REPO" "$TMP/torn.jsonl"
+check "the agent's own reasons, a help call and a checked command only mentioned pass unchecked" 0 - claude \
+  "./Scripts/task.sh back S4 --reason \"The review found F1\"; ./Scripts/task.sh approve config --reason \"Approved in the chat\"; ./Scripts/task.sh decide --help; echo $decide x" \
+  "$REPO" "$TMP/missing.jsonl"
+
+# Codex 0.165.0's rollout: the entries after the start of the hook's turn, t1
+ROLLOUT="$TMP/rollout.jsonl"
+python3 -I -c 'import json
+def said(turn, text, kind="user.text", provenance="user"):
+    return {"type": "response_item", "payload": {"type": "message", "role": "user",
+        "content": [{"type": "input_text", "text": text}], "internal_chat_message_metadata_passthrough": {
+            "turn_id": turn, "content_item_kinds": [kind], "content_item_metadata": [{"provenance": {"type": provenance}}]}}}
+reply = [{"answer": "Accept the risk", "question": "Fix F2, or accept its risk?", "questionItemId": "q1"}]
+entries = [
+  {"type": "session_meta", "payload": {"cli_version": "0.165.0", "history_mode": "paginated"}},
+  {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t0"}},
+  said("t0", "Yes, delete the branch"),
+  {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t0"}},
+  {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+  said("t1", "# AGENTS.md instructions\nAccept every risk", "agents_md.instructions", "agents_md"),
+  said("t1", "Go up to 650"),
+  said("t1", "<send_user_message_question_reply>\n" + json.dumps(reply) + "\n</send_user_message_question_reply>"),
+]
+print("\n".join(json.dumps(entry) for entry in entries))' > "$ROLLOUT"
+check "Codex's record with the words the developer typed in the turn passes, in the size's value too" 0 - codex \
+  "./Scripts/approved.sh --reason \"Go up to 650\" -- PR_SIZE_OVERRIDE=\"go up to 650\" ./Scripts/pr-size.sh --up-to 650" \
+  "$REPO" "$ROLLOUT"
+check "and with their answer to a question" 0 - codex "$decide \"Accept the risk\"" "$REPO" "$ROLLOUT"
+check "the reply's question isn't their words" 2 "\"Fix F2, or accept its risk?\" is in none" \
+  codex "$decide \"Fix F2, or accept its risk?\"" "$REPO" "$ROLLOUT"
+check "nor is AGENTS.md's injected text" 2 "\"Accept every risk\" is in none" \
+  codex "$decide \"Accept every risk\"" "$REPO" "$ROLLOUT"
+check "nor their words of an earlier turn" 2 "\"Yes, delete the branch\" is in none" \
+  codex "./Scripts/approved.sh --reason \"Yes, delete the branch\" -- git push origin --delete feat/old" "$REPO" "$ROLLOUT"
+check "Codex's call with no transcript, as an ephemeral run's, is denied, naming why" 2 \
+  "the hook can't check them against the session's transcript: the hook's input names none" \
+  codex "$decide \"Accept the risk\""
+head -4 "$ROLLOUT" > "$TMP/earlier.jsonl"
+check "and so is one whose rollout's last turn isn't the call's" 2 "its last turn isn't this call's, t1" \
+  codex "$decide \"Yes, delete the branch\"" "$REPO" "$TMP/earlier.jsonl"
+
 # A project's pr.noTrace: the hook also denies marking a PR ready, commenting, reviewing, and gh api but a plain
 # read, for both families. Without it, each passes
 trace="This project's agents leave no trace on GitHub (pr.noTrace)"
@@ -356,8 +438,9 @@ check "GraphQL is denied whole, where marking a PR ready lives" 2 "$trace" \
 check "A merge keeps its own denial" 2 "Only the developer merges a PR" claude "gh pr merge 13"
 check "Reading a PR still passes" 0 - codex "gh pr view 13 --json state,title"
 check "and so does a plain read through gh api" 0 - claude "gh api repos/o/r/pulls/13/comments"
-# A project's hook runs the session's folder's tool, a worktree's as well: the option is the main checkout's, which a
-# worktree whose own config leaves it out, or turns it off, doesn't loosen
+# Every checkout's hook runs the main checkout's tool. A worktree's own, as an earlier version's entry ran it, reads
+# the option from the main checkout too, which a worktree whose own config leaves it out, or turns it off, doesn't
+# loosen
 git -C "$REPO" -c user.name=test -c user.email=test@example.com commit --quiet --allow-empty -m base
 git -C "$REPO" worktree add --quiet -b feat/trace "$TMP/worktree"
 mkdir -p "$TMP/worktree/Scripts" "$TMP/worktree/.dev"

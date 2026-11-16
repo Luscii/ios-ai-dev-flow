@@ -66,8 +66,8 @@ public enum Simulators {
   }
 
   /// check_simulator_exists: whether a simulator with the name is listed, with the iPhones listed when it isn't
-  public static func check(_ name: String, _ ctx: Context) -> Bool {
-    let listing = available(ctx)
+  public static func check(_ name: String, _ ctx: Context) throws -> Bool {
+    let listing = try available(ctx)
     guard named(name, in: listing) != nil else {
       Log.error("Simulator '\(name)' not found")
       Log.info("Available simulators:")
@@ -82,7 +82,7 @@ public enum Simulators {
   }
 
   public static func require(_ name: String, _ ctx: Context) throws {
-    if check(name, ctx) == false {
+    if try check(name, ctx) == false {
       throw Exit(1)
     }
   }
@@ -132,28 +132,22 @@ public enum Simulators {
   }
 
   /// The UDID of the simulator of that name while it's booted or booting, and nil otherwise
-  public static func running(_ name: String, _ ctx: Context) -> String? {
-    guard let found = named(name, in: available(ctx)),
-      found.line.contains("(Booted)") || found.line.contains("(Booting)")
-    else {
-      return nil
-    }
-
-    return found.udid
+  public static func running(_ name: String, _ ctx: Context) throws -> String? {
+    try running(name, in: available(ctx))
   }
 
   /// Whether an available simulator has exactly that name
-  public static func exists(_ name: String, _ ctx: Context) -> Bool {
-    named(name, in: available(ctx)) != nil
+  public static func exists(_ name: String, _ ctx: Context) throws -> Bool {
+    try named(name, in: available(ctx)) != nil
   }
 
   /// Creates a simulator with the base simulator's device type and runtime, and returns its UDID
-  public static func createLike(_ name: String, _ base: String, _ ctx: Context) -> String? {
-    guard let baseUDID = udid(of: base, ctx) else {
+  public static func createLike(_ name: String, _ base: String, _ ctx: Context) throws -> String? {
+    guard let baseUDID = try udid(of: base, ctx) else {
       return nil
     }
 
-    let json = ctx.capture(["xcrun", "simctl", "list", "devices", "--json"], errorOutput: .terminal).stdout
+    let json = try listing(["list", "devices", "--json"], ctx).stdout
     var found: (type: String, runtime: String)?
     if let data = json.data(using: .utf8), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let runtimes = root["devices"] as? [String: [[String: Any]]]
@@ -180,21 +174,21 @@ public enum Simulators {
   /// Otherwise the first iPhone of the newest iOS runtime that has one, by its device type, since a Mac's iPhones may
   /// all be named after projects, so the pipeline never depends on a booted simulator from an older runtime. With no
   /// iPhone on the Mac, the checkout's own, created as the newest runtime's newest iPhone
-  public static func resolveDefault(_ ctx: Context) -> String? {
+  public static func resolveDefault(_ ctx: Context) throws -> String? {
     let name = checkoutName(ctx)
-    if exists(name, ctx) {
+    if try exists(name, ctx) {
       Log.debug("Using preferred simulator: \(name)", to: .stderr)
       return name
     }
-    if name != ctx.project.name, exists(ctx.project.name, ctx) {
-      guard createLike(name, ctx.project.name, ctx) != nil else {
+    if name != ctx.project.name, try exists(ctx.project.name, ctx) {
+      guard try createLike(name, ctx.project.name, ctx) != nil else {
         return nil
       }
 
       return name
     }
-    guard let chosen = newestIPhone(ctx) else {
-      guard let (type, runtime) = newestType("iPhone", ctx) else {
+    guard let chosen = try newestIPhone(ctx) else {
+      guard let (type, runtime) = try newestType("iPhone", ctx) else {
         Log.error("No iPhone simulator, and no iOS runtime to create one from")
         Log.info("Install one in Xcode → Settings → Components")
         return nil
@@ -205,7 +199,7 @@ public enum Simulators {
 
     // A worktree gets one of its own, like it, so parallel tickets never install over each other
     if name != ctx.project.name {
-      return createLike(name, chosen, ctx) != nil ? name : nil
+      return try createLike(name, chosen, ctx) != nil ? name : nil
     }
 
     Log.debug("Using available simulator: \(chosen)", to: .stderr)
@@ -214,8 +208,8 @@ public enum Simulators {
 
   /// The simulator's UDID. simctl lists runtimes oldest to newest, so the last match is the newest runtime's
   /// when a name exists more than once.
-  public static func udid(of name: String, _ ctx: Context) -> String? {
-    if let found = named(name, in: available(ctx)) {
+  public static func udid(of name: String, _ ctx: Context) throws -> String? {
+    if let found = try named(name, in: available(ctx)) {
       return found.udid
     }
     Log.error("Could not resolve the UDID for simulator '\(name)'")
@@ -289,14 +283,14 @@ public enum Simulators {
     if let simulator, simulator.isEmpty == false {
       name = simulator
     } else {
-      guard let resolved = resolveDefault(ctx) else {
+      guard let resolved = try resolveDefault(ctx) else {
         throw Exit(1)
       }
 
       name = resolved
     }
     try require(name, ctx)
-    guard let udid = udid(of: name, ctx) else {
+    guard let udid = try udid(of: name, ctx) else {
       throw Exit(1)
     }
 
@@ -318,8 +312,9 @@ public enum Simulators {
     let locks = try simulators.map(\.udid).sorted().map { try Xcode.holdBootLock($0, ctx) }
     defer { locks.forEach { $0.release() } }
     let booted = try SimulatorSlots.boot(udids: simulators.map(\.udid), ctx)
-    // Some Xcode installs ship without the Simulator app; the simulator still runs without its window.
-    if ctx.run(["open", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
+    // Some Xcode installs ship without the Simulator app; the simulator still runs without its window. In the
+    // background, so it never takes the focus from what the developer is doing
+    if ctx.run(["open", "-g", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
       Log.info("Simulator app not found; the simulator runs without a window")
     }
     // The listing says Booted long before the system has started, and an app installed then is never registered for
@@ -357,18 +352,83 @@ public enum Simulators {
   }
 
   /// Whether the simulator with that UDID is booted or booting
-  static func isRunning(udid: String, _ ctx: Context) -> Bool {
-    available(ctx).contains { $0.contains("(\(udid)) (Booted)") || $0.contains("(\(udid)) (Booting)") }
+  static func isRunning(udid: String, _ ctx: Context) throws -> Bool {
+    try available(ctx).contains { $0.contains("(\(udid)) (Booted)") || $0.contains("(\(udid)) (Booting)") }
+  }
+
+  /// The UDID of the simulator of that name in the listing while it's booted or booting, and nil otherwise
+  static func running(_ name: String, in listing: [String]) -> String? {
+    guard let found = named(name, in: listing), found.line.contains("(Booted)") || found.line.contains("(Booting)")
+    else {
+      return nil
+    }
+
+    return found.udid
   }
 
   /// Shuts a running simulator down, and says whether it's shut down now. One another run shut down meanwhile
-  /// counts, since simctl fails the shutdown of a simulator already shut down
+  /// counts, since simctl fails the shutdown of a simulator already shut down, but only once a listing says so
   static func shutDown(udid: String, _ ctx: Context) -> Bool {
     let call = Shell.capture(
       ["xcrun", "simctl", "shutdown", udid], environment: ctx.environment, errorOutput: .discard,
       timeout: shutdownLimit(ctx),
     )
-    return call.output.succeeded || isRunning(udid: udid, ctx) == false
+    return call.output.succeeded || (try? isRunning(udid: udid, ctx)) == false
+  }
+
+  /// A simctl query, as `xcrun simctl list devices available`, read whole, within 30 seconds, which
+  /// DEV_FLOW_SIMCTL_TIMEOUT gives for the suites. One that fails or doesn't answer fails the script, naming it: it's
+  /// never read as an empty listing, which would make a second simulator of a name, or say none is booted
+  static func listing(_ arguments: [String], _ ctx: Context) throws -> Output {
+    let command = ["xcrun", "simctl"] + arguments
+    let limit = simctlLimit(30, ctx)
+    let call = Shell.capture(command, environment: ctx.environment, timeout: limit)
+    guard call.timedOut == false else {
+      throw Failure("\(command.joined(separator: " ")) didn't answer in \(Int(limit)) seconds")
+    }
+    guard call.output.succeeded else {
+      let error = call.output.stderr.split(separator: "\n").last.map(String.init) ?? "exit \(call.output.status)"
+      throw Failure("\(command.joined(separator: " ")) failed: \(error)")
+    }
+
+    return call.output
+  }
+
+  /// Runs a simctl call that changes a simulator, as `xcrun simctl install`, with its output on the terminal unless
+  /// given, never read through a pipe a helper could hold open, and its exit. One that doesn't answer in 5 minutes,
+  /// or DEV_FLOW_SIMCTL_TIMEOUT's seconds in the suites, is stopped, and fails the script, naming it
+  static func simctl(
+    _ arguments: [String], _ ctx: Context, output: FileHandle? = nil, errorOutput: FileHandle? = nil,
+  ) throws -> Int32 {
+    let command = ["xcrun", "simctl"] + arguments
+    let limit = simctlLimit(300, ctx)
+    let call = Shell.stream(
+      command, environment: ctx.environment, output: output, errorOutput: errorOutput, timeout: limit,
+    )
+    guard call.timedOut == false else {
+      throw Failure("\(command.joined(separator: " ")) didn't answer in \(Int(limit)) seconds")
+    }
+
+    return call.status
+  }
+
+  /// A simctl call's time limit, in seconds: the one given, or DEV_FLOW_SIMCTL_TIMEOUT's for the suites
+  static func simctlLimit(_ seconds: TimeInterval, _ ctx: Context) -> TimeInterval {
+    Double(ctx.environment["DEV_FLOW_SIMCTL_TIMEOUT"] ?? "") ?? seconds
+  }
+
+  /// Whether the app with that bundle identifier is installed on the booted simulator with that UDID, from
+  /// simctl listapps, a property list keyed by bundle identifier. A listing that fails or can't be read throws, since
+  /// it can't say the app is gone
+  static func installed(_ bundle: String, on udid: String, _ ctx: Context) throws -> Bool {
+    let apps = try listing(["listapps", udid], ctx).stdout
+    guard let plist = try? PropertyListSerialization.propertyList(from: Data(apps.utf8), format: nil),
+      let installed = plist as? [String: Any]
+    else {
+      throw Failure("Couldn't read the apps xcrun simctl listapps \(udid) lists")
+    }
+
+    return installed[bundle] != nil
   }
 
   /// The listing's line of the simulator with exactly that name, and its UDID: past its indent, the whole name
@@ -404,14 +464,14 @@ public enum Simulators {
   }
 
   /// The simulators simctl lists as available
-  static func available(_ ctx: Context) -> [String] {
-    ctx.capture(["xcrun", "simctl", "list", "devices", "available"], errorOutput: .discard).lines
+  static func available(_ ctx: Context) throws -> [String] {
+    try listing(["list", "devices", "available"], ctx).lines
   }
 
   /// The first available simulator whose device type is an iPhone, whatever its name, of the newest iOS runtime that
   /// has one
-  static func newestIPhone(_ ctx: Context) -> String? {
-    let json = ctx.capture(["xcrun", "simctl", "list", "devices", "available", "--json"], errorOutput: .discard).stdout
+  static func newestIPhone(_ ctx: Context) throws -> String? {
+    let json = try listing(["list", "devices", "available", "--json"], ctx).stdout
     guard let data = json.data(using: .utf8),
       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let runtimes = root["devices"] as? [String: [[String: Any]]]
@@ -432,8 +492,8 @@ public enum Simulators {
 
   /// The newest available iOS runtime with a device type of the kind, as "iPhone" or "iPad-Pro", and that runtime's
   /// newest one, the first it lists
-  static func newestType(_ kind: String, _ ctx: Context) -> (type: String, runtime: String)? {
-    let json = ctx.capture(["xcrun", "simctl", "list", "runtimes", "--json"], errorOutput: .terminal).stdout
+  static func newestType(_ kind: String, _ ctx: Context) throws -> (type: String, runtime: String)? {
+    let json = try listing(["list", "runtimes", "--json"], ctx).stdout
     guard let data = json.data(using: .utf8),
       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let runtimes = root["runtimes"] as? [[String: Any]]

@@ -124,7 +124,7 @@ public enum WorktreeCommand {
 
     // Its own config, pin and root: the scripts' bootstrap sets the root from the worktree's own Scripts folder
     let worktree = Context(root: path, scripts: "\(path)/Scripts", callerDirectory: path, environment: ctx.environment)
-      .with(["PROJECT_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
+      .with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
     // A private layer's worktree has no bootstrap or shim, which git doesn't track: it gets the main checkout's
     // bootstrap, which installs it on its own pin, the thin package its sync brings, and syncs by the main checkout's
     let layer = Setup.isPrivate(worktree)
@@ -137,7 +137,7 @@ public enum WorktreeCommand {
     // so a worktree with no config yet takes the main checkout's
     let sync =
       layer
-      ? "PROJECT_ROOT=\(Shell.quoted(path)) \(Shell.quoted("\(main)/Scripts/dev")) sync-worktrees \(Shell.quoted(path))"
+      ? "DEV_FLOW_ROOT=\(Shell.quoted(path)) \(Shell.quoted("\(main)/Scripts/dev")) sync-worktrees \(Shell.quoted(path))"
       : ["\(path)/Scripts/sync-worktrees.sh", path].map(Shell.quoted).joined(separator: " ")
     let left = { (steps: [String], first: Int) in ([sync] + steps)[first...].joined(separator: " && ") }
     // A sync that fails names the steps as they'll be once it has brought the scripts it copies
@@ -169,10 +169,10 @@ public enum WorktreeCommand {
   }
 
   /// The scripts that finish a worktree's setup once its files are synced, of those it has, each with the command
-  /// that runs it in the worktree and the one that runs it again from anywhere, by the worktree's path. The
-  /// framework's own repository has no thin package to install, and a private layer installs with the bootstrap, as
-  /// it has no shim. A worktree with no config yet, as a private layer's before its sync, reads the main checkout's,
-  /// and a script among the paths it's syncing is the main checkout's, which the sync copies
+  /// that runs it in the worktree and the one that runs it again from anywhere, by the worktree's path. A private
+  /// layer installs with the bootstrap, as it has no shim. A worktree with no config yet, as a private layer's before
+  /// its sync, reads the main checkout's, and a script among the paths it's syncing is the main checkout's, which the
+  /// sync copies
   static func setupSteps(_ ctx: Context, syncing: [String] = []) -> [(name: String, command: String, again: String)] {
     let main = { (try? mainCheckout(ctx)) ?? ctx.root }
     let shim = { (step: String) in
@@ -184,7 +184,7 @@ public enum WorktreeCommand {
     var steps: [(name: String, command: String, again: String)] = []
     if Setup.isPrivate(ctx) {
       steps.append(("install", "./Scripts/dev install", "\(script("dev")) install"))
-    } else if ctx.isFramework == false, shim("install") {
+    } else if shim("install") {
       steps.append(("install", "./Scripts/install.sh", script("install.sh")))
     }
     // worktree.generate, the project's own command, in place of generate.sh --auto, which runs in the worktree. Run

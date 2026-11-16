@@ -5,7 +5,8 @@ import TaskEngine
 /// whose CLI runs the session's shell, and, for a ticket, a reviewer this computer can run, a linked worktree whose
 /// branch is named `<type>/<kebab-slug>`, fresh from origin/main, with the files the config syncs, and Xcode's
 /// permission for the main checkout when the project's agents use Xcode's MCP server. `wt new` makes such a
-/// worktree. See "What the start refuses" in Docs/development-process.md.
+/// worktree. A release's runs in the main checkout, at origin/main. See "What the start refuses" in
+/// Docs/development-process.md.
 enum StartGates {
   // MARK: Internal
 
@@ -19,7 +20,7 @@ enum StartGates {
   ) {
     var problems = [familyProblem(model: model, config: config, ctx: ctx)]
     guard let branch else {
-      return (problems.compactMap(\.self), false)
+      return ((problems + [releaseProblem(ctx)]).compactMap(\.self), false)
     }
 
     // merged.sh records a merge in its worktree only, which it removes
@@ -153,6 +154,26 @@ enum StartGates {
     let setup = (sync + WorktreeCommand.setupSteps(ctx).map(\.command)).map { "\($0), " }.joined()
     return fresh
       + "A branch with commits of its own starts this way: git rebase origin/main, \(setup)git reset origin/main, which keeps the work uncommitted, the start again, and the work committed again at S4"
+  }
+
+  /// Why a release can't start here: it validates and ships origin/main's head, on a record the main checkout keeps
+  /// past every worktree, which merged.sh removes with its record
+  private static func releaseProblem(_ ctx: Context) -> String? {
+    if ctx.isLinkedWorktree {
+      return
+        "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task runs in the main checkout, at origin/main"
+    }
+    let fetch = ctx.gitOutput(["fetch", "--quiet", "origin", "main"])
+    guard fetch.succeeded else {
+      return
+        "Couldn't fetch origin/main, so the release's commit can't be checked: \(fetch.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    let head = ctx.headCommit ?? ""
+    let main = ctx.git(["rev-parse", "origin/main"]) ?? ""
+    return head == main
+      ? nil
+      : "HEAD is \(head.prefix(7)), not origin/main's head \(main.prefix(7)): a release validates and ships what origin/main holds, so bring the main checkout to it first, git merge --ff-only origin/main"
   }
 
   /// The files the config syncs that the main checkout has and this worktree doesn't

@@ -11,12 +11,15 @@ struct SetupTests {
     fixture.write("CHANGELOG.md", "# Changelog\n\n## 9.9.9\n")
     fixture.write("Skills/process/opening-pr/SKILL.md", "")
     fixture.write("Skills/apple/run-tests/SKILL.md", "")
-    // The templates install reads there, as this repository has them
+    // The templates install reads there, as this repository has them, the Apple set's for the sample app's config
     let repository = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-    for template in ["Templates/codex-config.toml", "Templates/AGENTS.md"] {
+    for template in [
+      "Templates/codex-config.toml", "Templates/AGENTS.md", "Templates/AGENTS-apple.md", "Templates/mcp-apple.json",
+      "Templates/codex-apple.toml", "Templates/pull_request_template.md",
+    ] {
       fixture.write(template, try String(contentsOf: repository.appendingPathComponent(template), encoding: .utf8))
     }
     // The commands install writes a shim for, which the tool registers as it starts. No other test reads them

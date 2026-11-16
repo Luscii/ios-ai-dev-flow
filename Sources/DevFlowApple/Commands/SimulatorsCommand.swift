@@ -35,12 +35,12 @@ public enum SimulatorsCommand {
 
     switch command {
     case "phone":
-      guard let name = Simulators.resolveDefault(ctx) else {
+      guard let name = try Simulators.resolveDefault(ctx) else {
         throw Exit(1)
       }
 
       if wantsUDID {
-        guard let udid = Simulators.udid(of: name, ctx) else {
+        guard let udid = try Simulators.udid(of: name, ctx) else {
           throw Exit(1)
         }
 
@@ -51,13 +51,13 @@ public enum SimulatorsCommand {
 
     case "watch",
       "boot" where boots == "--watch":
-      guard let phone = Simulators.resolveDefault(ctx) else {
+      guard let phone = try Simulators.resolveDefault(ctx) else {
         throw Exit(1)
       }
 
       let name = "\(phone) Watch"
-      if Simulators.exists(name, ctx) == false {
-        guard let (type, runtime) = watchDeviceType(ctx) else {
+      if try Simulators.exists(name, ctx) == false {
+        guard let (type, runtime) = try watchDeviceType(ctx) else {
           throw Failure(
             "No watchOS runtime with an Apple Watch Series simulator. Install one in Xcode → Settings → Components."
           )
@@ -66,12 +66,14 @@ public enum SimulatorsCommand {
           throw Exit(1)
         }
       }
-      guard let watchUDID = Simulators.udid(of: name, ctx), let phoneUDID = Simulators.udid(of: phone, ctx) else {
+      guard let watchUDID = try Simulators.udid(of: name, ctx), let phoneUDID = try Simulators.udid(of: phone, ctx)
+      else {
         throw Exit(1)
       }
 
-      // Paired once: simctl refuses to pair a watch twice
-      if isPaired(watch: watchUDID, phone: phoneUDID, ctx) == false {
+      // Paired once: simctl refuses to pair a watch twice. A Watch made before a listing failed is found and paired
+      // by the next run
+      if try isPaired(watch: watchUDID, phone: phoneUDID, ctx) == false {
         Log.step("Pairing \(name) with \(phone)...", to: .stderr)
         guard ctx.capture(["xcrun", "simctl", "pair", watchUDID, phoneUDID], errorOutput: .terminal).succeeded else {
           throw Exit(1)
@@ -85,7 +87,7 @@ public enum SimulatorsCommand {
 
     case "ipad":
       let name = try iPad(ctx)
-      guard let udid = Simulators.udid(of: name, ctx) else {
+      guard let udid = try Simulators.udid(of: name, ctx) else {
         throw Exit(1)
       }
 
@@ -93,7 +95,7 @@ public enum SimulatorsCommand {
 
     case "boot":
       guard let name = try boots == "--ipad" ? iPad(ctx) : Simulators.resolveDefault(ctx),
-        let udid = Simulators.udid(of: name, ctx)
+        let udid = try Simulators.udid(of: name, ctx)
       else {
         throw Exit(1)
       }
@@ -108,10 +110,12 @@ public enum SimulatorsCommand {
         )
       }
 
+      // One listing, before any is deleted, so one that fails changes nothing
+      let listing = try Simulators.available(ctx)
       var deleted = 0
-      for simulator in checkoutSimulators(ctx) where Simulators.exists(simulator, ctx) {
-        guard let udid = Simulators.udid(of: simulator, ctx) else {
-          throw Exit(1)
+      for simulator in checkoutSimulators(ctx) {
+        guard let udid = Simulators.named(simulator, in: listing)?.udid else {
+          continue
         }
 
         _ = ctx.capture(["xcrun", "simctl", "shutdown", udid], errorOutput: .discard)
@@ -127,11 +131,13 @@ public enum SimulatorsCommand {
       }
 
     case "shutdown":
-      // Each is tried, so one that stays booted doesn't keep the others up
+      // Each is tried, so one that stays booted doesn't keep the others up, from one listing, before any is shut
+      // down, so one that fails changes nothing
+      let listing = try Simulators.available(ctx)
       var left: [String] = []
       var stopped = 0
       for simulator in checkoutSimulators(ctx) {
-        guard let udid = Simulators.running(simulator, ctx) else {
+        guard let udid = Simulators.running(simulator, in: listing) else {
           continue
         }
 
@@ -186,13 +192,15 @@ public enum SimulatorsCommand {
     this checkout's simulators that are booted, its tests' and its Watch UI tests' too, and creates none: a
     project's idle step, which the flow runs once a task's candidate is recorded and at each stop of flow.sh
     for the developer, not at a wait recorded in the chat with task.sh wait start. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, and refuses
-    to run in the main checkout.
+    to run in the main checkout. Both read one listing first, and fail, changing nothing, when simctl can't list.
 
     wait exits once the Mac has a free slot of its limit on booted simulators: its memory in GB over 8, or
     DEV_FLOW_SIMULATORS=<n> in ~/.config/dev-flow/settings. Every booted or booting simulator counts,
     whoever booted it, the parallel testing clones and the previews' too. While none is free it shuts down
     a preview simulator no session has rendered changed code on for an hour, says once a minute which
-    simulators hold the slots, and after 30 minutes it fails. run.sh and test.sh wait this
+    simulators hold the slots, and after 30 minutes it fails. Inside an S5 check (DEV_FLOW_CHECK), whose
+    output only its log shows, a wait whose holders include this worktree's own fails at once instead, naming
+    them. One that passes after 10 minutes notes itself on the checkout's task. run.sh and test.sh wait this
     way themselves before they boot one. wait is for a project whose checks are its own scripts, put before
     them in a check step: it holds nothing, so a script that boots after it can meet a slot another took.
 
@@ -216,8 +224,8 @@ public enum SimulatorsCommand {
   /// created on first use as the newest iOS runtime's newest iPad Pro
   static func iPad(_ ctx: Context) throws -> String {
     let name = "\(Simulators.checkoutName(ctx)) iPad"
-    if Simulators.exists(name, ctx) == false {
-      guard let (type, runtime) = Simulators.newestType("iPad-Pro", ctx) else {
+    if try Simulators.exists(name, ctx) == false {
+      guard let (type, runtime) = try Simulators.newestType("iPad-Pro", ctx) else {
         throw Failure("No iOS runtime with an iPad Pro simulator. Install one in Xcode → Settings → Components.")
       }
       guard Simulators.create(name, type: type, runtime: runtime, ctx) != nil else {
@@ -235,8 +243,8 @@ public enum SimulatorsCommand {
   }
 
   /// The newest Apple Watch Series the newest watchOS runtime supports, and that runtime
-  static func watchDeviceType(_ ctx: Context) -> (type: String, runtime: String)? {
-    let json = ctx.capture(["xcrun", "simctl", "list", "runtimes", "--json"], errorOutput: .terminal).stdout
+  static func watchDeviceType(_ ctx: Context) throws -> (type: String, runtime: String)? {
+    let json = try Simulators.listing(["list", "runtimes", "--json"], ctx).stdout
     guard let data = json.data(using: .utf8),
       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let runtimes = root["runtimes"] as? [[String: Any]]
@@ -269,8 +277,8 @@ public enum SimulatorsCommand {
     identifier.split(separator: "-").compactMap { Int($0.replacing("mm", with: "")) }
   }
 
-  static func isPaired(watch: String, phone: String, _ ctx: Context) -> Bool {
-    let json = ctx.capture(["xcrun", "simctl", "list", "pairs", "--json"], errorOutput: .terminal).stdout
+  static func isPaired(watch: String, phone: String, _ ctx: Context) throws -> Bool {
+    let json = try Simulators.listing(["list", "pairs", "--json"], ctx).stdout
     guard let data = json.data(using: .utf8),
       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let pairs = root["pairs"] as? [String: [String: Any]]

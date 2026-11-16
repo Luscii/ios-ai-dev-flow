@@ -72,12 +72,14 @@ mkdir -p "$PROJECT/.claude"
 printf '{"permissions": {"deny": ["Edit(.env)"]}, "hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "./lint.sh"}]}]}}\n' \
   > "$PROJECT/.claude/settings.json"
 # What Claude's settings hold once install adds the guardrails' hook after the project's own, before each shell
-# command, Monitor command and file tool call
+# command, Monitor command and file tool call, on the main checkout's tool, and turns Claude's auto memory off
+GUARD='"$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev" pre-tool-use'
 cat > "$TMP/guarded.jq" <<'JQ'
 .permissions.deny == ["Edit(.env)"]
+  and .autoMemoryEnabled == false
   and (.hooks.PreToolUse | length) == 2
   and .hooks.PreToolUse[0].matcher == "Edit"
-  and .hooks.PreToolUse[1] == {matcher: "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit", hooks: [{type: "command", command: "\"$CLAUDE_PROJECT_DIR\"/Scripts/dev pre-tool-use", timeout: 600}]}
+  and .hooks.PreToolUse[1] == {matcher: "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit", hooks: [{type: "command", command: $guard, timeout: 600}]}
 JQ
 
 # dev <command>...: the project's bootstrap, on the stand-in framework as a path override
@@ -174,11 +176,11 @@ expect "The PR template is the version's, and both agents get Xcode's MCP server
   && [ "$(head -1 "$PROJECT/.codex/config.toml")" = "# <!-- dev-flow 1.2.0 -->" ] \
   && [ "$(tail -1 "$PROJECT/.codex/config.toml")" = "# <!-- /dev-flow -->" ] \
   && grep -qxF "[mcp_servers.xcode]" "$PROJECT/.codex/config.toml"'
-expect "Codex's config runs the guardrails before each shell command and patch" \
-  'grep -qF "command = '"'"'\"\$(git rev-parse --show-toplevel)/Scripts/dev\" pre-tool-use'"'"'" "$PROJECT/.codex/config.toml" \
+expect "Codex's config runs the guardrails before each shell command and patch, on the main checkout's tool" \
+  'grep -qF "command = '"'"'\"\$(git rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev\" pre-tool-use'"'"'" "$PROJECT/.codex/config.toml" \
   && grep -qxF '"'"'matcher = "^(Bash|apply_patch)$"'"'"' "$PROJECT/.codex/config.toml"'
-expect "Claude's settings run them too, before each shell command, Monitor command and file tool call, after the project's own settings and hooks" \
-  'grep -q ".claude/settings.json (the agents'"'"' guardrails)" <<< "$output" && jq -e -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null'
+expect "Claude's settings run them too, before each shell command, Monitor command and file tool call, after the project's own settings and hooks, with auto memory off" \
+  'grep -q ".claude/settings.json (the agents'"'"' guardrails, and Claude'"'"'s auto memory off)" <<< "$output" && jq -e --arg guard "$GUARD" -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null'
 expect "AGENTS.md keeps the project's lines and gets the version's block with the commands table" \
   '[ "$(head -3 "$PROJECT/AGENTS.md")" = "$(printf "# App\n\nKeep this line, the project'"'"'s own.")" ] \
   && [ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$PROJECT/AGENTS.md")" = 1 ] \
@@ -320,7 +322,7 @@ jq 'del(.hooks.PreToolUse[1])' "$PROJECT/.claude/settings.json" > "$TMP/settings
   && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
 output="$(dev doctor)"
 status=$?
-missing=".claude/settings.json doesn't run the flow's guardrails before each shell command, Monitor command and file tool call (dev pre-tool-use): run ./Scripts/dev install"
+missing=".claude/settings.json doesn't run the main checkout's guardrails before each shell command, Monitor command and file tool call (dev pre-tool-use): run ./Scripts/dev install"
 expect "doctor names Claude's settings without the guardrails' hook, which install fixes" \
   '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output" && grep -qF "1 problem(s), which ./Scripts/dev install fixes" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .claude/settings.json
@@ -333,7 +335,7 @@ expect "and the guard's command under a matcher that doesn't cover the guarded t
 output="$(dev install)"
 status=$?
 expect "install moves the hook to its own entry, in place of that one" '[ "$status" -eq 0 ] \
-  && jq -e -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null'
+  && jq -e --arg guard "$GUARD" -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null'
 git -C "$PROJECT" checkout --quiet .claude/settings.json
 jq '.hooks.PreToolUse[1].matcher = "Bash"' "$PROJECT/.claude/settings.json" > "$TMP/settings.json" \
   && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
@@ -343,7 +345,7 @@ expect "A 2.2.0 entry under Bash is named by doctor" '[ "$status" -eq 1 ] && gre
 output="$(dev install)"
 status=$?
 expect "and gives way to the guarded tools' entry, so the hook runs once a call" '[ "$status" -eq 0 ] \
-  && jq -e -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null \
+  && jq -e --arg guard "$GUARD" -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null \
   && [ "$(jq "[.hooks.PreToolUse[].hooks[] | select(.command | endswith(\"pre-tool-use\"))] | length" "$PROJECT/.claude/settings.json")" = 1 ]'
 git -C "$PROJECT" checkout --quiet .claude/settings.json
 
@@ -382,10 +384,144 @@ git -C "$PROJECT" checkout --quiet .
 rm "$PROJECT/.claude/settings.json"
 output="$(dev install)"
 status=$?
-expect "install writes Claude's settings with only the hook when the project has none" '[ "$status" -eq 0 ] \
-  && grep -q ".claude/settings.json (the agents'"'"' guardrails)" <<< "$output" \
-  && jq -e "keys == [\"hooks\"] and (.hooks.PreToolUse | length) == 1" "$PROJECT/.claude/settings.json" > /dev/null'
+expect "install writes Claude's settings with only the hook and auto memory off when the project has none" '[ "$status" -eq 0 ] \
+  && grep -q ".claude/settings.json (the agents'"'"' guardrails, and Claude'"'"'s auto memory off)" <<< "$output" \
+  && jq -e "keys == [\"autoMemoryEnabled\", \"hooks\"] and (.hooks.PreToolUse | length) == 1" "$PROJECT/.claude/settings.json" > /dev/null'
 git -C "$PROJECT" checkout --quiet .
+
+# An earlier version's guard, 4.0.1's of the worktree's own tool, and one whose timeout is under 600 seconds: doctor
+# names each, and install puts the main checkout's in its place, so the hook runs once a call
+jq '.hooks.PreToolUse[1].hooks[0].command = "\"$CLAUDE_PROJECT_DIR\"/Scripts/dev pre-tool-use"' \
+  "$PROJECT/.claude/settings.json" > "$TMP/settings.json" && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor names a guard that runs the worktree's own tool, which install fixes" \
+  '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output" && grep -qF "1 problem(s), which ./Scripts/dev install fixes" <<< "$output"'
+output="$(dev install)"
+status=$?
+expect "and install replaces it with the main checkout's" '[ "$status" -eq 0 ] \
+  && jq -e --arg guard "$GUARD" -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null'
+jq '.hooks.PreToolUse[1].hooks[0].timeout = 30' "$PROJECT/.claude/settings.json" > "$TMP/settings.json" \
+  && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor names a guard whose timeout is under 600 seconds" '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .claude/settings.json
+# Claude's auto memory on: doctor names it, and install turns it off, keeping the project's own keys
+jq '.autoMemoryEnabled = true' "$PROJECT/.claude/settings.json" > "$TMP/settings.json" \
+  && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor names settings that leave Claude's auto memory on, which install fixes" '[ "$status" -eq 1 ] \
+  && grep -qF ".claude/settings.json doesn'"'"'t set autoMemoryEnabled to false, which keeps the flow'"'"'s rules out of Claude'"'"'s private memory: run ./Scripts/dev install" <<< "$output"'
+output="$(dev install)"
+status=$?
+expect "and install turns it off" '[ "$status" -eq 0 ] && jq -e --arg guard "$GUARD" -f "$TMP/guarded.jq" "$PROJECT/.claude/settings.json" > /dev/null'
+# Local settings that turn every hook off: doctor names them as a problem install doesn't fix, and names install
+# only for the first, when another is one it fixes
+echo '{"disableAllHooks": true}' > "$PROJECT/.claude/settings.local.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor names local settings that turn every hook off, and no install for them" '[ "$status" -eq 1 ] \
+  && grep -qF ".claude/settings.local.json sets disableAllHooks, which turns off every hook, the agents'"'"' guardrails included: remove it" <<< "$output" \
+  && grep -qE "1 problem\(s\)$" <<< "$output"'
+rm "$PROJECT/Scripts/flow.sh"
+output="$(dev doctor)"
+status=$?
+expect "and with a problem install fixes, names install for that one" \
+  '[ "$status" -eq 1 ] && grep -qF "2 problem(s). ./Scripts/dev install fixes the first 1" <<< "$output"'
+rm "$PROJECT/.claude/settings.local.json"
+git -C "$PROJECT" checkout --quiet .
+
+# A project's own git hook where the flow's goes, and its own core.hooksPath: install refuses each, naming it, and
+# writes nothing, and doctor names them as problems install doesn't fix
+printf '#!/bin/bash\nswiftformat --lint .\n' > "$PROJECT/Scripts/hooks/pre-push"
+rm "$PROJECT/Scripts/flow.sh"
+output="$(dev install)"
+status=$?
+expect "install refuses a project's own git hook, writing nothing" '[ "$status" -eq 1 ] \
+  && grep -qF "Scripts/hooks/pre-push is the project'"'"'s own, where the framework'"'"'s link, shim or git hook goes. Move it, then install again: nothing was written" <<< "$output" \
+  && [ ! -e "$PROJECT/Scripts/flow.sh" ] && grep -q swiftformat "$PROJECT/Scripts/hooks/pre-push"'
+output="$(dev doctor)"
+status=$?
+expect "and doctor names it as the project's own" '[ "$status" -eq 1 ] \
+  && grep -qF "Scripts/hooks/pre-push is the project'"'"'s own, where the framework'"'"'s link, shim or git hook goes: move it" <<< "$output" \
+  && grep -qF "2 problem(s). ./Scripts/dev install fixes the first 1" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .
+# One whose bytes aren't UTF-8, as a Latin-1 comment, is the project's own all the same, not a missing hook
+printf '#!/bin/bash\n# caf\xe9\nswiftformat --lint .\n' > "$PROJECT/Scripts/hooks/pre-commit"
+output="$(dev install)"
+status=$?
+expect "install refuses a project's own git hook that isn't UTF-8, writing nothing" '[ "$status" -eq 1 ] \
+  && grep -qF "Scripts/hooks/pre-commit is the project'"'"'s own" <<< "$output" && grep -q swiftformat "$PROJECT/Scripts/hooks/pre-commit"'
+output="$(dev doctor)"
+status=$?
+expect "and doctor names it as the project's own, not as missing" '[ "$status" -eq 1 ] \
+  && grep -qF "Scripts/hooks/pre-commit is the project'"'"'s own" <<< "$output" && ! grep -qF "pre-commit is missing" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .
+git -C "$PROJECT" config core.hooksPath .husky
+output="$(dev install)"
+status=$?
+expect "install refuses a core.hooksPath of the project's own, naming it, and writes nothing" '[ "$status" -eq 1 ] \
+  && grep -qF "core.hooksPath is .husky, whose git hooks are the project'"'"'s own, and the flow'"'"'s in Scripts/hooks would stop them: ask the developer" <<< "$output" \
+  && [ "$(git -C "$PROJECT" config core.hooksPath)" = ".husky" ] && [ -z "$(git -C "$PROJECT" status --porcelain)" ]'
+output="$(dev doctor)"
+status=$?
+expect "and doctor names it, with no install for it" '[ "$status" -eq 1 ] && grep -qF "core.hooksPath is .husky" <<< "$output" \
+  && ! grep -qF "core.hooksPath isn'"'"'t Scripts/hooks" <<< "$output" && grep -qE "1 problem\(s\)$" <<< "$output"'
+git -C "$PROJECT" config core.hooksPath Scripts/hooks
+
+# No .dev/config.json: install refuses, changing nothing, where it read the defaults and removed every skill link
+mv "$PROJECT/.dev/config.json" "$TMP/config.moved"
+output="$(dev install)"
+status=$?
+expect "install refuses a project with no .dev/config.json, changing nothing" '[ "$status" -eq 1 ] \
+  && grep -qF "No .dev/config.json here" <<< "$output" && [ -L "$PROJECT/.claude/skills/bump-version" ] \
+  && [ "$(git -C "$PROJECT" status --porcelain)" = " D .dev/config.json" ]'
+mv "$TMP/config.moved" "$PROJECT/.dev/config.json"
+
+# A file install writes, linked elsewhere, as AGENTS.md to CLAUDE.md: written through its link, which stays, and one
+# whose target holds what install writes, as the PR template linked to a copy, left as it is
+mv "$PROJECT/AGENTS.md" "$PROJECT/CLAUDE.md" && ln -s CLAUDE.md "$PROJECT/AGENTS.md"
+sed -i '' 's/^<!-- dev-flow 1.2.0 -->$/<!-- dev-flow 1.1.0 -->/' "$PROJECT/CLAUDE.md"
+cp "$PROJECT/.github/pull_request_template.md" "$PROJECT/template.md"
+ln -sf ../template.md "$PROJECT/.github/pull_request_template.md"
+output="$(dev install)"
+status=$?
+expect "install writes a linked AGENTS.md through its link, which stays" '[ "$status" -eq 0 ] \
+  && [ "$(readlink "$PROJECT/AGENTS.md")" = "CLAUDE.md" ] && grep -qxF "<!-- dev-flow 1.2.0 -->" "$PROJECT/CLAUDE.md"'
+expect "and leaves a linked file whose target holds its text" \
+  '[ "$(readlink "$PROJECT/.github/pull_request_template.md")" = "../template.md" ] && ! grep -q "pull_request_template" <<< "$output"'
+output="$(dev doctor)"
+status=$?
+expect "doctor passes both links" '[ "$status" -eq 0 ]'
+rm "$PROJECT/AGENTS.md" "$PROJECT/.github/pull_request_template.md" "$PROJECT/template.md" "$PROJECT/CLAUDE.md"
+git -C "$PROJECT" checkout --quiet .
+# A link whose target is gone, as AGENTS.md linked to a CLAUDE.md not made yet: written through, the target made, and
+# the link kept
+rm "$PROJECT/AGENTS.md" && ln -s CLAUDE.md "$PROJECT/AGENTS.md"
+output="$(dev install)"
+status=$?
+expect "install writes a dangling AGENTS.md link through to its target, which it makes, and keeps the link" \
+  '[ "$status" -eq 0 ] && [ "$(readlink "$PROJECT/AGENTS.md")" = "CLAUDE.md" ] && grep -qxF "<!-- dev-flow 1.2.0 -->" "$PROJECT/CLAUDE.md"'
+rm "$PROJECT/AGENTS.md" "$PROJECT/CLAUDE.md"
+git -C "$PROJECT" checkout --quiet .
+
+# A shim of a command the tool no longer has, as a later version removed it: doctor names it, and install removes it,
+# keeping a script of the project's own, which runs one of the tool's commands under its own name
+printf '#!/bin/bash\n# Gone\nexec "$(dirname "$0")/dev" gone "$@"\n' > "$PROJECT/Scripts/gone.sh"
+printf '#!/bin/bash\nexec "$(dirname "$0")/dev" check "$@"\n' > "$PROJECT/Scripts/own.sh"
+chmod +x "$PROJECT/Scripts/gone.sh" "$PROJECT/Scripts/own.sh"
+output="$(dev doctor)"
+status=$?
+expect "doctor names a shim of a command the tool doesn't have, which install fixes" '[ "$status" -eq 1 ] \
+  && grep -qF "Scripts/gone.sh runs a command version 1.2.0 doesn'"'"'t have: ./Scripts/dev install removes it" <<< "$output" \
+  && grep -qF "1 problem(s), which ./Scripts/dev install fixes" <<< "$output"'
+output="$(dev install)"
+status=$?
+expect "and install removes it, keeping the project's own script" '[ "$status" -eq 0 ] && [ ! -e "$PROJECT/Scripts/gone.sh" ] \
+  && grep -qF "Scripts/gone.sh removed: version 1.2.0 has no such command" <<< "$output" && [ -x "$PROJECT/Scripts/own.sh" ]'
+rm "$PROJECT/Scripts/own.sh"
 
 # What this computer lacks is warned of, and fails nothing: the reviewers' tools signed out, the vault folder
 # missing, then the clone's vault file
@@ -522,16 +658,15 @@ mv "$TMP/env.kept" "$PROJECT/.dev/.env"
 rm "$TMP/cli/codex.out"
 git -C "$PROJECT" checkout --quiet .
 
-# The steps: a skip needs its reason, a configured command has to run, and a project with platforms has
-# verify-ui or skips it, by config or by an executable Scripts/verify-ui.sh
-jq '.steps["verify-ui"] = {skip: ""} | .steps["after-merge"] = "./Scripts/nowhere.sh" | .steps["validate-release"] = "nosuchprogram --flag"
+# The steps: a skip needs its reason, and a configured command has to run
+jq '.steps["deploy"] = {skip: ""} | .steps["after-merge"] = "./Scripts/nowhere.sh" | .steps["validate-release"] = "nosuchprogram --flag"
   | .steps.check[0].command = "./Scripts/gone.sh"' \
   "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 chmod -x "$PROJECT/Scripts/test.sh"
 output="$(dev doctor)"
 status=$?
 expect "doctor names a skip with no reason and commands that can't run, the checks' included" '[ "$status" -eq 1 ] \
-  && grep -q ".dev/config.json'"'"'s steps.verify-ui is a skip with no reason" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s steps.deploy is a skip with no reason" <<< "$output" \
   && grep -q ".dev/config.json'"'"'s steps.after-merge runs ./Scripts/nowhere.sh, which is missing" <<< "$output" \
   && grep -q ".dev/config.json'"'"'s steps.validate-release runs nosuchprogram, which isn'"'"'t on PATH" <<< "$output" \
   && grep -q ".dev/config.json'"'"'s steps.check check runs ./Scripts/gone.sh, which is missing" <<< "$output" \
@@ -545,16 +680,15 @@ output="$(dev doctor)"
 status=$?
 expect "doctor reads a command as bash does, past leading assignments, quoted values included, and quotes" '[ "$status" -eq 0 ]'
 git -C "$PROJECT" checkout --quiet .
-jq 'del(.steps["verify-ui"])' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
-output="$(dev doctor)"
-status=$?
-expect "doctor names a project with platforms and no verify-ui step" '[ "$status" -eq 1 ] \
-  && grep -q ".dev/config.json lists platforms but no verify-ui step" <<< "$output" && grep -q "1 problem(s)" <<< "$output"'
+# verify-ui is no step of the flow's: a config that still names it, with a skip doctor would have refused, passes,
+# and doctor's list of the steps names neither it nor a Scripts/verify-ui.sh
+jq '.steps["verify-ui"] = {skip: ""}' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+  && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 printf '#!/bin/bash\n' > "$PROJECT/Scripts/verify-ui.sh" && chmod +x "$PROJECT/Scripts/verify-ui.sh"
 output="$(dev doctor)"
 status=$?
-expect "and accepts Scripts/verify-ui.sh by convention, saying so" \
-  '[ "$status" -eq 0 ] && grep -q "verify-ui: ./Scripts/verify-ui.sh (convention)" <<< "$output"'
+expect "doctor reads no verify-ui step, a config's or a convention script's" \
+  '[ "$status" -eq 0 ] && ! grep -q "verify-ui" <<< "$output"'
 rm "$PROJECT/Scripts/verify-ui.sh"
 git -C "$PROJECT" checkout --quiet .
 # The idle step is optional: doctor warns an app without it, whose simulators would stay booted, and no other
@@ -638,7 +772,7 @@ echo "# The project's own process" > "$PROJECT/Docs/development-process.md"
 output="$(dev install)"
 status=$?
 expect "install refuses to replace a project's own skill and doc, naming both, and writes nothing" '[ "$status" -eq 1 ] \
-  && grep -qF ".agents/skills/opening-pr and Docs/development-process.md are the project'"'"'s own, where the framework'"'"'s links or shims go. Move each, then install again: nothing was written" <<< "$output" \
+  && grep -qF ".agents/skills/opening-pr and Docs/development-process.md are the project'"'"'s own, where the framework'"'"'s links, shims or git hooks go. Move each, then install again: nothing was written" <<< "$output" \
   && [ ! -e "$PROJECT/Scripts/flow.sh" ] && [ "$(cat "$PROJECT/.agents/skills/opening-pr/SKILL.md")" = "# The project'"'"'s own" ] \
   && [ "$(cat "$PROJECT/Docs/development-process.md")" = "# The project'"'"'s own process" ]'
 rm -rf "$PROJECT/.agents/skills/opening-pr"
@@ -649,7 +783,7 @@ rm "$PROJECT/Scripts/flow.sh"
 output="$(dev install)"
 status=$?
 expect "install refuses to replace a script of the project's own where a shim goes, and writes nothing" '[ "$status" -eq 1 ] \
-  && grep -qF "Scripts/build.sh is the project'"'"'s own, where the framework'"'"'s link or shim goes. Move it, then install again: nothing was written" <<< "$output" \
+  && grep -qF "Scripts/build.sh is the project'"'"'s own, where the framework'"'"'s link, shim or git hook goes. Move it, then install again: nothing was written" <<< "$output" \
   && [ ! -e "$PROJECT/Scripts/flow.sh" ] && grep -q "The project'"'"'s own build" "$PROJECT/Scripts/build.sh"'
 git -C "$PROJECT" checkout --quiet Scripts/
 
@@ -694,6 +828,16 @@ output="$(dev_pinned doctor)"
 status=$?
 expect "doctor on the pinned framework reports no override, reading dev-flow's own pin past another exact one" \
   '[ "$status" -eq 0 ] && ! grep -q "override" <<< "$output" && grep -q "dev-flow 1.2.0" <<< "$output"'
+# The project reached through a symlinked folder, while install linked the framework by the project's path on disk:
+# the link compares as on disk, so doctor passes and install leaves it
+output="$(cd "$TMP/linked" && PATH="$TMP/bin:$PATH" ./Scripts/dev doctor 2>&1)"
+status=$?
+expect "doctor on the pinned framework passes the project reached through a symlinked folder" \
+  '[ "$status" -eq 0 ] && ! grep -q "DEV_FLOW_PATH" <<< "$output"'
+output="$(cd "$TMP/linked" && PATH="$TMP/bin:$PATH" ./Scripts/dev install 2>&1)"
+status=$?
+expect "and install there leaves the link as it was" '[ "$status" -eq 0 ] && grep -q "nothing to change" <<< "$output" \
+  && [ "$(readlink "$PROJECT/.dev/framework")" = "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow" ]'
 # A bump that runs a binary another checkout built leaves this checkout's checkout behind: doctor says so
 # against the pin, and install resolves it
 jq --arg rev "$(git -C "$FW" rev-parse 1.2.0)" '.pins[0].state.revision = $rev' "$PROJECT/Scripts/Tool/Package.resolved" > "$TMP/resolved.json" \
@@ -858,7 +1002,31 @@ status=$?
 expect "install refuses an AGENTS.md whose dev-flow markers don't pair, and writes nothing to it" \
   '[ "$status" -eq 1 ] && grep -q "AGENTS.md has 1 opening and 0 closing dev-flow marker" <<< "$output" \
     && cmp -s "$PROJECT/AGENTS.md" "$TMP/agents.broken"'
+output="$(dev doctor)"
+status=$?
+expect "and doctor names it as install does, after the link install fixes, which it names install for" '[ "$status" -eq 1 ] \
+  && grep -qF "AGENTS.md has 1 opening and 0 closing dev-flow marker(s): leave one of each around the flow'"'"'s block, or none, then install again" <<< "$output" \
+  && ! grep -qF "has no dev-flow block" <<< "$output" && grep -qF "2 problem(s). ./Scripts/dev install fixes the first 1" <<< "$output"'
 cp "$TMP/agents.saved" "$PROJECT/AGENTS.md"
+
+# An AGENTS.md or a Codex config that isn't UTF-8, as a Latin-1 é makes one, read as empty, and install replaced it
+# with the flow's block alone: install refuses it, naming the file, and writes nothing to it, and doctor names it too
+cp "$PROJECT/.codex/config.toml" "$TMP/codex.saved"
+for file in AGENTS.md .codex/config.toml; do
+  printf "The project's own, caf\xe9 au lait.\n" > "$PROJECT/$file"
+  cp "$PROJECT/$file" "$TMP/latin1"
+  output="$(dev install)"
+  status=$?
+  expect "install refuses a $file that isn't UTF-8, and writes nothing to it" '[ "$status" -eq 1 ] \
+    && grep -qF "$file isn'"'"'t UTF-8, so install can'"'"'t merge the flow'"'"'s block into it without losing its text: save it as UTF-8, then install again" <<< "$output" \
+    && cmp -s "$PROJECT/$file" "$TMP/latin1"'
+  output="$(dev doctor)"
+  status=$?
+  expect "and doctor names $file as not UTF-8, not as lacking the block" '[ "$status" -eq 1 ] \
+    && grep -qF "$file isn'"'"'t UTF-8" <<< "$output" && ! grep -qF "has no dev-flow block" <<< "$output"'
+  cp "$TMP/agents.saved" "$PROJECT/AGENTS.md"
+  cp "$TMP/codex.saved" "$PROJECT/.codex/config.toml"
+done
 
 # The build names the Apple commands use, which the config leaves out: Xcode's defaults from the app's name and
 # bundle id, the config's once it sets them, and the app's scheme for its tests when it sets no test scheme
@@ -942,6 +1110,19 @@ hook="$(sed -n "s/^command = '\(.*\)'$/\1/p" "$SELF/.codex/config.toml")"
 output="$(cd "$SELF/.worktrees/hooks" && bash -c "$hook" <<< "$merge" 2>&1)"
 status=$?
 expect "and so does Codex's" '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
+# A project's agents' hooks run the main checkout's tool too, so a worktree whose own tool lets every command through,
+# as a branch's broken build would, keeps its guard
+git -C "$PROJECT" worktree add --quiet -b chore/hooks "$PROJECT/.worktrees/hooks"
+printf '#!/bin/bash\nexit 0\n' > "$PROJECT/.worktrees/hooks/Scripts/dev"
+hook="$(jq -r '.hooks.PreToolUse[-1].hooks[0].command' "$PROJECT/.claude/settings.json")"
+output="$(cd "$PROJECT/.worktrees/hooks" && CLAUDE_PROJECT_DIR="$PROJECT/.worktrees/hooks" bash -c "$hook" <<< "$merge" 2>&1)"
+status=$?
+expect "A project's Claude hook in a worktree runs the main checkout's tool, which denies a merge" \
+  '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
+hook="$(sed -n "s/^command = '\(.*\)'$/\1/p" "$PROJECT/.codex/config.toml")"
+output="$(cd "$PROJECT/.worktrees/hooks" && bash -c "$hook" <<< "$merge" 2>&1)"
+status=$?
+expect "and so does its Codex hook" '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
 
 # The fork's private layer (Docs/fork-options.md): a stand-in team's repository, which tracks its own build and
 # generate scripts, PR template, AGENTS.md, git hooks and .gitignore, with an origin. The layer's config, bootstrap,
@@ -1162,6 +1343,19 @@ expect "dev-flow's pre-commit refuses a commit on main, and the team's hook neve
 team_git reset --quiet
 rm "$TEAM/NOTES.md"
 
+# A core.hooksPath of the folder install.hooks names, as a team's own setup leaves it: install takes it over, since its
+# chain hooks go on running the folder's, and finds the chain hooks an earlier install wrote its own
+git -C "$TEAM" config core.hooksPath hooks
+output="$(team doctor)"
+status=$?
+expect "doctor names a core.hooksPath of the folder install.hooks names as one install fixes" '[ "$status" -eq 1 ] \
+  && grep -qF "core.hooksPath isn'"'"'t Scripts/hooks" <<< "$output" && ! grep -qF "core.hooksPath is hooks" <<< "$output"'
+output="$(team install)"
+status=$?
+expect "and install sets it to the chain hooks, which it finds its own" '[ "$status" -eq 0 ] \
+  && grep -qF "core.hooksPath = Scripts/hooks" <<< "$output" && grep -q ": 1 changed" <<< "$output" \
+  && [ "$(git -C "$TEAM" config core.hooksPath)" = "Scripts/hooks" ]'
+
 # A chain hook the config no longer asks for goes: another folder without that hook, then no folder at all
 mkdir "$TEAM/githooks"
 cp "$TEAM/hooks/pre-commit" "$TEAM/githooks/"
@@ -1186,6 +1380,34 @@ rm -rf "$TEAM/githooks"
 cp "$TMP/team-config.json" "$TEAM/.dev/config.json"
 team install > /dev/null
 
+# A shim git tracks, as one a team committed before its layer went private: install removes a shim it no longer
+# writes, but never the team's. One of a command the tool has stays, with its local edits, and one of a command the
+# tool doesn't have, which install would remove, stops it before anything is written
+git -C "$TEAM" add -f Scripts/lint.sh
+team_commit "The team's lint shim"
+echo "# The team's edit" >> "$TEAM/Scripts/lint.sh"
+output="$(team install)"
+status=$?
+expect "A private layer leaves a tracked shim of a command the tool has, with its local edits" '[ "$status" -eq 0 ] \
+  && [ "$(tail -n 1 "$TEAM/Scripts/lint.sh")" = "# The team'"'"'s edit" ] \
+  && [ "$(git -C "$TEAM" status --porcelain)" = " M Scripts/lint.sh" ]'
+printf '#!/bin/bash\nexec "$(dirname "$0")/dev" retired "$@"\n' > "$TEAM/Scripts/retired.sh"
+chmod +x "$TEAM/Scripts/retired.sh"
+git -C "$TEAM" add -f Scripts/retired.sh
+team_commit "A shim of a command the tool no longer has"
+output="$(team install)"
+status=$?
+expect "and refuses to remove a tracked shim of a command the tool lacks, naming it" '[ "$status" -eq 1 ] \
+  && grep -qF "git tracks Scripts/retired.sh, and the private layer never writes or removes a tracked file" <<< "$output" \
+  && [ -x "$TEAM/Scripts/retired.sh" ] && [ "$(git -C "$TEAM" status --porcelain)" = " M Scripts/lint.sh" ]'
+output="$(team doctor)"
+status=$?
+expect "which doctor names as tracked, not as a shim install removes" '[ "$status" -eq 1 ] \
+  && grep -qF "Scripts/retired.sh is tracked by git" <<< "$output"'
+git -C "$TEAM" rm --quiet -f Scripts/lint.sh Scripts/retired.sh
+team_commit "Drop the team's shims"
+team install > /dev/null
+
 # wt.sh new there: the worktree has no config, bootstrap or shim of its own, since git tracks none of them. It syncs
 # from the main checkout's config, the config included, installs by the bootstrap, and runs the project's generate
 # command, not the team's generate.sh --auto, which refuses the option
@@ -1197,11 +1419,18 @@ expect "wt.sh new sets a private layer's worktree up from the main checkout's co
   && [ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$RACE/AGENTS.local.md")" = 1 ] && [ -x "$RACE/Scripts/flow.sh" ] \
   && [ "$("$RACE/Scripts/build.sh")" = "The team builds" ] && [ -z "$(git -C "$RACE" status --porcelain)" ] \
   && [ "$(cat "$TMP/generate.log")" = "generated in $RACE" ]'
-# The main checkout's config decides the layer: a worktree that lost its copy still installs as private
+# The main checkout's config decides the layer. A worktree that lost its copy is refused, as any checkout with no
+# config is, with nothing written, and one whose copy leaves the option out still installs as private
 rm "$RACE/.dev/config.json" "$RACE/AGENTS.local.md"
 output="$(cd "$RACE" && DEV_FLOW_PATH="$FW" ./Scripts/dev install 2>&1)"
 status=$?
-expect "A worktree with no config of its own still installs as private" '[ "$status" -eq 0 ] \
+expect "A worktree with no config of its own is refused, with nothing written" '[ "$status" -eq 1 ] \
+  && grep -qF "No .dev/config.json here" <<< "$output" && [ ! -e "$RACE/AGENTS.local.md" ] \
+  && [ -z "$(git -C "$RACE" status --porcelain)" ]'
+jq 'del(.install.private)' "$TEAM/.dev/config.json" > "$RACE/.dev/config.json"
+output="$(cd "$RACE" && DEV_FLOW_PATH="$FW" ./Scripts/dev install 2>&1)"
+status=$?
+expect "and one whose own config leaves the option out still installs as private" '[ "$status" -eq 0 ] \
   && [ "$("$RACE/Scripts/build.sh")" = "The team builds" ] && [ -z "$(git -C "$RACE" status --porcelain)" ] \
   && [ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$RACE/AGENTS.local.md")" = 1 ]'
 jq '.worktree.generate = "exit 3"' "$TMP/team-config.json" > "$TEAM/.dev/config.json"
@@ -1237,7 +1466,7 @@ for slug in miles split; do
   again="$(grep -o "Once fixed, run: .*" <<< "$output" | sed 's/^Once fixed, run: //')"
   expect "A sync that fails in a private layer's worktree ($slug) leaves it with no config, naming the sync again with it as the root" \
     '[ "$status" -eq 1 ] && [ ! -e "$TEAM/.worktrees/$slug/.dev/config.json" ] \
-    && [[ "$again" == "PROJECT_ROOT=$TEAM/.worktrees/$slug $TEAM/Scripts/dev sync-worktrees $TEAM/.worktrees/$slug && "* ]]'
+    && [[ "$again" == "DEV_FLOW_ROOT=$TEAM/.worktrees/$slug $TEAM/Scripts/dev sync-worktrees $TEAM/.worktrees/$slug && "* ]]'
   output="$(cd "$TMP" && DEV_FLOW_PATH="$FW" bash -c "$again" 2>&1)"
   status=$?
   expect "and what it names, run from elsewhere, restores the config and the setup ($slug)" '[ "$status" -eq 0 ] \

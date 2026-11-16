@@ -132,6 +132,17 @@ extension Context {
     return try work(variables)
   }
 
+  /// Fetches origin/main, so a merge base with it is main as it is now, as after a pull that took in a branch GitHub
+  /// updated. One that can't be fetched is warned of, and the base is main as this checkout last fetched it
+  public func fetchMain() {
+    let fetch = gitOutput(["fetch", "--quiet", "origin", "main"])
+    if fetch.succeeded == false {
+      Log.warning(
+        "Couldn't fetch origin main, so this counts from origin/main as this checkout last fetched it: \(fetch.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+      )
+    }
+  }
+
   /// Refuses a branch that doesn't merge cleanly into origin/main as it is now: fetches it, then merges the two in
   /// memory with git merge-tree, which changes neither the worktree nor a branch, and names the files that conflict
   public func requireMergeable() throws {

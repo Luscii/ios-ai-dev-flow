@@ -147,7 +147,7 @@ extension TaskState {
   /// Sets a stage's status, one active at a time, through its gate. S4's completion takes the Swift files outside
   /// tests that changed with no test (`untested`), and the session's reason for no test (`noTests`), recorded on S4,
   /// and the paths changed (`changed`), with the session's reason for those a risk's own PR may not touch
-  /// (`sharedPR`). A blocked stage set active, or S3 completed with the developer's decision, ends the wait on them.
+  /// (`sharedPR`). S7 skipped on the developer's decision ends the wait on them, as their answer's lift does.
   /// S4's completion records the worktree's tree (`tree`), which S5's completion and the candidate compare with theirs.
   public mutating func setStage(
     _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
@@ -156,20 +156,20 @@ extension TaskState {
   ) throws {
     let stamp = JSON.string(now)
     let i = try position(id)
-    let unblocked = status == "active" && stages[i]["status"].string == "blocked"
     let other = stages.first { $0["status"].string == "active" && $0["id"].string != id }?["id"].string
     if stages[(i + 1)...].contains(where: { $0["status"].string != "pending" }) {
       throw TaskError("Later stages have results. Return to \(id) with: task.sh back \(id) --reason <why>")
     }
     if status == "active", let other {
       throw TaskError(
-        "\(other) is still active. Complete, skip, or block it first: \(isTicket ? "flow.sh names its step" : "task.sh stage \(other) completed --release <version>")"
+        "\(other) is still active. Complete or skip it first: \(isTicket ? "flow.sh names its step" : "task.sh stage \(other) completed --release <version>")"
       )
     }
-    // A review's questions keep their stage blocked until the developer's answer is recorded, which lifts it
-    if unblocked, let review = stages[i]["asks"]["review"].int {
+    // A review's questions keep their stage blocked until the developer's answer is recorded, which lifts it: no other
+    // status is set over them
+    if status != "blocked", let review = stages[i]["asks"]["review"].int {
       throw TaskError(
-        "\(id) is blocked: \(stages[i]["reason"].string ?? ""). Record the developer's answer, which sets \(id) active again: task.sh answer \(review) --reason <what the developer answered>"
+        "\(id) is blocked: \(stages[i]["reason"].string ?? ""). Record the developer's answer, which sets \(id) active again: task.sh answer \(review) --reason <the developer's words>"
       )
     }
     try gate(
@@ -189,16 +189,17 @@ extension TaskState {
       record(event: ["event": "stage", "stage": "S9", "status": "completed", "reason": "Merged"])
     }
     let last = lastCandidate
+    let reviewed = designVerdict.review
     update(stage: i) { stage in
       stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
+      // S3 completed after a return, on the review the developer decided, keeps that review as S8 reads it
+      if id == "S3", status == "completed", stage["review"] == .null {
+        stage["review"] = reviewed
+      }
       // The questions a block waited on go with it, and stay through another block: a review's block records its
       // own after this
       if status != "blocked", stage["asks"] != .null {
         stage["asks"] = .null
-      }
-      // The round cap's block, which decide lifts, ends with any other status set
-      if stage["capped"] != .null {
-        stage["capped"] = .null
       }
       // The tree S4's rules read, which S5 and the candidate hold every later commit to
       if id == "S4", status == "completed" {
@@ -228,7 +229,7 @@ extension TaskState {
       update(stage: i) { $0["by"] = worker }
     }
     record(event: ["event": "stage", "stage": .string(id), "status": .string(status), "reason": stages[i]["reason"]])
-    if unblocked || (id == "S3" && status == "completed" && reason.isEmpty == false) {
+    if id == "S7", status == "skipped" {
       answered()
     }
   }
@@ -353,6 +354,7 @@ extension TaskState {
       "unchanged": .array(unchanged.map { .string($0) }),
       "detected": .array(detected.map { .string($0) }), "reason": .string(reason), "at": stamp,
     ]
+    json["designSentBack"] = .null
     let worker = by(stage: stages[i])
     update(stage: i) { $0.merge(["status": "completed", "reason": .null, "by": worker, "at": stamp]) }
     if kind == "routine" {
@@ -393,7 +395,7 @@ extension TaskState {
 
     if let cap = designCap {
       throw TaskError(
-        "\(cap). Ask the developer for another round: task.sh decide round --reason <what the developer decided>"
+        "\(cap). Ask the developer for another round: task.sh decide round --reason <the developer's words>"
       )
     }
 
@@ -430,6 +432,7 @@ extension TaskState {
       "base": .string(base), "at": .string(now),
     ])
     record(event: ["event": "size", "count": .int(count), "reason": .string(reason)])
+    answered()
   }
 
   // MARK: approved
@@ -443,6 +446,7 @@ extension TaskState {
       "stage": stages.first { $0["status"].string == "active" }?["id"] ?? .null, "at": .string(now), "status": .null,
     ])
     record(event: ["event": "approved", "id": .string(id), "reason": .string(reason)])
+    answered()
     return id
   }
 
@@ -485,7 +489,7 @@ extension TaskState {
     if let asked = stages[i...].first(where: { $0["asks"]["review"].int != nil }) {
       let review = asked["asks"]["review"].int ?? 0
       throw TaskError(
-        "\(asked["id"].string ?? "") is blocked: \(asked["reason"].string ?? ""). Record the developer's answer before returning: task.sh answer \(review) --reason <what the developer answered>"
+        "\(asked["id"].string ?? "") is blocked: \(asked["reason"].string ?? ""). Record the developer's answer before returning: task.sh answer \(review) --reason <the developer's words>"
       )
     }
     // A ticket's fix records the findings it addresses, so a recheck counts an unsuccessful fix only for those
@@ -522,6 +526,8 @@ extension TaskState {
     } else {
       json["directed"] = ["reason": .string(reason), "at": stamp]
     }
+    // Only the design review's own send-back lets S2 complete on the same design, so any other return ends it
+    json["designSentBack"] = .null
     for index in stages.indices where index >= i {
       let invalidated = invalidated(stages[index], why: reason)
       update(stage: index) { $0 = invalidated }
@@ -560,7 +566,7 @@ extension TaskState {
   /// (`dropped`), for the reviewer
   public mutating func recordCandidate(
     id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
-    reason: String, step: JSON = .null, detected: [String] = [], override: String = "", previewed: [String] = [],
+    reason: String, detected: [String] = [], override: String = "", previewed: [String] = [],
     noPreview: String = "", dropped: [JSON] = [],
   ) throws {
     let stamp = JSON.string(now)
@@ -587,7 +593,7 @@ extension TaskState {
     let i = try position("S6")
     var ui: JSON =
       noUI
-      ? ["applies": false, "reason": .string(reason)] : ["applies": true, "captures": .array(captures), "step": step]
+      ? ["applies": false, "reason": .string(reason)] : ["applies": true, "captures": .array(captures)]
     if noUI, detected.isEmpty == false {
       ui["detected"] = .array(detected.map { .string($0) })
       ui["override"] = .string(override)
@@ -617,8 +623,8 @@ extension TaskState {
     json["directed"] = .null
   }
 
-  /// The candidate's gates that don't read its captures, which task.sh candidate passes before the verify-ui step
-  /// takes any: S6 active, the tree S4 completed on, and every check passed on the commit
+  /// The candidate's gates that don't read its captures, which task.sh candidate passes before it writes any of the
+  /// candidate's files: S6 active, the tree S4 completed on, and every check passed on the commit
   public func requireCandidate(commit: String, tree: String) throws {
     guard isTicket, stageStatus("S6") == "active" else {
       let next =
@@ -639,12 +645,12 @@ extension TaskState {
   /// (`changelog`), the reason a framework checkout's gate passed it with, for the reviewer
   public mutating func recordCandidate(
     id: Int, commit: String, base: String, tree: String, diff: String, diffSha: String, captures: [JSON], noUI: Bool,
-    reason: String, step: JSON = .null, detected: [String] = [], override: String = "", previewed: [String] = [],
+    reason: String, detected: [String] = [], override: String = "", previewed: [String] = [],
     noPreview: String = "", dropped: [JSON] = [], changelog: String,
   ) throws {
     try recordCandidate(
       id: id, commit: commit, base: base, tree: tree, diff: diff, diffSha: diffSha, captures: captures, noUI: noUI,
-      reason: reason, step: step, detected: detected, override: override, previewed: previewed, noPreview: noPreview,
+      reason: reason, detected: detected, override: override, previewed: previewed, noPreview: noPreview,
       dropped: dropped,
     )
     if changelog.isEmpty == false {
@@ -679,7 +685,6 @@ extension TaskState {
   /// Records a code review's answer on S7, with its findings. Each keeps its id across rechecks, which say
   /// whether it's fixed or remains.
   public mutating func reviewed(reviewID: Int, run: Int, answer: JSON) throws {
-    let stamp = JSON.string(now)
     let candidate = lastCandidate
     // An answer is review.sh's own run of this code review, still running, on the last candidate: no other is
     // recorded
@@ -700,97 +705,11 @@ extension TaskState {
       )
     }
 
-    let open = openFindings
-    let count = json["findings"].elements.count
-    let fixing = json["fixing"].elements.compactMap(\.string)
-    // The answer accounts for every open finding. One it also names from an earlier run, fixed since, is passed
-    // over: a resumed reviewer remembers it, and refusing such an answer cost three runs on 2026-10-28
-    let openIDs = open.compactMap { $0["id"].string }
-    let answered = answer["earlier"].elements
-    if openIDs.contains(where: { id in answered.contains { $0["id"].string == id } == false }) {
-      let answeredIDs = answered.compactMap { $0["id"].string }
-      throw TaskError(
-        "Its answer accounts for earlier findings [\(answeredIDs.joined(separator: ", "))], not [\(Self.ids(open))]: each is fixed or remains"
-      )
-    }
-    let earlier = answered.filter { openIDs.contains($0["id"].string ?? "") }
-    // One status per finding: two entries for one, fixed and remains, would let the last one decide
-    let twice = openIDs.filter { id in earlier.count(where: { $0["id"].string == id }) > 1 }
-    if twice.isEmpty == false {
-      throw TaskError(
-        "Its answer gives \(twice.joined(separator: ", ")) more than one status: each earlier finding is fixed or remains, once"
-      )
-    }
-
-    // A finding whose id names no open one, as a resumed reviewer gives a fixed one's that came back, is a new one
-    let found = ["code", "ui"].flatMap { part in
-      answer[part]["findings"].elements.map { finding -> JSON in
-        var f = finding
-        f["part"] = .string(part)
-        f["id"] = openIDs.contains(f["id"].string ?? "") ? f["id"] : ""
-        return f
-      }
-    }
-    // One the developer decided needn't be listed again when it remains: it stays as they decided it
-    let decided = Set(open.filter { $0["decision"]["kind"].isIn("accept", "reject") }.compactMap { $0["id"].string })
-    let listed = found.compactMap { $0["id"].string }
-      .filter { $0.isEmpty == false && decided.contains($0) == false }
-      .sorted()
-    let remaining = earlier.filter { $0["status"].string == "remains" }
-      .compactMap { $0["id"].string }
-      .filter { decided.contains($0) == false }
-      .sorted()
-    if listed != remaining {
-      throw TaskError("Its findings list each earlier one that remains once, with its id, and no other earlier one")
-    }
-    let said = Dictionary(
-      earlier.compactMap { entry in entry["id"].string.map { ($0, entry) } }, uniquingKeysWith: { _, last in last },
-    )
     let candidateID = candidate["id"]
-    var findings = json["findings"].elements.map { finding -> JSON in
-      guard finding["status"].string == "open", let id = finding["id"].string, let entry = said[id] else {
-        return finding
-      }
-
-      var finding = finding
-      finding["notes"].append([
-        "review": .int(reviewID), "run": .int(run), "candidate": candidateID, "status": entry["status"],
-        "note": entry["note"], "at": stamp,
-      ])
-      if entry["status"].string == "fixed" {
-        finding["status"] = "fixed"
-        return finding
-      }
-      let fresh = found.first { $0["id"].string == id } ?? .null
-      // Remaining on a new candidate after a fix that addressed it is an unsuccessful one, and a new severity
-      // needs a new decision
-      if finding["seen"] != candidateID, fixing.contains(id) {
-        finding["attempts"] = .int((finding["attempts"].int ?? 0) + 1)
-      }
-      // A decided one the answer leaves out stays as it was decided
-      guard fresh != .null else {
-        finding["seen"] = candidateID
-        return finding
-      }
-
-      if fresh["severity"] != finding["severity"] {
-        finding["decision"] = .null
-      }
-      var merged = fresh.fields
-      merged.removeValue(forKey: "id")
-      finding.merge(merged)
-      finding["seen"] = candidateID
-      return finding
-    }
-    for (offset, finding) in found.filter({ ($0["id"].string ?? "").isEmpty }).enumerated() {
-      var finding = finding
-      finding.merge([
-        "id": .string("F\(count + offset + 1)"), "status": "open", "review": .int(reviewID), "run": .int(run),
-        "candidate": candidateID, "seen": candidateID, "attempts": 0, "decision": .null, "notes": [], "at": stamp,
-      ])
-      findings.append(finding)
-    }
-    json["findings"] = .array(findings)
+    try merge(
+      answer, into: "findings", parts: ["code", "ui"], reviewID: reviewID, run: run, unit: candidateID,
+      fixing: json["fixing"].elements.compactMap(\.string),
+    )
     let reviewedIDs = Set(json["reviewed"].elements.compactMap(\.int) + [candidateID.int ?? 0]).sorted()
     json["reviewed"] = .array(reviewedIDs.map { .int($0) })
     json["fixing"] = []
@@ -821,16 +740,124 @@ extension TaskState {
     if handedOff != .null, handedOff == json["ticketPending"]["revision"] {
       json["ticketPending"] = .null
     }
-    if capped {
-      let reason =
-        "Review \(reviewID) still finds \(Self.ids(needsAction)) to act on after \(rounds) rounds of fixes, the most without the developer"
-      update(stage: s7) { $0.merge(["status": "blocked", "at": stamp, "reason": .string(reason), "capped": true]) }
-      record(event: ["event": "stage", "stage": "S7", "status": "blocked", "reason": .string(reason)])
-    }
     record(event: [
       "event": "reviewed", "review": .int(reviewID), "run": .int(run), "candidate": candidateID,
       "open": .array(openFindings.map { $0["id"] }),
     ])
+  }
+
+  /// Merges a review's findings into the task's, under `key`: an open one keeps its id, fixed or remaining as the
+  /// answer says, and a new one takes the next id, counted across both reviews' findings, so an id names one finding
+  /// of either. `unit` is what the review covered: a candidate's id for a code review, a design's version for a
+  /// design review
+  internal mutating func merge(
+    _ answer: JSON, into key: String, parts: [String], reviewID: Int, run: Int, unit: JSON, fixing: [String],
+  ) throws {
+    let stamp = JSON.string(now)
+    let unitKey = key == "findings" ? "candidate" : "design"
+    let open = json[key].elements.filter { $0["status"].string == "open" }
+    let count = json["findings"].elements.count + json["designFindings"].elements.count
+    // The answer accounts for every open finding. One it also names from an earlier run, fixed since, is passed
+    // over: a resumed reviewer remembers it, and refusing such an answer cost three runs on 2026-10-28
+    let openIDs = open.compactMap { $0["id"].string }
+    let answered = answer["earlier"].elements
+    if openIDs.contains(where: { id in answered.contains { $0["id"].string == id } == false }) {
+      let answeredIDs = answered.compactMap { $0["id"].string }
+      throw TaskError(
+        "Its answer accounts for earlier findings [\(answeredIDs.joined(separator: ", "))], not [\(Self.ids(open))]: each is fixed or remains"
+      )
+    }
+    let earlier = answered.filter { openIDs.contains($0["id"].string ?? "") }
+    // One status per finding: two entries for one, fixed and remains, would let the last one decide
+    let twice = openIDs.filter { id in earlier.count(where: { $0["id"].string == id }) > 1 }
+    if twice.isEmpty == false {
+      throw TaskError(
+        "Its answer gives \(twice.joined(separator: ", ")) more than one status: each earlier finding is fixed or remains, once"
+      )
+    }
+
+    // A finding whose id names no open one, as a resumed reviewer gives a fixed one's that came back, is a new one
+    let found = parts.flatMap { part in
+      (part == "design" ? answer["findings"] : answer[part]["findings"]).elements.map { finding -> JSON in
+        var f = finding
+        f["part"] = .string(part)
+        f["id"] = openIDs.contains(f["id"].string ?? "") ? f["id"] : ""
+        return f
+      }
+    }
+    // One the developer decided needn't be listed again when it remains: it stays as they decided it
+    let decided = Set(open.filter { $0["decision"]["kind"].isIn("accept", "reject") }.compactMap { $0["id"].string })
+    let listed = found.compactMap { $0["id"].string }
+      .filter { $0.isEmpty == false && decided.contains($0) == false }
+      .sorted()
+    let remaining = earlier.filter { $0["status"].string == "remains" }
+      .compactMap { $0["id"].string }
+      .filter { decided.contains($0) == false }
+      .sorted()
+    if listed != remaining {
+      throw TaskError("Its findings list each earlier one that remains once, with its id, and no other earlier one")
+    }
+    let said = Dictionary(
+      earlier.compactMap { entry in entry["id"].string.map { ($0, entry) } }, uniquingKeysWith: { _, last in last },
+    )
+    let candidates = json["candidates"].elements
+    func commit(_ unit: JSON) -> JSON {
+      candidates.first { $0["id"] == unit }?["commit"] ?? unit
+    }
+    var findings = json[key].elements.map { finding -> JSON in
+      guard finding["status"].string == "open", let id = finding["id"].string, let entry = said[id] else {
+        return finding
+      }
+
+      var finding = finding
+      finding["notes"].append([
+        "review": .int(reviewID), "run": .int(run), unitKey: unit, "status": entry["status"],
+        "note": entry["note"], "at": stamp,
+      ])
+      if entry["status"].string == "fixed" {
+        finding["status"] = "fixed"
+        return finding
+      }
+      let fresh = found.first { $0["id"].string == id } ?? .null
+      // Remaining on a new candidate after a fix that addressed it is an unsuccessful one, but for the commit it was
+      // last seen on recorded again, and a new severity needs a new decision
+      if finding["seen"] != unit, fixing.contains(id), commit(finding["seen"]) != commit(unit) {
+        finding["attempts"] = .int((finding["attempts"].int ?? 0) + 1)
+      }
+      // A decided one the answer leaves out stays as it was decided
+      guard fresh != .null else {
+        finding["seen"] = unit
+        return finding
+      }
+
+      if fresh["severity"] != finding["severity"] {
+        finding["decision"] = .null
+      }
+      var merged = fresh.fields
+      merged.removeValue(forKey: "id")
+      finding.merge(merged)
+      finding["seen"] = unit
+      return finding
+    }
+    for (offset, finding) in found.filter({ ($0["id"].string ?? "").isEmpty }).enumerated() {
+      var finding = finding
+      finding.merge([
+        "id": .string("F\(count + offset + 1)"), "status": "open", "review": .int(reviewID), "run": .int(run),
+        unitKey: unit, "seen": unit, "attempts": 0, "decision": .null, "notes": [], "at": stamp,
+      ])
+      findings.append(finding)
+    }
+    json[key] = .array(findings)
+  }
+
+  // MARK: coverage
+
+  /// What the session says the next recheck covers, given to a flow.sh run that may stop before it, kept for the next
+  /// code review's run, which takes it once
+  public mutating func giveCoverage(_ scope: String, reason: String) {
+    json["givenCoverage"] = [
+      "scope": .string(scope), "reason": .string("\(reason) (the session's, given to flow.sh at \(currentStage))"),
+    ]
   }
 
   // MARK: published
@@ -865,8 +892,7 @@ extension TaskState {
   // MARK: decide
 
   /// Records what the developer decided: a finding's risk accepted, rejected as wrong, or the ticket extended to fix
-  /// it, or a round past the two allowed, of fixes at S7 or of the design's revisions at S3. Once nothing is over the
-  /// round cap, its block lifts, setting S7 active again
+  /// it, or a round past the two allowed, of fixes at S7 or of the design's revisions at S3
   public mutating func decide(_ id: String, kind: String, reason: String) throws {
     let stamp = JSON.string(now)
     if kind == "round" {
@@ -880,22 +906,31 @@ extension TaskState {
       // finding's own fix, which the reviewer's handoff and the PR's report show
       json["extended"].append(["reason": .string(reason), "stage": .string(currentStage), "at": stamp])
     } else {
-      guard let finding = openFindings.first(where: { $0["id"].string == id }) else {
+      // An id names one finding of either review, since both take ids from one count
+      let key = openFindings.contains { $0["id"].string == id } ? "findings" : "designFindings"
+      guard let finding = (openFindings + openDesignFindings).first(where: { $0["id"].string == id }) else {
         throw TaskError("No finding \(id) is open: task.sh status lists the findings")
       }
 
+      let fix = key == "findings" ? "it gets fixed, task.sh back S4 --reason <why>" : "the design is revised"
       if kind == "accept", finding["severity"].string != "Medium" {
         throw TaskError(
-          "The developer accepts the risk of a Medium finding only. \(id) is \(finding["severity"].string ?? ""): it gets fixed, task.sh back S4 --reason <why>, unless the developer rejects it as wrong, task.sh decide \(id) reject --reason <what the developer decided>"
+          "The developer accepts the risk of a Medium finding only. \(id) is \(finding["severity"].string ?? ""): \(fix), unless the developer rejects it as wrong, task.sh decide \(id) reject --reason <the developer's words>"
+        )
+      }
+      // A design finding has no scope: a change of the ticket's scope found at S2 or S3 is the review's question
+      if kind == "extend", key == "designFindings" {
+        throw TaskError(
+          "\(id) is the design review's, which goes beyond the ticket only as its question to the developer. Record their decision on it: task.sh decide \(id) <accept|reject> --reason <the developer's words>"
         )
       }
       if kind == "extend", finding["inScope"].bool == true {
         throw TaskError(
-          "Fixing \(id) is within the ticket. A fix beyond it, or one no finding names, is recorded with task.sh decide extend --reason <what the developer decided>"
+          "Fixing \(id) is within the ticket. A fix beyond it, or one no finding names, is recorded with task.sh decide extend --reason <the developer's words>"
         )
       }
-      json["findings"] = .array(
-        json["findings"].elements.map { finding in
+      json[key] = .array(
+        json[key].elements.map { finding in
           guard finding["id"].string == id else {
             return finding
           }
@@ -907,21 +942,19 @@ extension TaskState {
       )
     }
     record(event: ["event": "decide", "finding": .string(id), "kind": .string(kind), "reason": .string(reason)])
-    if let s7 = try? position("S7"), stages[s7]["capped"] == true, capped == false {
-      let worker = by(stage: stages[s7])
-      update(stage: s7) { $0.merge(["status": "active", "reason": .null, "capped": .null, "by": worker, "at": stamp]) }
-      record(event: ["event": "stage", "stage": "S7", "status": "active", "reason": .null])
-    }
     answered()
   }
 
   // MARK: answer
 
-  /// Marks the stage a review's questions blocked as waiting on the developer's answer to them, which only
-  /// `answer` lifts
+  /// Blocks the stage on a review's questions, waiting on the developer's answer to them, which only `answer` lifts:
+  /// the block and its questions in one write, so no block is left without them. A stage is blocked only this way
   public mutating func ask(stage id: String, review reviewID: Int, questions: String) throws {
-    let i = try position(id)
-    update(stage: i) { $0["asks"] = ["review": .int(reviewID), "questions": .string(questions)] }
+    try setStage(
+      id, "blocked", reason: "Review \(reviewID) asks the developer: \(questions)", designSha: "", detected: [],
+      head: "", material: [],
+    )
+    update(stage: try position(id)) { $0["asks"] = ["review": .int(reviewID), "questions": .string(questions)] }
   }
 
   /// Records the developer's answer to a review's questions as theirs, which every later review's handoff lists,
@@ -942,34 +975,15 @@ extension TaskState {
     return id
   }
 
-  // MARK: rootcause
-
-  /// Records the root cause of a finding that survived two fixes
-  public mutating func rootCause(_ id: String, reason: String) throws {
-    let stamp = JSON.string(now)
-    guard openFindings.contains(where: { $0["id"].string == id }) else {
-      throw TaskError("No finding \(id) is open: task.sh status lists the findings")
-    }
-
-    json["findings"] = .array(
-      json["findings"].elements.map { finding in
-        guard finding["id"].string == id else {
-          return finding
-        }
-
-        var finding = finding
-        finding["rootCauses"].append(["attempts": finding["attempts"], "reason": .string(reason), "at": stamp])
-        return finding
-      }
-    )
-    record(event: ["event": "rootcause", "finding": .string(id), "reason": .string(reason)])
-  }
-
   // MARK: switch
 
-  /// Changes the session's settings, only when the developer asks, or records the effort a task started without
+  /// Changes the session's settings, only when the developer asks, or records the effort a task started without. A
+  /// model given without an effort keeps the saved one, when its family takes it
   public mutating func switchSettings(model: String?, effort: String?, reason: String) throws {
-    let (session, reviewer) = try Self.resolve(model: model, effort: effort, in: config)
+    let saved = (effort ?? "").isEmpty ? Settings(json["session"])?.effort : nil
+    let (session, reviewer) =
+      try saved.flatMap { try? Self.resolve(model: model, effort: $0, in: config) }
+      ?? Self.resolve(model: model, effort: effort, in: config)
     record(event: [
       "event": "switch", "from": json["session"], "to": session.json, "reviewer": reviewer.json,
       "reason": .string(reason),

@@ -38,11 +38,8 @@ public enum CountedFiles {
     if path.hasPrefix("Scripts/") || path.hasPrefix("\(Project.folder)/") {
       return true
     }
-    // The development process: the agents' guidance, skills, and settings, and the PR template. Skills/ is where
-    // the framework keeps the generic skills a project links into .agents/
-    if path == "AGENTS.md" || path == "Docs/development-process.md" || path.hasPrefix(".agents/")
-      || path.hasPrefix(".claude/") || path.hasPrefix(".github/") || path.hasPrefix("Skills/")
-    {
+    // The development process: the agents' guidance, skills, and settings, and the PR template
+    if path == "AGENTS.md" || path.hasPrefix(".agents/") || path.hasPrefix(".claude/") || path.hasPrefix(".github/") {
       return true
     }
     // What counts whatever its kind, the paths size.counted matches, such as the prompts a package ships with
@@ -102,6 +99,8 @@ public enum PRSizeCommand {
       ceiling = count
       words.removeSubrange(index...(index + 1))
     }
+    // Counted against main as it is, as the candidate and publish count it
+    ctx.fetchMain()
     try check(ctx, commit: words.first ?? "", ceiling: ceiling)
   }
 
@@ -206,8 +205,9 @@ public enum PRSizeCommand {
     """
 
   /// The check, with the count the developer approves when PR_SIZE_OVERRIDE gives their approval: the ceiling they
-  /// named, which the local review's fixes can reach without asking them again, or else the count measured. A
-  /// ceiling below the count measured approves nothing, and fails the check wherever the size is
+  /// named, which the local review's fixes can reach without asking them again, or else the count measured. One past
+  /// the limit is recorded whatever the size is now, and one within it records nothing. A ceiling below the count
+  /// measured approves nothing, and fails the check wherever the size is
   @discardableResult
   static func check(_ ctx: Context, commit: String, ceiling: Int?) throws -> Int {
     let total = try count(ctx, commit: commit)
@@ -228,25 +228,31 @@ public enum PRSizeCommand {
     // The count the developer approves in this run, which fails the check below the size, within the limit too
     let approving = reason == nil ? nil : ceiling ?? total
     let short = approving.map { total > $0 } == true
+    // Recorded once, so the pre-push hook inside the developer's own publish doesn't record it again
+    if let reason, let approving, short == false, approving > limit, let task, let approval,
+      approving > approved || approval["reason"].string != reason
+    {
+      let head = commit.isEmpty ? "HEAD" : commit
+      try task.update {
+        $0.approveSize(
+          reason: reason, count: approving, limit: limit, commit: ctx.git(["rev-parse", head]) ?? head,
+          base: ctx.git(["merge-base", "origin/main", head]) ?? "",
+        )
+      }
+      Log.success(
+        "The worktree's task records the developer's approval: its size checks and pushes pass up to \(approving) lines, and a count past it needs their approval again"
+      )
+    } else if let approving, short == false, approving <= limit {
+      Log.info(
+        "Nothing is recorded: \(approving) lines are within the \(limit)-line limit, which passes without the developer's approval"
+      )
+    }
     if total <= target, short == false {
       Log.success("PR size: \(summary)")
     } else if total <= limit, short == false {
       Log.success("PR size: \(summary), over the target but within the \(limit)-line limit")
-    } else if let reason, let approving, total <= approving {
+    } else if let reason, short == false {
       Log.warning("PR size: \(summary), over the \(limit)-line limit with PR_SIZE_OVERRIDE: \(reason)")
-      // Recorded once, so the pre-push hook inside the developer's own publish doesn't record it again
-      if let task, let approval, approving > approved || approval["reason"].string != reason {
-        let head = commit.isEmpty ? "HEAD" : commit
-        try task.update {
-          $0.approveSize(
-            reason: reason, count: approving, limit: limit, commit: ctx.git(["rev-parse", head]) ?? head,
-            base: ctx.git(["merge-base", "origin/main", head]) ?? "",
-          )
-        }
-        Log.success(
-          "The worktree's task records the developer's approval: its size checks and pushes pass up to \(approving) lines, and a count past it needs their approval again"
-        )
-      }
     } else if reason == nil, total <= approved {
       Log.warning(
         "PR size: \(summary), over the \(limit)-line limit, within the \(approved) lines the developer approved: \(approval?["reason"].string ?? "")"

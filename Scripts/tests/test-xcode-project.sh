@@ -121,12 +121,17 @@ EOF
 # $TMP/bootstatus-hangs never answers, and it and each install record when, in $TMP/times. The
 # testing and the previews set list the lines of $TMP/set-<name>, and fail without the file, as simctl does for a
 # set whose folder is missing, and with $TMP/list-hangs the listing the slots are counted from, the one without
-# "available", never answers. It installs and launches nothing
+# "available", never answers. It installs and launches nothing: an install never answers with $TMP/install-hangs, a
+# launch fails with $TMP/launch-fails, an uninstall fails with $TMP/uninstall-fails, and listapps lists the app with
+# $TMP/app-installed, as simctl's property list does, and fails with $TMP/listapps-fails. It prints the simulator
+# SDK's path, $TMP/sdk, and xctrace lists one connected iPhone
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
 echo "xcrun \$*" >> "$TMP/calls.log"
 case "\$1" in
   --find) echo "/usr/bin/\$2" ;;
+  --sdk) echo "$TMP/sdk" ;;
+  xctrace) printf '%s\\n' "== Devices ==" "Test iPhone (27.2) (00008140-000204A82290801E)" "== Simulators ==" ;;
   simctl)
     if [ "\$2" = "--set" ]; then
       [ -e "$TMP/set-\$3" ] || exit 1
@@ -178,8 +183,18 @@ case "\$1" in
         until grep -qF "(\$3) (Booted)" "$TMP/devices"; do sleep 0.1; done
         python3 -I -c 'import time; print("bootstatus", time.time())' >> "$TMP/times"
         ;;
-      "install "*) python3 -I -c 'import time; print("install", time.time())' >> "$TMP/times" ;;
-      "uninstall "* | "launch "*) ;;
+      "install "*)
+        [ ! -e "$TMP/install-hangs" ] || exec "$TMP/test-sleep" 60
+        python3 -I -c 'import time; print("install", time.time())' >> "$TMP/times"
+        ;;
+      "uninstall "*) [ ! -e "$TMP/uninstall-fails" ] || exit 1 ;;
+      "launch "*) [ ! -e "$TMP/launch-fails" ] || exit 1 ;;
+      "listapps "*)
+        [ ! -e "$TMP/listapps-fails" ] || exit 1
+        echo "{"
+        [ ! -e "$TMP/app-installed" ] || printf '%s\\n' '    "com.example.lantern" =     {' '        CFBundleIdentifier = "com.example.lantern";' '    };'
+        echo "}"
+        ;;
       *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
     esac
     ;;
@@ -261,7 +276,7 @@ run() {
   local script="$1"
   shift
   : > "$TMP/calls.log"
-  (cd "${CHECKOUT:-$REPO}" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" \
+  (cd "${CHECKOUT:-$REPO}" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" \
     DEV_FLOW_BOOT_MARGIN="${DEV_FLOW_BOOT_MARGIN:-0}" "./Scripts/$script" "$@") > "$TMP/output" 2>&1
   status=$?
 }
@@ -375,6 +390,59 @@ expect "--configuration needs a name" '[ "$status" -eq 1 ] && grep -qF -- "--con
 run build.sh --kit LampKit --configuration Release
 expect "and goes with no --kit" \
   '[ "$status" -eq 1 ] && grep -qF -- "--kit builds a Kit alone, with no destination: --configuration Release" "$TMP/output"'
+
+# A device's build, and an iPhone app's Mac build, go into gate folders of their own beside the gate's, so one that
+# fails leaves the simulator's verified, which run.sh installs and --products prints
+run build.sh --device
+expect "build.sh --device builds into the device's own gate folder, beside the gate's" '[ "$status" -eq 0 ] \
+  && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=iOS,id=00008140-000204A82290801E -resultBundlePath [^ ]+\.xcresult -derivedDataPath $GATE-iphoneos COMPILER_INDEX_STORE_ENABLE=NO build" \
+  && [ -d "$GATE-iphoneos" ] && gate_kept'
+touch "$TMP/build-fails"
+run build.sh --device
+expect "One that fails deletes its own folder, and leaves the simulator's build verified" \
+  '[ "$status" -eq 65 ] && [ ! -e "$GATE-iphoneos" ] && gate_kept'
+run build.sh --mac
+rm "$TMP/build-fails"
+expect "and so does a Mac build that fails, from a folder of its own" '[ "$status" -eq 65 ] \
+  && called "xcodebuild .* -destination platform=macOS .* -derivedDataPath $GATE-macosx .*" && [ ! -e "$GATE-macosx" ] && gate_kept'
+run build.sh --products
+expect "so --products still prints the simulator's" '[ "$status" -eq 0 ] && [ "$(cat "$TMP/output")" = "$GATE/Build/Products" ]'
+
+# --kit compiles the Kit with swift build for the iOS Simulator at its own platforms: minimum, with no version in the
+# triple, and removes a Package.resolved it made that git doesn't keep. The stand-in swift records its call, writes
+# the package's Package.resolved with $TMP/kit-resolves, as SwiftPM does when it resolves a URL dependency before it
+# compiles, and fails as a compile does with $TMP/kit-fails
+mkdir -p "$REPO/LampKit"
+echo '// swift-tools-version: 6.0' > "$REPO/LampKit/Package.swift"
+cat > "$TMP/bin/swift" <<EOF
+#!/bin/bash
+echo "swift \$*" >> "$TMP/calls.log"
+[ ! -e "$TMP/kit-resolves" ] || echo '{"pins": []}' > "\$3/Package.resolved"
+[ ! -e "$TMP/kit-fails" ] || exit 1
+EOF
+chmod +x "$TMP/bin/swift"
+run build.sh --kit LampKit
+expect "build.sh --kit builds the Kit for the iOS Simulator with no version in the triple, so its own minimum applies" \
+  '[ "$status" -eq 0 ] && called "swift build --package-path $REPO/LampKit --triple $(uname -m)-apple-ios-simulator --sdk $TMP/sdk"'
+touch "$TMP/kit-resolves"
+run build.sh --kit LampKit
+expect "A Package.resolved the build made, which git neither tracks nor ignores, is removed, saying so" '[ "$status" -eq 0 ] \
+  && [ ! -e "$REPO/LampKit/Package.resolved" ] \
+  && grep -qF "Removed LampKit/Package.resolved, which the build resolved and git doesn" "$TMP/output"'
+touch "$TMP/kit-fails"
+run build.sh --kit LampKit
+rm "$TMP/kit-fails"
+expect "and so is one a build that failed made" '[ "$status" -eq 1 ] && [ ! -e "$REPO/LampKit/Package.resolved" ]'
+echo '{"pins": ["kept"]}' > "$REPO/LampKit/Package.resolved"
+run build.sh --kit LampKit
+expect "One that was there before the build stays" '[ "$status" -eq 0 ] && [ -e "$REPO/LampKit/Package.resolved" ] \
+  && ! grep -qF "Removed" "$TMP/output"'
+rm "$REPO/LampKit/Package.resolved"
+echo "Package.resolved" > "$REPO/LampKit/.gitignore"
+run build.sh --kit LampKit
+expect "and so does one git ignores" '[ "$status" -eq 0 ] && [ -e "$REPO/LampKit/Package.resolved" ] \
+  && ! grep -qF "Removed" "$TMP/output"'
+rm -rf "$REPO/LampKit" "$TMP/bin/swift" "$TMP/kit-resolves"
 
 run test.sh
 expect "test.sh runs the app's scheme in Debug on its test simulator, in the scheme's language and region" \
@@ -576,6 +644,9 @@ run build.sh
 expect "build.sh builds a Mac-only app for the Mac, with no simulator" '[ "$status" -eq 0 ] \
   && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=macOS -resultBundlePath [^ ]+\.xcresult -derivedDataPath [^ ]+/dev-flow-gate/Lantern-[0-9a-f]{12} COMPILER_INDEX_STORE_ENABLE=NO build" \
   && ! grep -q "^xcrun simctl" "$TMP/calls.log"'
+run build.sh --products
+expect "and keeps its build in the gate's own folder, its default destination's, which --products prints" \
+  '[ "$status" -eq 0 ] && [ "$(cat "$TMP/output")" = "$GATE/Build/Products" ] && [ ! -e "$GATE-macosx" ]'
 run test.sh
 expect "test.sh tests a Mac-only app on the Mac, with no simulator" '[ "$status" -eq 0 ] \
   && called "xcodebuild test -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination platform=macOS -parallel-testing-enabled NO" \
@@ -635,6 +706,12 @@ expect "build.sh refuses a scheme the Xcode project lacks, naming the keys and l
   && grep -qF "$missing" "$TMP/output" \
   && [ "$(sed -n "/Available schemes:/,\$p" "$TMP/output" | tail -n +2 | sed "s/^ *//")" = "Lantern" ] \
   && ! called "xcodebuild .* build"'
+
+configure ', "testScheme": "LanternTests"'
+run test.sh
+expect "test.sh refuses a test scheme that names a target, which the Xcode project lists before its schemes" \
+  '[ "$status" -eq 1 ] && grep -qF "Scheme '"'"'LanternTests'"'"' not found in Lantern.xcodeproj" "$TMP/output" \
+  && ! grep -q "^xcodebuild test" "$TMP/calls.log"'
 
 # Neither the workspace nor the Xcode project: refused before any build, naming both
 configure ''
@@ -806,7 +883,7 @@ ln -s /bin/sleep "$TMP/test-sleep"
 interrupted() {
   : > "$TMP/calls.log"
   touch "$TMP/test-waits"
-  (cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SHUTDOWN_TIMEOUT=2 \
+  (cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SHUTDOWN_TIMEOUT=2 \
     ./Scripts/test.sh > "$TMP/output" 2>&1) &
   local runner=$!
   for _ in $(seq 300); do
@@ -838,7 +915,7 @@ sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
 run test.sh
 expect "Nor does it hold the lock" '[ "$status" -eq 0 ] && ! grep -qF "Waiting for another test run" "$TMP/output"'
 touch "$TMP/test-waits"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > /dev/null 2>&1) &
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh > /dev/null 2>&1) &
 FIRST=$!
 for _ in $(seq 300); do
   [ "$(state_of "$TESTS")" = "Booted" ] && break
@@ -846,7 +923,7 @@ for _ in $(seq 300); do
 done
 (sleep 2; rm "$TMP/test-waits"; /usr/bin/pkill -f "$TMP/test-sleep") &
 : > "$TMP/calls.log"
-(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
 status=$?
 wait "$FIRST"
 expect "A second run on the simulator waits for the first, naming it, then runs and shuts it down" '[ "$status" -eq 0 ] \
@@ -856,7 +933,7 @@ expect "A second run on the simulator waits for the first, naming it, then runs 
 # A run interrupted while it shuts its simulator down, after xcodebuild, still shuts it down
 touch "$TMP/shutdown-hangs-once"
 : > "$TMP/calls.log"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > "$TMP/output" 2>&1) &
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh > "$TMP/output" 2>&1) &
 RUNNER=$!
 for _ in $(seq 300); do
   grep -q "^xcrun simctl shutdown" "$TMP/calls.log" && break
@@ -872,9 +949,9 @@ expect "A run interrupted during its own shutdown of the simulator shuts it down
 # Two runs started together in a checkout with no test simulator yet make one between them, and run on it in turn
 sed -i '' '/^    Lantern Tests (/d' "$TMP/devices"
 : > "$TMP/calls.log"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh > "$TMP/first" 2>&1) &
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh > "$TMP/first" 2>&1) &
 FIRST=$!
-(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh) > "$TMP/output" 2>&1
 status=$?
 wait "$FIRST"
 first=$?
@@ -949,10 +1026,10 @@ expect "A listing that never answers fails the run at the wait's limit, with not
 # Two runs started together with one slot free: one boots its simulator, under the Mac's lock, and the other waits
 touch "$TMP/boot-slow" "$TMP/test-waits"
 : > "$TMP/calls.log"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
   ./Scripts/test.sh > "$TMP/first" 2>&1) &
 FIRST=$!
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SLOT_TIMEOUT=2 \
   ./Scripts/test.sh --simulator MiniLantern > "$TMP/second" 2>&1) &
 SECOND=$!
 for _ in $(seq 300); do
@@ -974,6 +1051,17 @@ expect "Two runs started together with one slot free boot one simulator, and the
 run run.sh
 expect "With no app built, run.sh fails before it boots, holding no slot" '[ "$status" -eq 1 ] \
   && grep -qF "not found in this checkout" "$TMP/output" && ! grep -qE "^xcrun simctl boot(status)? " "$TMP/calls.log"'
+run run.sh --mac
+expect "With no Mac build, run.sh --mac names build.sh --mac" \
+  '[ "$status" -eq 1 ] && grep -qF "Build it first: ./Scripts/build.sh --mac" "$TMP/output"'
+run run.sh --device
+expect "and with no device build, run.sh --device names build.sh --device" \
+  '[ "$status" -eq 1 ] && grep -qF "Build it first: ./Scripts/build.sh --device" "$TMP/output"'
+touch "$TMP/list-fails"
+run run.sh
+rm "$TMP/list-fails"
+expect "A simctl listing that fails fails run.sh before it boots, naming it" '[ "$status" -eq 1 ] \
+  && grep -qF "xcrun simctl list devices available failed: exit 1" "$TMP/output" && ! grep -qE "^xcrun simctl boot " "$TMP/calls.log"'
 APP="$GATE/Build/Products/Debug-iphonesimulator/Lantern.app"
 mkdir -p "$APP"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
@@ -1003,6 +1091,33 @@ expect "With its simulator booted it waits for no slot and boots nothing, on a f
   && called "xcrun simctl install $LANTERN .*/Lantern\.app"'
 expect "and asks bootstatus, which waits for nothing more, and no margin, before it installs" \
   '! grep -qF "s more for the system to finish starting" "$TMP/output" && [ "$(booting_order)" = "bootstatus uninstall install" ]'
+# The uninstall erases the app's data, so one that fails passes only once simctl listapps lists the app gone
+touch "$TMP/uninstall-fails" "$TMP/app-installed"
+run run.sh
+expect "An uninstall that fails with the app still listed fails run.sh before the install, naming simctl" \
+  '[ "$status" -eq 1 ] && called "xcrun simctl listapps $LANTERN" && ! grep -q "^xcrun simctl install " "$TMP/calls.log" \
+  && grep -qF "xcrun simctl uninstall $LANTERN com.example.lantern failed, and the app is still installed, with its data" "$TMP/output"'
+rm "$TMP/app-installed"
+run run.sh
+expect "One that fails with no such app listed, as for an app never installed, goes on to the install" \
+  '[ "$status" -eq 0 ] && called "xcrun simctl install $LANTERN .*/Lantern\.app" && grep -qF "App launched successfully" "$TMP/output"'
+touch "$TMP/listapps-fails"
+run run.sh
+rm "$TMP/listapps-fails" "$TMP/uninstall-fails"
+expect "and one whose listapps fails, which can't say the app is gone, fails run.sh with no install" '[ "$status" -eq 1 ] \
+  && grep -qF "xcrun simctl listapps $LANTERN failed: exit 1" "$TMP/output" && ! grep -q "^xcrun simctl install " "$TMP/calls.log"'
+touch "$TMP/install-hangs"
+started=$SECONDS
+DEV_FLOW_SIMCTL_TIMEOUT=1 run run.sh
+rm "$TMP/install-hangs"
+expect "An install that doesn't answer is stopped at its limit, failing run.sh, naming it, with nothing left running" \
+  '[ "$status" -eq 1 ] && [ "$((SECONDS - started))" -lt 20 ] && [ -z "$(/usr/bin/pgrep -f "$TMP/test-sleep")" ] \
+  && grep -qE "xcrun simctl install $LANTERN .*/Lantern\.app didn.t answer in 1 seconds" "$TMP/output"'
+touch "$TMP/launch-fails"
+run run.sh
+rm "$TMP/launch-fails"
+expect "A launch that fails fails run.sh, naming its simctl call" '[ "$status" -eq 1 ] \
+  && grep -qF "Couldn'"'"'t launch the app: xcrun simctl launch $LANTERN com.example.lantern exited with 1" "$TMP/output"'
 touch "$TMP/bootstatus-fails"
 run run.sh
 rm "$TMP/bootstatus-fails"
@@ -1034,10 +1149,10 @@ mark "$LANTERN" Shutdown
 touch "$TMP/boot-slow"
 : > "$TMP/calls.log"
 : > "$TMP/times"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh \
+(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh \
   > "$TMP/first" 2>&1) &
 FIRST=$!
-(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" PROJECT_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh) \
+(cd "$REPO" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_BOOT_MARGIN=1 ./Scripts/run.sh) \
   > "$TMP/output" 2>&1
 status=$?
 wait "$FIRST"

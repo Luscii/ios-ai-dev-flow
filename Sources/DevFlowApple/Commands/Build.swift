@@ -55,8 +55,11 @@ public enum BuildCommand {
     try Xcode.requireContainer(ctx)
     try Xcode.requireScheme(Xcode.appScheme(ctx), ctx)
     guard let configuration else {
+      // Into its SDK's gate folder, so one destination's failed build never deletes another's verified one
+      let sdk = target.useMac ? "macosx" : target.useDevice ? "iphoneos" : "iphonesimulator"
       try Xcode.gateBuild(
-        scheme: Xcode.appScheme(ctx), configuration: ctx.project.configuration, destination: destination, ctx,
+        scheme: Xcode.appScheme(ctx), configuration: ctx.project.configuration, destination: destination,
+        folder: Xcode.gateFolder(ctx, sdk: sdk), ctx,
       )
       return
     }
@@ -76,11 +79,15 @@ public enum BuildCommand {
 
     Build the app for the iOS Simulator, a real device, or the Mac: project.scheme in .dev/config.json (the
     app's name by default), in project.configuration (Debug by default). Any warning the build leaves fails it.
-    --kit <Kit> builds that Kit alone with swift build, for the simulator SDK, into the Kit's own .build
-    folder: a subagent that edited one Kit compiles it there without touching the worktree's DerivedData,
-    so several subagents build their Kits at once. It compiles the Kit and the Kits it depends on, and
-    runs no test; the app, its extensions and the Watch still build with build.sh alone. --products prints
-    the folder build.sh builds the app's products into, its build gate's Build/Products, and builds nothing.
+    A build for a destination other than the app's default, such as a device's, goes into a folder of its own
+    beside the build gate's, so one that fails leaves the default destination's build verified.
+    --kit <Kit> builds that Kit alone with swift build, for the iOS Simulator at the Kit's own platforms:
+    minimum, as the app's build compiles it, into the Kit's own .build folder: a subagent that edited one
+    Kit compiles it there without touching the worktree's DerivedData, so several subagents build their Kits
+    at once. It compiles the Kit and the Kits it depends on, runs no test, and removes a Package.resolved it
+    made that git doesn't keep; the app, its extensions and the Watch still build with build.sh alone.
+    --products prints the folder build.sh builds the app's products into for its default destination, its
+    build gate's Build/Products, and builds nothing.
     --configuration <name> builds the scheme in another configuration of the project's, such as Release,
     for the same destinations, into a DerivedData of its own beside the build gate's, so the build run.sh
     installs and --products prints is untouched, whether it passes or fails. Warnings fail it too.
@@ -119,16 +126,15 @@ public enum BuildCommand {
   }
 
   /// Each Kit compiled by swift build for the simulator SDK, in its own .build folder, which clean-packages.sh
-  /// removes. The manifest compiles for the Mac, so the SDK goes to the build alone, not to xcrun
+  /// removes. The manifest compiles for the Mac, so the SDK goes to the build alone, not to xcrun. The triple names
+  /// no version, so the Kit compiles at its own platforms: minimum, as xcodebuild compiles it for the app: one the
+  /// SDK's version named passed an API newer than that minimum
   static func buildKits(_ kits: [String], _ ctx: Context) throws {
     try ctx.requireXcodeTool("swift")
     let sdk = ctx.capture(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"])
       .stdout
       .trimmingCharacters(in: .whitespacesAndNewlines)
-    let version = ctx.capture(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"])
-      .stdout
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard sdk.isEmpty == false, version.isEmpty == false else {
+    guard sdk.isEmpty == false else {
       throw Failure("No iOS Simulator SDK: xcrun --sdk iphonesimulator --show-sdk-path")
     }
 
@@ -146,11 +152,17 @@ public enum BuildCommand {
       }
 
       let start = Date()
-      Log.step("Building \(kit) alone, for the simulator SDK \(version)...")
+      let resolved = ctx.relative("\(packagePath)/Package.resolved")
+      let unresolved = ctx.fileExists("\(ctx.root)/\(resolved)") == false
+      Log.step("Building \(kit) alone, for the iOS Simulator at its own minimum...")
       let code = ctx.run([
-        "swift", "build", "--package-path", packagePath, "--triple", "\(arch)-apple-ios\(version)-simulator",
-        "--sdk", sdk,
+        "swift", "build", "--package-path", packagePath, "--triple", "\(arch)-apple-ios-simulator", "--sdk", sdk,
       ])
+      // One it resolved, which git neither tracks nor ignores, would leave the worktree changed for S5
+      if unresolved, ctx.paths(["ls-files", "-z", "--others", "--exclude-standard", "--", resolved]).isEmpty == false {
+        try? FileManager.default.removeItem(atPath: "\(ctx.root)/\(resolved)")
+        Log.info("Removed \(resolved), which the build resolved and git doesn't keep")
+      }
       guard code == 0 else {
         throw Failure("\(kit) didn't build", code: code)
       }

@@ -144,9 +144,10 @@ public struct TaskState {
 
   // MARK: Public
 
-  /// The round cap's stop: another round, or the developer's decision on each finding
+  /// The round cap's stop, and back's refusal at it: another round, which a fix takes, with an extend for a finding
+  /// beyond the ticket, or the developer's decision on each finding
   public static let roundCap =
-    "another round, task.sh decide round --reason <what the developer decided>, or each finding, task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>"
+    "another round, which a fix takes, task.sh decide round --reason <the developer's words>, with task.sh decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>"
 
   public var json: JSON
   /// When this command runs, as every record it writes is stamped
@@ -200,6 +201,18 @@ public struct TaskState {
     needsAction.filter { $0["severity"].isIn("Critical", "High") }
   }
 
+  /// The design review's open findings, kept apart from the code review's, so no stage after S3 reads them
+  public var openDesignFindings: [JSON] {
+    json["designFindings"].elements.filter { $0["status"].string == "open" }
+  }
+
+  /// The open design findings that need a revision or the developer, as needsAction says of the code's
+  public var designNeedsAction: [JSON] {
+    openDesignFindings.filter {
+      $0["severity"].string != "Low" && $0["decision"]["kind"].isIn("accept", "reject") == false
+    }
+  }
+
   /// Each candidate reviewed after the first is a round of fixes, but one recorded again on the commit the review
   /// before it covered
   public var rounds: Int {
@@ -227,9 +240,10 @@ public struct TaskState {
     }
 
     let last = s3["review"] != .null ? s3 : s3["history"].elements.last ?? .null
+    let todo = designNeedsAction
     let revise =
-      last["review"]["outcome"] == "changes-required"
-      || (last["review"]["medium"].int ?? 0) > 0 && last["status"] != "completed"
+      todo.contains { $0["severity"].isIn("Critical", "High") }
+      || todo.contains { $0["severity"].string == "Medium" } && last["status"] != "completed"
     guard revise, designRounds >= 2 + json["grants"].elements.count(where: { $0["stage"] == "S3" }) else {
       return nil
     }
@@ -238,8 +252,18 @@ public struct TaskState {
       "Design v\(last["review"]["design"].int ?? 0) still needs a revision after \(designRounds) rounds, the most without the developer"
   }
 
+  /// Why the findings S7's reviews left wait on the developer, or nil: they need action past the rounds they allow,
+  /// as designCap says of S3's
+  public var fixCap: String? {
+    guard needsAction.isEmpty == false, rounds >= allowedRounds else {
+      return nil
+    }
+
+    return "\(Self.ids(needsAction)) still need action after \(rounds) rounds of fixes, the most without the developer"
+  }
+
   public var capped: Bool {
-    needsAction.isEmpty == false && rounds >= allowedRounds
+    fixCap != nil
   }
 
   /// The last candidate, or null
@@ -454,8 +478,7 @@ public struct TaskState {
   }
 
   /// Whether returning to stage i, at S6 or before, to fix findings is allowed: past the rounds the developer
-  /// allows, a design finding after the design, a fix beyond the ticket without the developer, or a third fix of a
-  /// finding before its root cause is investigated, are refused
+  /// allows, a design finding after the design, or a fix beyond the ticket without the developer, are refused
   public func route(to i: Int, named: [String]) throws {
     let todo = try addressed(named: named)
     let designStage = isDesignTask ? "S2" : "S1"
@@ -467,10 +490,8 @@ public struct TaskState {
     if todo.allSatisfy({ json["fixing"].elements.contains($0["id"]) }) {
       return
     }
-    if capped {
-      throw TaskError(
-        "\(Self.ids(todo)) still need action after \(rounds) rounds of fixes, the most without the developer. Ask the developer for another round (task.sh decide round --reason <what the developer decided>), or to decide each finding (task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>)"
-      )
+    if let cap = fixCap {
+      throw TaskError("\(cap). Ask the developer: \(Self.roundCap)")
     }
     let designFindings = todo.filter { $0["route"].string == "design" }
     let designPosition = try position(designStage)
@@ -482,16 +503,7 @@ public struct TaskState {
     let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
     if beyond.isEmpty == false {
       throw TaskError(
-        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: task.sh decide <id> <extend|accept|reject> --reason <what the developer decided>"
-      )
-    }
-    let unexplained = todo.filter { finding in
-      let attempts = finding["attempts"].int ?? 0
-      return attempts >= 2 && finding["rootCauses"].elements.last?["attempts"].int != attempts
-    }
-    if unexplained.isEmpty == false {
-      throw TaskError(
-        "\(Self.ids(unexplained)) survived two fixes. Investigate the root cause before another: task.sh rootcause <id> --reason <what you found>"
+        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: task.sh decide <id> <extend|accept|reject> --reason <the developer's words>"
       )
     }
   }
@@ -508,5 +520,40 @@ public struct TaskState {
     var stage = stages[index]
     change(&stage)
     json["stages"][index] = stage
+  }
+
+  // MARK: Internal
+
+  /// What the last review of the current design leaves to act on: the review, whether a Critical or High finding
+  /// blocks the design, and how many Medium ones wait on a revision or the developer, read from its findings as they
+  /// stand, so a decision made after it counts
+  var designVerdict: (review: JSON, blocked: Bool, medium: Int) {
+    let s3 = (try? stage("S3")) ?? .null
+    // S3 goes on from its own review, or from the one that sent this design back, whose findings the developer
+    // decides: after any other return, the design is reviewed again
+    let sent = json["designSentBack"]
+    let review =
+      s3["review"] != .null
+      ? s3["review"]
+      : s3["history"].elements.last {
+        sent != .null && $0["review"]["id"] == sent["review"] && $0["review"]["design"] == sent["design"]
+      }?["review"] ?? .null
+    guard review["findings"] == true, review["sha"] == design["sha"], review["design"] == design["version"] else {
+      return (.null, false, 0)
+    }
+
+    let todo = designNeedsAction
+    return (
+      review, todo.contains { $0["severity"].isIn("Critical", "High") },
+      todo.count(where: { $0["severity"].string == "Medium" }),
+    )
+  }
+
+  /// Whether S2 may complete on the design a review sent back: the send-back is the last return, and the developer
+  /// has decided each finding that blocked it
+  var resolvedSendBack: Bool {
+    let sent = json["designSentBack"]
+    return sent != .null && sent["design"] == design["version"] && sent["sha"] == design["sha"]
+      && sent["findings"].elements.allSatisfy { id in designNeedsAction.contains { $0["id"] == id } == false }
   }
 }

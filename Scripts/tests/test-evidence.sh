@@ -180,15 +180,33 @@ status=$?
 expect "An argument of several lines is refused, and says how to pass them" test "$status" -eq 1 \
   -a -n "$(grep -F 'An argument holds several lines, starting "RaceScreen.swift"' <<< "$output")" \
   -a -n "$(grep -F "xargs" <<< "$output")"
-expect "It names the option the value went with, which may take a file's path instead" \
-  test -n "$(grep -F '"RaceScreen.swift" after --sources. If --sources takes a file, pass the file'"'"'s path. Otherwise pass each value as its own argument' <<< "$output")"
+expect "It names the option the value went with, and how a sentence, a file and a list each go" \
+  test -n "$(grep -F '"RaceScreen.swift" after --sources. Give a sentence, as --reason'"'"'s, --caption'"'"'s or a note'"'"'s, on one line, a file by its path, and a list one value per argument' <<< "$output")"
 output="$(evidence add simulator "$TMP/shots/race-light.png" --caption "Both" "--sources=$(printf 'RaceScreen.swift\nRaceSplits.swift')")"
 expect "One given as --option=value names its option too" \
-  test -n "$(grep -F '"--sources=RaceScreen.swift" after --sources. If --sources takes a file' <<< "$output")"
+  test -n "$(grep -F '"--sources=RaceScreen.swift" after --sources. Give a sentence' <<< "$output")"
 output="$(evidence add simulator "$(printf '%s\n%s' "$TMP/shots/race-light.png" "$TMP/shots/race-dark.png")" --caption "Both")"
 status=$?
 expect "One that follows no option reads as before" test "$status" -eq 1 \
-  -a -n "$(grep -F ". Pass each value as its own argument" <<< "$output")" -a -z "$(grep -F " after " <<< "$output")"
+  -a -n "$(grep -F '.png". Give a sentence' <<< "$output")" -a -z "$(grep -F " after " <<< "$output")"
+
+# Captures kept at once, as by two subagents, each keep their entry, under an id of their own, with their own image:
+# each add holds the task's lock from its read of the record to its write
+before="$(jq length "$EVIDENCE/evidence.json")"
+for n in 1 2 3 4 5 6 7 8; do
+  printf 'png%s' "$n" > "$TMP/shots/at-once-$n.png"
+  (cd "$REPO" && ./Scripts/evidence.sh add simulator "$TMP/shots/at-once-$n.png" --caption "At once $n" > /dev/null 2>&1) &
+done
+wait
+mismatched=0
+while IFS=$'\t' read -r caption file; do
+  [ "$(cat "$EVIDENCE/$file")" = "png${caption#At once }" ] || mismatched=$((mismatched + 1))
+done < <(jq -r '.[] | select(.caption | startswith("At once")) | "\(.caption)\t\(.file)"' "$EVIDENCE/evidence.json")
+expect "Captures kept at once each keep their entry and id, with their own image" \
+  test "$(jq length "$EVIDENCE/evidence.json")" -eq $((before + 8)) \
+  -a "$(jq '[.[].id] | unique | length' "$EVIDENCE/evidence.json")" -eq $((before + 8)) \
+  -a "$(jq '[.[] | select(.caption | startswith("At once"))] | length' "$EVIDENCE/evidence.json")" -eq 8 \
+  -a "$mismatched" -eq 0
 
 # Refusals
 for args in "add" "add screenshot $TMP/shots/race-dark.png" "add preview" "add preview $TMP/shots/missing.png" \

@@ -23,10 +23,11 @@ public enum SuitesCommand {
     defer { try? FileManager.default.removeItem(atPath: log) }
     // The root and the Scripts folder of this checkout, which a suite's stand-in scripts would take for their
     // own, and a size override or publish's marker given to this gate, which no suite's cases expect
-    // Nothing of this run reaches the suites, DEV_FLOW_TOOL least of all: each tests the tool its stand-ins build
+    // Nothing of this run reaches the suites, DEV_FLOW_TOOL least of all: each tests the tool its stand-ins build,
+    // and the S5 check this run may be, which their stand-ins' slot waits would take for their own
     let suiteContext = ctx.with([
-      "PROJECT_ROOT": nil, "SCRIPT_DIR": nil, "DEV_FLOW_SCRIPTS": nil, "PR_SIZE_OVERRIDE": nil, "DEV_FLOW_TOOL": nil,
-      PrePushCommand.marker: nil,
+      "DEV_FLOW_ROOT": nil, "SCRIPT_DIR": nil, "DEV_FLOW_SCRIPTS": nil, "PR_SIZE_OVERRIDE": nil, "DEV_FLOW_TOOL": nil,
+      "DEV_FLOW_CHECK": nil, PrePushCommand.marker: nil,
     ])
     var failed: [String] = []
     let tests = "\(ctx.scripts)/tests"
@@ -35,9 +36,11 @@ public enum SuitesCommand {
       .sorted()
     // In the framework's own checkout, whose suites each write only inside their own folder, four run at once on the
     // engine built before them, the largest first, so the slowest don't start last, each to its own log, read in
-    // order. A project's run one after another
-    if ctx.isFramework {
-      _ = logged(["\(ctx.scripts)/dev", "engine"], suiteContext, to: log)
+    // order. A project's run one after another. An engine that doesn't build stops the run, since each suite would
+    // fail on its own build of it
+    if ctx.isFramework, logged(["\(ctx.scripts)/dev", "engine"], suiteContext, to: log) != 0 {
+      Log.write((try? String(contentsOfFile: log, encoding: .utf8)) ?? "")
+      throw Failure("The engine didn't build, so no suite ran")
     }
     let runs = suites.map { SuiteRun(["bash", "\(tests)/\($0)"], suiteContext, log: "\(log)-\($0)") }
     let sizes = suites.map {
@@ -60,16 +63,12 @@ public enum SuitesCommand {
         failed.append(name)
       }
     }
-    // The tool's own tests, Swift Testing in the project's Scripts/Tool. The framework's own package's are its test
-    // check's, so they run once. A thin package with no tests, as the template starts, has nothing to run
+    // The tool's own tests, Swift Testing in the project's Scripts/Tool. A thin package with no tests, as the
+    // template starts, has none to run, nor has dev-flow's checkout, whose package's tests are its test check's
     let tool = "\(ctx.scripts)/Tool"
-    if ctx.isFramework {
-      Log.info("The Swift tests are the test check's, swift test")
-    } else if ctx.fileExists("\(tool)/Package.swift"), ctx.directoryExists("\(tool)/Tests") == false {
-      Log.info("The tool has no tests of its own")
-    } else if logged(
-      ["swift", "test", "--package-path", ctx.directoryExists("\(tool)/Tests") ? tool : ctx.root], ctx, to: log,
-    ) == 0 {
+    if ctx.directoryExists("\(tool)/Tests") == false {
+      Log.info("No Swift tests in Scripts/Tool/Tests to run")
+    } else if logged(["swift", "test", "--package-path", tool], ctx, to: log) == 0 {
       Log.success("The tool's tests passed")
     } else {
       let lines = ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n")
@@ -88,13 +87,15 @@ public enum SuitesCommand {
     Usage: suites.sh
 
     Runs the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests, Scripts/Tool's.
+    Each runs with nothing as its input, whatever this run's is.
     In dev-flow's own checkout, four suites run at once, each to its own log, and swift test runs the Swift tests.
 
     Options:
       -h, --help    Show this help message
     """
 
-  /// A command with both outputs in a log file
+  /// A command with both outputs in a log file and nothing as its input, so one that reads it by mistake ends at once,
+  /// where this run's own input, left open as an agent's background shell leaves it, would keep it waiting for good
   static func logged(_ arguments: [String], _ ctx: Context, to log: String) -> Int32 {
     FileManager.default.createFile(atPath: log, contents: nil)
     guard let handle = FileHandle(forWritingAtPath: log) else {
@@ -102,7 +103,10 @@ public enum SuitesCommand {
     }
 
     defer { try? handle.close() }
-    return Shell.stream(arguments, in: ctx.root, environment: ctx.environment, output: handle, errorOutput: handle)
+    return Shell.stream(
+      arguments, in: ctx.root, environment: ctx.environment, output: handle, errorOutput: handle,
+      input: FileHandle.nullDevice,
+    )
   }
 }
 

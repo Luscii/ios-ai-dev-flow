@@ -116,6 +116,30 @@ struct ChangesTests {
     #expect(gathered.migrations == ["- None. A project can drop its note."])
   }
 
+  @Test func `a migration with no text on its line gives the bullets under it, one level up, each with a capital`() {
+    let gathered = ChangesCommand.migrations([
+      "- First\n- Migration:\n  - before the bump:\n    - run `a`;\n\n  - After it:\n    - delete `b`.\n- Last"
+    ])
+    #expect(gathered.entries == ["- First\n- Last"])
+    #expect(gathered.migrations == ["- Before the bump:\n  - run `a`;\n\n- After it:\n  - delete `b`."])
+  }
+
+  @Test func `a migration with no text on its line takes the prose under it as its text`() {
+    let gathered = ChangesCommand.migrations(["- First\n- Migration:\n  run `a` after the bump,\n  then `b`."])
+    #expect(gathered.migrations == ["- Run `a` after the bump,\n  then `b`."])
+  }
+
+  @Test func `a migration with no text and nothing under it is left out, as a bare none is`() {
+    let entries = ["- First\n- Migration:", "- Second\n- Migration: \n- Last"]
+    let gathered = ChangesCommand.migrations(entries)
+    #expect(gathered.entries == ["- First", "- Second\n- Last"])
+    #expect(gathered.migrations.isEmpty)
+    #expect(
+      ChangesCommand.released("# Changelog\n\n## 3.1.0\n\n- Old\n", version: "3.2.0", entries: entries)
+        == "# Changelog\n\n## 3.2.0\n\n- First\n- Second\n- Last\n\n## 3.1.0\n\n- Old\n"
+    )
+  }
+
   @Test func `the version's migrations follow its entries under their heading, and a version of bare nones has none`() {
     let changelog = "# Changelog\n\n## 3.1.0\n\n- Old\n"
     #expect(
