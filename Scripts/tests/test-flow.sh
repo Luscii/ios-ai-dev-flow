@@ -759,7 +759,7 @@ code_answer "[]" '["Should the splits show in miles?"]'
 output="$(flow_from claude)"
 status=$?
 expect "A reviewer's question blocks S7 and waits on the developer" test "$status" -eq 2 -a "$(state '.stages[6].status')" = "blocked"
-says "Should the splits show in miles?" && says "task.sh answer 1 --reason <what the developer answered>"
+says "Should the splits show in miles?" && says "task.sh answer 1 --reason <the developer's words>"
 expect "The question reaches the session to ask the developer, with the command that records their answer" test $? -eq 0
 expect "A blocked stage records no wait, since its time counts as waiting on them already" test "$(state '.waiting')" = "null"
 task wait start --reason "Should the splits show in miles?" > /dev/null
@@ -1372,7 +1372,7 @@ expect "Medium findings at S3 are the session's turn, and record no wait on the 
 says "Review 1 run 1: answered. It accepted design v1, with Medium findings. Its answer:" \
   && says "Next: S3 Independent architecture review · session" \
   && [ "$(grep -c "task.sh back S2" <<< "$output")" = "1" ] \
-  && says "Review 1 has Medium findings, F1. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh decide <id> accept --reason <what the developer decided>. Then run flow.sh again."
+  && says "Review 1 has Medium findings, F1. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh decide <id> accept --reason <the developer's words>. Then run flow.sh again."
 expect "The review's line gives its outcome, and only the next step what to do: revising the design first, the developer second" test $? -eq 0
 task back S2 --reason "F1 needs the sort on load" > /dev/null
 printf '# Design\nA RaceGoal model, sorted on load.\n' > "$TMP/design.md"

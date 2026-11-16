@@ -70,13 +70,18 @@ hook_sees() {
     "$@" | "$DEV_FLOW_TOOL" pre-tool-use
 }
 
-# hook <agent id, or empty for the session's own call> <command>: the agents' hook given a Bash call in the worktree
+# The session's transcript as Claude Code writes it, where the developer typed their yes
+printf '%s\n' '{"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "Yes, go up to 650"}}' \
+  > "$TMP/transcript.jsonl"
+
+# hook <agent id, or empty for the session's own call> <command>: the agents' hook given a Bash call in the worktree,
+# with the session's transcript
 hook() {
   python3 -I -c 'import json, sys
 call = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s", "cwd": sys.argv[1],
-  "tool_input": {"command": sys.argv[3]}}
+  "transcript_path": sys.argv[4], "tool_input": {"command": sys.argv[3]}}
 call.update({"agent_id": sys.argv[2]} if sys.argv[2] else {})
-print(json.dumps(call))' "$REPO" "$1" "$2" | "$DEV_FLOW_TOOL" pre-tool-use 2>&1
+print(json.dumps(call))' "$REPO" "$1" "$2" "$TMP/transcript.jsonl" | "$DEV_FLOW_TOOL" pre-tool-use 2>&1
 }
 
 # approved <folder> <args...>: the folder's own approved.sh, with the fake gh first on the PATH
@@ -307,6 +312,50 @@ expect "and passes the session's own call behind one, whose step approved.sh rea
 output="$(hook "agent-1" "git status")"
 status=$?
 expect "a subagent's other calls pass as before" test "$status" -eq 0
+# The developer's words, as the session's transcript holds them for the turn
+output="$(hook "" "./Scripts/approved.sh --reason \"yes,  go up to 650\" -- PR_SIZE_OVERRIDE=\"Go up to 650\" ./Scripts/pr-size.sh --up-to 650")"
+status=$?
+expect "the hook passes the developer's words in the reason and in the size's value, whatever their case and spacing" \
+  test "$status" -eq 0 -a -z "$output"
+output="$(hook "" "./Scripts/approved.sh --reason \"The developer approved it\" -- gh release delete v1")"
+status=$?
+expect "the hook denies approved.sh with words the developer didn't say in the turn, naming them, on the task's run log" \
+  test "$status" -eq 2 \
+  -a -n "$(grep -F "approved.sh records the developer's words, and \"The developer approved it\" is in none of their messages or answers of this turn" <<< "$output")" \
+  -a "$(jq -sr '[.[] | select(.kind == "denial")][-1] | (.command | startswith("./Scripts/approved.sh --reason")) and (.reason | contains("quote their words exactly"))' "$REPO/.dev/tasks/feat-approved-test/run.jsonl")" = true
+output="$(hook "" "./Scripts/approved.sh --reason \"Yes\" -- PR_SIZE_OVERRIDE=\"approved\" ./Scripts/pr-size.sh --up-to 650")"
+status=$?
+expect "and a size step whose PR_SIZE_OVERRIDE isn't their words" \
+  test "$status" -eq 2 -a -n "$(grep -F "and \"approved\" is in none" <<< "$output")"
+output="$(hook "agent-1" "./Scripts/task.sh decide F1 accept --reason \"Yes\"")"
+status=$?
+expect "the hook denies a subagent's record of the developer's decision too, naming its command" test "$status" -eq 2 \
+  -a -n "$(grep -F "task.sh decide records the developer's words, which only the session that asked them heard: hand the step back to it" <<< "$output")"
+output="$(hook "agent-1" "./Scripts/task.sh --release 5.0.0 --release 5.0.0 decide round --reason \"Yes\"")"
+status=$?
+expect "and one after repeated leading --release options, which task.sh reads past" test "$status" -eq 2 \
+  -a -n "$(grep -F "task.sh decide records the developer's words, which only the session that asked them heard" <<< "$output")"
+# xargs gives the call it runs words the hook can't read, so none of the three runs behind it
+fed="printf '%s\\n' 'task decide round --reason invented' | xargs ./Scripts/dev"
+output="$(hook "" "$fed")"
+status=$?
+expect "the hook denies dev given its checked command by xargs, as a call it can't read" test "$status" -eq 2 \
+  -a -n "$(grep -F "The hook can't read this dev call, which may record the developer's words" <<< "$output")"
+output="$(hook "agent-1" "$fed")"
+status=$?
+expect "and in a subagent's call, as a step to hand back" test "$status" -eq 2 \
+  -a -n "$(grep -F "hand the step back to it" <<< "$output")"
+output="$(hook "" "printf '%s\\n' ignored | xargs ./Scripts/task.sh --help")"
+status=$?
+expect "a help call behind xargs is denied too, as the developer decided, saying to write the call out" \
+  test "$status" -eq 2 -a -n "$(grep -F "xargs runs it, which gives it words. Write the call out as plain words, in a call of its own" <<< "$output")"
+output="$(hook "" "./Scripts/task.sh decide --help; ./Scripts/approved.sh --help")"
+status=$?
+expect "while one written out passes, for task.sh and for approved.sh" test "$status" -eq 0 -a -z "$output"
+output="$(hook "" "./Scripts/task.sh --release 5.0.0 --release 5.0.0 decide round --reason \"One more round\"")"
+status=$?
+expect "the session's own, after them, is checked against the developer's words" test "$status" -eq 2 \
+  -a -n "$(grep -F "task.sh decide records the developer's words, and \"One more round\" is in none" <<< "$output")"
 
 # Failures, against the real ones
 chmod a-w "$REPO/.dev/tasks"

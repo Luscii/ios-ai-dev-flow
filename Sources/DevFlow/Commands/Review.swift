@@ -582,7 +582,7 @@ struct Review {
         if let cap = try task.load().designCap {
           return finish(
             "needs-input",
-            "It sent \(version) back with blocking findings. \(cap), so the developer decides: another round, task.sh decide round --reason <what the developer decided>.\(refused)",
+            "It sent \(version) back with blocking findings. \(cap), so the developer decides: another round, task.sh decide round --reason <the developer's words>.\(refused)",
             2,
           )
         }

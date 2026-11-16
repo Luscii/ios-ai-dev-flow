@@ -502,7 +502,7 @@ expect "Status renders the checklist" test "$(task status)" = "$expected"
 output="$(task stage S5 skipped)"
 status=$?
 expect "Skipping a stage needs a reason" test "$status" -eq 1 \
-  -a -n "$(grep -F "Give the developer's decision: task.sh stage S5 skipped --reason <what the developer decided>" <<< "$output")"
+  -a -n "$(grep -F "Give the developer's decision: task.sh stage S5 skipped --reason <the developer's words>" <<< "$output")"
 output="$(task stage S9 done)"
 status=$?
 expect "An unknown status is refused" test "$status" -eq 1
@@ -1456,7 +1456,7 @@ output="$(task stage S7 skipped)"
 status=$?
 expect "S7 isn't skipped without the developer's decision, which the refusal asks for" test "$status" -eq 1 \
   -a "$(state '.stages[6].status')" = "active" \
-  -a -n "$(grep -F "Give the developer's decision: task.sh stage S7 skipped --reason <what the developer decided>" <<< "$output")"
+  -a -n "$(grep -F "Give the developer's decision: task.sh stage S7 skipped --reason <the developer's words>" <<< "$output")"
 answer "[$(finding High)]" > /dev/null
 output="$(task stage S7 completed)"
 status=$?
@@ -1466,7 +1466,7 @@ output="$(task stage S7 completed)"
 status=$?
 expect "Questions for the developer keep S7 open" test "$status" -eq 1 \
   -a -n "$(grep -F "S7 is blocked: Review 1 asks the developer: Should the splits show the stations?" <<< "$output")" \
-  -a -n "$(grep -F "answer 1 --reason <what the developer answered>" <<< "$output")"
+  -a -n "$(grep -F "answer 1 --reason <the developer's words>" <<< "$output")"
 expect "The checklist shows S7 blocked on the review's questions" \
   test -n "$(task status | grep -F "[!] S7  Independent local review · blocked: Review 1 asks the developer: Should the splits show the stations?")"
 task answer 1 --reason "No, the splits show no stations" > /dev/null
@@ -1544,7 +1544,7 @@ status=$?
 expect "A review with a blocking finding doesn't pass S8" test "$status" -eq 1 -a -n "$(grep -F "S8 passes the candidate S7 reviewed" <<< "$output")"
 output="$(task decide F1 accept --reason "The developer: fine for now")"
 status=$?
-expect "The developer accepts the risk of a Medium finding only" test "$status" -eq 1 -a -n "$(grep -F "Medium finding only. F1 is High: it gets fixed, task.sh back S4 --reason <why>, unless the developer rejects it as wrong, task.sh decide F1 reject --reason <what the developer decided>" <<< "$output")" \
+expect "The developer accepts the risk of a Medium finding only" test "$status" -eq 1 -a -n "$(grep -F "Medium finding only. F1 is High: it gets fixed, task.sh back S4 --reason <why>, unless the developer rejects it as wrong, task.sh decide F1 reject --reason <the developer's words>" <<< "$output")" \
   -a "$(state '.findings[0].decision')" = "null"
 output="$(task decide F1 reject)"
 status=$?
@@ -1706,7 +1706,7 @@ expect "A fix beyond the ticket waits for the developer" test "$status" -eq 1 -a
 output="$(task decide F1 extend --reason "The developer: yes")"
 status=$?
 expect "Only a fix beyond the ticket is extended, and an in-scope finding's refusal names the form with no id" \
-  test "$status" -eq 1 -a -n "$(grep -F "Fixing F1 is within the ticket. A fix beyond it, or one no finding names, is recorded with task.sh decide extend --reason <what the developer decided>" <<< "$output")" \
+  test "$status" -eq 1 -a -n "$(grep -F "Fixing F1 is within the ticket. A fix beyond it, or one no finding names, is recorded with task.sh decide extend --reason <the developer's words>" <<< "$output")" \
   -a "$(state '.findings[0].decision')" = "null"
 # A fix beyond an in-scope finding's own, or one no finding names, is the developer's word with no finding's id
 output="$(task decide extend --reason "The developer: deny gh release create too")"
@@ -1715,7 +1715,7 @@ expect "decide extend records the developer's word on a fix beyond the ticket, w
   test "$status" -eq 0 -a "$(state '.extended[0] | "\(.stage) \(.reason) \(.at | test("^2"))"')" = "S7 The developer: deny gh release create too true" \
   -a "$(state '[.findings[].decision] | map(select(. != null)) | length')" = "0"
 output="$(task decide extend F1 --reason "Yes")"
-expect "decide extend takes no id after it" test $? -eq 1 -a -n "$(grep -F "decide extend --reason <what the developer decided> for a fix beyond the ticket" <<< "$output")"
+expect "decide extend takes no id after it" test $? -eq 1 -a -n "$(grep -F "decide extend --reason <the developer's words> for a fix beyond the ticket" <<< "$output")"
 task decide F2 extend --reason "The developer: fix the station names here too" > /dev/null
 output="$(task back S1 --reason "Redesign the splits")"
 status=$?

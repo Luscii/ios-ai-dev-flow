@@ -1221,7 +1221,7 @@ struct AnswerTests {
     for status in ["active", "completed", "skipped"] {
       #expect(
         throws: TaskError(
-          "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Record the developer's answer, which sets S4 active again: task.sh answer 1 --reason <what the developer answered>"
+          "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Record the developer's answer, which sets S4 active again: task.sh answer 1 --reason <the developer's words>"
         )
       ) {
         try state.setStage(
@@ -1260,7 +1260,7 @@ struct AnswerTests {
     var state = try Self.asked()
     #expect(
       throws: TaskError(
-        "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Record the developer's answer before returning: task.sh answer 1 --reason <what the developer answered>"
+        "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Record the developer's answer before returning: task.sh answer 1 --reason <the developer's words>"
       )
     ) {
       try state.back(to: "S1", reason: "Classify it again", fixes: [], by: "")
@@ -1279,7 +1279,7 @@ struct AnswerTests {
     #expect(next["actor"] == "developer")
     #expect(
       next["say"]
-        == "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Once the developer answers, record their answer, which sets S4 active again: task.sh answer 1 --reason <what the developer answered>. Then run flow.sh"
+        == "S4 is blocked: Review 1 asks the developer: Should the splits show the stations?. Once the developer answers, record their answer, which sets S4 active again: task.sh answer 1 --reason <the developer's words>. Then run flow.sh"
     )
   }
 }
@@ -2183,13 +2183,13 @@ struct RoundsTests {
       try Self.next(state) == [
         "actor": "developer", "stage": "S2",
         "say": .string(
-          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <what the developer decided>"
+          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <the developer's words>"
         ),
       ]
     )
     #expect(
       throws: TaskError(
-        "\(cap). Ask the developer for another round: task.sh decide round --reason <what the developer decided>"
+        "\(cap). Ask the developer for another round: task.sh decide round --reason <the developer's words>"
       )
     ) {
       try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v4.md", sha: "d4")
@@ -2212,13 +2212,13 @@ struct RoundsTests {
     #expect(
       stop["say"]
         == .string(
-          "\(cap). Ask the developer: another round, task.sh decide round --reason <what the developer decided>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <what the developer decided>"
+          "\(cap). Ask the developer: another round, task.sh decide round --reason <the developer's words>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>"
         )
     )
     // Its Medium one takes their decision, not a reason on S3's completion
     #expect(
       throws: TaskError(
-        "Review 3 has Medium findings, F3. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <what the developer decided>"
+        "Review 3 has Medium findings, F3. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <the developer's words>"
       )
     ) {
       try state.setStage(
@@ -2276,7 +2276,7 @@ struct RoundsTests {
     #expect(state.stageStatus("S2") == "active")
     #expect(
       throws: TaskError(
-        "Review sent design v1 back. Revise it, and record it again: task.sh design <file>. Or the developer rejects each finding that blocked it: task.sh decide <id> reject --reason <what the developer decided>"
+        "Review sent design v1 back. Revise it, and record it again: task.sh design <file>. Or the developer rejects each finding that blocked it: task.sh decide <id> reject --reason <the developer's words>"
       )
     ) {
       try state.setStage(
@@ -2285,7 +2285,7 @@ struct RoundsTests {
     }
     #expect(
       throws: TaskError(
-        "F1 is the design review's, which goes beyond the ticket only as its question to the developer. Record their decision on it: task.sh decide F1 <accept|reject> --reason <what the developer decided>"
+        "F1 is the design review's, which goes beyond the ticket only as its question to the developer. Record their decision on it: task.sh decide F1 <accept|reject> --reason <the developer's words>"
       )
     ) {
       try state.decide("F1", kind: "extend", reason: "Fix it here")
@@ -2585,7 +2585,7 @@ struct ReturnTests {
     )
     try OrderTests.set(&state, "S7", "active")
     let developer =
-      ", or for a change the developer asked for, exactly as asked: task.sh back S5 --by developer --reason <what the developer asked>"
+      ", or for a change the developer asked for, exactly as asked: task.sh back S5 --by developer --reason <the developer's words>"
     #expect(
       throws: TaskError(
         "The worktree isn't candidate 1 anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>\(developer)"

@@ -61,18 +61,26 @@ public enum PreToolUseCommand {
       )
     }
 
-    // approved.sh runs a step on the developer's yes, which only the session that asked them heard: a subagent's or
-    // an in-process teammate's call, which its input names by agent_id, hands the step back to the session
+    // approved.sh runs a step on the developer's yes, and a checked task.sh command records their words, which only
+    // the session that asked them heard: a subagent's or an in-process teammate's call, which its input names by
+    // agent_id, hands the step back to the session
+    let commands = ShellCommands(command).commands
     if call?["agent_id"].string.map({ $0.isEmpty == false }) == true,
-      ShellCommands(command).commands.contains(where: { approved($0) != nil })
+      let name = commands.lazy
+        .compactMap({ DevelopersWords.call($0)?.name ?? approved($0).map { _ in "approved.sh" } })
+        .first
     {
       throw denied(
-        "approved.sh runs only in the session that asked the developer, which heard their yes: hand the step back to it.",
+        "\(name) records the developer's words, which only the session that asked them heard: hand the step back to it.",
         command,
       )
     }
-    // Codex's input, which names its turn, gives its session's folder, not the workdir its shell call may run in
-    if let reason = denial(of: command, cwd: cwd, home: ctx.home, elsewhere: call?["turn_id"].string != nil) {
+    // Codex's input, which names its turn, gives its session's folder, not the workdir its shell call may run in.
+    // A reason that records the developer's words is checked against the session's transcript (DevelopersWords)
+    let turn = call?["turn_id"].string
+    if let reason = denial(of: command, cwd: cwd, home: ctx.home, elsewhere: turn != nil)
+      ?? DevelopersWords.denial(of: commands, transcript: call?["transcript_path"].string, turn: turn)
+    {
       throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
     }
     for start in starts(in: command, cwd: cwd, home: ctx.home) {

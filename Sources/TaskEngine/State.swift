@@ -147,7 +147,7 @@ public struct TaskState {
   /// The round cap's stop, and back's refusal at it: another round, which a fix takes, with an extend for a finding
   /// beyond the ticket, or the developer's decision on each finding
   public static let roundCap =
-    "another round, which a fix takes, task.sh decide round --reason <what the developer decided>, with task.sh decide <id> extend --reason <what the developer decided> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <what the developer decided>"
+    "another round, which a fix takes, task.sh decide round --reason <the developer's words>, with task.sh decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>"
 
   public var json: JSON
   /// When this command runs, as every record it writes is stamped
@@ -503,7 +503,7 @@ public struct TaskState {
     let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
     if beyond.isEmpty == false {
       throw TaskError(
-        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: task.sh decide <id> <extend|accept|reject> --reason <what the developer decided>"
+        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: task.sh decide <id> <extend|accept|reject> --reason <the developer's words>"
       )
     }
   }

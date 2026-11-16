@@ -709,9 +709,7 @@ public enum TaskCommand {
 
   public static func run(_ arguments: [String], ctx: Context) throws {
     // --release <version> before the command reads as it does after it
-    if arguments.first == "--release", arguments.count > 2 {
-      return try run(Array(arguments.dropFirst(2)) + arguments.prefix(2), ctx: ctx)
-    }
+    let arguments = released(arguments)
     // Every command answers --help, with the risks a classification takes from .dev/config.json
     guard let command = arguments.first, arguments.contains("-h") == false, arguments.contains("--help") == false else {
       let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
@@ -748,20 +746,7 @@ public enum TaskCommand {
     var logged: [String] = []
     while let argument = rest.popFirst() {
       switch argument {
-      case "--by",
-        "--effort",
-        "--fix",
-        "--logged",
-        "--logic-unchanged",
-        "--model",
-        "--no-changelog-reason",
-        "--no-pages-reason",
-        "--no-ui-reason",
-        "--path",
-        "--reason",
-        "--release",
-        "--risk",
-        "--shared-pr":
+      case _ where valued.contains(argument):
         guard let value = rest.popFirst() else {
           throw Failure("\(argument) needs a value")
         }
@@ -890,7 +875,7 @@ public enum TaskCommand {
       }
       if status == "skipped", reason.isEmpty {
         throw Failure(
-          "Give the developer's decision: task.sh stage \(id) skipped --reason <what the developer decided>"
+          "Give the developer's decision: task.sh stage \(id) skipped --reason <the developer's words>"
         )
       }
       if noTests, id != "S4" || status != "completed" || reason.isEmpty {
@@ -993,7 +978,7 @@ public enum TaskCommand {
 
       if by.isEmpty == false, by != "developer" || fixes.isEmpty == false {
         throw Failure(
-          "Only the developer directs a change, and it fixes no finding, since the reviewer rechecks a fix: task.sh back <id> --by developer --reason <what the developer asked>"
+          "Only the developer directs a change, and it fixes no finding, since the reviewer rechecks a fix: task.sh back <id> --by developer --reason <the developer's words>"
         )
       }
       try state.back(to: id, reason: reason, fixes: fixes, by: by)
@@ -1183,7 +1168,7 @@ public enum TaskCommand {
         && ["accept", "reject", "extend"].contains(decision)
       guard isFinding || id == "round" || beyond, reason.isEmpty == false else {
         throw Failure(
-          "Record what the developer decided: task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>, task.sh decide extend --reason <what the developer decided> for a fix beyond the ticket that no finding names, or task.sh decide round --reason <what the developer decided>"
+          "Record what the developer decided: task.sh decide <id> <accept|reject|extend> --reason <the developer's words>, task.sh decide extend --reason <the developer's words> for a fix beyond the ticket that no finding names, or task.sh decide round --reason <the developer's words>"
         )
       }
 
@@ -1201,7 +1186,7 @@ public enum TaskCommand {
       var state = try task.load()
       guard positional.count == 1, let review = Int(positional[0]), reason.isEmpty == false else {
         throw Failure(
-          "Record the developer's answer to a review's questions: task.sh answer <review id> --reason <what the developer answered>"
+          "Record the developer's answer to a review's questions: task.sh answer <review id> --reason <the developer's words>"
         )
       }
 
@@ -1276,6 +1261,12 @@ public enum TaskCommand {
 
   // MARK: Internal
 
+  /// The options that take a value, which the agents' hook reads a call's words by too (DevelopersWords)
+  static let valued: Set = [
+    "--by", "--effort", "--fix", "--logged", "--logic-unchanged", "--model", "--no-changelog-reason",
+    "--no-pages-reason", "--no-ui-reason", "--path", "--reason", "--release", "--risk", "--shared-pr",
+  ]
+
   static let usage = """
     Usage: task.sh <command> [--release <version>] [options]
 
@@ -1294,12 +1285,12 @@ public enum TaskCommand {
       design <file>                             Record the design's next version, while S2 is active
       approve <risk> --reason <what the developer approved, and where>  Record the developer's approval of the design
       stage <id> <active|completed> [--reason <why>]  Set a stage's status, in order
-      stage S7 skipped --reason <what the developer decided>  Skip the independent review, on the developer's decision
+      stage S7 skipped --reason <the developer's words>  Skip the independent review, on the developer's decision
         --no-tests --reason <why>               Complete S4 with no test, saying why the change needs none
         --shared-pr <why>                       Complete S4 with paths a risk's own PR leaves out, saying why they land together
       back <id> --reason <why>                  Return to an earlier stage, invalidating the later results
         --fix <id>                              Each Low finding the fix addresses too
-        --by developer --reason <what the developer asked>  To S4, S5 or S6, for a change the developer asked for on the PR, exactly as asked
+        --by developer --reason <the developer's words>  To S4, S5 or S6, for a change the developer asked for on the PR, exactly as asked
       ticket --reason <why the change keeps the task's scope>  Take a change of the ticket's note that flow.sh stopped on
       ticket --path <note> --reason <why>       Point the task at its note, moved or renamed in the vault
       check [<name>]...                         Run S5's checks on this commit, or the ones named
@@ -1309,10 +1300,10 @@ public enum TaskCommand {
         --no-preview --reason <why>             Why a visual candidate's previews can't show the change
         --no-changelog-reason <why>             Why the branch adds no Changes/ file, in dev-flow's own checkout
         --no-pages-reason <why>                 Why neither README.md nor the flow page describes the change, in dev-flow's own checkout
-      decide <id> <accept|reject|extend> --reason <what the developer decided>  Record the developer's decision on a finding
-      decide extend --reason <what the developer decided>  Record the developer's word on a fix beyond the ticket that no finding names
-      decide round --reason <what the developer decided>  Record the developer granting a round of fixes past the two allowed
-      answer <review id> --reason <what the developer answered>  Record the developer's answer to a review's questions
+      decide <id> <accept|reject|extend> --reason <the developer's words>  Record the developer's decision on a finding
+      decide extend --reason <the developer's words>  Record the developer's word on a fix beyond the ticket that no finding names
+      decide round --reason <the developer's words>  Record the developer granting a round of fixes past the two allowed
+      answer <review id> --reason <the developer's words>  Record the developer's answer to a review's questions
       wait start --reason <what's asked>        Record asking the developer in the chat
       wait end                                  Record that they answered
       switch --model <id> [--effort <level>] --reason <why>  Record at once a change of the session's model or effort: the developer's, or after a usage limit
@@ -1329,6 +1320,16 @@ public enum TaskCommand {
       --release <version>  A release's task, in the main checkout
       -h, --help           Show this help message
     """
+
+  /// A call's arguments with each leading --release <version> after the rest, where it reads as it does before the
+  /// command. The agents' hook reads a call through it too (DevelopersWords), so both read the same command
+  static func released(_ arguments: [String]) -> [String] {
+    var lead = 0
+    while lead + 2 < arguments.count, arguments[lead] == "--release" {
+      lead += 2
+    }
+    return Array(arguments[lead...] + arguments[..<lead])
+  }
 
   static func compact(_ json: JSON) -> String {
     let encoder = JSONEncoder()

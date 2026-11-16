@@ -169,7 +169,7 @@ extension TaskState {
     // status is set over them
     if status != "blocked", let review = stages[i]["asks"]["review"].int {
       throw TaskError(
-        "\(id) is blocked: \(stages[i]["reason"].string ?? ""). Record the developer's answer, which sets \(id) active again: task.sh answer \(review) --reason <what the developer answered>"
+        "\(id) is blocked: \(stages[i]["reason"].string ?? ""). Record the developer's answer, which sets \(id) active again: task.sh answer \(review) --reason <the developer's words>"
       )
     }
     try gate(
@@ -395,7 +395,7 @@ extension TaskState {
 
     if let cap = designCap {
       throw TaskError(
-        "\(cap). Ask the developer for another round: task.sh decide round --reason <what the developer decided>"
+        "\(cap). Ask the developer for another round: task.sh decide round --reason <the developer's words>"
       )
     }
 
@@ -489,7 +489,7 @@ extension TaskState {
     if let asked = stages[i...].first(where: { $0["asks"]["review"].int != nil }) {
       let review = asked["asks"]["review"].int ?? 0
       throw TaskError(
-        "\(asked["id"].string ?? "") is blocked: \(asked["reason"].string ?? ""). Record the developer's answer before returning: task.sh answer \(review) --reason <what the developer answered>"
+        "\(asked["id"].string ?? "") is blocked: \(asked["reason"].string ?? ""). Record the developer's answer before returning: task.sh answer \(review) --reason <the developer's words>"
       )
     }
     // A ticket's fix records the findings it addresses, so a recheck counts an unsuccessful fix only for those
@@ -915,18 +915,18 @@ extension TaskState {
       let fix = key == "findings" ? "it gets fixed, task.sh back S4 --reason <why>" : "the design is revised"
       if kind == "accept", finding["severity"].string != "Medium" {
         throw TaskError(
-          "The developer accepts the risk of a Medium finding only. \(id) is \(finding["severity"].string ?? ""): \(fix), unless the developer rejects it as wrong, task.sh decide \(id) reject --reason <what the developer decided>"
+          "The developer accepts the risk of a Medium finding only. \(id) is \(finding["severity"].string ?? ""): \(fix), unless the developer rejects it as wrong, task.sh decide \(id) reject --reason <the developer's words>"
         )
       }
       // A design finding has no scope: a change of the ticket's scope found at S2 or S3 is the review's question
       if kind == "extend", key == "designFindings" {
         throw TaskError(
-          "\(id) is the design review's, which goes beyond the ticket only as its question to the developer. Record their decision on it: task.sh decide \(id) <accept|reject> --reason <what the developer decided>"
+          "\(id) is the design review's, which goes beyond the ticket only as its question to the developer. Record their decision on it: task.sh decide \(id) <accept|reject> --reason <the developer's words>"
         )
       }
       if kind == "extend", finding["inScope"].bool == true {
         throw TaskError(
-          "Fixing \(id) is within the ticket. A fix beyond it, or one no finding names, is recorded with task.sh decide extend --reason <what the developer decided>"
+          "Fixing \(id) is within the ticket. A fix beyond it, or one no finding names, is recorded with task.sh decide extend --reason <the developer's words>"
         )
       }
       json[key] = .array(

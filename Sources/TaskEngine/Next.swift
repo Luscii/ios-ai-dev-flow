@@ -56,7 +56,7 @@ extension TaskState {
       if beyond.isEmpty == false {
         return turn(
           "developer", stage,
-          "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer, and record their answer: task.sh decide <id> <extend|accept|reject> --reason <what the developer decided>",
+          "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer, and record their answer: task.sh decide <id> <extend|accept|reject> --reason <the developer's words>",
         )
       }
       let designFindings = todo.filter { $0["route"].string == "design" }
@@ -68,7 +68,7 @@ extension TaskState {
       }
       return turn(
         "session", stage,
-        "Fix \(Self.ids(todo)): task.sh back S4 --reason <why>, then fix them, commit, and complete S4. A Medium one can go to the developer instead: task.sh decide <id> accept --reason <what the developer decided>",
+        "Fix \(Self.ids(todo)): task.sh back S4 --reason <why>, then fix them, commit, and complete S4. A Medium one can go to the developer instead: task.sh decide <id> accept --reason <the developer's words>",
       )
     }
 
@@ -110,7 +110,7 @@ extension TaskState {
       let id = blocked["id"].string ?? ""
       return turn(
         "developer", id,
-        "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record their answer, which sets \(id) active again: task.sh answer \(review) --reason <what the developer answered>. Then run flow.sh",
+        "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record their answer, which sets \(id) active again: task.sh answer \(review) --reason <the developer's words>. Then run flow.sh",
       )
     }
     guard let active else {
@@ -153,7 +153,7 @@ extension TaskState {
       if let cap = designCap {
         return turn(
           "developer", "S2",
-          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <what the developer decided>",
+          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <the developer's words>",
         )
       }
       // A design sent back goes on as it is once the developer decided each finding that blocked it
@@ -196,13 +196,13 @@ extension TaskState {
       if verdict.medium > 0, let cap = designCap {
         return turn(
           "developer", "S3",
-          "\(cap). Ask the developer: another round, task.sh decide round --reason <what the developer decided>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <what the developer decided>",
+          "\(cap). Ask the developer: another round, task.sh decide round --reason <the developer's words>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>",
         )
       }
       if verdict.medium > 0 {
         return turn(
           "session", "S3",
-          "Review \(record["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh decide <id> accept --reason <what the developer decided>",
+          "Review \(record["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh decide <id> accept --reason <the developer's words>",
         )
       }
       return step("S3", "complete")

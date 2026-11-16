@@ -59,12 +59,12 @@ Then record the candidate:
 
 `flow.sh` hands the candidate to the reviewer and records its outcomes. Act on each finding as AGENTS.md's rules for the review's findings say: what you fix by its severity, and what you ask the developer first, [recording the wait](#waiting-on-the-developer).
 
-- Record each of their answers: `task.sh decide <id> <accept|reject|extend> --reason <what the developer decided>`, or `task.sh decide extend --reason <what the developer decided>` for a fix beyond the ticket that no finding's id names.
+- Record each of their answers: `task.sh decide <id> <accept|reject|extend> --reason <the developer's words>`, or `task.sh decide extend --reason <the developer's words>` for a fix beyond the ticket that no finding's id names.
 - For a choice between behaviours of the product, the options are the remedies and accepting the risk. Put the one they chose in the fix's `--reason`, and in a file outside the worktree, with what was asked and chosen, that the recheck reads: `flow.sh --context <file>`.
 
 To fix, run `./Scripts/task.sh back S4 --reason <why>`, with `--fix <id>` for a Low one you fix too, commit, and complete S4. The fix returns through the checks and a new candidate, with new captures when it changes what a screen shows. A fix that changes the design goes back to S2 instead (S1 for a routine task), as `flow.sh` names. The recheck is targeted when the fix touches only the files the findings name, and full otherwise: say otherwise with `flow.sh --coverage <targeted|full> --reason <why>`, on any run before the recheck, which the task keeps for it.
 
-Run at most two rounds of fixes on your own. When the third review still has findings that need action, `flow.sh` stops: show the developer what's left, and record what they decide, `task.sh decide round --reason <what the developer decided>` or `task.sh decide <id>`. A review that needs nothing more passes the final gate (S8).
+Run at most two rounds of fixes on your own. When the third review still has findings that need action, `flow.sh` stops: show the developer what's left, and record what they decide, `task.sh decide round --reason <the developer's words>` or `task.sh decide <id>`. A review that needs nothing more passes the final gate (S8).
 
 ## 6. Ask what's still open
 
@@ -88,7 +88,7 @@ Every later push goes through `publish.sh` too: it updates the same PR, and keep
 
 Report the PR's URL, the captures' Artifact or page, what was verified, and what the review found and what you fixed. Push a notification when you have a push tool (Claude's `PushNotification`), one line that leads with what to act on: "PR #<number> ready for review: local review clean after 1 fix". Then stop.
 
-- A change the developer asks for, exactly as asked: `task.sh back S4 --by developer --reason <what the developer asked>`, then steps 3, 4 and 7. Its candidate passes S7 without the reviewer, since the developer reviews it again. A change that goes further, such as a fix of what a PR review they asked for found: `task.sh back S4 --reason <why>`, then steps 3 to 5 and 7, with a `targeted` recheck.
+- A change the developer asks for, exactly as asked: `task.sh back S4 --by developer --reason <the developer's words>`, then steps 3, 4 and 7. Its candidate passes S7 without the reviewer, since the developer reviews it again. A change that goes further, such as a fix of what a PR review they asked for found: `task.sh back S4 --reason <why>`, then steps 3 to 5 and 7, with a `targeted` recheck.
 - Never merge, approve, or enable auto-merge, and leave the ticket open. Don't start the feature's next slice until this PR merges: an independent ticket in another worktree is fine.
 - When the developer says the PR merged, review the run (`run-review` skill), then run `./Scripts/merged.sh` in the worktree, after closing its workspace in Xcode (`XcodeCloseWorkspace`) in a project with the Apple commands. End your reply by asking the developer to run `/compact`.
 

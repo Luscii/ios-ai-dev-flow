@@ -59,7 +59,7 @@ extension TaskState {
         let sent = json["designSentBack"]
         let decidable = sent["design"] == design["version"] && sent["sha"] == design["sha"]
         throw TaskError(
-          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: task.sh design <file>\(decidable ? ". Or the developer rejects each finding that blocked it: task.sh decide <id> reject --reason <what the developer decided>" : "")"
+          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: task.sh design <file>\(decidable ? ". Or the developer rejects each finding that blocked it: task.sh decide <id> reject --reason <the developer's words>" : "")"
         )
       }
 
@@ -79,7 +79,7 @@ extension TaskState {
         }
         if verdict.medium > 0 {
           throw TaskError(
-            "Review \(review["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <what the developer decided>"
+            "Review \(review["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <the developer's words>"
           )
         }
       }
@@ -169,7 +169,7 @@ extension TaskState {
         }
         if blocking.isEmpty == false {
           throw TaskError(
-            "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <what the developer decided>"
+            "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <the developer's words>"
           )
         }
       } else if review == .null || review["commit"] != recorded {
@@ -184,7 +184,7 @@ extension TaskState {
         )
       } else if blocking.isEmpty == false {
         throw TaskError(
-          "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <what the developer decided>"
+          "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <the developer's words>"
         )
       }
 
@@ -221,7 +221,7 @@ extension TaskState {
 
   /// A directed candidate's way back to the stage given, beside the session's own
   static func directedBack(_ stage: String) -> String {
-    ", or for a change the developer asked for, exactly as asked: task.sh back \(stage) --by developer --reason <what the developer asked>"
+    ", or for a change the developer asked for, exactly as asked: task.sh back \(stage) --by developer --reason <the developer's words>"
   }
 
   /// S4's rules read the worktree's tree it completed on, so S5 and the candidate refuse another, which goes back
@@ -285,7 +285,7 @@ extension TaskState {
     }
     if needsAction.isEmpty == false {
       throw TaskError(
-        "\(Self.ids(needsAction)) still need action: a fix (task.sh back S4 --reason <why>), or the developer's decision: task.sh decide <id> <accept|reject> --reason <what the developer decided>"
+        "\(Self.ids(needsAction)) still need action: a fix (task.sh back S4 --reason <why>), or the developer's decision: task.sh decide <id> <accept|reject> --reason <the developer's words>"
       )
     }
   }

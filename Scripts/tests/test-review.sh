@@ -867,12 +867,12 @@ expect "A reviewer with questions stops with exit 2, and blocks S7" test "$statu
 output="$(task stage S7 active)"
 status=$?
 expect "The question keeps S7 blocked until the developer's answer is recorded" test "$status" -eq 1 \
-  -a "$(state '.stages[6].status')" = "blocked" -a -n "$(grep -F "answer 1 --reason <what the developer answered>" <<< "$output")"
+  -a "$(state '.stages[6].status')" = "blocked" -a -n "$(grep -F "answer 1 --reason <the developer's words>" <<< "$output")"
 output="$(task stage S7 skipped --reason "The developer skips the review")"
 status=$?
 expect "Nor does a skip of S7 lift its questions: refused, naming the answer that does" test "$status" -eq 1 \
   -a "$(state '.stages[6].status')" = "blocked" \
-  -a -n "$(grep -F "Record the developer's answer, which sets S7 active again: task.sh answer 1 --reason <what the developer answered>" <<< "$output")"
+  -a -n "$(grep -F "Record the developer's answer, which sets S7 active again: task.sh answer 1 --reason <the developer's words>" <<< "$output")"
 output="$(task answer 1 --reason "Yes, under each split")"
 status=$?
 expect "The developer's answer is recorded as theirs, and sets S7 active again" test "$status" -eq 0 \
@@ -1154,7 +1154,7 @@ expect "A third review that still has findings stops for the developer" test "$s
   -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
   -a -n "$(grep -F "Candidate 3: code changes required, UI/UX not applicable. F1 still need action after 2 rounds of fixes, the most without the developer, so the developer decides" <<< "$output")" \
   -a -n "$(grep -F "Review the whole candidate again" "$TMP/calls.log")"
-expect "Its stop names both of the developer's decisions, and that a fix takes the round" test -n "$(grep -F "so the developer decides: another round, which a fix takes, task.sh decide round --reason <what the developer decided>, with task.sh decide <id> extend --reason <what the developer decided> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <what the developer decided>." <<< "$output")"
+expect "Its stop names both of the developer's decisions, and that a fix takes the round" test -n "$(grep -F "so the developer decides: another round, which a fix takes, task.sh decide round --reason <the developer's words>, with task.sh decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>." <<< "$output")"
 expect "At the round cap S7 stays active, since the cap stops for the developer without blocking it" \
   test "$(state '.stages[6].status')" = "active"
 output="$(task back S4 --reason "Fix F1 again")"
@@ -1205,12 +1205,12 @@ for version in 1 2 3; do
 done
 expect "A design sent back after two revisions stops at S2 for the developer" test "$status" -eq 2 \
   -a "$(state '.stages[1].status')" = "active" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
-  -a -n "$(grep -F "Design v3 still needs a revision after 2 rounds, the most without the developer, so the developer decides: another round, task.sh decide round --reason <what the developer decided>." <<< "$output")"
+  -a -n "$(grep -F "Design v3 still needs a revision after 2 rounds, the most without the developer, so the developer decides: another round, task.sh decide round --reason <the developer's words>." <<< "$output")"
 printf '# Design\nRevision 4.\n' > "$TMP/design.md"
 output="$(task design "$TMP/design.md")"
 status=$?
 expect "Its next version waits for the round they grant" test "$status" -eq 1 -a "$(state '.designs | length')" = "3" \
-  -a -n "$(grep -F "Ask the developer for another round: task.sh decide round --reason <what the developer decided>" <<< "$output")"
+  -a -n "$(grep -F "Ask the developer for another round: task.sh decide round --reason <the developer's words>" <<< "$output")"
 task decide round --reason "One more revision" > /dev/null
 output="$(task design "$TMP/design.md")"
 status=$?
