@@ -217,54 +217,59 @@ struct PublishLintBodyTests {
 // MARK: - PublishLintForbiddenTests
 
 struct PublishLintForbiddenTests {
-  @Test func `an HTML comment is refused, but not the report's markers`() {
-    #expect(PublishLint.forbidden("## Ticket\n\n<!-- The note -->\n").count == 1)
-    let report = "\(PublishCommand.reportStart)\n## Local review\n\(PublishCommand.reportEnd)\n"
-    #expect(PublishLint.forbidden(report) == [])
+  /// A template with a comment on one line and one over two
+  static let template = "## Ticket\n\n<!-- The note's name. -->\n\n## Why\n\n<!-- The problem,\nin a sentence. -->\n"
+
+  static func forbidden(_ text: String) -> [String] {
+    PublishLint.forbidden(text, template: template)
+  }
+
+  @Test func `the template's comments are read whole, one over several lines too`() {
+    #expect(
+      PublishLint.comments(of: Self.template) == ["<!-- The note's name. -->", "<!-- The problem,\nin a sentence. -->"]
+    )
+    #expect(PublishLint.comments(of: "## Ticket\n\nNo comment, and an opening <!-- that never closes") == [])
   }
 
   @Test(arguments: [
-    "The markers (`<!-- dev-flow 6.0.0 -->`) keep their text.", "Two spans, `<!--` and ``<!-- a b -->``, on a line.",
-    "```html\n<!-- The note -->\n```\n", "Text\n\n  ```\n  <!-- indented -->\n  ```\n\nMore text",
-    "~~~\n<!-- in tildes -->\n~~~\n", "````\n```\n<!-- in the longer fence -->\n```\n````\n",
-    "```\n```not-a-close\n<!-- still code -->\n```\n", "~~~ a `b`\n<!-- a tilde fence's info holds backticks -->\n~~~",
-    "```\n<!-- a block that never closes runs to the end -->", "```\n~~~\n<!-- the other mark closes nothing -->",
-    "``some `code` and <!-- shown as code -->``", "A span ```with `` runs` and <!-- a comment -->``` then text",
+    "## Ticket\n\n<!-- The note's name. -->\n", "## Why\n\nThe goal. <!-- The problem,\nin a sentence. -->\n",
+    "Shown as code, it is still the template's: `<!-- The note's name. -->`",
   ])
-  func `an HTML comment shown as code, in a span or a fenced block, is no comment`(text: String) {
-    #expect(PublishLint.forbidden(text) == [])
+  func `a comment of the template left in the body is refused, as the template has it`(text: String) {
+    #expect(
+      Self.forbidden(text) == [
+        "The body keeps a comment of the PR template. Delete the template's comments once their sections are filled in"
+      ]
+    )
   }
 
   @Test(arguments: [
-    "A span, `code`, then <!-- The note -->", "```\ncode\n```\n<!-- The note -->\n", "An open span ` <!-- The note -->",
-    "```\ncode\n```\n```\nmore\n```\n\n<!-- The note -->",
-    "```text\n```not-a-close\n```\n<!-- The note -->", "````\ncode\n`````\n<!-- A longer fence closes -->",
-    "``` a`b\n<!-- A backtick fence's info holds no backtick -->", "    ```\n<!-- Four spaces make no fence -->",
-    "``a ` <!-- No run of two closes it -->", "`a` <!-- between spans --> `b`",
-    "``\n<!-- Two backticks open no block -->",
+    "The markers (`<!-- dev-flow 6.0.0 -->`) keep their text.", "```html\n<!-- A block's -->\n```\n",
+    "<!-- A note of the author's -->", "<!-- The note's name -->",
+    "\(PublishCommand.reportStart)\n## Local review\n\(PublishCommand.reportEnd)\n",
   ])
-  func `a comment outside code is still refused, beside a span or after a block`(text: String) {
-    #expect(PublishLint.forbidden(text).count == 1)
+  func `a comment that isn't the template's is the body's own text, shown as code or not`(text: String) {
+    #expect(Self.forbidden(text) == [])
   }
 
   @Test(arguments: [
     "See https://claude.ai/artifact/123", "See https://CLAUDE.ai/code/artifact/abc", "Thanks @Claude", "cc @codex",
   ])
   func `an artifact link or an agent's mention is refused, in any case`(text: String) {
-    #expect(PublishLint.forbidden(text).count == 1)
+    #expect(Self.forbidden(text).count == 1)
   }
 
   @Test func `the report's quoted text is neutralized, so the whole body passes`() {
     let quoted = "A finding: <!-- hidden --> asks @Claude and @codex, see https://claude.ai/code/artifact/abc."
     let neutral = PublishLint.neutralize(quoted)
     #expect(neutral == "A finding: &lt;!-- hidden --> asks Claude and codex, see (artifact link removed).")
-    #expect(PublishLint.forbidden(neutral) == [])
+    #expect(Self.forbidden(neutral) == [])
   }
 
   @Test func `a mention behind several @ is neutralized whole, not left as one`() {
     let neutral = PublishLint.neutralize("Ask @@claude and @@@Codex")
     #expect(neutral == "Ask claude and Codex")
-    #expect(PublishLint.forbidden(neutral) == [])
+    #expect(Self.forbidden(neutral) == [])
   }
 }
 

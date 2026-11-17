@@ -879,8 +879,9 @@ body "$TMP/bad.md" "The developer reviews a finished candidate."
 grep -v "^## How to verify" "$TMP/bad.md" > "$TMP/missing.md"
 refused "A body missing a heading of the template is refused, naming it" "misses the PR template's ## How to verify" \
   --title "Publish the review package" --body "$TMP/missing.md"
-printf '<!-- The problem or goal -->\n' >> "$TMP/bad.md"
-refused "A body keeping an HTML comment is refused" "keeps an HTML comment" --title "Publish the review package" --body "$TMP/bad.md"
+# One of the template's own comments, as the template has it, with a comment of the author's that isn't one
+{ echo '<!-- A note of the author'"'"'s -->'; grep -m 1 -F '<!--' "$SCRIPTS/../Templates/pull_request_template.md"; } >> "$TMP/bad.md"
+refused "A body keeping a comment of the template is refused" "keeps a comment of the PR template" --title "Publish the review package" --body "$TMP/bad.md"
 body "$TMP/bad.md" "The developer shows it in https://claude.ai/code/artifact/abc to @Codex."
 refused "A body linking an Artifact is refused" "links an Artifact" --title "Publish the review package" --body "$TMP/bad.md"
 expect "And one mentioning an agent, in any case" has "mentions @codex" <(echo "$output")
@@ -901,8 +902,9 @@ task stage S9 active > /dev/null
 # An update whose body is refused during the developer's review changes nothing in the task: their review stays
 # active, with no return to the PR stage
 body "$TMP/bad.md" "The developer reviews a finished candidate."
-printf '<!-- The problem or goal -->\n' >> "$TMP/bad.md"
-refused "An update whose body is refused during the developer's review is refused" "keeps an HTML comment" \
+# One of the template's own comments, as the template has it, with a comment of the author's that isn't one
+{ echo '<!-- A note of the author'"'"'s -->'; grep -m 1 -F '<!--' "$SCRIPTS/../Templates/pull_request_template.md"; } >> "$TMP/bad.md"
+refused "An update whose body is refused during the developer's review is refused" "keeps a comment of the PR template" \
   --body "$TMP/bad.md"
 expect "and changes nothing in the task" \
   test "$(state '[.stages[] | select(.id == "PR" or .id == "S9") | .status] | join(" ")')" = "completed active" \

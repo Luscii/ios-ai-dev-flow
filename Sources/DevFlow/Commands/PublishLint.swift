@@ -178,15 +178,15 @@ public enum PublishLint {
     return problems
   }
 
-  /// What the whole outgoing body may not hold: an HTML comment other than the report's two markers, an
-  /// Artifact's link, and a mention that starts a cloud agent, matched ignoring case as GitHub's agents do
-  static func forbidden(_ text: String) -> [String] {
+  /// What the whole outgoing body may not hold: one of the PR template's own comments, left where its section
+  /// was filled in, an Artifact's link, and a mention that starts a cloud agent, matched ignoring case as GitHub's
+  /// agents do. Only the template's comments are refused, as the template has them, so no Markdown is read to tell
+  /// a comment from one the body shows as code, as the developer decided on 2026-11-17
+  static func forbidden(_ text: String, template: String) -> [String] {
     var problems: [String] = []
-    let markers = [PublishCommand.reportStart, PublishCommand.reportEnd]
-    let comments = prose(text).split(separator: "\n").filter { $0.contains("<!--") }
-    if comments.contains(where: { markers.contains(String($0)) == false }) {
+    if comments(of: template).contains(where: text.contains) {
       problems.append(
-        "The body keeps an HTML comment. Delete the template's comments once their sections are filled in"
+        "The body keeps a comment of the PR template. Delete the template's comments once their sections are filled in"
       )
     }
     for link in ["claude.ai/artifact", "claude.ai/code/artifact"]
@@ -201,54 +201,9 @@ public enum PublishLint {
     return problems
   }
 
-  /// The body without what GitHub shows as code, where a `<!--` is text to read and no comment: the lines of each
-  /// fenced block, its fences included, and each line's code spans. A block runs from its opening fence, three or
-  /// more backticks or tildes after at most three spaces, to a line of the same mark, at least as long, with
-  /// nothing after it, or to the body's end. Code it doesn't read stays text, so its comment is refused: an
-  /// indented block, and a span that runs over several lines
-  static func prose(_ text: String) -> String {
-    var open: (mark: Character, count: Int)?
-    let lines = text.split(separator: "\n", omittingEmptySubsequences: false).compactMap { line -> String? in
-      let rest = line.drop { $0 == " " }
-      let run = rest.prefix { $0 == rest.first }
-      let after = rest.dropFirst(run.count)
-      let fence =
-        line.count - rest.count < 4 && run.count >= 3 ? run.first.flatMap { "`~".contains($0) ? $0 : nil } : nil
-      if let block = open {
-        if fence == block.mark, run.count >= block.count, after.allSatisfy({ $0 == " " }) {
-          open = nil
-        }
-        return nil
-      }
-      // A backtick fence's info string holds no backtick: with one, the line is text
-      if let fence, fence == "~" || after.contains("`") == false {
-        open = (fence, run.count)
-        return nil
-      }
-
-      return withoutSpans(line)
-    }
-    return lines.joined(separator: "\n")
-  }
-
-  /// A line without its code spans, each from a run of backticks to the next run of the same length, the shorter
-  /// and longer runs between them included. A run that no such run closes is text
-  static func withoutSpans(_ line: Substring) -> String {
-    var text = ""
-    var rest = line
-    while let start = rest.firstIndex(of: "`") {
-      let run = rest[start...].prefix { $0 == "`" }
-      var search = rest[run.endIndex...]
-      var close: Substring?
-      while close == nil, let next = search.firstIndex(of: "`") {
-        let candidate = search[next...].prefix { $0 == "`" }
-        close = candidate.count == run.count ? candidate : nil
-        search = search[candidate.endIndex...]
-      }
-      text += rest[..<start] + (close == nil ? run : "")
-      rest = close.map { rest[$0.endIndex...] } ?? rest[run.endIndex...]
-    }
-    return text + rest
+  /// The template's HTML comments, each from its opening to its closing, over several lines too
+  static func comments(of template: String) -> [String] {
+    template.matches(of: /<!--[\s\S]*?-->/).map { String($0.output) }
   }
 
   /// A problem for each of the project's pr.attribution patterns the text matches, ignoring case, with what
