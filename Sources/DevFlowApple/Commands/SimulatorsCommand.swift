@@ -2,8 +2,7 @@ import DevFlow
 import Foundation
 
 /// simulators.sh: this checkout's simulators, the iPhone it runs on and takes screenshots with, its Watch pair, and
-/// its iPad, each created on first use and deleted with the worktree, and the wait for a free slot of the Mac's
-/// limit on booted ones. Tests: Scripts/tests/test-simulators.sh
+/// its iPad, each created on first use and deleted with the worktree. Tests: Scripts/tests/test-simulators.sh
 public enum SimulatorsCommand {
   // MARK: Public
 
@@ -25,12 +24,6 @@ public enum SimulatorsCommand {
     }
     if let extra = rest.first {
       throw Failure("Unknown option: \(extra)")
-    }
-    // The phone and its Watch take a slot each, which a Mac whose limit is 1 never has
-    if boots == "--watch", try SimulatorSlots.limit(ctx) < 2 {
-      throw Failure(
-        "boot --watch boots the phone and its Watch together, which takes 2 simulator slots, and this Mac takes 1: DEV_FLOW_SIMULATORS=<n> in \(ctx.settingsFile) sets how many it takes"
-      )
     }
 
     switch command {
@@ -155,11 +148,6 @@ public enum SimulatorsCommand {
         Log.success("None of this checkout's simulators is booted")
       }
 
-    case "wait":
-      try SimulatorSlots.admit([], ctx) { running, limit, _ in
-        Log.success("A simulator slot is free: \(running) of \(limit) booted")
-      }
-
     default:
       throw Failure("Unknown command: \(command). See: simulators.sh --help")
     }
@@ -174,7 +162,6 @@ public enum SimulatorsCommand {
            simulators.sh boot [--ipad | --watch]
            simulators.sh shutdown
            simulators.sh delete
-           simulators.sh wait
 
     phone prints this checkout's iPhone simulator, "<name>" in the main checkout and "<name> <worktree>"
     in a worktree, created on first use with the device type and runtime of "<name>". Without "<name>",
@@ -185,8 +172,7 @@ public enum SimulatorsCommand {
     iPad simulator, "<name> iPad" or "<name> <worktree> iPad", created on first use as the newest iOS
     runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. boot boots the phone,
     with --ipad the iPad, or with --watch the phone and its Watch, made as watch makes it, each created on
-    first use as above, in a free slot of the Mac's limit each, waiting for them as run.sh does, the two in one
-    turn once two are free, which a Mac whose limit is 1 never has. It leaves one booted already as it is,
+    first use as above. It leaves one booted already as it is,
     and returns once simctl bootstatus says each finished booting, and 5 s more after its own boot: no
     simulator boots with simctl boot. shutdown shuts down
     this checkout's simulators that are booted, its tests' and its Watch UI tests' too, and creates none: a
@@ -194,22 +180,11 @@ public enum SimulatorsCommand {
     for the developer, not at a wait recorded in the chat with task.sh wait start. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, and refuses
     to run in the main checkout. Both read one listing first, and fail, changing nothing, when simctl can't list.
 
-    wait exits once the Mac has a free slot of its limit on booted simulators: its memory in GB over 8, or
-    DEV_FLOW_SIMULATORS=<n> in ~/.config/dev-flow/settings. Every booted or booting simulator counts,
-    whoever booted it, the parallel testing clones and the previews' too. While none is free it shuts down
-    a preview simulator no session has rendered changed code on for an hour, says once a minute which
-    simulators hold the slots, and after 30 minutes it fails. Inside an S5 check (DEV_FLOW_CHECK), whose
-    output only its log shows, a wait whose holders include this worktree's own fails at once instead, naming
-    them. One that passes after 10 minutes notes itself on the checkout's task. run.sh and test.sh wait this
-    way themselves before they boot one. wait is for a project whose checks are its own scripts, put before
-    them in a check step: it holds nothing, so a script that boots after it can meet a slot another took.
-
     Options:
       -h, --help    Show this help message
     """
 
-  /// Boots the simulators as run.sh boots before it installs, the phone and its Watch in one turn of the Mac's lock,
-  /// and says which it booted
+  /// Boots the simulators as run.sh boots before it installs, and says which it booted
   static func boot(_ simulators: [Simulators.Simulator], _ ctx: Context) throws {
     let booted = try Simulators.boot(simulators, ctx)
     for (name, udid) in simulators {
