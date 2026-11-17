@@ -113,7 +113,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 
 ## Tests
 
-`swift test` runs the engine's and the commands' Swift suites. `Scripts/tests/test-<name>.sh` are the bash acceptance suites: each runs a stand-in checkout, with copies of the shims, against the tool `Scripts/dev engine` builds. `./Scripts/suites.sh` runs all of them, four at a time and the largest first, each to its own log and with nothing as its input, on the engine it builds before them: each suite writes only inside its own folder, but for SwiftPM's caches, which SwiftPM shares between the runs. The Swift suites are the `test` check's, so `suites.sh` doesn't run them again here.
+`swift test` runs the engine's and the commands' Swift suites. `Scripts/tests/test-<name>.sh` are the bash acceptance suites: each runs a stand-in checkout, with copies of the shims, against the tool `Scripts/dev engine` builds. `./Scripts/suites.sh test-merged` runs the suites named alone, and `./Scripts/suites.sh` runs all of them, four at a time and the largest first, each to its own log and with nothing as its input, on the engine it builds before them: each suite writes only inside its own folder, but for SwiftPM's caches, which SwiftPM shares between the runs. The Swift suites are the `test` check's, so `suites.sh` doesn't run them again here.
 
 ## Learn more
 

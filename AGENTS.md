@@ -101,7 +101,7 @@ Use the scripts, never ad hoc commands. Each runs a command of the `dev` tool, w
 ```bash
 swift build                  # Build the package; an S5 check
 swift test                   # Run the Swift suites; an S5 check
-./Scripts/suites.sh          # Run the bash suites in Scripts/tests/, four at a time; an S5 check, which leaves the Swift suites to swift test
+./Scripts/suites.sh          # Run the bash suites in Scripts/tests/, four at a time, or the ones named; an S5 check, which leaves the Swift suites to swift test
 ./Scripts/format.sh          # SwiftFormat + Apple swift-format; the first S5 check
 bash Scripts/tests/test-names.sh  # The names check; the S5 check right after format, so a name it refuses fails in seconds
 ./Scripts/lint.sh            # SwiftLint on .swiftlint.yml; the S5 check after the names check

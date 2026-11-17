@@ -31,7 +31,7 @@ chmod +x "$TMP/bin/swift"
 
 suites() {
   rm -f "$TMP/calls.log"
-  (cd "$REPO" && PATH="$TMP/bin:$PATH" ./Scripts/suites.sh 2>&1)
+  (cd "$REPO" && PATH="$TMP/bin:$PATH" ./Scripts/suites.sh "$@" 2>&1)
 }
 
 pass() {
@@ -112,6 +112,19 @@ expect "In the dev-flow-work repository, four suites run at once, the largest fi
   test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F "No Swift tests in Scripts/Tool/Tests to run" <<< "$output")" \
   -a "$(grep -oE "test-[a-e] (passed|failed)|suite c's log|ran alone|before the largest" <<< "$output")" = "$(printf "test-a passed\ntest-b passed\nsuite c's log\ntest-c failed\ntest-d passed\ntest-e passed")" \
   -a -n "$(grep -F "Script tests failed: test-c" <<< "$output")"
+
+# Suites named run alone, with no Swift tests: two of the five pass where the whole run failed on test-c, the
+# started files of that run still there for them to count. A name that is no suite's is refused before any runs
+output="$(suites test-a test-d)"
+status=$?
+expect "Suites named run alone, in their order, with no Swift tests" test "$status" -eq 0 \
+  -a "$(grep -oE "test-[a-e] (passed|failed)$" <<< "$output" | tr '\n' ' ')" = "test-a passed test-d passed test-d passed " \
+  -a -n "$(grep -F "test-a, test-d passed" <<< "$output")" -a -z "$(grep -F "Swift tests" <<< "$output")"
+output="$(suites test-a test-z)"
+status=$?
+expect "A name that is no suite's is refused before any suite runs, with the suites there are" test "$status" -eq 1 \
+  -a -n "$(grep -F "No suite is named test-z: the suites are test-a, test-b, test-c, test-d, test-e" <<< "$output")" \
+  -a -z "$(grep -E "test-[a-e] passed" <<< "$output")"
 
 # A suite's input is empty, whatever this run's is: a command that reads it by mistake ends at once, where the open
 # input of an agent's background shell would keep it waiting for good. Here this run's is a FIFO nothing writes to

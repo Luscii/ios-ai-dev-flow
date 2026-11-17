@@ -12,12 +12,18 @@ public enum SuitesCommand {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
     }
-    try runAll(ctx)
-    Log.success("Every suite passed")
+    try runNamed(arguments, ctx)
+    Log.success(arguments.isEmpty ? "Every suite passed" : "\(arguments.joined(separator: ", ")) passed")
   }
 
   /// The bash suites in Scripts/tests, each in its own environment, and the tool's own Swift tests
   public static func runAll(_ ctx: Context) throws {
+    try runNamed([], ctx)
+  }
+
+  /// Those suites, or the suites named alone, as test-merged, without the tool's Swift tests: a name that is no
+  /// suite's is refused before any runs
+  public static func runNamed(_ names: [String], _ ctx: Context) throws {
     // One log per run, since the Swift tests run several at once
     let log = NSTemporaryDirectory() + "dev-flow-suite-\(getpid())-\(UUID().uuidString).log"
     defer { try? FileManager.default.removeItem(atPath: log) }
@@ -31,9 +37,17 @@ public enum SuitesCommand {
     ])
     var failed: [String] = []
     let tests = "\(ctx.scripts)/tests"
-    let suites = ((try? FileManager.default.contentsOfDirectory(atPath: tests)) ?? [])
+    let all = ((try? FileManager.default.contentsOfDirectory(atPath: tests)) ?? [])
       .filter { $0.hasPrefix("test-") && $0.hasSuffix(".sh") }
       .sorted()
+    let unknown = names.filter { all.contains("\($0).sh") == false }
+    guard unknown.isEmpty else {
+      throw Failure(
+        "No suite is named \(unknown.joined(separator: ", ")): the suites are \(all.lazy.map { String($0.dropLast(3)) }.joined(separator: ", "))"
+      )
+    }
+
+    let suites = names.isEmpty ? all : all.filter { names.contains(String($0.dropLast(3))) }
     // In the framework's own checkout, whose suites each write only inside their own folder, four run at once on the
     // engine built before them, the largest first, so the slowest don't start last, each to its own log, read in
     // order. A project's run one after another. An engine that doesn't build stops the run, since each suite would
@@ -66,7 +80,9 @@ public enum SuitesCommand {
     // The tool's own tests, Swift Testing in the project's Scripts/Tool. A thin package with no tests, as the
     // template starts, has none to run, nor has dev-flow-work's checkout, whose package's tests are its test check's
     let tool = "\(ctx.scripts)/Tool"
-    if ctx.directoryExists("\(tool)/Tests") == false {
+    if names.isEmpty == false {
+      // Named suites run alone
+    } else if ctx.directoryExists("\(tool)/Tests") == false {
       Log.info("No Swift tests in Scripts/Tool/Tests to run")
     } else if logged(["swift", "test", "--package-path", tool], ctx, to: log) == 0 {
       Log.success("The tool's tests passed")
@@ -84,9 +100,10 @@ public enum SuitesCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: suites.sh
+    Usage: suites.sh [<suite>...]
 
     Runs the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests, Scripts/Tool's.
+    With names, as test-merged, it runs those suites alone, and refuses a name that is no suite's.
     Each runs with nothing as its input, whatever this run's is.
     In dev-flow-work's own checkout, four suites run at once, each to its own log, and swift test runs the Swift tests.
 
