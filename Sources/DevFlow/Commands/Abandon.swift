@@ -28,6 +28,15 @@ enum Abandon {
       throw Failure("Nothing was removed:\n" + problems.lazy.map { "- \($0)" }.joined(separator: "\n"))
     }
 
+    // Counted against origin as it is now: a branch removed there, on GitHub or from another clone, leaves its ref
+    // here, which would count its commits as kept
+    if ctx.git(["remote", "get-url", "origin"]) != nil,
+      ctx.gitOutput(["fetch", "--quiet", "--prune", "origin"], errorOutput: .terminal).succeeded == false
+    {
+      throw Failure(
+        "Nothing was removed: origin couldn't be fetched, so the commits that go with the worktree can't be counted against it. Run task.sh abandon again once origin answers"
+      )
+    }
     // Said before they go, since nothing brings them back
     let commits = ctx.gitOutput(["rev-list", "--count", "HEAD", "--not", "--remotes=origin"]).text
     let changes = ctx.gitOutput(["status", "--porcelain", "--untracked-files=normal"]).lines

@@ -1319,7 +1319,20 @@ output="$(abandon "Drop it")"
 status=$?
 expect "and with the PR closed, while the branch is still on origin" '[ "$status" -eq 1 ] && ! says "PR #181" \
   && says "The branch feat/race-dropped is on origin" && [ -d "$WT" ]'
-git -C "$MAIN" push --quiet origin --delete feat/race-dropped
+# An origin that doesn't answer leaves whether the branch is there unknown, so nothing goes
+git -C "$MAIN" remote set-url origin "$TMP/missing.git"
+output="$(abandon "Drop it")"
+status=$?
+git -C "$MAIN" remote set-url origin "$TMP/origin.git"
+expect "and while origin doesn't answer, since whether the branch is there isn't known" '[ "$status" -eq 1 ] \
+  && says "Couldn'"'"'t read origin'"'"'s branches, so whether feat/race-dropped is there isn'"'"'t known" && [ -d "$WT" ]'
+# The branch removed on origin's side, as on GitHub or from another clone, which leaves its ref in this clone: the
+# commits that go are counted against origin as fetched now, so the branch's own commit is among them
+git -C "$TMP/origin.git" update-ref -d refs/heads/feat/race-dropped
+[ -n "$(git -C "$MAIN" rev-parse --verify --quiet refs/remotes/origin/feat/race-dropped)" ] || {
+  echo "Setup failed: the clone has no stale ref of the branch"
+  exit 1
+}
 echo "// Not committed" > "$WT/Summit/Draft.swift"
 output="$(abandon "Drop it, we start over")"
 status=$?
