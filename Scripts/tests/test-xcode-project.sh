@@ -1001,24 +1001,20 @@ for left in shut booting; do
 done
 rm "$TMP/boot-fails"
 
-# Two runs started together on two simulators: each boots its own, with no lock across the Mac between them
-touch "$TMP/boot-slow"
-: > "$TMP/calls.log"
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh > "$TMP/first" 2>&1) &
-FIRST=$!
-(cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" \
-  ./Scripts/test.sh --simulator MiniLantern > "$TMP/second" 2>&1) &
-SECOND=$!
-wait "$FIRST"
-first=$?
-wait "$SECOND"
-status=$?
-rm "$TMP/boot-slow"
-cat "$TMP/first" "$TMP/second" > "$TMP/output"
-expect "Two runs started together on two simulators each boot their own, run, and shut it down" \
-  '[ "$first" -eq 0 ] && [ "$status" -eq 0 ] && called "xcrun simctl boot $TESTS" && called "xcrun simctl boot $MINI" \
-  && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = "2" ] && ! grep -qiF "slot" "$TMP/output" \
-  && [ "$(state_of "$TESTS")" = "Shutdown" ] && [ "$(state_of "$MINI")" = "Shutdown" ]'
+# No lock across the Mac orders the boots any more: with the file the old one was, beside the gates' locks, held by
+# another process, test.sh boots its simulator at once and runs
+python3 -c 'import fcntl, sys, time; f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(60)' \
+  "$(dirname "$GATE")/simulators.lock" "$TMP/mac-held" &
+holder=$!
+while [ ! -e "$TMP/mac-held" ]; do sleep 0.1; done
+started=$SECONDS
+run test.sh
+kill "$holder" 2> /dev/null
+wait "$holder" 2> /dev/null
+rm "$TMP/mac-held" "$(dirname "$GATE")/simulators.lock"
+expect "With the old lock across the Mac held by another process, test.sh boots its simulator at once and runs" \
+  '[ "$status" -eq 0 ] && called "xcrun simctl boot $TESTS" && grep -q "^xcodebuild test" "$TMP/calls.log" \
+  && [ "$((SECONDS - started))" -lt 30 ] && ! grep -qF "Waiting for" "$TMP/output" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
 
 # One simulator given to two scripts: while another script holds the simulator's boot lock, as run.sh and
 # simulators.sh boot do for their listing and their boot, test.sh on that simulator waits for the lock. The other

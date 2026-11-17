@@ -253,7 +253,7 @@ public enum Xcode {
 
   /// A boot's lock on its simulator, by its UDID, beside the gates' locks: exclusive, held from the boot through
   /// simctl bootstatus and the margin after a fresh boot, so another script on that simulator goes on only once its
-  /// system has started. It's taken before the Mac's lock, and never while holding it
+  /// system has started. test.sh takes it for its listing and its boot alone, after its test lock
   static func holdBootLock(_ udid: String, _ ctx: Context) throws -> Hold {
     let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
     let digest = SHA256.hash(data: Data(udid.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)

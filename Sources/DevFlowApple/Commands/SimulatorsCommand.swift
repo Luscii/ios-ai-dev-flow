@@ -184,8 +184,7 @@ public enum SimulatorsCommand {
       -h, --help    Show this help message
     """
 
-  /// Boots the simulators as run.sh boots before it installs, the phone and its Watch in one turn of the Mac's lock,
-  /// and says which it booted
+  /// Boots the simulators as run.sh boots before it installs, and says which it booted
   static func boot(_ simulators: [Simulators.Simulator], _ ctx: Context) throws {
     let booted = try Simulators.boot(simulators, ctx)
     for (name, udid) in simulators {
