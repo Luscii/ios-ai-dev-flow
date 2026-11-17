@@ -226,6 +226,10 @@ struct PublishLintForbiddenTests {
   @Test(arguments: [
     "The markers (`<!-- dev-flow 6.0.0 -->`) keep their text.", "Two spans, `<!--` and ``<!-- a b -->``, on a line.",
     "```html\n<!-- The note -->\n```\n", "Text\n\n  ```\n  <!-- indented -->\n  ```\n\nMore text",
+    "~~~\n<!-- in tildes -->\n~~~\n", "````\n```\n<!-- in the longer fence -->\n```\n````\n",
+    "```\n```not-a-close\n<!-- still code -->\n```\n", "~~~ a `b`\n<!-- a tilde fence's info holds backticks -->\n~~~",
+    "```\n<!-- a block that never closes runs to the end -->", "```\n~~~\n<!-- the other mark closes nothing -->",
+    "``some `code` and <!-- shown as code -->``", "A span ```with `` runs` and <!-- a comment -->``` then text",
   ])
   func `an HTML comment shown as code, in a span or a fenced block, is no comment`(text: String) {
     #expect(PublishLint.forbidden(text) == [])
@@ -234,6 +238,10 @@ struct PublishLintForbiddenTests {
   @Test(arguments: [
     "A span, `code`, then <!-- The note -->", "```\ncode\n```\n<!-- The note -->\n", "An open span ` <!-- The note -->",
     "```\ncode\n```\n```\nmore\n```\n\n<!-- The note -->",
+    "```text\n```not-a-close\n```\n<!-- The note -->", "````\ncode\n`````\n<!-- A longer fence closes -->",
+    "``` a`b\n<!-- A backtick fence's info holds no backtick -->", "    ```\n<!-- Four spaces make no fence -->",
+    "``a ` <!-- No run of two closes it -->", "`a` <!-- between spans --> `b`",
+    "``\n<!-- Two backticks open no block -->",
   ])
   func `a comment outside code is still refused, beside a span or after a block`(text: String) {
     #expect(PublishLint.forbidden(text).count == 1)
