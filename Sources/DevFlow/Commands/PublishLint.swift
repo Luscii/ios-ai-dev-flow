@@ -178,14 +178,15 @@ public enum PublishLint {
     return problems
   }
 
-  /// What the whole outgoing body may not hold: an HTML comment other than the report's two markers, an
-  /// Artifact's link, and a mention that starts a cloud agent, matched ignoring case as GitHub's agents do
-  static func forbidden(_ text: String) -> [String] {
+  /// What the whole outgoing body may not hold: one of the PR template's own comments, left where its section
+  /// was filled in, an Artifact's link, and a mention that starts a cloud agent, matched ignoring case as GitHub's
+  /// agents do. Only the template's comments are refused, as the template has them, so no Markdown is read to tell
+  /// a comment from one the body shows as code, as the developer decided on 2026-11-17
+  static func forbidden(_ text: String, template: String) -> [String] {
     var problems: [String] = []
-    let markers = [PublishCommand.reportStart, PublishCommand.reportEnd]
-    if text.split(separator: "\n").contains(where: { $0.contains("<!--") && markers.contains(String($0)) == false }) {
+    if comments(of: template).contains(where: text.contains) {
       problems.append(
-        "The body keeps an HTML comment. Delete the template's comments once their sections are filled in"
+        "The body keeps a comment of the PR template. Delete the template's comments once their sections are filled in"
       )
     }
     for link in ["claude.ai/artifact", "claude.ai/code/artifact"]
@@ -198,6 +199,11 @@ public enum PublishLint {
       problems.append("The body mentions \(mention), which starts a cloud agent. Agents only run locally")
     }
     return problems
+  }
+
+  /// The template's HTML comments, each from its opening to its closing, over several lines too
+  static func comments(of template: String) -> [String] {
+    template.matches(of: /<!--[\s\S]*?-->/).map { String($0.output) }
   }
 
   /// A problem for each of the project's pr.attribution patterns the text matches, ignoring case, with what

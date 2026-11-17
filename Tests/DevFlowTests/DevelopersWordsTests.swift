@@ -271,6 +271,7 @@ struct DevelopersWordsTests {
     ("timeout 600 ./Scripts/approved.sh --reason Yes -- gh repo edit --enable-wiki", "approved.sh", ["Yes"]),
     // The step's later words are approved.sh's own to read, a variable among them
     ("./Scripts/approved.sh --reason Yes -- git push origin --delete \"$BRANCH\"", "approved.sh", ["Yes"]),
+    ("./Scripts/task.sh abandon --reason \"Drop it\"", "task.sh abandon", ["Drop it"]),
     ("./Scripts/task.sh decide F1 accept --reason \"Accept the risk\"", "task.sh decide", ["Accept the risk"]),
     ("./Scripts/task.sh decide round --reason \"One more\"", "task.sh decide", ["One more"]),
     ("./Scripts/task.sh decide extend --reason \"Go beyond\"", "task.sh decide", ["Go beyond"]),

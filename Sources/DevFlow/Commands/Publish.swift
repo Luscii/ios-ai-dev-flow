@@ -238,7 +238,8 @@ public enum PublishCommand {
       }
     try refuse(
       PublishLint.body(sections.joined(separator: "\n"), template: template(ctx), facts: facts)
-        + PublishLint.forbidden(text) + (NSOrderedSet(array: attributed).array as? [String] ?? attributed)
+        + PublishLint.forbidden(text, template: template(ctx))
+        + (NSOrderedSet(array: attributed).array as? [String] ?? attributed)
     )
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
     // The ticket's note as the task took it, compared right before the push, as flow.sh compares it before every step,

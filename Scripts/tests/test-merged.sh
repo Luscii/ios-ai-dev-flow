@@ -1297,6 +1297,98 @@ expect "A merge that brings in a commit tagged elsewhere is tagged with its chan
     && says "PR #177 was merged with a merge commit, not squashed as the flow merges" && gone'
 git -C "$MAIN" tag -d 1.14.9 > /dev/null
 
+# abandon <words>: the worktree's task.sh abandon, on the developer's words
+abandon() {
+  (cd "$WT" && ./Scripts/task.sh abandon --reason "$1" 2>&1)
+}
+
+# A task the developer drops, whose PR will never merge: task.sh abandon removes its worktree and local branch on
+# their words, once what it pushed is gone. A PR that's open and the branch on origin each refuse it, nothing removed
+clean
+ready race-dropped race-splits-01-screen 181
+NOTE="$TMP/vault/summit/issues/race-splits-01-screen.md"
+output="$(abandon "Drop it")"
+status=$?
+expect "An abandon is refused while the PR is open and the branch is on origin, naming each as the developer's" \
+  '[ "$status" -eq 1 ] && says "Nothing was removed:" && says "PR #181 is open: closing it is the developer'"'"'s" \
+    && says "The branch feat/race-dropped is on origin: its removal is the developer'"'"'s" \
+    && says "./Scripts/approved.sh --reason \"<their words>\" -- git push origin --delete feat/race-dropped" \
+    && [ -d "$WT" ] && ! grep -q "Task abandoned" "$NOTE"'
+answer CLOSED "" "$(git -C "$WT" rev-parse HEAD)"
+output="$(abandon "Drop it")"
+status=$?
+expect "and with the PR closed, while the branch is still on origin" '[ "$status" -eq 1 ] && ! says "PR #181" \
+  && says "The branch feat/race-dropped is on origin" && [ -d "$WT" ]'
+# An origin that doesn't answer leaves whether the branch is there unknown, so nothing goes
+git -C "$MAIN" remote set-url origin "$TMP/missing.git"
+output="$(abandon "Drop it")"
+status=$?
+git -C "$MAIN" remote set-url origin "$TMP/origin.git"
+expect "and while origin doesn't answer, since whether the branch is there isn't known" '[ "$status" -eq 1 ] \
+  && says "Couldn'"'"'t read origin'"'"'s branches, so whether feat/race-dropped is there isn'"'"'t known" && [ -d "$WT" ]'
+# The branch removed on origin's side, as on GitHub or from another clone, which leaves its ref in this clone: the
+# commits that go are counted against origin as fetched now, so the branch's own commit is among them
+git -C "$TMP/origin.git" update-ref -d refs/heads/feat/race-dropped
+[ -n "$(git -C "$MAIN" rev-parse --verify --quiet refs/remotes/origin/feat/race-dropped)" ] || {
+  echo "Setup failed: the clone has no stale ref of the branch"
+  exit 1
+}
+echo "// Not committed" > "$WT/Summit/Draft.swift"
+output="$(abandon "Drop it, we start over")"
+status=$?
+expect "Once both are gone, it says what goes, removes the worktree and the branch, and leaves the words on the ticket, still ready" \
+  '[ "$status" -eq 0 ] && says "With the worktree go 1 commit(s) that aren'"'"'t on origin, and the changes no commit holds: ?? Summit/Draft.swift" \
+    && says "The task is abandoned, and its worktree and branch are removed" && gone \
+    && grep -qxF "> Drop it, we start over" "$NOTE" && grep -q "^### .* — Task abandoned on feat/race-dropped$" "$NOTE" \
+    && grep -qxF "status: ready-for-agent" "$NOTE" && grep -qF -- "- [ ] Feature: Race splits [[race-splits-01-screen]]" "$BACKLOG"'
+
+# The ticket, left ready, started again on the same branch the same day and dropped again: the note keeps both
+# reasons, each under its own comment
+ready race-dropped race-splits-01-screen 185
+answer CLOSED "" "$(git -C "$WT" rev-parse HEAD)"
+git -C "$MAIN" push --quiet origin --delete feat/race-dropped
+output="$(abandon "Dropped again, for good")"
+status=$?
+expect "A second abandon of the same branch on the same day records its own words, beside the first's" \
+  '[ "$status" -eq 0 ] && gone && grep -qxF "> Drop it, we start over" "$NOTE" && grep -qxF "> Dropped again, for good" "$NOTE" \
+    && [ "$(grep -c "^### .* — Task abandoned on feat/race-dropped$" "$NOTE")" = 2 ]'
+
+# A merged PR's task is merged.sh's to record, never abandoned
+clean
+ready race-merged race-splits-01-screen 182
+merge squash
+output="$(abandon "Drop it")"
+status=$?
+expect "A merged PR's task isn't abandoned, naming merged.sh" '[ "$status" -eq 1 ] && [ -d "$WT" ] \
+  && says "PR #182 is merged, so its task isn'"'"'t abandoned: ./Scripts/merged.sh records it"'
+
+# A task with no ticket leaves the words in the main checkout's log of approved steps
+clean
+ready race-chore "" 183
+answer CLOSED "" "$(git -C "$WT" rev-parse HEAD)"
+git -C "$MAIN" push --quiet origin --delete feat/race-chore
+output="$(abandon "Drop the chore")"
+status=$?
+expect "A task with no ticket is abandoned with the developer's words in the main checkout's approved log" \
+  '[ "$status" -eq 0 ] && gone \
+    && [ "$(tail -n 1 "$MAIN/.dev/approved.log" | jq -r "[.event, .branch, .reason] | join(\" / \")")" = "abandon / feat/race-chore / Drop the chore" ]'
+
+# Nothing to abandon without a reason, in a worktree with no started task, or in the main checkout
+clean
+ready race-kept race-splits-01-screen 184
+output="$(cd "$WT" && ./Scripts/task.sh abandon 2>&1)"
+status=$?
+expect "An abandon with no reason is refused, asking for the developer's words" '[ "$status" -eq 1 ] && [ -d "$WT" ] \
+  && says "Record what the developer said: task.sh abandon --reason <the developer'"'"'s words>"'
+git -C "$MAIN" worktree add --quiet -b feat/race-unstarted "$MAIN/.worktrees/race-unstarted" origin/main
+output="$(cd "$MAIN/.worktrees/race-unstarted" && ./Scripts/task.sh abandon --reason "Drop it" 2>&1)"
+status=$?
+expect "A worktree with no started task has none to abandon, and stays" '[ "$status" -eq 1 ] \
+  && [ -d "$MAIN/.worktrees/race-unstarted" ] && says "No task is saved for feat-race-unstarted"'
+output="$(cd "$MAIN" && ./Scripts/task.sh abandon --reason "Drop it" 2>&1)"
+status=$?
+expect "The main checkout has no task to abandon" '[ "$status" -eq 1 ] && says "No task is saved for main"'
+
 echo
 if [ "$failures" -eq 0 ]; then
   echo "All merged tests passed."

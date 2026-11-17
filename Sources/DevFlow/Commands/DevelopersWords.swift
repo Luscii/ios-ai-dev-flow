@@ -47,8 +47,8 @@ enum DevelopersWords {
     }
   }
 
-  /// The checked call a simple command runs, or nil: approved.sh in the one shape it runs, and task.sh's answer,
-  /// decide, back --by developer and stage <id> skipped, each by any path or as dev's command, past the wrappers the
+  /// The checked call a simple command runs, or nil: approved.sh in the one shape it runs, and task.sh's abandon,
+  /// answer, decide, back --by developer and stage <id> skipped, each by any path or as dev's command, past the wrappers the
   /// guard reads. A word a variable or a substitution holds, where the hook reads whether the call is checked, reads
   /// as checked, and anywhere in a checked call leaves its words unread. xargs leaves every call it runs unread, a
   /// help call included, as the developer decided on 2026-11-16: it gives a call words the hook can't read
@@ -120,7 +120,8 @@ enum DevelopersWords {
       }
       let checked =
         switch command {
-        case "answer",
+        case "abandon",
+          "answer",
           "decide":
           true
         case "back":
