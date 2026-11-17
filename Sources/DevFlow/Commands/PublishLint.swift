@@ -183,7 +183,8 @@ public enum PublishLint {
   static func forbidden(_ text: String) -> [String] {
     var problems: [String] = []
     let markers = [PublishCommand.reportStart, PublishCommand.reportEnd]
-    if text.split(separator: "\n").contains(where: { $0.contains("<!--") && markers.contains(String($0)) == false }) {
+    let comments = prose(text).split(separator: "\n").filter { $0.contains("<!--") }
+    if comments.contains(where: { markers.contains(String($0)) == false }) {
       problems.append(
         "The body keeps an HTML comment. Delete the template's comments once their sections are filled in"
       )
@@ -198,6 +199,18 @@ public enum PublishLint {
       problems.append("The body mentions \(mention), which starts a cloud agent. Agents only run locally")
     }
     return problems
+  }
+
+  /// The body without what GitHub shows as code, where a `<!--` is text to read and no comment: the lines of a
+  /// fenced block, its fences included, and each span between backticks on a line
+  static func prose(_ text: String) -> String {
+    var fenced = false
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false).compactMap { line -> String? in
+      let isFence = line.drop { $0 == " " }.hasPrefix("```")
+      fenced = isFence ? fenced == false : fenced
+      return isFence || fenced ? nil : String(line.replacing(/(`+)[^`]*\1/, with: ""))
+    }
+    return lines.joined(separator: "\n")
   }
 
   /// A problem for each of the project's pr.attribution patterns the text matches, ignoring case, with what

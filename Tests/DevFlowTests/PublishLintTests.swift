@@ -224,6 +224,22 @@ struct PublishLintForbiddenTests {
   }
 
   @Test(arguments: [
+    "The markers (`<!-- dev-flow 6.0.0 -->`) keep their text.", "Two spans, `<!--` and ``<!-- a b -->``, on a line.",
+    "```html\n<!-- The note -->\n```\n", "Text\n\n  ```\n  <!-- indented -->\n  ```\n\nMore text",
+  ])
+  func `an HTML comment shown as code, in a span or a fenced block, is no comment`(text: String) {
+    #expect(PublishLint.forbidden(text) == [])
+  }
+
+  @Test(arguments: [
+    "A span, `code`, then <!-- The note -->", "```\ncode\n```\n<!-- The note -->\n", "An open span ` <!-- The note -->",
+    "```\ncode\n```\n```\nmore\n```\n\n<!-- The note -->",
+  ])
+  func `a comment outside code is still refused, beside a span or after a block`(text: String) {
+    #expect(PublishLint.forbidden(text).count == 1)
+  }
+
+  @Test(arguments: [
     "See https://claude.ai/artifact/123", "See https://CLAUDE.ai/code/artifact/abc", "Thanks @Claude", "cc @codex",
   ])
   func `an artifact link or an agent's mention is refused, in any case`(text: String) {
