@@ -58,20 +58,15 @@ enum Abandon {
   }
 
   /// The note with the abandon's comment under its Comments, the template's last section, added when the note has
-  /// none, unless the note holds that comment already, as a run after one whose removal failed finds it. Each line of
-  /// the developer's words is quoted, so none reads as the note's structure
+  /// none. Every abandon adds its own, so a ticket started again and dropped again the same day keeps both reasons,
+  /// and a run after one whose removal failed says it twice. Each line of the developer's words is quoted, so none
+  /// reads as the note's structure
   static func commented(_ note: String, branch: String, stage: String, reason: String, date: String) -> String {
-    let lines = note.components(separatedBy: "\n")
-    let heading = "### \(date) — Task abandoned on \(branch)"
-    guard lines.contains(heading) == false else {
-      return note
-    }
-
     var text = note + (note.hasSuffix("\n") ? "" : "\n")
-    text += lines.contains("## Comments") ? "" : "\n## Comments\n"
+    text += note.components(separatedBy: "\n").contains("## Comments") ? "" : "\n## Comments\n"
     let words = reason.components(separatedBy: "\n").lazy.map { "> \($0)" }.joined(separator: "\n")
     return text
-      + "\n\(heading)\n\nThe developer dropped the task at \(stage). Its worktree and local branch were removed, and the ticket stays ready to start again. Their words:\n\n\(words)\n"
+      + "\n### \(date) — Task abandoned on \(branch)\n\nThe developer dropped the task at \(stage). Its worktree and local branch were removed, and the ticket stays ready to start again. Their words:\n\n\(words)\n"
   }
 
   // MARK: Private

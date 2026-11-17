@@ -44,8 +44,12 @@ struct AbandonTests {
     #expect(text.hasPrefix("# Race splits\n\n## Comments\n\n### 2026-11-17 — Task abandoned on feat/race-splits\n"))
   }
 
-  @Test func `a second run on the same day and branch leaves the note as the first wrote it`() {
-    let once = Self.commented(Self.note)
-    #expect(Self.commented(once, reason: "Again") == once)
+  @Test func `a second abandon on the same day and branch adds its own comment, with its own words`() {
+    let twice = Self.commented(Self.commented(Self.note), reason: "Dropped again, for good")
+    #expect(
+      twice.components(separatedBy: "\n").count { $0 == "### 2026-11-17 — Task abandoned on feat/race-splits" } == 2
+    )
+    #expect(twice.contains("> Drop it, we cut at 5.0.1\n"))
+    #expect(twice.hasSuffix("> Dropped again, for good\n"))
   }
 }

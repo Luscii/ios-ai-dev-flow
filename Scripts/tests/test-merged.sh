@@ -1342,6 +1342,17 @@ expect "Once both are gone, it says what goes, removes the worktree and the bran
     && grep -qxF "> Drop it, we start over" "$NOTE" && grep -q "^### .* — Task abandoned on feat/race-dropped$" "$NOTE" \
     && grep -qxF "status: ready-for-agent" "$NOTE" && grep -qF -- "- [ ] Feature: Race splits [[race-splits-01-screen]]" "$BACKLOG"'
 
+# The ticket, left ready, started again on the same branch the same day and dropped again: the note keeps both
+# reasons, each under its own comment
+ready race-dropped race-splits-01-screen 185
+answer CLOSED "" "$(git -C "$WT" rev-parse HEAD)"
+git -C "$MAIN" push --quiet origin --delete feat/race-dropped
+output="$(abandon "Dropped again, for good")"
+status=$?
+expect "A second abandon of the same branch on the same day records its own words, beside the first's" \
+  '[ "$status" -eq 0 ] && gone && grep -qxF "> Drop it, we start over" "$NOTE" && grep -qxF "> Dropped again, for good" "$NOTE" \
+    && [ "$(grep -c "^### .* — Task abandoned on feat/race-dropped$" "$NOTE")" = 2 ]'
+
 # A merged PR's task is merged.sh's to record, never abandoned
 clean
 ready race-merged race-splits-01-screen 182
