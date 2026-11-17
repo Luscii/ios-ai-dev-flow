@@ -270,7 +270,7 @@ enum DevelopersWords {
     }
     guard started else {
       throw Failure(
-        "its last turn isn't this call's, \(turn), as Codex 0.165.0 starts one. Run the call again, and tell the developer when it's denied again: Codex's transcript may have changed, which a newer dev-flow reads."
+        "its last turn isn't this call's, \(turn), as Codex 0.165.0 starts one. Run the call again, and tell the developer when it's denied again: Codex's transcript may have changed, which a newer dev-flow-work reads."
       )
     }
     guard typed.isEmpty == false else {
@@ -297,7 +297,7 @@ enum DevelopersWords {
   private static func scan(_ transcript: String?, _ visit: (JSON) -> Bool) throws {
     guard let transcript, transcript.isEmpty == false else {
       throw Failure(
-        "the hook's input names none. Tell the developer: the session's CLI gave the hook no transcript, as Codex gives none for an ephemeral run, or its hook input changed, which a newer dev-flow reads."
+        "the hook's input names none. Tell the developer: the session's CLI gave the hook no transcript, as Codex gives none for an ephemeral run, or its hook input changed, which a newer dev-flow-work reads."
       )
     }
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: transcript), options: .mappedIfSafe) else {
@@ -315,7 +315,7 @@ enum DevelopersWords {
       }
       guard let entry = try? decoder.decode(JSON.self, from: line), entry["type"].string != nil else {
         throw Failure(
-          "a line of \(transcript) isn't an entry the hook can read, a JSON object with a type, so it can't tell which message is the developer's last. The line may be mid-write: run the call again, and tell the developer when it's denied again, as the CLI's transcript may have changed, which a newer dev-flow reads."
+          "a line of \(transcript) isn't an entry the hook can read, a JSON object with a type, so it can't tell which message is the developer's last. The line may be mid-write: run the call again, and tell the developer when it's denied again, as the CLI's transcript may have changed, which a newer dev-flow-work reads."
         )
       }
 

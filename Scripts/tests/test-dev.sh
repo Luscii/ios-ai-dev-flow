@@ -124,7 +124,7 @@ expect "and keeps nothing for its sources, so the next run builds again, which l
   $? 0 4 "$BUILDING
 error: broken
 ❌ The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log.
-{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"dev-flow's guardrails didn't check this call, which runs unguarded: The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log. Tell the developer.\"}}"
+{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"dev-flow-work's guardrails didn't check this call, which runs unguarded: The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log. Tell the developer.\"}}"
 
 # Twenty versions built before any of these, the oldest first
 for minute in $(seq 10 29); do

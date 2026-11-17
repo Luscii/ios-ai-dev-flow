@@ -1,6 +1,6 @@
 #!/bin/bash
 # Regression tests for suites.sh's choice of the Swift tests it runs: the project's Scripts/Tool when it has
-# tests, and none otherwise, as for a thin package without them or in the dev-flow repository, whose test check runs
+# tests, and none otherwise, as for a thin package without them or in the dev-flow-work repository, whose test check runs
 # them, where its bash suites run four at a time
 #
 # Usage: ./Scripts/tests/test-suites.sh
@@ -72,14 +72,14 @@ expect "A Scripts/Tool with tests runs them there" test "$status" -eq 0 \
   -a "$(cat "$TMP/calls.log")" = "swift test --package-path $REPO/Scripts/Tool" \
   -a -n "$(grep -F "The tool's tests passed" <<< "$output")"
 
-# No Scripts/Tool: no Swift tests, as in dev-flow's checkout, whose package's are its test check's
+# No Scripts/Tool: no Swift tests, as in dev-flow-work's checkout, whose package's are its test check's
 rm -rf "$REPO/Scripts/Tool" "$TMP/calls.log"
 output="$(suites)"
 status=$?
 expect "Without a Scripts/Tool, no Swift tests run" test "$status" -eq 0 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "No Swift tests in Scripts/Tool/Tests to run" <<< "$output")"
 
-# The dev-flow repository itself, told by its Sources/DevFlow/Tool.swift: its test check runs the package's Swift
+# The dev-flow-work repository itself, told by its Sources/DevFlow/Tool.swift: its test check runs the package's Swift
 # tests, so suites.sh doesn't, and its bash suites run four at a time, the largest first, each to its own log,
 # reported in their order. The four largest each wait for all four to start, which only four at once pass, and the
 # smallest, first by name, refuses to start before them, though its result is read first. Its engine, which suites.sh
@@ -108,7 +108,7 @@ SUITE
 done
 output="$(DEV_FLOW_CHECK=suites suites)"
 status=$?
-expect "In the dev-flow repository, four suites run at once, the largest first, reported in their order, and no Swift tests" \
+expect "In the dev-flow-work repository, four suites run at once, the largest first, reported in their order, and no Swift tests" \
   test "$status" -eq 1 -a ! -e "$TMP/calls.log" -a -n "$(grep -F "No Swift tests in Scripts/Tool/Tests to run" <<< "$output")" \
   -a "$(grep -oE "test-[a-e] (passed|failed)|suite c's log|ran alone|before the largest" <<< "$output")" = "$(printf "test-a passed\ntest-b passed\nsuite c's log\ntest-c failed\ntest-d passed\ntest-e passed")" \
   -a -n "$(grep -F "Script tests failed: test-c" <<< "$output")"

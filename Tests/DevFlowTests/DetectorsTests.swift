@@ -646,7 +646,7 @@ struct DetectorsTests {
     #expect(try changed("private func flush()", "private func flush(_ all: Bool)") == false)
   }
 
-  @Test func `dev-flow's own contracts and modules detects start a task, and match as they say`() throws {
+  @Test func `dev-flow-work's own contracts and modules detects start a task, and match as they say`() throws {
     let file = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()

@@ -102,7 +102,7 @@ A run's review (`run-review` skill) writes each finding the developer chose as a
 - **Combined** with other tickets, as [Combining written tickets](#combining-written-tickets) says, when its fix measures below 150 lines.
 - **Dropped**: `status: dropped`, with the developer's reason under its Comments, and its task line removed.
 
-A `Triage (dev-flow):` line is a dev-flow finding logged in the project's backlog, on a computer that names no folder for dev-flow's notes: its note and line move to dev-flow's backlog at the triage.
+A `Triage (dev-flow-work):` line is a dev-flow-work finding logged in the project's backlog, on a computer that names no folder for dev-flow-work's notes: its note and line move to dev-flow-work's backlog at the triage.
 
 ## Working from tickets
 

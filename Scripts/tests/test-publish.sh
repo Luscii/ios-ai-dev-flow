@@ -1120,12 +1120,12 @@ expect "A gh that opens no PR is refused, with gh's own error as the cause" test
   -a -n "$(grep -F "gh didn't publish the candidate: pull request create failed: Head ref must be a branch" <<< "$output")" \
   -a "$(state '(.stages[] | select(.id == "PR")) | .status')" != "completed"
 
-# The fork's options, from the config a task starts with (Docs/fork-options.md): every case above runs without
-# them, as upstream does. A PR as a team that doesn't use the flow sees it: a draft, in the team's title format, with
+# The PR options, from the config a task starts with (Docs/options.md): every case above runs without
+# them. A PR as a team that doesn't use the flow sees it: a draft, in the team's title format, with
 # no viewed ticks, no report, and no attribution
-cp "$REPO/.dev/config.json" "$TMP/config.upstream"
+cp "$REPO/.dev/config.json" "$TMP/config.plain"
 jq '.pr = {draft: true, title: "^(feat|fix)\\([a-z-]+\\): .+ \\([A-Z]+-[0-9]+\\)$", viewed: false, report: "local",
-  attribution: ["co-authored-by:", "generated with"]}' "$TMP/config.upstream" > "$REPO/.dev/config.json"
+  attribution: ["co-authored-by:", "generated with"]}' "$TMP/config.plain" > "$REPO/.dev/config.json"
 OPTIONS="$(git -C "$REPO" rev-parse HEAD)"
 TITLE="feat(race): Show the splits (ABC-12)"
 reset
@@ -1253,21 +1253,21 @@ status=$?
 expect "A body that matches an attribution pattern is refused too" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "The body matches the attribution pattern \"generated with\": \"Generated with\"" <<< "$output")"
 # size.command: the count publish checks the body's Size against, and the limit it refuses past
-jq '.size.command = "echo 7"' "$TMP/config.upstream" > "$REPO/.dev/config.json"
+jq '.size.command = "echo 7"' "$TMP/config.plain" > "$REPO/.dev/config.json"
 reset
 to_s8 "[]" "[]" --no-ui
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "With size.command, the body's Size is the command's count" test "$status" -eq 0 \
   -a -n "$(grep -F "PR size: 7 / 300 lines counted by size.command" <<< "$output")" && has "7 / 300" "$TMP/fake/body.md"
-jq '.size.command = "echo 501"' "$TMP/config.upstream" > "$REPO/.dev/config.json"
+jq '.size.command = "echo 501"' "$TMP/config.plain" > "$REPO/.dev/config.json"
 reset
 to_s8 "[]" "[]" --no-ui
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "and a count of its past the limit is neither pushed nor published" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "PR size: 501 / 300 lines counted by size.command, over the 500-line limit" <<< "$output")"
-cp "$TMP/config.upstream" "$REPO/.dev/config.json"
+cp "$TMP/config.plain" "$REPO/.dev/config.json"
 git -C "$REPO" reset --quiet --hard "$OPTIONS"
 
 # A branch that conflicts with origin/main, as publish fetches it, is neither pushed nor published

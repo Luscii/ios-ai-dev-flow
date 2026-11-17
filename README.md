@@ -1,6 +1,6 @@
-# dev-flow
+# dev-flow-work
 
-dev-flow is a development process for AI coding agents, written as code. It lets Claude Code or Codex work on a project the way a careful team would: every change starts from a ticket, gets built on its own branch, passes the project's own checks, is reviewed by a different AI model, and reaches `main` only when the developer merges its pull request.
+dev-flow-work is a development process for AI coding agents, written as code. It lets Claude Code or Codex work on a project the way a careful team would: every change starts from a ticket, gets built on its own branch, passes the project's own checks, is reviewed by a different AI model, and reaches `main` only when the developer merges its pull request.
 
 The agent doesn't have to remember any of that. It runs `./Scripts/flow.sh`, which does every step that needs no one, stops when it's the agent's turn or the developer's, says what comes next, and refuses a step taken out of order.
 
@@ -10,7 +10,7 @@ This repository holds the flow for every project that uses it. A project pins a 
 
 ## Why it exists
 
-Agents are fast, but they forget instructions, skip steps once a conversation gets long, and can't see their own blind spots. dev-flow answers each of those:
+Agents are fast, but they forget instructions, skip steps once a conversation gets long, and can't see their own blind spots. dev-flow-work answers each of those:
 
 - **Scripts, not memory.** A rule a script can check is checked by a script, which refuses what breaks it and names the fix. Where a real exception exists, the refusal has an escape that takes a written reason, and the reviewer sees it.
 - **A second pair of eyes.** A model shares its own blind spots, so by default a GPT model reviews what a Claude session builds, and a Claude model reviews what a Codex session builds. A project can name a reviewer of the same family only with a reason, which the PR shows.
@@ -35,7 +35,7 @@ Three roles share the work: the **session** (the agent working the ticket), the 
 | S9 | The developer reviews the PR. A change sends the task back, which marks the PR a draft until `publish.sh` updates it, so it can't merge at what the task went back from | developer |
 | S10 | The developer merges. The session reviews the run for the flow's own problems, then `merged.sh` records the merge, closes the ticket and cleans up | developer |
 
-A release has a checklist of its own, S11 (release validation) and S12 (deploy and monitor). dev-flow's own release runs none: its version is its tag, which `merged.sh` makes on the merge.
+A release has a checklist of its own, S11 (release validation) and S12 (deploy and monitor). dev-flow-work's own release runs none: its version is its tag, which `merged.sh` makes on the merge.
 
 In a session, a ticket looks like this:
 
@@ -63,7 +63,7 @@ The hooks catch an agent's mistake, not an agent set on getting around them. The
 ## What's in this repository
 
 - `Sources/TaskEngine`: the task's state, stages, gates, findings and timings. It is the only writer of a task's state.
-- `Sources/DevFlow`: the flow's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `changes` (dev-flow's own releases), `mark-viewed`, `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `suites`, `deploy`, `setup-hooks`, `wt`, `sync-worktrees`, `install`, `doctor`, `config`, `approved`.
+- `Sources/DevFlow`: the flow's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `changes` (dev-flow-work's own releases), `mark-viewed`, `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `suites`, `deploy`, `setup-hooks`, `wt`, `sync-worktrees`, `install`, `doctor`, `config`, `approved`.
 - `Sources/DevFlowApple`: the commands for Apple projects: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-packages`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources; the shims, where `./Scripts/<command>.sh` runs `dev <command>`; the git hooks; and the bash suites in `tests/`.
@@ -74,13 +74,13 @@ The hooks catch an agent's mistake, not an agent set on getting around them. The
 - A clone of this repository, such as a fork, gives its `.dev/config.json` its own `project.name`: its worktrees' simulators are named after it, so two clones of one name would share them.
 - What `dev install` writes here from this repository's sources, and commits: the shims in `Scripts/`, the `process` skills linked into `.agents/skills` and `.claude/skills` from `Skills/process/`, and the agents' hooks in `.claude/settings.json` and `.codex/config.toml`, which run the main checkout's tool, built from `main`, with Claude's auto memory off.
 
-## Using dev-flow in a project
+## Using dev-flow-work in a project
 
-A project depends on dev-flow by exact tag, through a thin Swift package in `Scripts/Tool` (from `Templates/Tool/`). Its `tool` executable, which `Scripts/dev` runs as `dev`, registers the framework's commands (`Tool.commands + Apple.commands`) and any of the project's own.
+A project depends on dev-flow-work by exact tag, through a thin Swift package in `Scripts/Tool` (from `Templates/Tool/`). Its `tool` executable, which `Scripts/dev` runs as `dev`, registers the framework's commands (`Tool.commands + Apple.commands`) and any of the project's own. A pin that isn't an exact version, such as a commit, stops install, and `dev doctor` reports it.
 
 To set a project up:
 
-1. From a dev-flow checkout at the version you'll pin, copy `Scripts/dev` into the project's `Scripts/`, `Templates/Tool/` to `Scripts/Tool/`, and `Templates/config.json` to `.dev/config.json`.
+1. From a dev-flow-work checkout at the version you'll pin, copy `Scripts/dev` into the project's `Scripts/`, `Templates/Tool/` to `Scripts/Tool/`, and `Templates/config.json` to `.dev/config.json`.
 2. Fill in `.dev/config.json`: the project's name, bundle IDs, build names (scheme, configuration, test scheme and, for UI tests, the UI-test schemes), platforms, development flags, checks, size rules, the files a worktree needs copied in, Kit layer rules and skill sets, beside the review settings, risks and checklists the flow reads.
 3. Run `./Scripts/dev install`. It sets the checkout up on the pinned version: the shims, the git hooks and the agents' hooks, `.dev/.gitignore`, the skills, the process doc, the templates, the dev-flow block of `AGENTS.md`, and Claude's auto memory off (`autoMemoryEnabled: false`), so no flow rule lives in an agent's private memory. It writes through a symlinked file, and changes nothing when the project has its own file where a shim, a git hook or a skill goes, its own `core.hooksPath`, or no `.dev/config.json`, naming what to move. Running it again changes nothing.
 4. Run `./Scripts/dev doctor` to check the setup. Commit what install wrote on a branch of its own, since the hooks install just set up refuse a commit on `main`, push it with `git push --no-verify`, since they pass only `publish.sh`'s pushes, and merge its PR.
@@ -89,7 +89,9 @@ The project keeps `.dev/` and `Scripts/` at its repository's top, where git runs
 
 From then on, `dev config <key>` gives the skills the project's values, and `dev doctor` names whatever is missing or behind. Each clone sets its vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. A task's state lives in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`; git ignores all of them, and `.dev/.env`.
 
-To try a change to dev-flow in a project before it's tagged, set `DEV_FLOW_PATH=<folder of this repository>`: the thin package then builds against that folder instead of the tag.
+To try a change to dev-flow-work in a project before it's tagged, set `DEV_FLOW_PATH=<folder of this repository>`: the thin package then builds against that folder instead of the tag.
+
+A project that shares its repository with people who don't use the flow can run it with none of it tracked, open its PRs as drafts under the team's title format, and count their size its own way: [Docs/options.md](Docs/options.md) has each option, off when left out.
 
 ## A new computer
 
@@ -105,7 +107,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use`. Codex runs no project hook until you do, and asks again after the hook's entry changes; until then, a task's start there is refused, since no hook stamps it. Claude Code runs the hook from the project's settings.
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.
-- Optionally, dev-flow's own vault folder, where a run's review logs dev-flow's findings from any project, once per computer in `~/.config/dev-flow/settings`: `DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow`, a whole path from `/` or `~/`. Without it, those findings go in the project's backlog. `dev config frameworkVault` prints it, and `dev doctor` notes when it's missing.
+- Optionally, dev-flow-work's own vault folder, where a run's review logs dev-flow-work's findings from any project, once per computer in `~/.config/dev-flow/settings`: `DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow-work`, a whole path from `/` or `~/`. Without it, those findings go in the project's backlog. `dev config frameworkVault` prints it, and `dev doctor` notes when it's missing.
 - Optionally, how many booted simulators this Mac takes across every project's sessions, once per computer in the same file: `DEV_FLOW_SIMULATORS=4`, a whole number from 1 up. Without it, the limit is the Mac's memory in GB over 8, rounded down, and at least 1, so 4 on a 36 GB Mac. An app's `run.sh`, `test.sh` and `simulators.sh boot` wait for a free slot before they boot a simulator, and `simulators.sh boot --watch` for two, for the phone and its Watch, which a limit of 1 never gives. The wait shuts down a preview simulator no session has rendered changed code on for an hour, read from its newest process: `XCPreviewAgent`, or an app target's own (see "Parallel agents" in `Docs/development-process.md`).
 
 ## Tests

@@ -1,6 +1,6 @@
-# dev-flow Agent Guidance
+# dev-flow-work Agent Guidance
 
-Behavioral guidelines for coding agents in dev-flow, the shared development flow behind the `dev` command, plus the scripts to use. This repository is the flow's home: a rule here is the rule every project on it follows, and a gate added here reaches every project on its next version bump.
+Behavioral guidelines for coding agents in dev-flow-work, the shared development flow behind the `dev` command, plus the scripts to use. This repository is the flow's home: a rule here is the rule every project on it follows, and a gate added here reaches every project on its next version bump.
 
 ## How to Work
 
@@ -16,7 +16,7 @@ No features beyond what was asked, no abstractions for single-use code, no
 unrequested flexibility, no error handling for impossible scenarios. If 200 lines
 could be 50, rewrite it. A fix prefers removing a special case to adding one, even
 at more lines within the size limit: an escape, a mode, a cap, an exception, or a
-branch where dev-flow and a project differ. Defects sit where two such rules meet,
+branch where dev-flow-work and a project differ. Defects sit where two such rules meet,
 so a fix that must add one says what it meets.
 
 **3. Surgical changes.** Touch only what you must. Don't "improve" adjacent code,
@@ -45,7 +45,7 @@ Trunk-based: `main` is always releasable, and every tag is a version a project p
 
 ### Starting a ticket
 
-- Put a rule the developer gives in the repository (AGENTS.md, a skill or a script), or in dev-flow when it's the flow's, never in an agent's private memory.
+- Put a rule the developer gives in the repository (AGENTS.md, a skill or a script), or in dev-flow-work when it's the flow's, never in an agent's private memory.
 - A new feature starts with the `grilling` skill, one question and one topic at a time in place of its rounds, then a plan in the chat (never plan mode), a spec (`writing-spec` skill) and tickets (`writing-tickets` skill). The developer approves the plan and the breakdown. Bug fixes and chores skip this.
 - Never commit to `main`. Each ticket gets a worktree from `./Scripts/wt.sh new <type>/<kebab-slug>`, cut from `origin/main` under `.worktrees/`, and lands through a PR. Work only there: only a release's task runs in the main checkout, and a subagent works in the worktree of the agent that started it. Don't stack branches: the next slice starts from `main` once the previous PR merges.
 - When `./Scripts/config.sh vault` finds no vault, ask the developer for the folder of the project's notes, and write `DEV_FLOW_VAULT=<folder>` in the main checkout's `.dev/.env`.
@@ -81,7 +81,7 @@ Trunk-based: `main` is always releasable, and every tag is a version a project p
 
 - When the developer says a PR merged, review the run first (`run-review` skill), then run `./Scripts/merged.sh` in the worktree, and end your reply by asking the developer to run `/compact`.
 
-### Here in dev-flow
+### Here in dev-flow-work
 
 - Counted lines here are Swift, scripts, tool config, `AGENTS.md`, `Docs/development-process.md`, the generic skills in `Skills/` and the templates in `Templates/`.
 - Nothing here is visual but the flow page, `Docs/development-flow.html`, so every candidate is `task.sh candidate --no-ui --reason <why>`, and the reviewer judges the code, the suites and the docs, the flow page's HTML included.

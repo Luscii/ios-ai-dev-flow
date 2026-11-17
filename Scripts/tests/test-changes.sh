@@ -115,7 +115,7 @@ cat "$SCRIPTS/tests/config.json" > "$PROJECT/.dev/config.json"
 output="$("$PROJECT/Scripts/changes.sh" release 2>&1)"
 status=$?
 expect "A project's checkout is refused, since it keeps no changelog" \
-  test "$status" -eq 1 -a -n "$(grep -F "Only dev-flow's own checkout keeps changelog files" <<< "$output")"
+  test "$status" -eq 1 -a -n "$(grep -F "Only dev-flow-work's own checkout keeps changelog files" <<< "$output")"
 
 # Zeta merges first, as a fast-forward, and the release's branch takes it in. Then mid and alpha merge, as merge
 # commits, both from main after zeta, so their files are added side by side: an order other than their names'.

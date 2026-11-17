@@ -17,7 +17,7 @@ public enum ChangesCommand {
       throw Usage.show(usage)
     }
     guard ctx.isFramework else {
-      throw Failure("Only dev-flow's own checkout keeps changelog files, since a project keeps no changelog")
+      throw Failure("Only dev-flow-work's own checkout keeps changelog files, since a project keeps no changelog")
     }
     guard arguments == ["release"] else {
       throw Failure("Gather the files waiting for a release: changes.sh release")
@@ -195,7 +195,7 @@ public enum ChangesCommand {
   static let usage = """
     Usage: changes.sh release
 
-    The changelog's entries waiting for a release, one file per PR in Changes/<branch>.md, in dev-flow's own checkout.
+    The changelog's entries waiting for a release, one file per PR in Changes/<branch>.md, in dev-flow-work's own checkout.
     Their rules are in AGENTS.md and Docs/development-process.md's Releases.
 
     Commands:

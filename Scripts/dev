@@ -1,8 +1,8 @@
 #!/bin/bash
 # The development flow's command-line tool, `dev`: a Swift package this script builds once for each version of
 # its sources, and keeps in the repository's shared git folder for every checkout, the main one and each
-# worktree. In a project, the package is Scripts/Tool, a thin package depending on dev-flow by tag, whose
-# product is `tool`; in the dev-flow repository itself, it's the repository's own package, whose product is `dev`. Every script in this folder runs one of its
+# worktree. In a project, the package is Scripts/Tool, a thin package depending on dev-flow-work by tag, whose
+# product is `tool`; in the dev-flow-work repository itself, it's the repository's own package, whose product is `dev`. Every script in this folder runs one of its
 # commands: ./Scripts/<name>.sh is `dev <name>`.
 #
 # Usage: ./Scripts/dev <command> [options]    (./Scripts/dev --help lists the commands)
@@ -23,7 +23,7 @@ COMMAND="${1:-}"
 fail() {
   echo "❌ $1" >&2
   if [ "$COMMAND" = "pre-tool-use" ]; then
-    local reason="dev-flow's guardrails didn't check this call, which runs unguarded: $1 Tell the developer."
+    local reason="dev-flow-work's guardrails didn't check this call, which runs unguarded: $1 Tell the developer."
     reason="${reason//\\/\\\\}"
     printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "%s"}}\n' "${reason//\"/\\\"}"
     exit 0

@@ -4,7 +4,7 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 
 ### Starting a ticket
 
-- Put a rule the developer gives in the repository (AGENTS.md, a skill or a script), or in dev-flow when it's the flow's, never in an agent's private memory.
+- Put a rule the developer gives in the repository (AGENTS.md, a skill or a script), or in dev-flow-work when it's the flow's, never in an agent's private memory.
 - A new feature starts with the `grilling` skill, one question and one topic at a time in place of its rounds, then a plan in the chat (never plan mode), a spec (`writing-spec` skill) and tickets (`writing-tickets` skill). The developer approves the plan and the breakdown. Bug fixes and chores skip this.
 - Never commit to `main`. Each ticket gets a worktree from `./Scripts/wt.sh new <type>/<kebab-slug>`, cut from `origin/main` under `.worktrees/`, and lands through a PR. Work only there: only a release's task runs in the main checkout, and a subagent works in the worktree of the agent that started it. Don't stack branches: the next slice starts from `main` once the previous PR merges.
 - When `./Scripts/config.sh vault` finds no vault, ask the developer for the folder of the project's notes, and write `DEV_FLOW_VAULT=<folder>` in the main checkout's `.dev/.env`.
@@ -43,12 +43,12 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 
 ### This project's files
 
-- The generic skills, `Docs/development-process.md` and this block are dev-flow's, which `dev install` links or writes: never edit them here, since a change to one is a dev-flow PR. The project's additions to a skill go in `.dev/skills/<skill>.md`, and what several skills share in `.dev/datasets.md` and `.dev/platforms.md`. A skill only this project has is a folder in `.agents/skills`, linked from `.claude/skills` (`../../.agents/skills/<skill>`).
+- The generic skills, `Docs/development-process.md` and this block are dev-flow-work's, which `dev install` links or writes: never edit them here, since a change to one is a dev-flow-work PR. The project's additions to a skill go in `.dev/skills/<skill>.md`, and what several skills share in `.dev/datasets.md` and `.dev/platforms.md`. A skill only this project has is a folder in `.agents/skills`, linked from `.claude/skills` (`../../.agents/skills/<skill>`).
 {{apple}}
 
 ## Commands
 
-Use the project scripts, never ad hoc build, test or format commands: they run the pinned toolchain. Each runs a command of `Scripts/Tool`, the project's thin package on dev-flow. `./Scripts/dev --help` lists them, and `./Scripts/dev doctor` checks the setup.
+Use the project scripts, never ad hoc build, test or format commands: they run the pinned toolchain. Each runs a command of `Scripts/Tool`, the project's thin package on dev-flow-work. `./Scripts/dev --help` lists them, and `./Scripts/dev doctor` checks the setup.
 
 ```bash
 {{commands}}

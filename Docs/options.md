@@ -1,8 +1,6 @@
-# The fork's options
+# Options
 
-This repository is a private fork of dev-flow. It adds the options below, for a project that shares its repository with people who don't use the flow. Each one is off when left out, so a project that sets none behaves as it does on upstream dev-flow.
-
-The fork makes no releases and keeps no changelog of its own: a project pins it by commit, and this file is where its options are documented, along with how it takes upstream's releases.
+dev-flow-work has the options below, for a project that shares its repository with people who don't use the flow. Each one is off when left out.
 
 ## In `.dev/.env`
 
@@ -12,7 +10,7 @@ The main checkout's `.dev/.env` is each clone's own file, which git ignores. It'
 
 A review runs in a fresh environment. This line lists what it gets beyond the defaults, split by spaces or commas:
 
-- `NAME` copies the variable's value from the session that runs the review, as upstream does.
+- `NAME` copies the variable's value from the session that runs the review.
 - `NAME=value` gives the reviewer that value, whatever the session has. A leading `~/` reads from `HOME`.
 
 ```
@@ -21,12 +19,12 @@ DEV_FLOW_REVIEWER_ENV="CODEX_HOME=~/.codex-work CLAUDE_CONFIG_DIR=~/.claude-work
 
 With values, a review signs in with the same account whichever account the session started on. A value can't hold a space or a comma, since those split the entries.
 
-### `DEV_FLOW_FRAMEWORK_VAULT`: where this clone logs dev-flow's own findings
+### `DEV_FLOW_FRAMEWORK_VAULT`: where this clone logs dev-flow-work's own findings
 
-The run's review logs dev-flow's findings in the folder this line names: a whole path, from `/` or `~/`.
+The run's review logs dev-flow-work's findings in the folder this line names: a whole path, from `/` or `~/`.
 
 ```
-DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow-fork
+DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow-work
 ```
 
 It wins over the same line in `~/.config/dev-flow/settings`, which is used only when `.dev/.env` doesn't have the line at all. A line that is there but empty, or that isn't a whole path, names no folder, and the settings file still isn't used: the findings then go to the project's own backlog, as they do on a computer that names no folder.
@@ -43,7 +41,7 @@ It wins over the same line in `~/.config/dev-flow/settings`, which is used only 
 | `pr.viewed` | `false` | The files the size leaves out are ticked as viewed |
 | `pr.report` | `"local"` | The local review's report goes in the PR's body |
 | `pr.attribution` | A list of regular expressions | Nothing is checked |
-| `pr.noTrace` | `true` | The hook's rules are upstream's |
+| `pr.noTrace` | `true` | The hook denies none of the calls below |
 
 ```json
 "size": { "target": 400, "limit": 500, "command": "./Scripts/ci-size.sh" },
@@ -73,7 +71,7 @@ The viewed ticks still follow the built-in rules. A project whose command counts
 
 ### `pr.draft`
 
-`publish.sh` opens a new PR as a draft. Only the developer marks it ready, and an update never changes that: `publish.sh` marks ready none of the PRs it updates, as it does without the option. A return, `task.sh back`, still marks the PR a draft, as upstream's does, so a PR the developer had marked ready can't merge at the candidate the task went back from. They mark it ready again once the next candidate is published, as the developer decided on 2026-11-16.
+`publish.sh` opens a new PR as a draft. Only the developer marks it ready, and an update never changes that: `publish.sh` marks ready none of the PRs it updates, as it does without the option. A return, `task.sh back`, still marks the PR a draft, so a PR the developer had marked ready can't merge at the candidate the task went back from. They mark it ready again once the next candidate is published, as the developer decided on 2026-11-16.
 
 ### `pr.title`
 
@@ -105,7 +103,7 @@ The agents' hook, for both families, also denies:
 - `gh pr ready`, `gh pr comment`, `gh pr review` in any form, and `gh issue comment`.
 - Any `gh api` call but a plain read: one with a method, a field or an input option, and every GraphQL call, reads included.
 
-An agent reads a PR with `gh pr view` and plain `gh api` GETs. The option is the main checkout's: a worktree whose own config leaves it out or turns it off doesn't loosen it. A step `approved.sh` runs on the developer's yes, such as a change of the repository's settings, is theirs rather than an agent's trace: the hook reads an `approved.sh` call only up to the script, as upstream's does, and `approved.sh` runs no comment, review or ready mark. The flow's own marks aren't an agent's either: a return marks the PR a draft, and `publish.sh` marks it ready on an update unless `pr.draft` is set.
+An agent reads a PR with `gh pr view` and plain `gh api` GETs. The option is the main checkout's: a worktree whose own config leaves it out or turns it off doesn't loosen it. A step `approved.sh` runs on the developer's yes, such as a change of the repository's settings, is theirs rather than an agent's trace: the hook reads an `approved.sh` call only up to the script, and `approved.sh` runs no comment, review or ready mark. The flow's own marks aren't an agent's either: a return marks the PR a draft, and `publish.sh` marks it ready on an update unless `pr.draft` is set.
 
 ## Running as a private layer
 
@@ -113,8 +111,8 @@ A project can run the flow over a team's repository with nothing of it tracked: 
 
 | Key | Value | Left out |
 |---|---|---|
-| `install.private` | `true` | Install as upstream's |
-| `install.hooks` | The folder of the project's own git hooks, from the root | dev-flow's three hooks alone |
+| `install.private` | `true` | Install writes the project's tracked files |
+| `install.hooks` | The folder of the project's own git hooks, from the root | dev-flow-work's three hooks alone |
 | `install.skipSkills` | A list of skill names | Every skill of the configured sets is linked |
 | `worktree.generate` | A shell command | `wt.sh new` runs `Scripts/generate.sh --auto` when it's there |
 
@@ -124,24 +122,24 @@ A project can run the flow over a team's repository with nothing of it tracked: 
 "sync": ["Scripts/Tool/Package.swift", "Scripts/Tool/Package.resolved", "Scripts/Tool/Sources", "AGENTS.local.md"]
 ```
 
-### Pinning the fork
+### Pinning dev-flow-work
 
-A project's `Scripts/Tool/Package.swift` pins this fork by commit, under the name `dev-flow-work`. The fork has no versions of its own.
+A project's `Scripts/Tool/Package.swift` pins dev-flow-work by exact tag, under the name `dev-flow-work`, as `Templates/Tool/Package.swift` does:
 
 ```swift
 let devFlow: Package.Dependency =
   if let path = ProcessInfo.processInfo.environment["DEV_FLOW_PATH"], path.isEmpty == false {
     .package(name: "dev-flow-work", path: path)
   } else {
-    .package(url: "https://github.com/<owner>/dev-flow-work.git", revision: "<the commit's 40 characters>")
+    .package(url: "https://github.com/<owner>/dev-flow-work.git", exact: "<version>")
   }
 ```
 
-The target's products name the same package: `.product(name: "DevFlow", package: "dev-flow-work")`. Both names are accepted, `dev-flow` and `dev-flow-work`, with no option. `doctor.sh` and S5's comparison check that the last resolve was of the manifest's commit, and that the checkout is at it. A bump is an edit of the commit, then `./Scripts/dev install`.
+The target's products name the same package: `.product(name: "DevFlow", package: "dev-flow-work")`. A pin that isn't an exact version, such as a commit, stops install before it writes any of the project's files, and `doctor.sh` and S5's comparison report it. They also check that the last resolve was of the manifest's version, and that the checkout is at it. A bump is an edit of the version, as its release's Migration says, then `./Scripts/dev install`.
 
 ### `install.private`
 
-Install writes and removes no file git tracks, and keeps what it writes out of `git status`. The option is the main checkout's: every worktree of the clone is private when its config says so, even one whose own copy of the config is edited. One whose copy is missing is refused, as upstream refuses any checkout with no config, until `sync-worktrees.sh` brings it.
+Install writes and removes no file git tracks, and keeps what it writes out of `git status`. The option is the main checkout's: every worktree of the clone is private when its config says so, even one whose own copy of the config is edited. One whose copy is missing is refused, as any checkout with no config is, until `sync-worktrees.sh` brings it.
 
 - **No PR template** is written. `publish.sh` checks the body against the team's, or the framework's when the team has none.
 - **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, even one that is a shim it tracked, and the command is `./Scripts/dev build`. The commands table in the flow's rules names it that way. A team's own `Scripts/pr-size.sh` makes the size check `./Scripts/dev pr-size` too: the check's message names it so, and `approved.sh` runs a size past the limit by that call, refusing the team's script, which records no approval.
@@ -157,9 +155,9 @@ Install writes and removes no file git tracks, and keeps what it writes out of `
 
 ### `install.hooks`
 
-Install sets `core.hooksPath` to `Scripts/hooks`, which stops a team's own hooks. With this option, install writes a chain hook there for each of dev-flow's three and for each executable hook in the project's folder:
+Install sets `core.hooksPath` to `Scripts/hooks`, which stops a team's own hooks. With this option, install writes a chain hook there for each of dev-flow-work's three and for each executable hook in the project's folder:
 
-- dev-flow's hook runs first. When it refuses, the project's doesn't run.
+- dev-flow-work's hook runs first. When it refuses, the project's doesn't run.
 - The project's hook runs next, with the same arguments, and `pre-push` with the same input. Its exit status is the hook's.
 - A hook only the project has, such as `post-checkout` or `post-merge`, is passed through.
 - The folder is a plain path from the root, such as `hooks`, of letters, digits, `.`, `_`, `-` and `/`, and not `Scripts/hooks`.
@@ -180,33 +178,3 @@ Install doesn't link the named skills, so the project's own folder of that name 
 - **Install**, in a private layer, runs by the main checkout's bootstrap, copied in as `Scripts/dev`: `./Scripts/dev install`. A worktree the sync gave no `Scripts/Tool/Package.swift` stops there, with the fix.
 - **Generate** is the command this key gives, run with `bash -c` in the worktree, in place of `Scripts/generate.sh --auto`.
 - **A branch with commits of its own**, which `flow.sh start` refuses, is told this same setup to run before its start: `./Scripts/dev install` in a private layer, and this command.
-
-## Syncing upstream
-
-The fork takes upstream's releases when the developer asks, one release per PR, merged as a merge commit. The clone keeps upstream as a remote it only fetches from:
-
-```bash
-git remote add upstream git@github.com:<owner>/dev-flow.git
-git remote set-url --push upstream DISABLE
-```
-
-A sync goes through the flow like a ticket, with these steps in order:
-
-1. **Fetch the release**: `git fetch upstream --tags`, then read its `CHANGELOG.md` entry, its Migration included. A sync merges a version's tag, so the fork is always on a release that upstream reviewed and tagged. That tag is `upstream/main`'s head when nothing has merged there since the release.
-2. **Make the worktree**: `./Scripts/wt.sh new chore/sync-upstream-<version>`, with `-` for each `.` in the version, as in `chore/sync-upstream-3-7-0`.
-3. **Merge without committing**: `git -C <worktree> merge --no-ff --no-commit <version>`. Resolve each conflict so the fork's options keep working, and with no option set, the behavior stays upstream's. Then `git add` the resolutions. `--no-commit` stops the merge before its commit even when nothing conflicts, so the worktree's `HEAD` stays at `origin/main`, which is the only `HEAD` the start takes.
-4. **Start the task** with the merge staged: `flow.sh start --model <id> --no-ticket --context <note>`. The note goes outside the worktree and names the version, the conflicts and how each is resolved. `MERGE_HEAD` keeps the merge in progress until S4 commits it. The start also refuses a `.dev/config.json` that differs from HEAD's, because a task keeps the config it starts with. So when the release changes the config, copy the merged one outside the worktree first, put HEAD's back with `git -C <worktree> checkout HEAD -- .dev/config.json`, and start. Then copy the merged config back and `git add` it. The merge stays in progress throughout, and the release's config applies to tasks started after the sync merges.
-5. **Classify it as design**, with the risks the changes show: `task.sh classify routine` refuses and names them, as it did with `config`, `contracts` and `modules` for 3.7.0. Upstream brings real logic, so `--logic-unchanged` doesn't fit.
-6. **Design it (S2–S3)**: the design is the merge's conflict resolutions, and the architecture review checks them.
-7. **Commit the merge (S4)**: `git commit` makes the merge commit, with the fork's `main` and the release as its parents. A test for a resolution goes in the same commit or after it.
-8. **Have the developer approve the size** before the candidate. A sync counts upstream's added lines, so it nearly always passes the limit, and only the developer approves that: ask them for a count, and on their yes run `./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>` in the worktree, which records their approval on the task up to that count.
-9. **Record the candidate** with `task.sh candidate --no-ui --reason <why> --no-changelog-reason <why>`, since the fork makes no releases and keeps no `Changes/` file.
-10. **Publish, and merge as a merge commit**: the PR's body says so, and the developer picks "Create a merge commit" on GitHub. A squash would leave the fork's `main` without upstream's commits, so the next sync would have no common history to merge from, and every file both sides changed would conflict again. So in the fork's own checkout, `doctor.sh` expects GitHub to allow merge commits, and names them when it doesn't, with the command that allows them. The other settings it checks are upstream's.
-11. **Review the run and record the merge**, as for any PR: the `run-review` skill, then `./Scripts/merged.sh`. In the framework's own checkout, S10 tags the merge commit with the first version `CHANGELOG.md` names. A sync's merge instead brings in upstream's released commits, whose tags the clone fetched at step 1:
-    - `merged.sh` pushes each of them that `origin` lacks, unchanged, and tags the merge with none, so a tag names the same commit in both repositories. A tag `origin` has already, such as one pushed by hand, is left as it is.
-    - A push that fails leaves the merge recorded, and running `merged.sh` again pushes the tags.
-    - `merged.sh` doesn't warn about a sync's merge commit, as it does about another PR's.
-12. **Move the project's pin**, in each project on the fork, in the order the release's Migration gives (see [Pinning the fork](#pinning-the-fork)):
-    - First, run the Migration's steps that must happen on the version before, such as copying a removed skill while its link still resolves.
-    - Then edit the commit in `Scripts/Tool/Package.swift` to the merge commit, together with any code or config edits the new version needs before it builds, and run `./Scripts/dev install`.
-    - Then do the rest of the Migration, and finish with `./Scripts/doctor.sh`.

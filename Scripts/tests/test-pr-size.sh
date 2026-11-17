@@ -117,7 +117,7 @@ lines 20 > ModelKit/Sources/ModelKit/Models/Schema/Workout_1_2_0.swift
 check "A config without the size patterns counts a test-helper package and a frozen snapshot, and no text file under Sources/, with 2.2.0's frozenSnapshots read no more" \
   0 30 ./Scripts/pr-size.sh
 
-# What size.counted names counts whatever its kind, as dev-flow's config counts its templates, and a test there
+# What size.counted names counts whatever its kind, as dev-flow-work's config counts its templates, and a test there
 # still doesn't
 new_repo
 jq '.size.counted = "^Templates/"' .dev/config.json > .dev/next.json && mv .dev/next.json .dev/config.json
@@ -127,7 +127,7 @@ lines 12 > Templates/AGENTS.md
 lines 40 > Templates/Tool/Tests/ToolTests/ToolTests.swift
 check "A template size.counted names counts whatever its kind, and a test under it doesn't" 0 12 ./Scripts/pr-size.sh
 
-# dev-flow's own size.counted names its process doc and its generic skills, which the engine leaves to the config
+# dev-flow-work's own size.counted names its process doc and its generic skills, which the engine leaves to the config
 new_repo
 jq '.size.counted = "^(Templates|Skills)/|^Docs/development-process\\.md$"' .dev/config.json > .dev/next.json \
   && mv .dev/next.json .dev/config.json
@@ -135,7 +135,7 @@ commit_all "Count the process" && git update-ref refs/remotes/origin/main HEAD
 mkdir -p Docs Skills/process/new-skill
 lines 8 > Docs/development-process.md
 lines 11 > Skills/process/new-skill/SKILL.md
-check "dev-flow's size.counted counts its process doc and its generic skills" 0 19 ./Scripts/pr-size.sh
+check "dev-flow-work's size.counted counts its process doc and its generic skills" 0 19 ./Scripts/pr-size.sh
 
 # An entry of size.uncounted that's a pattern leaves out every path it matches, such as any Kit's copy of one
 # template, beside the prefixes, which still leave out what they start

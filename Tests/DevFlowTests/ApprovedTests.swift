@@ -107,7 +107,8 @@ struct ApprovedTests {
     #expect(step("git push origin --delete main") == nil)
   }
 
-  @Test func `a project's release tag of a main commit goes alone, as refs/tags, and never in dev-flow's checkout`()
+  @Test
+  func `a project's release tag of a main commit goes alone, as refs/tags, and never in dev-flow-work's checkout`()
     throws
   {
     let fixture = Fixture()
@@ -138,7 +139,7 @@ struct ApprovedTests {
     for step in ["git push origin release-1.2", "git push origin +v1.2.0", "git push origin v1.2.0:v1.2.0"] {
       #expect(refusal(step)?.contains("A branch push is publish.sh's") == true, "\(step)")
     }
-    // dev-flow's own checkout, whose versions merged.sh tags on a release's merge
+    // dev-flow-work's own checkout, whose versions merged.sh tags on a release's merge
     let framework = Fixture()
     framework.write("Sources/DevFlow/Tool.swift", "")
     framework.repository()
@@ -147,7 +148,7 @@ struct ApprovedTests {
     #expect(
       ApprovedCommand.refusal(
         of: ["git", "push", "origin", "v4.0.2"], from: framework.root, ctx: framework.context,
-      )?.hasPrefix("merged.sh tags dev-flow's versions") == true
+      )?.hasPrefix("merged.sh tags dev-flow-work's versions") == true
     )
   }
 
