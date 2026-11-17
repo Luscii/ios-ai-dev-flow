@@ -241,6 +241,34 @@ public enum ApprovedCommand {
     return .success(parsed)
   }
 
+  /// Adds one line to the main checkout's log of approved steps, in one write under the log's lock, so the lines of
+  /// runs in every worktree never mix: the main checkout is the parent of git's common directory
+  static func log(_ entry: [String: JSON], _ ctx: Context) throws {
+    guard let common = ctx.git(["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
+      throw Failure("This checkout isn't in a git repository, so approved.sh can't find the main checkout's log")
+    }
+
+    let folder = "\((common as NSString).deletingLastPathComponent)/\(Project.folder)"
+    let path = "\(folder)/approved.log"
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    let file = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+    guard file >= 0 else {
+      throw Failure("Couldn't open \(path)")
+    }
+
+    defer { close(file) }
+    guard flock(file, LOCK_EX) == 0 else {
+      throw Failure("Couldn't lock \(path)")
+    }
+
+    var entry = entry
+    entry["at"] = .string(Shell.now())
+    let line = Array("\(TaskCommand.compact(.object(entry)))\n".utf8)
+    guard line.withUnsafeBytes({ write(file, $0.baseAddress, $0.count) }) == line.count else {
+      throw Failure("Couldn't write \(path)")
+    }
+  }
+
   // MARK: Private
 
   private static let form = #"approved.sh --reason "<the developer's words>" -- <step>"#
@@ -491,33 +519,5 @@ public enum ApprovedCommand {
     }
 
     return refusal.message.hasSuffix(".") ? refusal.message : "\(refusal.message)."
-  }
-
-  /// Adds one line to the main checkout's log of approved steps, in one write under the log's lock, so the lines of
-  /// runs in every worktree never mix: the main checkout is the parent of git's common directory
-  private static func log(_ entry: [String: JSON], _ ctx: Context) throws {
-    guard let common = ctx.git(["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
-      throw Failure("This checkout isn't in a git repository, so approved.sh can't find the main checkout's log")
-    }
-
-    let folder = "\((common as NSString).deletingLastPathComponent)/\(Project.folder)"
-    let path = "\(folder)/approved.log"
-    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    let file = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
-    guard file >= 0 else {
-      throw Failure("Couldn't open \(path)")
-    }
-
-    defer { close(file) }
-    guard flock(file, LOCK_EX) == 0 else {
-      throw Failure("Couldn't lock \(path)")
-    }
-
-    var entry = entry
-    entry["at"] = .string(Shell.now())
-    let line = Array("\(TaskCommand.compact(.object(entry)))\n".utf8)
-    guard line.withUnsafeBytes({ write(file, $0.baseAddress, $0.count) }) == line.count else {
-      throw Failure("Couldn't write \(path)")
-    }
   }
 }

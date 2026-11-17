@@ -1247,6 +1247,9 @@ public enum TaskCommand {
       try task.stage(id, "active", reason: "")
       task.recorded("The developer's answer to review \(review) is recorded, and \(id) is active again")
 
+    case "abandon":
+      try Abandon.run(task, reason: reason, ctx)
+
     case "switch":
       var state = try task.load()
       if model.isEmpty || reason.isEmpty {
@@ -1356,6 +1359,7 @@ public enum TaskCommand {
       decide extend --reason <the developer's words>  Record the developer's word on a fix beyond the ticket that no finding names
       decide round --reason <the developer's words>  Record the developer granting a round of fixes past the two allowed
       answer <review id> --reason <the developer's words>  Record the developer's answer to a review's questions
+      abandon --reason <the developer's words>  Drop the task on the developer's word: its worktree and local branch go, and their words stay on its ticket
       wait start --reason <what's asked>        Record asking the developer in the chat
       wait end                                  Record that they answered
       switch --model <id> [--effort <level>] --reason <why>  Record at once a change of the session's model or effort: the developer's, or after a usage limit

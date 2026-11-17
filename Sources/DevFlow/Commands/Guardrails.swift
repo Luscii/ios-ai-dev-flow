@@ -480,7 +480,7 @@ public enum PreToolUseCommand {
 
   /// Why an agent's removal of a task's records is denied, which no script makes
   private static let removal =
-    "Removing a task's records in .dev/tasks/, its reviews and approvals among them, is no agent's: merged.sh removes them with the worktree, once its PR merges. An rm there or of its checkout's .dev or root, an mv of any of them, git clean with -x or -X, git stash with -a and git worktree remove of the worktree remove them; git clean without -x and -X keeps them. A task whose records must go sooner is a case the flow's scripts miss: note it with ./Scripts/task.sh note, and ask the developer."
+    "Removing a task's records in .dev/tasks/, its reviews and approvals among them, is no agent's: merged.sh removes them with the worktree, once its PR merges. An rm there or of its checkout's .dev or root, an mv of any of them, git clean with -x or -X, git stash with -a and git worktree remove of the worktree remove them; git clean without -x and -X keeps them. A task the developer drops before its PR merges goes on their word alone: ask them, and run ./Scripts/task.sh abandon --reason <the developer's words> in its worktree."
 
   /// What a denial of a record whose checkout doesn't exist adds, since the hook can't tell a fixture's from it
   private static let unplaced =
