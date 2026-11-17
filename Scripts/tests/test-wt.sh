@@ -189,7 +189,7 @@ expect "A fetch that fails is refused, and makes no worktree" test "$status" -eq
   -a -n "$(grep -F "Couldn't fetch origin/main" <<< "$output")"
 git -C "$MAIN" remote set-url origin "$TMP/origin.git"
 
-# worktree.generate (Docs/fork-options.md): the project's own command runs in place of generate.sh --auto
+# worktree.generate (Docs/options.md): the project's own command runs in place of generate.sh --auto
 git -C "$TMP/elsewhere" pull --quiet origin main
 jq --arg log "$TMP/calls.log" '.worktree = {generate: "echo \"own generate in $(pwd -P)\" >> \"\($log)\""}' \
   "$TMP/elsewhere/.dev/config.json" > "$TMP/config.json" && cp "$TMP/config.json" "$TMP/elsewhere/.dev/config.json"

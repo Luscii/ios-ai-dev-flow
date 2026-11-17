@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>How dev-flow Works</title>
+<title>How dev-flow-work Works</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
 <style>
@@ -220,9 +220,9 @@
 <main id="page" class="no-js">
   <header>
     <div class="intro">
-      <div class="eyebrow">dev-flow · a field guide</div>
+      <div class="eyebrow">dev-flow-work · a field guide</div>
       <h1>How a change gets to <code style="font-size:0.9em">main</code></h1>
-      <p class="lede">dev-flow is a development process for AI coding agents, written as code. An agent such as Claude Code or Codex works each change as a ticket on its own branch, runs the project's checks, gets a second opinion from a different AI model, and opens a pull request. Only the developer merges it. Scripts enforce every step, so none of it rests on the agent remembering the rules.</p>
+      <p class="lede">dev-flow-work is a development process for AI coding agents, written as code. An agent such as Claude Code or Codex works each change as a ticket on its own branch, runs the project's checks, gets a second opinion from a different AI model, and opens a pull request. Only the developer merges it. Scripts enforce every step, so none of it rests on the agent remembering the rules.</p>
     </div>
     <div class="roles" aria-label="The three roles">
       <div class="role o-session"><strong>The session</strong><span>The agent working the ticket, on the model and effort the developer picked. It does the design, the code, the tests and the fixes.</span></div>
@@ -324,7 +324,7 @@
 
         <article class="card o-session" id="s5" data-stage="S5">
           <div class="top"><span class="num">S5</span><span class="chip o-session">session</span><h3>Local automated checks</h3></div>
-          <p>The project's own checks run on the exact commit. In an app those are typically <code>check.sh</code>, <code>build.sh</code> and <code>test.sh</code>; in dev-flow itself, format, the names check, lint, the size check, build, the Swift tests and the bash suites, four at a time. Each result is saved with its commit and its log, and a check that already passed on that commit doesn't run again.</p>
+          <p>The project's own checks run on the exact commit. In an app those are typically <code>check.sh</code>, <code>build.sh</code> and <code>test.sh</code>; in dev-flow-work itself, format, the names check, lint, the size check, build, the Swift tests and the bash suites, four at a time. Each result is saved with its commit and its log, and a check that already passed on that commit doesn't run again.</p>
           <div class="gate"><b>The gate refuses</b><span>Uncommitted changes, and a <code>.dev/config.json</code> a start would refuse, so no ticket merges one that refuses every later start. A check that changes files, such as the formatter, doesn't pass: commit what it changed, and the new commit gets checked.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # runs task.sh check for you</code></pre></div>
         </article>
@@ -333,7 +333,7 @@
           <div class="top"><span class="num">S6</span><span class="chip o-session">session</span><h3>Review candidate snapshot</h3></div>
           <p>The session freezes what the reviewer will see: the commit, its diff, its check results and, for a change anything on screen shows, its screenshots. Nothing can change what's under review without recording a new candidate.</p>
           <p>A visual change is checked in its SwiftUI previews first, then in the simulator for what previews can't show. The session keeps the captures worth showing with <code>evidence.sh add</code>, each with the source it shows; <code>evidence.sh drop</code> leaves one out, which the reviewer is told of. A change no screen shows says so, with a reason.</p>
-          <div class="gate"><b>The gate refuses</b><span>A branch that conflicts with <code>origin/main</code> (found by merging in memory, which changes nothing). A visual change with no screenshot. A changed file with a <code>#Preview</code> and no preview capture of it, unless the session says why its previews can't show the change (<code>--no-preview --reason</code>). A change the config's <code>ui.detect</code> flags as visual, recorded as not visual without saying what keeps every screen the same. In dev-flow itself, a branch that adds no changelog file of its own to <code>Changes/</code>, or deletes another PR's, unless the session says why (<code>--no-changelog-reason</code>), a release whose merge with <code>origin/main</code> holds a file it didn't gather, which <code>publish.sh</code> refuses too, and one that adds its file and changes neither the README nor this page, unless the session says why neither describes what it changed (<code>--no-pages-reason</code>).</span></div>
+          <div class="gate"><b>The gate refuses</b><span>A branch that conflicts with <code>origin/main</code> (found by merging in memory, which changes nothing). A visual change with no screenshot. A changed file with a <code>#Preview</code> and no preview capture of it, unless the session says why its previews can't show the change (<code>--no-preview --reason</code>). A change the config's <code>ui.detect</code> flags as visual, recorded as not visual without saying what keeps every screen the same. In dev-flow-work itself, a branch that adds no changelog file of its own to <code>Changes/</code>, or deletes another PR's, unless the session says why (<code>--no-changelog-reason</code>), a release whose merge with <code>origin/main</code> holds a file it didn't gather, which <code>publish.sh</code> refuses too, and one that adds its file and changes neither the README nor this page, unless the session says why neither describes what it changed (<code>--no-pages-reason</code>).</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/task.sh candidate --no-ui --reason "Validation logic only"</code></pre></div>
         </article>
 
@@ -373,7 +373,7 @@
 
         <article class="card o-developer" id="s10" data-stage="S10">
           <div class="top"><span class="num">S10</span><span class="chip o-developer">developer</span><h3>Merge</h3></div>
-          <p>Only you merge, with a squash merge, and <code>merged.sh</code> says when a merge wasn't one. When you say it merged, the agent first reviews the run for the flow's own problems, asking you which to log only when it found some, then runs <code>merged.sh</code> in the ticket's worktree. It checks GitHub, <code>origin/main</code> and the branch first, and in an Apple project that Xcode doesn't have the worktree's workspace open, and changes nothing until all is in order. Then it records the merge, tags the version in dev-flow itself (whatever the merge method, unless the merge holds a changelog file no release gathered), marks the ticket done in your notes with its real size against its estimate, runs the project's cleanup, and removes the worktree and its branch.</p>
+          <p>Only you merge, with a squash merge, and <code>merged.sh</code> says when a merge wasn't one. When you say it merged, the agent first reviews the run for the flow's own problems, asking you which to log only when it found some, then runs <code>merged.sh</code> in the ticket's worktree. It checks GitHub, <code>origin/main</code> and the branch first, and in an Apple project that Xcode doesn't have the worktree's workspace open, and changes nothing until all is in order. Then it records the merge, tags the version in dev-flow-work itself (whatever the merge method, unless the merge holds a changelog file no release gathered), marks the ticket done in your notes with its real size against its estimate, runs the project's cleanup, and removes the worktree and its branch.</p>
           <div class="gate"><b>The gate refuses</b><span>A merge recorded any other way: <code>task.sh</code> won't complete S9 or S10 by hand.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/merged.sh</code></pre></div>
         </article>
@@ -381,7 +381,7 @@
         <article class="card o-both" id="release" data-stage="release">
           <div class="top"><span class="num">S11–S12</span><span class="chip o-session">session</span><span class="chip o-developer">developer</span><h3>A release, on its own checklist</h3></div>
           <p>Releases come from <code>main</code>: a clean commit tagged with its version, which the agent pushes on your yes, through <code>approved.sh</code>. A release gets a checklist apart from any ticket's. In <strong>S11</strong>, release validation, the session validates everything the release ships, on the build that's archived, and the project's <code>validate-release</code> step has to pass, or be skipped in the config with a reason. S11 itself is never skipped, and S12 waits for it. <strong>S12</strong>, deploy and monitor, is yours: the project's <code>deploy</code> step runs only when you ask, and you watch the release once it's out.</p>
-          <p>dev-flow's own release runs no such checklist: its version is its tag, which <code>merged.sh</code> makes on the merge of the release's PR, and that PR's run is reviewed at the merge, as a ticket's is.</p>
+          <p>dev-flow-work's own release runs no such checklist: its version is its tag, which <code>merged.sh</code> makes on the merge of the release's PR, and that PR's run is reviewed at the merge, as a ticket's is.</p>
           <p>A hotfix is an ordinary PR to <code>main</code> followed by a patch release. Unfinished work already hides behind development flags, so there are no release branches.</p>
           <div class="run"><b>Run</b><pre><code>./Scripts/task.sh start --release 2.4.0 --model claude-opus-5-5
 ./Scripts/task.sh stage S11 completed --release 2.4.0
@@ -459,7 +459,7 @@
       <div class="verdict"><span class="v no">Refused</span><code>git commit -m "wip"</code> <span class="src">pre-commit hook, on main</span><p>"A commit or merge on 'main' is blocked by the git hooks: main changes only through a merged PR, which the developer merges on GitHub."</p></div>
       <div class="verdict"><span class="v no">Denied</span><code>gh pr merge 42 --squash</code><p>"Only the developer merges a PR. Stop at S9 and tell them it's ready for their review."</p></div>
       <div class="verdict"><span class="v no">Denied</span><code>gh pr create --title x --body y</code><p>"A PR opens through ./Scripts/publish.sh once the final local gate (S8) passes: it pushes the candidate and opens the PR with its report."</p></div>
-      <div class="verdict"><span class="v no">Denied</span><code>git push origin HEAD</code><p>"An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh dev-flow's version tags. … A scratch repository's own bare origin takes a fetch instead: git --git-dir=&lt;origin&gt; fetch &lt;checkout&gt; &lt;branch&gt;:&lt;branch&gt;."</p></div>
+      <div class="verdict"><span class="v no">Denied</span><code>git push origin HEAD</code><p>"An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh dev-flow-work's version tags. … A scratch repository's own bare origin takes a fetch instead: git --git-dir=&lt;origin&gt; fetch &lt;checkout&gt; &lt;branch&gt;:&lt;branch&gt;."</p></div>
       <div class="verdict"><span class="v no">Denied</span><code>git commit --no-verify -m "wip"</code><p>"--no-verify is the developer's way around the git hooks, not an agent's: fix what the hook refused, or ask the developer."</p></div>
       <div class="verdict"><span class="v no">Denied</span><code>echo "{}" &gt; .dev/tasks/fix-x.json</code><p>"A task's records in .dev/tasks/ change only through the flow's scripts: run the task.sh command for the move (./Scripts/task.sh --help), or ask the developer."</p></div>
       <div class="verdict"><span class="v no">Denied</span><code>eval "gh pr merge 42"</code><p>"The hook doesn't read eval, and this command names gh, so it can't tell whether the command makes a move only the developer or publish.sh makes." When in doubt, it fails closed.</p></div>
@@ -540,7 +540,7 @@
       <div>
         <h3>In a project</h3>
         <ol>
-          <li>Copy <code>Scripts/dev</code> and <code>Templates/Tool/</code> (as <code>Scripts/Tool/</code>) from dev-flow, and <code>Templates/config.json</code> to <code>.dev/config.json</code>, then fill in the project's name, platforms and checks.</li>
+          <li>Copy <code>Scripts/dev</code> and <code>Templates/Tool/</code> (as <code>Scripts/Tool/</code>) from dev-flow-work, and <code>Templates/config.json</code> to <code>.dev/config.json</code>, then fill in the project's name, platforms and checks.</li>
           <li>Run <code>./Scripts/dev install</code>: it writes the scripts, git hooks, agents' hooks, skills and process doc.</li>
           <li>Run <code>./Scripts/dev doctor</code> to check the setup. Commit what install wrote on a branch, push it with <code>git push --no-verify</code>, since the hooks install set up pass only <code>publish.sh</code>'s pushes, and merge its PR.</li>
         </ol>
@@ -550,7 +550,7 @@
   </section>
 
   <footer>
-    <p>This page is <code>Docs/development-flow.html</code> in the dev-flow repository. Open it in any browser.</p>
+    <p>This page is <code>Docs/development-flow.html</code> in the dev-flow-work repository. Open it in any browser.</p>
     <p>The rules in full are in <code>Docs/development-process.md</code>, and the dated decisions behind them in <code>Docs/development-history.md</code>; the hard rules agents follow are in <code>AGENTS.md</code>.</p>
   </footer>
 </main>

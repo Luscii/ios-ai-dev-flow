@@ -67,10 +67,9 @@ public struct Context: Sendable {
     "\(root)/\(Project.folder)/framework"
   }
 
-  /// The pinned framework's checkout, which resolving the thin package makes, under the name its pin gives the
-  /// package: dev-flow, or the fork's
+  /// The pinned framework's checkout, which resolving the thin package makes, under the package's name
   public var frameworkCheckout: String {
-    "\(root)/Scripts/Tool/.build/checkouts/\(Framework.name(self))"
+    "\(root)/Scripts/Tool/.build/checkouts/\(Framework.name)"
   }
 
   /// Whether this checkout is the framework's own repository, whose merges tag versions
@@ -90,7 +89,7 @@ public struct Context: Sendable {
     return try? FileManager.default.destinationOfSymbolicLink(atPath: frameworkLink)
   }
 
-  /// The file this computer keeps dev-flow's own settings in, outside any project, as git keeps its global config
+  /// The file this computer keeps dev-flow-work's own settings in, outside any project, as git keeps its global config
   public var settingsFile: String {
     "\(home)/.config/dev-flow/settings"
   }
@@ -154,7 +153,7 @@ public struct Context: Sendable {
 
   // MARK: Internal
 
-  /// dev-flow's own vault folder on this computer, where a run's review logs the framework's findings from any
+  /// dev-flow-work's own vault folder on this computer, where a run's review logs the framework's findings from any
   /// project: DEV_FLOW_FRAMEWORK_VAULT in the settings file, a whole path from / or ~/, ~/ read from HOME. Nil when it
   /// names none. The same line in the clone's .dev/.env wins whatever its value, an empty one included, so a clone
   /// that names its own folder never logs in the computer's
@@ -165,9 +164,9 @@ public struct Context: Sendable {
     }
   }
 
-  /// Why no dev-flow vault is found, with the line that sets it and its file. Read only when frameworkVault is nil
+  /// Why no dev-flow-work vault is found, with the line that sets it and its file. Read only when frameworkVault is nil
   var frameworkVaultUnset: String {
-    "No dev-flow vault is set for this computer, so a run's review logs dev-flow's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow's notes, from / or ~/> in \(settingsFile)"
+    "No dev-flow-work vault is set for this computer, so a run's review logs dev-flow-work's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow-work's notes, from / or ~/> in \(settingsFile)"
   }
 
   /// A line of this clone's .dev/.env, the vault's file, or nil when it's missing or empty: how this computer

@@ -3,7 +3,7 @@ import Foundation
 // MARK: - SuitesCommand
 
 /// suites.sh: the process scripts' own tests, the bash suites in Scripts/tests, each in its own environment, and
-/// the tool's Swift tests. check runs them when anything under Scripts/ changed; the dev-flow repository runs
+/// the tool's Swift tests. check runs them when anything under Scripts/ changed; the dev-flow-work repository runs
 /// them as one of its checks.
 public enum SuitesCommand {
   // MARK: Public
@@ -64,7 +64,7 @@ public enum SuitesCommand {
       }
     }
     // The tool's own tests, Swift Testing in the project's Scripts/Tool. A thin package with no tests, as the
-    // template starts, has none to run, nor has dev-flow's checkout, whose package's tests are its test check's
+    // template starts, has none to run, nor has dev-flow-work's checkout, whose package's tests are its test check's
     let tool = "\(ctx.scripts)/Tool"
     if ctx.directoryExists("\(tool)/Tests") == false {
       Log.info("No Swift tests in Scripts/Tool/Tests to run")
@@ -88,7 +88,7 @@ public enum SuitesCommand {
 
     Runs the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests, Scripts/Tool's.
     Each runs with nothing as its input, whatever this run's is.
-    In dev-flow's own checkout, four suites run at once, each to its own log, and swift test runs the Swift tests.
+    In dev-flow-work's own checkout, four suites run at once, each to its own log, and swift test runs the Swift tests.
 
     Options:
       -h, --help    Show this help message

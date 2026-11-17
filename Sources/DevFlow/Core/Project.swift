@@ -98,7 +98,7 @@ public struct Project: Sendable {
   /// A pattern over the frozen model snapshots a schema migration keeps, which the size count leaves out
   public let snapshots: String?
   /// size.command, a command run from the root that prints the size's count, in place of the rules above: none
-  /// unless the config gives one (Docs/fork-options.md, as for the pr keys below)
+  /// unless the config gives one (Docs/options.md, as for the pr keys below)
   public let sizeCommand: String?
   /// pr.draft: publish opens a PR as a draft. False unless the config says
   public let prDraft: Bool
@@ -114,9 +114,9 @@ public struct Project: Sendable {
   /// plain read. False unless the config says
   public let prNoTrace: Bool
   /// install.private: install writes no file git tracks and keeps what it writes out of git status, read from
-  /// the main checkout's config. False unless the config says (Docs/fork-options.md, as for the next three)
+  /// the main checkout's config. False unless the config says (Docs/options.md, as for the next three)
   public let installPrivate: Bool
-  /// install.hooks, the folder of the project's own git hooks, from the root, which install chains after dev-flow's
+  /// install.hooks, the folder of the project's own git hooks, from the root, which install chains after dev-flow-work's
   public let installHooks: String?
   /// install.skipSkills, the skills of the configured sets install doesn't link, which the project's own replace
   public let installSkipSkills: [String]

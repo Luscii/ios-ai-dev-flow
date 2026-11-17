@@ -38,7 +38,7 @@ It lists the run's notes and anomalies, oldest first. Add what this session saw 
 
 ## 3. Tell whose it is
 
-- **dev-flow's**: the `dev` tool's commands and the scripts that run them, the git hooks and the agents' hook, the generic skills and `Docs/development-process.md`, which `.dev/framework` links, the AGENTS.md block `dev install` writes, and the templates.
+- **dev-flow-work's**: the `dev` tool's commands and the scripts that run them, the git hooks and the agents' hook, the generic skills and `Docs/development-process.md`, which `.dev/framework` links, the AGENTS.md block `dev install` writes, and the templates.
 - **The project's**: its `.dev/config.json` (its checks, risks, steps and size rules), its own step scripts, its notes in `.dev/` (`skills/`, `datasets.md`, `platforms.md`), the skills only it has, and its AGENTS.md outside the block.
 
 ## 4. Ask, only with findings
@@ -49,7 +49,7 @@ With no finding, ask nothing, and record what the review looked at (step 6). Wit
 
 Write each finding chosen as a ticket with `status: needs-triage`, which no agent starts, in the folder of the backlog that owns it:
 
-- **dev-flow's**: the folder `./Scripts/config.sh frameworkVault` prints. When it exits 1, this computer names none: ask the developer for the folder of dev-flow's notes, write `DEV_FLOW_FRAMEWORK_VAULT=<that folder>` in `~/.config/dev-flow/settings` yourself, and write the ticket there. When this computer has no folder of dev-flow's notes, write it in the project's backlog, marked as dev-flow's.
+- **dev-flow-work's**: the folder `./Scripts/config.sh frameworkVault` prints. When it exits 1, this computer names none: ask the developer for the folder of dev-flow-work's notes, write `DEV_FLOW_FRAMEWORK_VAULT=<that folder>` in `~/.config/dev-flow/settings` yourself, and write the ticket there. When this computer has no folder of dev-flow-work's notes, write it in the project's backlog, marked as dev-flow-work's.
 - **The project's**: the folder `./Scripts/config.sh vault` prints.
 
 The note goes in that folder's `issues/`, named as its other tickets are, `<folder>-NN-<slug>.md` with the next number, `<folder>` being the folder's last component. A filename must be unique across the vault, since wikilinks resolve by name.
@@ -67,7 +67,7 @@ source-project: <folder>
 
 ## What happened
 
-<The project and its task, the stage, the command and what it printed or refused, and the workaround. For a dev-flow finding in the project's backlog: "dev-flow's, logged here since this computer names no folder for dev-flow's notes".>
+<The project and its task, the stage, the command and what it printed or refused, and the workaround. For a dev-flow-work finding in the project's backlog: "dev-flow-work's, logged here since this computer names no folder for dev-flow-work's notes".>
 
 ## Evidence
 
@@ -77,7 +77,7 @@ source-project: <folder>
 ## Comments
 ```
 
-It has no acceptance criteria or `estimate:` yet: the developer's triage gives them (`writing-tickets` skill). Its task line goes at the end of `## Tasks` in the folder's `<folder>-tasks.md`, with an id unique in the file and no priority, blocker or release group, which the triage gives too. A dev-flow finding in the project's backlog starts it with `Triage (dev-flow):`.
+It has no acceptance criteria or `estimate:` yet: the developer's triage gives them (`writing-tickets` skill). Its task line goes at the end of `## Tasks` in the folder's `<folder>-tasks.md`, with an id unique in the file and no priority, blocker or release group, which the triage gives too. A dev-flow-work finding in the project's backlog starts it with `Triage (dev-flow-work):`.
 
 ```
 - [ ] Triage: <title> [[<note>]] 🆔 <id>

@@ -190,8 +190,8 @@ public enum MergedCommand {
 
   /// The commit main was at before the PR's: its merge's first parent, past the PR's commits a rebase copied onto
   /// main, which git cherry marks "-" as patches the head holds. A merge that isn't a squash, which is the flow's
-  /// method, is said, and recorded all the same, but for a private layer's, whose method is its team's, and the
-  /// fork's merge commit of upstream's release (Docs/fork-options.md)
+  /// method, is said, and recorded all the same, but for a private layer's, whose method is its team's
+  /// (Docs/options.md)
   static func mainBefore(_ merge: String, head: String, pr number: Int, _ ctx: Context) -> String {
     let copies = Set(
       ctx.gitOutput(["cherry", head, merge]).lines.filter { $0.hasPrefix("- ") }.map { $0.dropFirst(2) }
@@ -205,9 +205,7 @@ public enum MergedCommand {
     let method =
       ctx.git(["rev-parse", "--verify", "--quiet", "\(merge)^2"]) != nil
       ? "with a merge commit" : steps > 1 ? "by a rebase of its commits" : nil
-    if let method, Setup.isPrivate(ctx) == false,
-      ctx.isFramework == false || Framework.synced(merge, before: before, ctx).isEmpty
-    {
+    if let method, Setup.isPrivate(ctx) == false {
       Log.warning(
         "PR #\(number) was merged \(method), not squashed as the flow merges: its merge is recorded all the same. The repository's GitHub settings allow it: ./Scripts/doctor.sh names the ones to change, with the command that changes them"
       )

@@ -1128,9 +1128,13 @@ public enum TaskCommand {
         try ChangesCommand.requireEntry(branch: task.branch ?? "", base: base, reason: noChangelogReason, ctx: ctx)
         try ChangesCommand.requirePages(branch: task.branch ?? "", base: base, reason: noPagesReason, ctx: ctx)
       } else if noChangelogReason.isEmpty == false {
-        throw Failure("--no-changelog-reason is for a branch of dev-flow's own checkout, which keeps changelog files")
+        throw Failure(
+          "--no-changelog-reason is for a branch of dev-flow-work's own checkout, which keeps changelog files"
+        )
       } else if noPagesReason.isEmpty == false {
-        throw Failure("--no-pages-reason is for a branch of dev-flow's own checkout, whose pages describe the flow")
+        throw Failure(
+          "--no-pages-reason is for a branch of dev-flow-work's own checkout, whose pages describe the flow"
+        )
       }
 
       let commit = ctx.headCommit ?? ""
@@ -1346,8 +1350,8 @@ public enum TaskCommand {
         --no-ui --reason <why>                  Nothing a screen shows changed
         --no-ui-reason <what>                   What keeps every screen the same, when the changes match ui.detect
         --no-preview --reason <why>             Why a visual candidate's previews can't show the change
-        --no-changelog-reason <why>             Why the branch adds no Changes/ file, in dev-flow's own checkout
-        --no-pages-reason <why>                 Why neither README.md nor the flow page describes the change, in dev-flow's own checkout
+        --no-changelog-reason <why>             Why the branch adds no Changes/ file, in dev-flow-work's own checkout
+        --no-pages-reason <why>                 Why neither README.md nor the flow page describes the change, in dev-flow-work's own checkout
       decide <id> <accept|reject|extend> --reason <the developer's words>  Record the developer's decision on a finding
       decide extend --reason <the developer's words>  Record the developer's word on a fix beyond the ticket that no finding names
       decide round --reason <the developer's words>  Record the developer granting a round of fixes past the two allowed

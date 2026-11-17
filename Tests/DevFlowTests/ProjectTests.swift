@@ -5,7 +5,7 @@ import Testing
 /// The build names a project's config gives the Apple commands, and Xcode's defaults for a new app when it gives
 /// none. Scripts/tests/test-xcode-project.sh runs the commands on them, and test-install.sh prints them with config
 struct ProjectTests {
-  @Test func `a config without the fork's options keeps upstream's behavior`() {
+  @Test func `a config without the options keeps the default behavior`() {
     let project = Project(json: ["project": ["name": "Lantern"], "size": ["target": 200]])
     #expect(project.sizeCommand == nil)
     #expect(project.prDraft == false)
@@ -16,7 +16,7 @@ struct ProjectTests {
     #expect(project.prNoTrace == false)
   }
 
-  @Test func `the fork's options are read from size.command and pr`() {
+  @Test func `the options are read from size.command and pr`() {
     let project = Project(
       json: [
         "size": ["command": "./Scripts/ci-size.sh"],
@@ -35,7 +35,7 @@ struct ProjectTests {
     #expect(project.prNoTrace)
   }
 
-  @Test func `a config without the private layer's options installs as upstream does`() {
+  @Test func `a config without the private layer's options installs the default way`() {
     let project = Project(json: ["project": ["name": "Lantern"]])
     #expect(project.installPrivate == false)
     #expect(project.installHooks == nil)

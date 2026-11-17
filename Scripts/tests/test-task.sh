@@ -1105,11 +1105,11 @@ at_s6
 output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed")"
 status=$?
 expect "In a project, --no-changelog-reason is refused" test "$status" -eq 1 \
-  -a -n "$(grep -F -- "--no-changelog-reason is for a branch of dev-flow's own checkout" <<< "$output")"
+  -a -n "$(grep -F -- "--no-changelog-reason is for a branch of dev-flow-work's own checkout" <<< "$output")"
 output="$(task candidate --no-ui --reason "Only the store changed" --no-pages-reason "Only a suite changed")"
 status=$?
 expect "In a project, --no-pages-reason is refused" test "$status" -eq 1 \
-  -a -n "$(grep -F -- "--no-pages-reason is for a branch of dev-flow's own checkout" <<< "$output")"
+  -a -n "$(grep -F -- "--no-pages-reason is for a branch of dev-flow-work's own checkout" <<< "$output")"
 
 # In a project, the checks run on a commit that holds what install writes from its config and framework, here this
 # repository's files: a config that changes it, as a check added without install, fails before any check runs,

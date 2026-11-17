@@ -430,7 +430,7 @@ output="$(cat "$LOG")"
 expect "two logged runs that overlap each pair their exit with their own run" \
   test "$(jq -rs '[.[] | select(.event == "exit")] as $exits | [.[] | select(.event == "run" and (.command[3] == "slow" or .command[3] == "quick")) | . as $run | "\(.command[3]) \($exits[] | select(.id == $run.id) | .status)"] | sort | join(",")' "$LOG")" = "quick 12,slow 11"
 
-# The fork's private layer, whose team keeps its own Scripts/pr-size.sh, tracked, where the shim goes: the size check
+# The private layer, whose team keeps its own Scripts/pr-size.sh, tracked, where the shim goes: the size check
 # runs by the bootstrap, which its message names, and approved.sh runs it so, refusing the team's script
 jq '.install.private = true' "$MAIN/.dev/config.json" > "$TMP/private.json" && mv "$TMP/private.json" "$MAIN/.dev/config.json"
 printf '#!/bin/bash\necho "The team counts"\n' > "$REPO/Scripts/pr-size.sh"

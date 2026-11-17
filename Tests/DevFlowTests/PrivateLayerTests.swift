@@ -2,27 +2,26 @@
 import Foundation
 import Testing
 
-/// The fork's private layer: the package's two names, a pin by commit, the chain hooks' text and their folder's
+/// The private layer: the package's one name, a pin's exact version, the chain hooks' text and their folder's
 /// rules, and the tracked paths. Scripts/tests/test-install.sh runs install, doctor and the hooks themselves on a
 /// stand-in team's repository, and test-wt.sh a worktree of one
 struct PrivateLayerTests {
   static let old: String = .init(repeating: "a", count: 40)
   static let new: String = .init(repeating: "b", count: 40)
 
-  /// A checkout whose last resolve pinned the package under a name, by version or by commit alone
-  static func resolved(_ identity: String, revision: String = old, version: String? = nil) -> Fixture {
+  /// A checkout whose last resolve pinned the package under a name, at a version
+  static func resolved(_ identity: String = Framework.name, version: String = "6.0.0") -> Fixture {
     let fixture = Fixture()
-    let state = version.map { #", "version": "\#($0)""# } ?? ""
     fixture.write(
       "Scripts/Tool/Package.resolved",
       #"{"pins": [{"identity": "swift-argument-parser", "state": {"revision": "c", "version": "1.5.0"}}, "#
-        + #"{"identity": "\#(identity)", "state": {"revision": "\#(revision)"\#(state)}}], "version": 3}"#,
+        + #"{"identity": "\#(identity)", "state": {"revision": "\#(old)", "version": "\#(version)"}}], "version": 3}"#,
     )
     return fixture
   }
 
   /// The same checkout with a manifest that pins a package by a requirement, as SwiftPM evaluates it
-  static func stale(_ fixture: Fixture, package: String, requirement: String) -> String? {
+  static func stale(_ fixture: Fixture, package: String = Framework.name, requirement: String) -> String? {
     fixture.write(
       "Scripts/Tool/Package.swift",
       """
@@ -39,43 +38,49 @@ struct PrivateLayerTests {
     return Framework.staleCheckout(fixture.context)
   }
 
-  @Test func `the pin and its checkout go by either name, and by dev-flow's before any resolve`() {
-    let fork = Self.resolved("dev-flow-work").context
-    #expect(Framework.pin(fork)?["state"]["revision"].string == Self.old)
-    #expect(fork.frameworkCheckout == "\(fork.root)/Scripts/Tool/.build/checkouts/dev-flow-work")
-    let upstream = Self.resolved("dev-flow", version: "3.6.0").context
-    #expect(Framework.pin(upstream)?["state"]["version"].string == "3.6.0")
-    #expect(upstream.frameworkCheckout == "\(upstream.root)/Scripts/Tool/.build/checkouts/dev-flow")
-    let other = Self.resolved("dev-flow-fork").context
+  @Test func `the pin and its checkout go by dev-flow-work's name alone`() {
+    let pinned = Self.resolved().context
+    #expect(Framework.pin(pinned)?["state"]["version"].string == "6.0.0")
+    #expect(pinned.frameworkCheckout == "\(pinned.root)/Scripts/Tool/.build/checkouts/dev-flow-work")
+    let other = Self.resolved("dev-flow").context
     #expect(Framework.pin(other) == nil)
-    #expect(Fixture().context.frameworkCheckout.hasSuffix("/Scripts/Tool/.build/checkouts/dev-flow"))
-    #expect(other.frameworkCheckout.hasSuffix("/Scripts/Tool/.build/checkouts/dev-flow"))
+    #expect(other.frameworkCheckout.hasSuffix("/Scripts/Tool/.build/checkouts/dev-flow-work"))
+    #expect(Fixture().context.frameworkCheckout.hasSuffix("/Scripts/Tool/.build/checkouts/dev-flow-work"))
   }
 
-  @Test func `a pin by commit the last resolve wasn't of is stale, and one it was of isn't`() {
-    let fixture = Self.resolved("dev-flow-work")
+  @Test(arguments: [
+    (#"revision: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb""#, "a commit"), (#"branch: "main""#, "a branch"),
+    (#"from: "6.0.0""#, "a range of versions"),
+  ])
+  func `a pin that isn't an exact version is named, with or without a last resolve`(requirement: String, how: String) {
+    let problem =
+      "Scripts/Tool/Package.swift pins dev-flow-work by \(how), not an exact version: pin a version, as exact: \"<version>\", then run ./Scripts/dev install"
+    #expect(Self.stale(Self.resolved(), requirement: requirement) == problem)
+    #expect(Self.stale(Fixture(), requirement: requirement) == problem)
+  }
+
+  @Test func `an exact pin the last resolve wasn't of is stale, and one it was of isn't`() {
+    let fixture = Self.resolved()
     #expect(
-      Self.stale(fixture, package: "dev-flow-work", requirement: #"revision: "\#(Self.new)""#)
-        == "Scripts/Tool/Package.swift pins dev-flow-work at bbbbbbb, but the last resolve was of aaaaaaa: run ./Scripts/dev install"
+      Self.stale(fixture, requirement: #"exact: "6.1.0""#)
+        == "Scripts/Tool/Package.swift pins dev-flow-work 6.1.0, but the last resolve was of 6.0.0: run ./Scripts/dev install"
     )
     // No checkout to compare here, which the install suite does
-    #expect(Self.stale(fixture, package: "dev-flow-work", requirement: #"revision: "\#(Self.old)""#) == nil)
+    #expect(Self.stale(fixture, requirement: #"exact: "6.0.0""#) == nil)
+    // Nor a last resolve to compare an exact pin with, before any
+    #expect(Self.stale(Fixture(), requirement: #"exact: "6.1.0""#) == nil)
   }
 
-  @Test func `a manifest moved to the other name is stale until a resolve`() {
-    let fixture = Self.resolved("dev-flow", version: "3.6.0")
-    #expect(
-      Self.stale(fixture, package: "dev-flow-work", requirement: #"revision: "\#(Self.old)""#)
-        == "Scripts/Tool/Package.swift pins dev-flow-work, but the last resolve was of dev-flow: run ./Scripts/dev install"
-    )
+  @Test func `a manifest that names the package dev-flow pins no framework this reads`() {
+    #expect(Self.stale(Self.resolved(), package: "dev-flow", requirement: #"revision: "\#(Self.new)""#) == nil)
   }
 
-  @Test func `pre-push's chain hook gives its input to dev-flow's hook, then to the project's`() {
+  @Test func `pre-push's chain hook gives its input to dev-flow-work's hook, then to the project's`() {
     #expect(
       Setup.chainHook("pre-push", folder: "hooks", flow: true) == """
         #!/bin/bash
         \(Setup.chainMarker)
-        # pre-push: dev-flow's hook, then the project's own, hooks/pre-push
+        # pre-push: dev-flow-work's hook, then the project's own, hooks/pre-push
         root="$(git rev-parse --show-toplevel)"
         input="$(cat)"
         "$root/.dev/framework/Scripts/hooks/pre-push" "$@" <<< "$input" || exit $?
@@ -86,7 +91,8 @@ struct PrivateLayerTests {
     )
   }
 
-  @Test func `another of dev-flow's hooks leaves stdin alone, and a hook of the project's alone only passes through`() {
+  @Test
+  func `another of dev-flow-work's hooks leaves stdin alone, and a hook of the project's alone only passes through`() {
     let commit = Setup.chainHook("pre-commit", folder: "team/git-hooks", flow: true)
     #expect(commit.contains("\"$root/.dev/framework/Scripts/hooks/pre-commit\" \"$@\" || exit $?\n"))
     #expect(commit.hasSuffix("exec \"$root/team/git-hooks/pre-commit\" \"$@\"\n"))
@@ -97,7 +103,7 @@ struct PrivateLayerTests {
     #expect(merge.hasSuffix("[ -x \"$root/hooks/post-merge\" ] || exit 0\nexec \"$root/hooks/post-merge\" \"$@\"\n"))
   }
 
-  @Test func `the chain covers dev-flow's hooks and the folder's executable hooks, and no other file`() throws {
+  @Test func `the chain covers dev-flow-work's hooks and the folder's executable hooks, and no other file`() throws {
     let fixture = Fixture()
     for name in ["pre-commit", "post-merge", "notes.md", "post-checkout.sample", "commit-msg"] {
       fixture.write("hooks/\(name)", "#!/bin/bash\n")
@@ -127,7 +133,8 @@ struct PrivateLayerTests {
     #expect(Setup.tracked([], fixture.context) == [])
   }
 
-  @Test func `a worktree's setup is upstream's, with the project's generate, and the bootstrap's install in a layer`()
+  @Test
+  func `a worktree's setup is the default's, with the project's generate, and the bootstrap's install in a layer`()
     throws
   {
     let fixture = Fixture()

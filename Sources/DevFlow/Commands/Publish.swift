@@ -41,7 +41,7 @@ public enum PublishCommand {
     try ctx.requireCommand("gh")
     let task = try Task.current(ctx)
     var state = try task.load()
-    // The project's PR options, from the config the task started with, as every gate reads it (Docs/fork-options.md)
+    // The project's PR options, from the config the task started with, as every gate reads it (Docs/options.md)
     let options = Project(json: state.config)
     let local = options.prLocalReport
     let candidate = state.lastCandidate

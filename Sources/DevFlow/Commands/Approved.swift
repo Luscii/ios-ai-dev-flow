@@ -310,7 +310,7 @@ public enum ApprovedCommand {
     case ("release", "create"):
       let hints = [
         "--target":
-          "it makes the tag at a commit: push the tag first, as merged.sh does dev-flow's and git push <remote> v<version> a project's"
+          "it makes the tag at a commit: push the tag first, as merged.sh does dev-flow-work's and git push <remote> v<version> a project's"
       ]
       let read = parse(
         Array(words.dropFirst(2)),
@@ -326,7 +326,7 @@ public enum ApprovedCommand {
       }
       guard parsed.uses["--verify-tag"]?.count == 1 else {
         return
-          "gh release create takes --verify-tag, so gh refuses a tag that doesn't exist: merged.sh pushes dev-flow's version tags, and git push <remote> v<version> a project's release tag."
+          "gh release create takes --verify-tag, so gh refuses a tag that doesn't exist: merged.sh pushes dev-flow-work's version tags, and git push <remote> v<version> a project's release tag."
       }
       guard parsed.positionals.count == 1 else {
         return "gh release create takes its tag alone, with no files to upload."
@@ -452,7 +452,7 @@ public enum ApprovedCommand {
   }
 
   /// A project's release tag, as the developer's yes allows it: one v<version> tag, alone, of a commit on origin/main
-  /// as it is now, never in dev-flow's checkout, whose versions merged.sh tags on a release's merge
+  /// as it is now, never in dev-flow-work's checkout, whose versions merged.sh tags on a release's merge
   private static func release(_ refspec: String, alone: Bool, in folder: String, ctx: Context) -> String? {
     let tag = refspec.hasPrefix("refs/tags/") ? String(refspec.dropFirst("refs/tags/".count)) : refspec
     guard tag.wholeMatch(of: /v\d+(\.\d+)*/) != nil else {
@@ -466,7 +466,7 @@ public enum ApprovedCommand {
     let top = ctx.git(["rev-parse", "--show-toplevel"], in: folder) ?? folder
     let checkout = Context(root: top, scripts: "\(top)/Scripts", callerDirectory: top, environment: ctx.environment)
     guard checkout.isFramework == false else {
-      return "merged.sh tags dev-flow's versions, once on a release's merge, so approved.sh pushes no tag here."
+      return "merged.sh tags dev-flow-work's versions, once on a release's merge, so approved.sh pushes no tag here."
     }
     guard let commit = ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\(tag)^{commit}"], in: folder) else {
       return "There's no tag \(tag) here: tag the release's commit first, with git tag \(tag) <commit>."

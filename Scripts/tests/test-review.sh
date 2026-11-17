@@ -1410,12 +1410,12 @@ expect "The handoff shows why the branch changes neither page that describes the
   grep -qxF -- "- The branch adds its changelog entry and changes neither README.md nor Docs/development-flow.html, which describe the flow. The session says why neither describes what it changed: The README says nothing of the splits. Check that it holds, and report a finding for what either page says that the change makes wrong." "$HANDOFF"
 # One --no-changelog-reason passes both of the changelog gate's refusals, so the handoff says which the branch met: a
 # deletion of another PR's entry waiting in Changes/, as a revert of that PR makes, and no entry of its own. The
-# stand-in is dev-flow's checkout while it has Sources/DevFlow/Tool.swift, so the candidate passes the real gate, and
+# stand-in is dev-flow-work's checkout while it has Sources/DevFlow/Tool.swift, so the candidate passes the real gate, and
 # these cases leave the branch, origin/main and the excludes as they found them
 case_head="$(git -C "$REPO" rev-parse HEAD)"
 cp "$MAIN/.git/info/exclude" "$TMP/exclude"
 printf '/Sources/DevFlow/Tool.swift\n' >> "$MAIN/.git/info/exclude"
-# framework_s7 <candidate option>...: the routine task at S7 in dev-flow's checkout, its candidate recorded through
+# framework_s7 <candidate option>...: the routine task at S7 in dev-flow-work's checkout, its candidate recorded through
 # the changelog gate with these options
 framework_s7() {
   mkdir -p "$REPO/Sources/DevFlow" && echo "// The tool" > "$REPO/Sources/DevFlow/Tool.swift"

@@ -17,7 +17,7 @@ failures=0
 # fails stops the suite here
 DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 export DEV_FLOW_TOOL
-# A home of the suite's own, whose dev-flow settings name dev-flow's vault, a folder that exists, as a computer set up
+# A home of the suite's own, whose dev-flow-work settings name dev-flow-work's vault, a folder that exists, as a computer set up
 # for the flow has them, so no case reads the computer's own
 export HOME="$TMP/home"
 mkdir -p "$HOME/.config/dev-flow" "$TMP/vaults/dev-flow"
@@ -94,7 +94,7 @@ dev_pinned() {
 }
 
 # The thin package, a real manifest SwiftPM evaluates, with another dependency pinned by exact version before
-# dev-flow. The swift stand-in hands its evaluation to the real swift, which fetches nothing for it
+# dev-flow-work. The swift stand-in hands its evaluation to the real swift, which fetches nothing for it
 mkdir -p "$TMP/bin" "$PROJECT/Scripts/Tool"
 cat > "$PROJECT/Scripts/Tool/Package.swift" <<'MANIFEST'
 // swift-tools-version: 6.0
@@ -104,7 +104,7 @@ let package = Package(
   name: "Tool",
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.5.0"),
-    .package(url: "https://github.com/example/dev-flow.git", exact: "1.3.0"),
+    .package(url: "https://github.com/example/dev-flow-work.git", exact: "1.3.0"),
   ],
   targets: []
 )
@@ -115,9 +115,9 @@ cat > "$TMP/bin/swift" <<EOF
 [ "\$1 \$2" = "package dump-package" ] && exec "$REAL_SWIFT" "\$@"
 [ "\$1 \$2" = "package resolve" ] || exit 1
 mkdir -p "\$4/.build/checkouts"
-rm -rf "\$4/.build/checkouts/dev-flow"
-cp -R "$FW" "\$4/.build/checkouts/dev-flow"
-printf '{"pins": [{"identity": "dev-flow", "location": "%s", "state": {"revision": "%s", "version": "1.3.0"}}], "version": 3}\n' \\
+rm -rf "\$4/.build/checkouts/dev-flow-work"
+cp -R "$FW" "\$4/.build/checkouts/dev-flow-work"
+printf '{"pins": [{"identity": "dev-flow-work", "location": "%s", "state": {"revision": "%s", "version": "1.3.0"}}], "version": 3}\n' \\
   "$FW" "\$(git -C "$FW" rev-parse HEAD)" > "\$4/Package.resolved"
 EOF
 chmod +x "$TMP/bin/swift"
@@ -193,12 +193,12 @@ expect "The block has the Apple rules, since the project's skills list apple, an
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 expect "Each row of the block's commands table has a space before its #, the longest names' included" \
   '[ "$(grep -c "^\./Scripts/[a-z-]*\.sh  *# " "$PROJECT/AGENTS.md")" -gt 20 ] && ! grep -qE "^\./Scripts/[^ ]+#" "$PROJECT/AGENTS.md"'
-# shared <file>: the block's sections dev-flow's own AGENTS.md repeats, Starting a ticket, Working, and Review and the
+# shared <file>: the block's sections dev-flow-work's own AGENTS.md repeats, Starting a ticket, Working, and Review and the
 # PR, then the heading After the merge with its first rule
 shared() {
   awk '/^### Starting a ticket$/ { on = 1 } /^### After the merge$/ { after = 1 } on { print } after && /^- / { exit }' "$1"
 }
-expect "dev-flow's own AGENTS.md repeats those sections word for word, as the block gives them at a target of 300 and a limit of 500" \
+expect "dev-flow-work's own AGENTS.md repeats those sections word for word, as the block gives them at a target of 300 and a limit of 500" \
   '[ "$(shared "$SCRIPTS/../AGENTS.md" | grep -c "^### ")" = 4 ] && [ "$(shared "$SCRIPTS/../AGENTS.md")" = "$(shared "$PROJECT/AGENTS.md")" ]'
 expect "The runtime state, the framework link and the clone's vault file are ignored" \
   '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env\napproved.log")" ] \
@@ -225,7 +225,7 @@ git -C "$PROJECT" checkout --quiet .
 output="$(dev doctor)"
 status=$?
 expect "doctor passes a set-up project, naming the override and the latest tag" '[ "$status" -eq 0 ] \
-  && grep -q "override is in use, DEV_FLOW_PATH=$FW" <<< "$output" && grep -q "dev-flow 1.2.0, the latest tag is 1.3.0" <<< "$output" \
+  && grep -q "override is in use, DEV_FLOW_PATH=$FW" <<< "$output" && grep -q "dev-flow-work 1.2.0, the latest tag is 1.3.0" <<< "$output" \
   && ! grep -q "signed in\|vault\|installed\|GitHub allows" <<< "$output"'
 # A project kept in a subfolder of its repository, whose git hooks would never run: install and doctor refuse it,
 # writing nothing, while the project reached through a symlink is no subfolder, since the paths compare as on disk
@@ -246,17 +246,17 @@ ln -s "$PROJECT" "$TMP/linked"
 output="$(cd "$TMP/linked" && DEV_FLOW_PATH="$FW" ./Scripts/dev doctor 2>&1)"
 status=$?
 expect "doctor passes the project reached through a symlink" '[ "$status" -eq 0 ]'
-# dev-flow's own vault is optional, so doctor only notes it when it's missing or isn't a folder here
+# dev-flow-work's own vault is optional, so doctor only notes it when it's missing or isn't a folder here
 cp "$HOME/.config/dev-flow/settings" "$TMP/settings.kept"
 echo "DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow" > "$HOME/.config/dev-flow/settings"
 output="$(dev doctor)"
 status=$?
-expect "doctor notes a dev-flow vault that isn't a folder here, and passes" '[ "$status" -eq 0 ] \
-  && grep -qF "The dev-flow vault folder $HOME/Notes/dev-flow doesn'"'"'t exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in $HOME/.config/dev-flow/settings" <<< "$output"'
+expect "doctor notes a dev-flow-work vault that isn't a folder here, and passes" '[ "$status" -eq 0 ] \
+  && grep -qF "The dev-flow-work vault folder $HOME/Notes/dev-flow doesn'"'"'t exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in $HOME/.config/dev-flow/settings" <<< "$output"'
 rm "$HOME/.config/dev-flow/settings"
 output="$(dev doctor)"
 status=$?
-unset_line="No dev-flow vault is set for this computer, so a run's review logs dev-flow's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow's notes, from / or ~/> in $HOME/.config/dev-flow/settings"
+unset_line="No dev-flow-work vault is set for this computer, so a run's review logs dev-flow-work's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow-work's notes, from / or ~/> in $HOME/.config/dev-flow/settings"
 expect "doctor notes it's unset, and passes" '[ "$status" -eq 0 ] && grep -qF "$unset_line" <<< "$output"'
 mv "$TMP/settings.kept" "$HOME/.config/dev-flow/settings"
 
@@ -822,12 +822,12 @@ expect "doctor names a framework link an earlier DEV_FLOW_PATH left once it's un
 output="$(dev_pinned install)"
 status=$?
 expect "install with no override resolves the pinned framework and links its checkout" '[ "$status" -eq 0 ] \
-  && [ "$(readlink "$PROJECT/.dev/framework")" = "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow" ] \
+  && [ "$(readlink "$PROJECT/.dev/framework")" = "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow-work" ] \
   && [ "$(cat "$PROJECT/.agents/skills/opening-pr/SKILL.md")" = "# Opening a PR" ]'
 output="$(dev_pinned doctor)"
 status=$?
-expect "doctor on the pinned framework reports no override, reading dev-flow's own pin past another exact one" \
-  '[ "$status" -eq 0 ] && ! grep -q "override" <<< "$output" && grep -q "dev-flow 1.2.0" <<< "$output"'
+expect "doctor on the pinned framework reports no override, reading dev-flow-work's own pin past another exact one" \
+  '[ "$status" -eq 0 ] && ! grep -q "override" <<< "$output" && grep -q "dev-flow-work 1.2.0" <<< "$output"'
 # The project reached through a symlinked folder, while install linked the framework by the project's path on disk:
 # the link compares as on disk, so doctor passes and install leaves it
 output="$(cd "$TMP/linked" && PATH="$TMP/bin:$PATH" ./Scripts/dev doctor 2>&1)"
@@ -837,7 +837,7 @@ expect "doctor on the pinned framework passes the project reached through a syml
 output="$(cd "$TMP/linked" && PATH="$TMP/bin:$PATH" ./Scripts/dev install 2>&1)"
 status=$?
 expect "and install there leaves the link as it was" '[ "$status" -eq 0 ] && grep -q "nothing to change" <<< "$output" \
-  && [ "$(readlink "$PROJECT/.dev/framework")" = "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow" ]'
+  && [ "$(readlink "$PROJECT/.dev/framework")" = "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow-work" ]'
 # A bump that runs a binary another checkout built leaves this checkout's checkout behind: doctor says so
 # against the pin, and install resolves it
 jq --arg rev "$(git -C "$FW" rev-parse 1.2.0)" '.pins[0].state.revision = $rev' "$PROJECT/Scripts/Tool/Package.resolved" > "$TMP/resolved.json" \
@@ -845,7 +845,7 @@ jq --arg rev "$(git -C "$FW" rev-parse 1.2.0)" '.pins[0].state.revision = $rev' 
 output="$(dev_pinned doctor)"
 status=$?
 expect "doctor names a checkout that isn't the pin's revision" '[ "$status" -eq 1 ] \
-  && grep -q "Scripts/Tool/.build/checkouts/dev-flow is at $(git -C "$FW" rev-parse --short=7 HEAD), not the pin'"'"'s $(git -C "$FW" rev-parse --short=7 1.2.0) (1.3.0): run ./Scripts/dev install" <<< "$output"'
+  && grep -q "Scripts/Tool/.build/checkouts/dev-flow-work is at $(git -C "$FW" rev-parse --short=7 HEAD), not the pin'"'"'s $(git -C "$FW" rev-parse --short=7 1.2.0) (1.3.0): run ./Scripts/dev install" <<< "$output"'
 # A bump of the manifest's exact version that reuses a cached binary leaves the resolve and the checkout at the
 # version before, both consistent: doctor reads the pin from the manifest
 "$TMP/bin/swift" package resolve --package-path "$PROJECT/Scripts/Tool"
@@ -853,17 +853,17 @@ sed -i '' 's/exact: "1.3.0"/exact: "1.4.0"/' "$PROJECT/Scripts/Tool/Package.swif
 output="$(dev_pinned doctor)"
 status=$?
 expect "doctor names a manifest pin the last resolve was not of" '[ "$status" -eq 1 ] \
-  && grep -q "Scripts/Tool/Package.swift pins dev-flow 1.4.0, but the last resolve was of 1.3.0: run ./Scripts/dev install" <<< "$output"'
+  && grep -q "Scripts/Tool/Package.swift pins dev-flow-work 1.4.0, but the last resolve was of 1.3.0: run ./Scripts/dev install" <<< "$output"'
 # The version before may lack a file this one's setup reads, as 3.0.0's checkout lacked the pre-merge-commit hook
 # after a pull of the bump to 3.1.0: the checkout behind its pin is doctor's first problem, and none names that file
-rm "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow/Scripts/hooks/pre-merge-commit"
+rm "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow-work/Scripts/hooks/pre-merge-commit"
 output="$(dev_pinned doctor)"
 status=$?
 expect "doctor names a checkout behind its pin first, with install, and no file the version before lacks" \
   '[ "$status" -eq 1 ] && ! grep -q "pre-merge-commit" <<< "$output" \
-    && grep -m 1 "❌" <<< "$output" | grep -qF "Scripts/Tool/Package.swift pins dev-flow 1.4.0, but the last resolve was of 1.3.0: run ./Scripts/dev install"'
+    && grep -m 1 "❌" <<< "$output" | grep -qF "Scripts/Tool/Package.swift pins dev-flow-work 1.4.0, but the last resolve was of 1.3.0: run ./Scripts/dev install"'
 sed -i '' 's/exact: "1.4.0"/exact: "1.3.0"/' "$PROJECT/Scripts/Tool/Package.swift"
-printf '# Changelog\n\n## 1.1.0\n' > "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow/CHANGELOG.md"
+printf '# Changelog\n\n## 1.1.0\n' > "$PROJECT/Scripts/Tool/.build/checkouts/dev-flow-work/CHANGELOG.md"
 output="$(dev_pinned install)"
 status=$?
 expect "install resolves the pin every time, so a checkout left behind is the pin's version again" '[ "$status" -eq 0 ] \
@@ -877,7 +877,7 @@ mv "$PROJECT/Scripts/Tool/.build" "$TMP/tool-build.kept"
 output="$(dev_pinned doctor)"
 status=$?
 expect "doctor names a framework link to a folder that's gone, with install" '[ "$status" -eq 1 ] \
-  && grep -qF ".dev/framework links to $PROJECT/Scripts/Tool/.build/checkouts/dev-flow, which doesn'"'"'t exist: run ./Scripts/dev install" <<< "$output" \
+  && grep -qF ".dev/framework links to $PROJECT/Scripts/Tool/.build/checkouts/dev-flow-work, which doesn'"'"'t exist: run ./Scripts/dev install" <<< "$output" \
   && ! grep -q "CHANGELOG" <<< "$output"'
 mv "$TMP/tool-build.kept" "$PROJECT/Scripts/Tool/.build"
 
@@ -910,8 +910,8 @@ cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 output="$(dev config nothing)"
 status=$?
 expect "config exits 1 for a key the file lacks" '[ "$status" -eq 1 ] && grep -q "has no nothing" <<< "$output"'
-# dev-flow's own vault is this computer's, in its settings outside any project
-expect "config prints dev-flow's vault from this computer's settings" '[ "$(dev config frameworkVault)" = "$TMP/vaults/dev-flow" ]'
+# dev-flow-work's own vault is this computer's, in its settings outside any project
+expect "config prints dev-flow-work's vault from this computer's settings" '[ "$(dev config frameworkVault)" = "$TMP/vaults/dev-flow" ]'
 cp "$HOME/.config/dev-flow/settings" "$TMP/settings.kept"
 echo "DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow" > "$HOME/.config/dev-flow/settings"
 expect "config prints it from ~ with the home folder in its place" '[ "$(dev config frameworkVault)" = "$HOME/Notes/dev-flow" ]'
@@ -1079,21 +1079,21 @@ expect "There, it writes back the shims, changes.sh's included, the process skil
 output="$(self doctor)"
 status=$?
 expect "doctor passes the framework's own checkout" '[ "$status" -eq 0 ]'
-# There, a sync of upstream merges with a merge commit (Docs/fork-options.md): doctor names merge commits when GitHub
-# doesn't allow them, with the command that allows them, and the other settings as the flow's elsewhere
-printf '{"full_name": "summit/flow", "html_url": "https://github.com/summit/flow", "allow_merge_commit": false, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
+# There, the settings are the flow's, as in a project: doctor names merge commits when GitHub allows them, with the
+# command that turns them off
+printf '{"full_name": "summit/flow", "html_url": "https://github.com/summit/flow", "allow_merge_commit": true, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
   > "$TMP/cli/gh.api"
 output="$(self doctor)"
 status=$?
-expect "doctor in the framework's own checkout names the merge commits a sync needs when GitHub doesn't allow them" \
-  '[ "$status" -eq 0 ] && grep -qF "GitHub allows no merge commits for a sync of upstream in this repository" <<< "$output" \
-  && grep -qF -- "-- gh api -X PATCH repos/summit/flow -F allow_merge_commit=true -F allow_rebase_merge=false -F allow_squash_merge=true" <<< "$output"'
-printf '{"allow_merge_commit": true, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
+expect "doctor in the framework's own checkout names the merge commits GitHub allows, as in a project" \
+  '[ "$status" -eq 0 ] && grep -qF "GitHub allows merge commits in this repository" <<< "$output" \
+  && grep -qF -- "-- gh api -X PATCH repos/summit/flow -F allow_merge_commit=false -F allow_rebase_merge=false -F allow_squash_merge=true" <<< "$output"'
+printf '{"allow_merge_commit": false, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
   > "$TMP/cli/gh.api"
 output="$(self doctor)"
 status=$?
 rm "$TMP/cli/gh.api"
-expect "and nothing once it allows them, with the rest as the flow's" '[ "$status" -eq 0 ] && ! grep -q "GitHub allows" <<< "$output"'
+expect "and nothing once it allows none, with the rest as the flow's" '[ "$status" -eq 0 ] && ! grep -q "GitHub allows" <<< "$output"'
 expect "Its S5 checks the names right after format, and the size after lint, before the build: a size past the limit waits for the developer there" \
   '[ "$(self config checks | sed -n 2p)" = "names: bash Scripts/tests/test-names.sh" ] && [ "$(self config checks | sed -n 4p)" = "size: ./Scripts/pr-size.sh" ]'
 # Its agents' hooks run the main checkout's tool: from a linked worktree whose own tool lets every command
@@ -1124,7 +1124,7 @@ output="$(cd "$PROJECT/.worktrees/hooks" && bash -c "$hook" <<< "$merge" 2>&1)"
 status=$?
 expect "and so does its Codex hook" '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
 
-# The fork's private layer (Docs/fork-options.md): a stand-in team's repository, which tracks its own build and
+# The private layer (Docs/options.md): a stand-in team's repository, which tracks its own build and
 # generate scripts, PR template, AGENTS.md, git hooks and .gitignore, with an origin. The layer's config, bootstrap,
 # thin package and own skill are files git doesn't track there
 TEAM="$TMP/team"
@@ -1158,7 +1158,7 @@ jq --arg log "$TMP/generate.log" '.install = {private: true, hooks: "hooks", ski
 cp "$TEAM/.dev/config.json" "$TMP/team-config.json"
 echo "DEV_FLOW_VAULT=$TMP/vaults/summit" > "$TEAM/.dev/.env"
 echo "# The team's own" > "$TEAM/.agents/skills/opening-pr/SKILL.md"
-# The thin package pins the fork, as dev-flow-work, by commit
+# The thin package pins dev-flow-work by exact version
 PINNED="$(git -C "$FW" rev-parse HEAD)"
 cat > "$TEAM/Scripts/Tool/Package.swift" <<MANIFEST
 // swift-tools-version: 6.0
@@ -1166,13 +1166,13 @@ import PackageDescription
 
 let package = Package(
   name: "Tool",
-  dependencies: [.package(url: "https://github.com/example/dev-flow-work.git", revision: "$PINNED")],
+  dependencies: [.package(url: "https://github.com/example/dev-flow-work.git", exact: "1.3.0")],
   targets: []
 )
 MANIFEST
-# The swift stand-in for the fork: the checkout and the pin under its name, with no version, and a log of each resolve
-mkdir -p "$TMP/fork-bin"
-cat > "$TMP/fork-bin/swift" <<EOF
+# The swift stand-in for the team: the checkout and the pin, and a log of each resolve
+mkdir -p "$TMP/team-bin"
+cat > "$TMP/team-bin/swift" <<EOF
 #!/bin/bash
 [ "\$1 \$2" = "package dump-package" ] && exec "$REAL_SWIFT" "\$@"
 [ "\$1 \$2" = "package resolve" ] || exit 1
@@ -1180,16 +1180,16 @@ echo "resolve" >> "$TMP/resolves.log"
 mkdir -p "\$4/.build/checkouts"
 rm -rf "\$4/.build/checkouts/dev-flow-work"
 cp -R "$FW" "\$4/.build/checkouts/dev-flow-work"
-printf '{"pins": [{"identity": "dev-flow-work", "location": "%s", "state": {"revision": "%s"}}], "version": 3}\n' \\
+printf '{"pins": [{"identity": "dev-flow-work", "location": "%s", "state": {"revision": "%s", "version": "1.3.0"}}], "version": 3}\n' \\
   "$FW" "$PINNED" > "\$4/Package.resolved"
 EOF
-chmod +x "$TMP/fork-bin/swift"
+chmod +x "$TMP/team-bin/swift"
 # team <command>...: the layer's bootstrap on the stand-in framework as a path override, and team_pinned on its pin
 team() {
   (cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/dev "$@" 2>&1)
 }
 team_pinned() {
-  (cd "$TEAM" && PATH="$TMP/fork-bin:$PATH" ./Scripts/dev "$@" 2>&1)
+  (cd "$TEAM" && PATH="$TMP/team-bin:$PATH" ./Scripts/dev "$@" 2>&1)
 }
 # unwritten: nothing of an install is there
 unwritten() {
@@ -1225,6 +1225,29 @@ expect "and a tracked, outdated Package.resolved, before any resolve" '[ "$statu
   && [ "$(cat "$TEAM/Scripts/Tool/Package.resolved")" = "{\"pins\": [], \"version\": 3}" ]'
 git -C "$TEAM" rm --quiet -f Scripts/Tool/Package.resolved
 team_commit "Untrack it"
+# A pin that isn't an exact version stops install before its resolve, with none of the project's files written. The
+# bootstrap's own build comes before any command, and isn't this suite's: it runs the tool past it
+not_exact="Scripts/Tool/Package.swift pins dev-flow-work by a commit, not an exact version: pin a version, as exact: \"<version>\", then run ./Scripts/dev install"
+sed -i '' "s/exact: \"1.3.0\"/revision: \"$PINNED\"/" "$TEAM/Scripts/Tool/Package.swift"
+output="$(team_pinned install)"
+status=$?
+expect "A pin by commit stops install before any resolve, with nothing of the project's written" '[ "$status" -eq 1 ] \
+  && unwritten && grep -qF "$not_exact" <<< "$output" && [ ! -e "$TMP/resolves.log" ] \
+  && [ ! -e "$TEAM/Scripts/Tool/Package.resolved" ]'
+sed -i '' "s/revision: \"$PINNED\"/exact: \"1.3.0\"/" "$TEAM/Scripts/Tool/Package.swift"
+# A thin package that names the package dev-flow resolves into a checkout of that name, which isn't the framework's
+mkdir -p "$TMP/other-bin"
+sed -e 's#checkouts/dev-flow-work#checkouts/dev-flow#g' -e 's#"identity": "dev-flow-work"#"identity": "dev-flow"#' \
+  "$TMP/team-bin/swift" > "$TMP/other-bin/swift"
+chmod +x "$TMP/other-bin/swift"
+sed -i '' 's#example/dev-flow-work.git#example/dev-flow.git#' "$TEAM/Scripts/Tool/Package.swift"
+output="$(cd "$TEAM" && PATH="$TMP/other-bin:$PATH" ./Scripts/dev install 2>&1)"
+status=$?
+expect "A thin package that names the package dev-flow isn't the framework's pin, so install stops where none resolved" \
+  '[ "$status" -eq 1 ] && unwritten \
+  && grep -qF "The pinned framework didn'"'"'t resolve into Scripts/Tool/.build/checkouts/dev-flow-work" <<< "$output"'
+sed -i '' 's#example/dev-flow.git#example/dev-flow-work.git#' "$TEAM/Scripts/Tool/Package.swift"
+rm -rf "$TEAM/Scripts/Tool/.build" "$TEAM/Scripts/Tool/Package.resolved" "$TMP/resolves.log"
 # A tracked link among a destination's folders: .codex links to the team's config/codex, so the flow's block would
 # land in the team's tracked config.toml, which git lists under that name alone
 mkdir -p "$TEAM/config/codex"
@@ -1305,14 +1328,14 @@ status=$?
 expect "and install ignores it again" '[ "$status" -eq 0 ] && [ -z "$(git -C "$TEAM" status --porcelain)" ] \
   && grep -qF ".git/info/exclude (1 of the private layer'"'"'s paths)" <<< "$output"'
 
-# The team's hooks run after dev-flow's, by real checkouts, commits and merges
+# The team's hooks run after dev-flow-work's, by real checkouts, commits and merges
 : > "$TMP/team-hooks.log"
 team_git checkout --quiet -b feat/layer
 echo "# Team" > "$TEAM/README.md"
 team_git add README.md
 output="$(team_git commit -m "Add the readme")"
 status=$?
-expect "The team's post-checkout and pre-commit run, after dev-flow's pre-commit lets a branch's commit through" \
+expect "The team's post-checkout and pre-commit run, after dev-flow-work's pre-commit lets a branch's commit through" \
   '[ "$status" -eq 0 ] && [ "$(cat "$TMP/team-hooks.log")" = "$(printf "post-checkout\npre-commit")" ]'
 touch "$TMP/fail-pre-commit"
 echo "More" >> "$TEAM/README.md"
@@ -1338,7 +1361,7 @@ team_git add NOTES.md
 MAIN_HEAD="$(git -C "$TEAM" rev-parse main)"
 output="$(team_git commit -m "On main")"
 status=$?
-expect "dev-flow's pre-commit refuses a commit on main, and the team's hook never runs" \
+expect "dev-flow-work's pre-commit refuses a commit on main, and the team's hook never runs" \
   '[ "$status" -ne 0 ] && [ ! -s "$TMP/team-hooks.log" ] && [ "$(git -C "$TEAM" rev-parse main)" = "$MAIN_HEAD" ]'
 team_git reset --quiet
 rm "$TEAM/NOTES.md"
@@ -1549,32 +1572,34 @@ output="$(cd "$TMP" && DEV_FLOW_PATH="$FW" bash -c "$again" 2>&1)"
 status=$?
 expect "and what it names, run, generates there" '[ "$status" -eq 0 ] && grep -qF "no workspace to generate" <<< "$output"'
 
-# Pinned as dev-flow-work, by commit: install resolves into the checkout of that name, and doctor compares the commit
+# Pinned as dev-flow-work, by exact version: install resolves into the checkout of that name, and doctor reads the pin
 output="$(team_pinned install)"
 status=$?
-expect "A project pinning the fork as dev-flow-work by commit installs from its checkout" '[ "$status" -eq 0 ] \
+expect "A project pinning dev-flow-work by exact version installs from its checkout" '[ "$status" -eq 0 ] \
   && [ "$(readlink "$TEAM/.dev/framework")" = "$TEAM/Scripts/Tool/.build/checkouts/dev-flow-work" ] \
   && [ "$(cat "$TMP/resolves.log")" = "resolve" ] && [ -z "$(git -C "$TEAM" status --porcelain)" ]'
 output="$(team_pinned doctor)"
 status=$?
 expect "and passes doctor, which reads the pin under that name" \
-  '[ "$status" -eq 0 ] && ! grep -q "override" <<< "$output" && grep -q "dev-flow 1.2.0" <<< "$output"'
-BEHIND="$(git -C "$FW" rev-parse 1.2.0)"
-jq --arg rev "$BEHIND" '.pins[0].state.revision = $rev' "$TEAM/Scripts/Tool/Package.resolved" > "$TMP/resolved.json" \
-  && cp "$TMP/resolved.json" "$TEAM/Scripts/Tool/Package.resolved"
+  '[ "$status" -eq 0 ] && ! grep -q "override" <<< "$output" && grep -q "dev-flow-work 1.2.0" <<< "$output"'
+# A pin moved to a commit once the project is installed: doctor names it, with or without the last resolve's record
+sed -i '' "s/exact: \"1.3.0\"/revision: \"$PINNED\"/" "$TEAM/Scripts/Tool/Package.swift"
 output="$(team_pinned doctor)"
 status=$?
-expect "doctor names a commit pin the last resolve was not of" '[ "$status" -eq 1 ] \
-  && grep -qF "Scripts/Tool/Package.swift pins dev-flow-work at ${PINNED:0:7}, but the last resolve was of ${BEHIND:0:7}: run ./Scripts/dev install" <<< "$output"'
-sed -i '' "s/$PINNED/$BEHIND/" "$TEAM/Scripts/Tool/Package.swift"
+expect "doctor names a pin by commit in an installed project" '[ "$status" -eq 1 ] && grep -qF "$not_exact" <<< "$output"'
+mv "$TEAM/Scripts/Tool/Package.resolved" "$TMP/resolved.kept"
 output="$(team_pinned doctor)"
 status=$?
-expect "and a checkout that isn't the pin's commit" '[ "$status" -eq 1 ] \
-  && grep -qF "Scripts/Tool/.build/checkouts/dev-flow-work is at ${PINNED:0:7}, not the pin'"'"'s ${BEHIND:0:7}: run ./Scripts/dev install" <<< "$output"'
-sed -i '' "s/$BEHIND/$PINNED/" "$TEAM/Scripts/Tool/Package.swift"
+expect "and with no Package.resolved, whose removal rebuilds nothing" '[ "$status" -eq 1 ] && grep -qF "$not_exact" <<< "$output"'
+mv "$TMP/resolved.kept" "$TEAM/Scripts/Tool/Package.resolved"
 output="$(team_pinned install)"
 status=$?
-expect "install resolves the commit pin again" '[ "$status" -eq 0 ] && team_pinned doctor > /dev/null'
+expect "and install refuses it there too, resolving nothing more" '[ "$status" -eq 1 ] && grep -qF "$not_exact" <<< "$output" \
+  && [ "$(cat "$TMP/resolves.log")" = "resolve" ]'
+sed -i '' "s/revision: \"$PINNED\"/exact: \"1.3.0\"/" "$TEAM/Scripts/Tool/Package.swift"
+output="$(team_pinned doctor)"
+status=$?
+expect "The exact pin back, doctor passes again" '[ "$status" -eq 0 ]'
 
 echo
 if [ "$failures" -eq 0 ]; then

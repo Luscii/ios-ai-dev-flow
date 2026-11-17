@@ -36,7 +36,7 @@ public enum PreToolUseCommand {
     if call?["tool_name"].string == "apply_patch" {
       guard let patch = call?["tool_input"]["command"].string ?? call?["tool_input"].string else {
         throw denied(
-          "the hook couldn't read the patch it was given, so it can't tell whether it writes a task's records. Tell the developer: the agent's hook input may have changed, which a newer dev-flow reads.",
+          "the hook couldn't read the patch it was given, so it can't tell whether it writes a task's records. Tell the developer: the agent's hook input may have changed, which a newer dev-flow-work reads.",
           "apply_patch",
         )
       }
@@ -56,7 +56,7 @@ public enum PreToolUseCommand {
     }
     guard let command = call?["tool_input"]["command"].string else {
       throw denied(
-        "the hook couldn't read the shell command it was given, so it can't tell whether the command is allowed. Tell the developer: the agent's hook input may have changed, which a newer dev-flow reads.",
+        "the hook couldn't read the shell command it was given, so it can't tell whether the command is allowed. Tell the developer: the agent's hook input may have changed, which a newer dev-flow-work reads.",
         call?["tool_name"].string ?? "A call",
       )
     }
@@ -555,7 +555,7 @@ public enum PreToolUseCommand {
         // A release creates its tag or removes it, as the developer decided on 2026-11-13
         if words[pr] == "release", let action, ["create", "new", "delete"].contains(words[action]) {
           return
-            "merged.sh tags dev-flow's versions, on the merge of a release's PR, and a project's release tag is the developer's: on their yes, ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> v<version> pushes it. A GitHub release of a tag that exists is the developer's to decide too: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- gh release create <tag> --verify-tag …, or gh release delete <tag>. Read a release with gh release view or gh release list."
+            "merged.sh tags dev-flow-work's versions, on the merge of a release's PR, and a project's release tag is the developer's: on their yes, ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> v<version> pushes it. A GitHub release of a tag that exists is the developer's to decide too: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- gh release create <tag> --verify-tag …, or gh release delete <tag>. Read a release with gh release view or gh release list."
         }
         // Self's, the plain-read rule movesThroughAPI ends on: the writes above is a mention's
         let traces = [["pr", "ready"], ["pr", "comment"], ["pr", "review"], ["issue", "comment"]]
@@ -611,11 +611,11 @@ public enum PreToolUseCommand {
           return
             "core.hooksPath is where git runs the hooks from, Scripts/hooks as install sets it, and setting it otherwise turns them off: only the developer changes it, and ./Scripts/setup-hooks.sh sets it back."
         }
-        // A push is the tool's, from inside it, publish.sh's of a PR's branch and merged.sh's of dev-flow's version tag,
+        // A push is the tool's, from inside it, publish.sh's of a PR's branch and merged.sh's of dev-flow-work's version tag,
         // or the developer's, as they decided on 2026-11-13, run on their yes as they decided on 2026-11-15
         if words[action] == "push" {
           return
-            "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh dev-flow's version tags. A branch's removal and a project's release tag are the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> --delete <branch>, or git push <remote> v<version>. A scratch repository's own bare origin takes a fetch instead: git --git-dir=<origin> fetch <checkout> <branch>:<branch>."
+            "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh dev-flow-work's version tags. A branch's removal and a project's release tag are the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> --delete <branch>, or git push <remote> v<version>. A scratch repository's own bare origin takes a fetch instead: git --git-dir=<origin> fetch <checkout> <branch>:<branch>."
         }
         let options = Array(words[(action + 1)...].prefix { $0 != "--" })
         // git takes an unambiguous prefix of a long option, so --no-veri is --no-verify

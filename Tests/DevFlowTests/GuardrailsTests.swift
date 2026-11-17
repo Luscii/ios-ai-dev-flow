@@ -479,7 +479,7 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: "git push --no-verify")?.hasPrefix("An agent runs no git push") == true)
     #expect(
       PreToolUseCommand.denial(of: "git push origin v1")?.contains(
-        "merged.sh dev-flow's version tags. A branch's removal and a project's release tag are the developer's"
+        "merged.sh dev-flow-work's version tags. A branch's removal and a project's release tag are the developer's"
       ) == true
     )
     #expect(
@@ -501,7 +501,7 @@ struct GuardrailsTests {
     )
     #expect(
       PreToolUseCommand.denial(of: "gh release create v2")?.hasPrefix(
-        "merged.sh tags dev-flow's versions, on the merge of a release's PR, and a project's release tag is the developer's: on their yes, ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> v<version> pushes it"
+        "merged.sh tags dev-flow-work's versions, on the merge of a release's PR, and a project's release tag is the developer's: on their yes, ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> v<version> pushes it"
       ) == true
     )
     #expect(

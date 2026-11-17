@@ -5,7 +5,7 @@ import Testing
 /// configs named it before 1.6.0. Scripts/tests/test-install.sh and test-merged.sh run it through config, doctor
 /// and merged, from a worktree too
 struct VaultTests {
-  /// A checkout whose computer names dev-flow's folder in its settings file, with the clone's .dev/.env given
+  /// A checkout whose computer names dev-flow-work's folder in its settings file, with the clone's .dev/.env given
   static func frameworkVault(file: String?) -> String? {
     let fixture = Fixture()
     fixture.write("home/.config/dev-flow/settings", "DEV_FLOW_FRAMEWORK_VAULT=/Volumes/Notes/dev-flow\n")

@@ -133,7 +133,7 @@ changes_history() {
   done
 }
 
-# No project's values: its bundle ids, its vault folder, its checkout, its simulators, its PRs. dev-flow's own
+# No project's values: its bundle ids, its vault folder, its checkout, its simulators, its PRs. dev-flow-work's own
 # History included, since its decisions are told without the project they were made in, and the Changes files'
 # entries for it, so that one naming such a value fails its own PR's checks, not the release's
 history="$REPO/Docs/development-history.md"
@@ -218,7 +218,7 @@ output="$(grep -n -w -E '300|500' "$REPO/Templates/AGENTS.md" "$REPO/Templates/p
   grep -n -E '\./Scripts/(run|check|build|test)\.sh|validate-ui' "$REPO/Templates/pull_request_template.md")"
 expect "The AGENTS.md block and the PR template give no size or app command of their own" '[ -z "$output" ]'
 
-# Every part of the doc that dev-flow's code, its messages, the README, the templates and the skills cite, wherever
+# Every part of the doc that dev-flow-work's code, its messages, the README, the templates and the skills cite, wherever
 # a comment or a message wraps it: a section or a phrase by name ("Task progress" in Docs/development-process.md,
 # Docs/development-process.md's Releases, or its Task progress ("Recording a merge")) is a heading of the doc or in
 # one of its bold leads, and an anchor (development-process.md#task-progress) is a heading's. A Python that fails
@@ -260,7 +260,7 @@ for path in sorted(paths):
 PY
 )"
 status=$?
-expect "every section, phrase and anchor dev-flow's code, messages, README, templates and skills cite is in the doc" \
+expect "every section, phrase and anchor dev-flow-work's code, messages, README, templates and skills cite is in the doc" \
   '[ "$status" -eq 0 ] && [ -z "$output" ]'
 
 # A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a

@@ -48,7 +48,7 @@ public enum Tool {
     ),
     Command(
       name: "changes",
-      summary: "The changelog's entries waiting for a release, one file per PR (dev-flow's own checkout)",
+      summary: "The changelog's entries waiting for a release, one file per PR (dev-flow-work's own checkout)",
       run: ChangesCommand.run,
     ),
     Command(

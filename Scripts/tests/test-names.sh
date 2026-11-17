@@ -48,7 +48,8 @@ printf '%s\n' 'Built in Tepuy first.' > "$TMP/project.md"
 printf '%s\n' 'Ask Javier.' > "$TMP/prose.md"
 printf '%s\n' 'value == "javier" ? "developer" : value' 'A `--by` that still says `javier`' > "$TMP/role.swift"
 printf '%s\n' '"bundleID": "com.hatilustudio.summit",' > "$TMP/studio.json"
-printf '%s\n' '.package(url: "https://github.com/javierjosefernandes/dev-flow.git", exact: "1.6.0")' > "$TMP/allowed.swift"
+printf '%s\n' '.package(url: "https://github.com/javierjosefernandes/dev-flow.git", exact: "1.6.0")' \
+  '.package(url: "https://github.com/javierjosefernandes/dev-flow-work.git", exact: "6.0.0")' > "$TMP/allowed.swift"
 for file in vault.json project.md prose.md role.swift studio.json; do
   if [ -n "$(names "$TMP/$file")" ]; then
     pass "A name in $file fails the check"

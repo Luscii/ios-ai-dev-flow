@@ -5,10 +5,8 @@ import TaskEngine
 
 /// The framework a checkout runs on: its version, its tags, and the tag its own merges make
 enum Framework {
-  // MARK: Internal
-
-  /// The names a thin package pins the framework's package by: dev-flow's own, and its private fork's
-  static let names = ["dev-flow", "dev-flow-work"]
+  /// The name a thin package pins the framework's package by, which names its checkout
+  static let name = "dev-flow-work"
 
   /// The version the framework's changelog names first: the one its checkout is
   static func version(at root: String) throws -> String {
@@ -44,51 +42,61 @@ enum Framework {
   /// The thin package's pin of the framework, as the last resolve wrote it: its location, version and revision
   static func pin(_ ctx: Context) -> JSON? {
     let resolved = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/Scripts/Tool/Package.resolved"))) ?? .null
-    return resolved["pins"].array?.first { names.contains($0["identity"].string ?? "") }
+    return resolved["pins"].array?.first { $0["identity"].string == name }
   }
 
-  /// The name the pin gives the framework's package, which names its checkout: dev-flow before any resolve
-  static func name(_ ctx: Context) -> String {
-    pin(ctx)?["identity"].string ?? names[0]
+  /// The thin package's manifest as SwiftPM evaluates it, whatever DEV_FLOW_PATH says, or why it doesn't evaluate
+  static func manifest(_ ctx: Context) -> (json: JSON?, error: String) {
+    let dump = ctx.with(["DEV_FLOW_PATH": nil]).capture(
+      ["swift", "package", "dump-package", "--package-path", "\(ctx.root)/Scripts/Tool"]
+    )
+    return (
+      dump.succeeded ? try? JSONDecoder().decode(JSON.self, from: Data(dump.stdout.utf8)) : nil,
+      dump.stderr.trimmingCharacters(in: .whitespacesAndNewlines),
+    )
   }
 
-  /// What's wrong with the pinned checkout against the pin: a bump can run a binary another checkout built
-  /// while this checkout's is the version before, until install resolves it
+  /// The requirement an evaluated manifest gives the framework, whatever else it depends on
+  static func requirement(in manifest: JSON) -> JSON? {
+    let pinned = manifest["dependencies"].elements.lazy.map { $0["sourceControl"][0] }
+    return pinned.first { $0["identity"].string == name }?["requirement"]
+  }
+
+  /// What's wrong with a manifest that pins the framework any way but by an exact version, the only pin with a
+  /// version to name and a Migration to follow. Nil for a manifest that doesn't pin it
+  static func pinProblem(_ manifest: JSON) -> String? {
+    guard let requirement = requirement(in: manifest), requirement["exact"][0].string == nil else {
+      return nil
+    }
+
+    let how =
+      requirement["revision"] != .null
+      ? "a commit" : requirement["branch"] != .null ? "a branch" : "a range of versions"
+    return
+      "Scripts/Tool/Package.swift pins \(name) by \(how), not an exact version: pin a version, as exact: \"<version>\", then run ./Scripts/dev install"
+  }
+
+  /// What's wrong with the thin package's pin, or with the pinned checkout against it: a bump can run a binary
+  /// another checkout built while this checkout's is the version before, until install resolves it. The manifest is
+  /// read first, so a pin that isn't exact is named with or without a last resolve
   static func staleCheckout(_ ctx: Context) -> String? {
+    let manifest = manifest(ctx)
+    guard let json = manifest.json else {
+      return "Scripts/Tool/Package.swift doesn't evaluate: \(manifest.error)"
+    }
+
+    if let problem = pinProblem(json) {
+      return problem
+    }
+    // The resolve that wrote Package.resolved may be of the version before
     guard let pin = pin(ctx), let revision = pin["state"]["revision"].string else {
       return nil
     }
 
-    // The pin is the exact version the manifest gives dev-flow, as SwiftPM evaluates it, whatever else it
-    // depends on: the resolve that wrote Package.resolved may be of the version before
-    let dump = ctx.with(["DEV_FLOW_PATH": nil]).capture(
-      ["swift", "package", "dump-package", "--package-path", "\(ctx.root)/Scripts/Tool"]
-    )
-    guard dump.succeeded, let manifest = try? JSONDecoder().decode(JSON.self, from: Data(dump.stdout.utf8)) else {
-      return
-        "Scripts/Tool/Package.swift doesn't evaluate: \(dump.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
-    }
-
     let version = pin["state"]["version"].string
-    let devFlow = manifest["dependencies"]
-      .elements
-      .lazy
-      .map { $0["sourceControl"][0] }
-      .first { names.contains($0["identity"].string ?? "") }
-    // A move to the other name, as from dev-flow to its fork, which the last resolve wasn't of
-    let name = name(ctx)
-    if let manifest = devFlow?["identity"].string, manifest != name {
+    if let pinned = requirement(in: json)?["exact"][0].string, pinned != version {
       return
-        "Scripts/Tool/Package.swift pins \(manifest), but the last resolve was of \(name): run ./Scripts/dev install"
-    }
-    if let pinned = devFlow?["requirement"]["exact"][0].string, pinned != version {
-      return
-        "Scripts/Tool/Package.swift pins dev-flow \(pinned), but the last resolve was of \(version ?? "another version"): run ./Scripts/dev install"
-    }
-    // A pin by commit, as the fork's, has no version: its revision is the whole pin
-    if let pinned = devFlow?["requirement"]["revision"][0].string, pinned != revision {
-      return
-        "Scripts/Tool/Package.swift pins \(name) at \(pinned.prefix(7)), but the last resolve was of \(revision.prefix(7)): run ./Scripts/dev install"
+        "Scripts/Tool/Package.swift pins \(name) \(pinned), but the last resolve was of \(version ?? "another version"): run ./Scripts/dev install"
     }
     guard let checkout = ctx.git(["rev-parse", "HEAD"], in: ctx.frameworkCheckout), checkout != revision else {
       return nil
@@ -120,13 +128,6 @@ enum Framework {
       throw Failure("This task has no PR, so there's no merge to tag")
     }
 
-    // The fork's merge of upstream's release tags nothing of its own: it pushes the upstream tags it brought in, as
-    // they are, so a tag names the same commit in both repositories
-    let upstream = synced(commit, before: before, ctx)
-    if upstream.isEmpty == false {
-      try push(upstream, pr: number, ctx)
-      return
-    }
     // Only the merge that brought the version in releases it. A PR merged after the release names it too, and
     // recording that merge first would otherwise tag it with the release's version
     if let before = try? self.version(of: before, ctx), before == version {
@@ -175,46 +176,6 @@ enum Framework {
     }
 
     Log.success("Tagged PR #\(number)'s merge \(commit.prefix(7)) as \(version) and pushed it")
-  }
-
-  /// The versions a merge brought in tagged where they were made, as the fork's merge of upstream's release brings
-  /// upstream's: the version tags of the commits it holds that main before it didn't, other than its own. None for
-  /// any other merge, since the fork tags no release of its own (Docs/fork-options.md, "Syncing upstream")
-  static func synced(_ merge: String, before: String, _ ctx: Context) -> [String] {
-    ctx.gitOutput(["tag", "--list", "--sort=v:refname", "--merged", merge, "--no-merged", before]).lines.filter {
-      $0.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) != nil
-        && ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\($0)^{commit}"]) != merge
-    }
-  }
-
-  // MARK: Private
-
-  /// Pushes the upstream tags a fork's merge brought in that origin lacks, as they are
-  private static func push(_ tags: [String], pr number: Int, _ ctx: Context) throws {
-    let remote = ctx.capture(["git", "ls-remote", "--tags", "--refs", "origin"])
-    guard remote.succeeded else {
-      throw Failure(
-        "Couldn't read origin's tags, so whether upstream's \(tags.joined(separator: ", ")) are there isn't known: record the merge again once origin answers. \(remote.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
-      )
-    }
-
-    let there = Set(remote.lines.compactMap { $0.split(separator: "refs/tags/").last.map(String.init) })
-    let missing = tags.filter { there.contains($0) == false }
-    guard missing.isEmpty == false else {
-      Log.info("PR #\(number) merged upstream's tags \(tags.joined(separator: ", ")), which origin has already")
-      return
-    }
-
-    let refs = missing.map { "refs/tags/\($0)" }
-    guard ctx.gitOutput(["push", "--quiet", "origin"] + refs, errorOutput: .terminal).succeeded else {
-      throw Failure(
-        "Upstream's tags \(missing.joined(separator: ", ")) are here but not on origin: record the merge again, which pushes them, or ask the developer to push them, as no agent pushes"
-      )
-    }
-
-    Log.success(
-      "Pushed upstream's tags \(missing.joined(separator: ", ")) to origin, at the commits PR #\(number)'s merge brought in"
-    )
   }
 }
 
@@ -522,7 +483,7 @@ struct Setup {
     return landing.lowercased() == path.lowercased() ? nil : landing
   }
 
-  /// install.hooks' hooks: dev-flow's, each chained with the project's own of its name, and a pass-through for each
+  /// install.hooks' hooks: dev-flow-work's, each chained with the project's own of its name, and a pass-through for each
   /// other executable hook in the project's folder. The folder goes into a script, so it's a plain path from the
   /// root, and not the folder the chain hooks are in, which would run each one in a loop
   static func chained(_ flow: [String], folder: String, _ ctx: Context) throws -> [Item] {
@@ -547,14 +508,14 @@ struct Setup {
     }
   }
 
-  /// A chain hook: dev-flow's hook, the framework's own file, when it has one of the name, then the project's, whose
-  /// status is the hook's. dev-flow's refusal stops it. Only pre-push reads its input, which both then get
+  /// A chain hook: dev-flow-work's hook, the framework's own file, when it has one of the name, then the project's, whose
+  /// status is the hook's. dev-flow-work's refusal stops it. Only pre-push reads its input, which both then get
   static func chainHook(_ name: String, folder: String, flow: Bool) -> String {
     let input = name == "pre-push" ? " <<< \"$input\"" : ""
     let lines =
       [
         "#!/bin/bash", chainMarker,
-        "# \(name): \(flow ? "dev-flow's hook, then " : "")the project's own, \(folder)/\(name)",
+        "# \(name): \(flow ? "dev-flow-work's hook, then " : "")the project's own, \(folder)/\(name)",
         "root=\"$(git rev-parse --show-toplevel)\"",
       ] + (input.isEmpty ? [] : ["input=\"$(cat)\""])
       + (flow ? ["\"$root/.dev/framework/Scripts/hooks/\(name)\" \"$@\"\(input) || exit $?"] : [])
@@ -688,7 +649,7 @@ struct Setup {
     let path = "\(ctx.root)/\(Project.configFile)"
     guard FileManager.default.fileExists(atPath: path) else {
       return
-        "No \(Project.configFile) here: copy dev-flow's Templates/config.json there and fill it in, as its README's \"Using dev-flow in a project\" says. Nothing was changed"
+        "No \(Project.configFile) here: copy dev-flow-work's Templates/config.json there and fill it in, as its README's \"Using dev-flow-work in a project\" says. Nothing was changed"
     }
 
     let json: JSON
@@ -1216,12 +1177,12 @@ public enum InstallCommand {
       written.append("\(file) (the flow's entries)")
     }
     if written.isEmpty {
-      Log.success("The project is set up for dev-flow \(setup.version); nothing to change")
+      Log.success("The project is set up for dev-flow-work \(setup.version); nothing to change")
     } else {
       for path in written {
         Log.write("  \(path)")
       }
-      Log.success("Set up for dev-flow \(setup.version): \(written.count) changed")
+      Log.success("Set up for dev-flow-work \(setup.version): \(written.count) changed")
     }
   }
 
@@ -1234,7 +1195,7 @@ public enum InstallCommand {
     template, AGENTS.md block, the agents' hooks, and Claude's auto memory off. Running it again changes nothing.
 
     Environment:
-      DEV_FLOW_PATH=<folder>  Set it up on a folder of dev-flow's sources instead, to try a change before it's tagged
+      DEV_FLOW_PATH=<folder>  Set it up on a folder of dev-flow-work's sources instead, to try a change before it's tagged
     """
 
   /// The framework's files to set the project up on: the override, this checkout when it's the framework, or
@@ -1248,6 +1209,11 @@ public enum InstallCommand {
       throw Failure("No Scripts/Tool package pins the framework, and DEV_FLOW_PATH names no folder of it")
     }
 
+    // Before the resolve, so a pin that isn't exact stops install with none of the project's files written. A
+    // manifest that doesn't evaluate is the resolve's to report
+    if let problem = Framework.manifest(ctx).json.flatMap(Framework.pinProblem) {
+      throw Failure(problem)
+    }
     // Every time: a bump can run a binary another checkout built while this checkout's checkout is still the
     // version before
     Log.step("Resolving the pinned framework...")
@@ -1303,10 +1269,10 @@ public enum DoctorCommand {
     if let merges = mergeSettings(ctx) {
       Log.warning(merges)
     }
-    // dev-flow's own vault is optional: without it, a run's review logs dev-flow's findings in the project's backlog
+    // dev-flow-work's own vault is optional: without it, a run's review logs dev-flow-work's findings in the project's backlog
     if let vault = ctx.frameworkVault, ctx.directoryExists(vault) == false {
       Log.info(
-        "The dev-flow vault folder \(vault) doesn't exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in \(ctx.settingsFile)"
+        "The dev-flow-work vault folder \(vault) doesn't exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in \(ctx.settingsFile)"
       )
     } else if ctx.frameworkVault == nil {
       Log.info(ctx.frameworkVaultUnset)
@@ -1325,9 +1291,9 @@ public enum DoctorCommand {
     }
     if let latest = Framework.latestTag(of: framework, ctx) {
       let note = latest == setup.version ? "the latest" : "the latest tag is \(latest)"
-      Log.info("dev-flow \(setup.version), \(note)")
+      Log.info("dev-flow-work \(setup.version), \(note)")
     } else {
-      Log.info("dev-flow \(setup.version); the latest tag couldn't be read")
+      Log.info("dev-flow-work \(setup.version); the latest tag couldn't be read")
     }
     guard problems.isEmpty else {
       for problem in problems {
@@ -1341,7 +1307,7 @@ public enum DoctorCommand {
       throw Failure("\(problems.count) problem(s)\(install)")
     }
 
-    Log.success("The project is set up for dev-flow \(setup.version)")
+    Log.success("The project is set up for dev-flow-work \(setup.version)")
   }
 
   // MARK: Internal
@@ -1450,9 +1416,8 @@ public enum DoctorCommand {
   }
 
   /// How the project's GitHub repository merges otherwise than the flow, which squashes a PR into one commit of its
-  /// title and description and deletes its branch, and in the fork's own checkout merges a sync of upstream with a
-  /// merge commit (Docs/fork-options.md). Nil when it matches, in a private layer, whose repository is its team's,
-  /// or when gh can't read it, which the gh warning names
+  /// title and description and deletes its branch. Nil when it matches, in a private layer, whose repository is
+  /// its team's, or when gh can't read it, which the gh warning names
   static func mergeSettings(_ ctx: Context) -> String? {
     guard Setup.isPrivate(ctx) == false else {
       return nil
@@ -1464,10 +1429,8 @@ public enum DoctorCommand {
     }
 
     let flow = [
-      ctx.isFramework
-        ? ("allow_merge_commit", "true", "no merge commits for a sync of upstream")
-        : ("allow_merge_commit", "false", "merge commits"),
-      ("allow_rebase_merge", "false", "rebase merges"), ("allow_squash_merge", "true", "no squash merges"),
+      ("allow_merge_commit", "false", "merge commits"), ("allow_rebase_merge", "false", "rebase merges"),
+      ("allow_squash_merge", "true", "no squash merges"),
       ("squash_merge_commit_title", "PR_TITLE", "a squash commit's title other than the PR's"),
       ("squash_merge_commit_message", "PR_BODY", "a squash commit's message other than the PR's description"),
       ("delete_branch_on_merge", "true", "a merged PR's branch kept"),
@@ -1666,7 +1629,7 @@ public enum ConfigCommand {
 
       value = .string(vault)
     }
-    // dev-flow's own vault is this computer's, in its settings file outside any project
+    // dev-flow-work's own vault is this computer's, in its settings file outside any project
     if key == "frameworkVault" {
       guard let vault = ctx.frameworkVault else {
         throw Failure(ctx.frameworkVaultUnset)
@@ -1716,7 +1679,7 @@ public enum ConfigCommand {
     Keys besides the file's:
       checks                                          The checks S5 runs, one "name: command" per line
       vault                                           This clone's vault folder: DEV_FLOW_VAULT in the main checkout's .dev/.env
-      frameworkVault                                  dev-flow's vault folder on this computer: DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings
+      frameworkVault                                  dev-flow-work's vault folder on this computer: DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings
       scheme, configuration, testScheme, devBundleID  The build names the Apple commands use: the config's, or Xcode's defaults
       size.target, size.limit, sync, platforms, environmentPrefix, kitDependencies  The engine's default, when the file leaves one out
     """

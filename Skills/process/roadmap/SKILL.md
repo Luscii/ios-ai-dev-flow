@@ -32,7 +32,7 @@ Append to the `## Tasks` section, the source of truth; the `## Open` block is a 
 - Prefixes: the ones the backlog already uses, such as `Feature:`, `UI:`, `Maintenance:`, `Localization:` and `Release:`. Add one only when none fits.
 - Priority: 🔺 highest, ⏫ high, 🔼 medium, 🔽 low, ⏬ lowest, one or none.
 - 📅 only for items that must surface in the cross-area dashboards, and always on a release: plain features stay undated, ordered by priority.
-- Put each task in its release group, above the matching `Release: X.Y.Z` line, in that form, which `merged.sh` ticks when a dev-flow release's PR merges.
+- Put each task in its release group, above the matching `Release: X.Y.Z` line, in that form, which `merged.sh` ticks when a dev-flow-work release's PR merges.
 - Marking a task done: tick it and append `✅ YYYY-MM-DD`, since the Tasks plugin stamps only boxes ticked inside Obsidian. Never move done items to the archive: that's the developer's weekly review.
 
 ## Updating the roadmap
