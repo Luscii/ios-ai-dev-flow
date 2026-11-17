@@ -2,6 +2,11 @@
 
 The dated decisions behind the rules of `Docs/development-process.md`, newest first, kept apart so the rules read as rules. Only dev-flow's own checkout has them: `dev install` links the rules into a project, and not this file. A decision not yet released waits in its PR's file in `Changes/`, which `./Scripts/changes.sh release` gathers here. Those before 2026-11-03 were made in the app the flow grew in, and are told without its names, PRs, Kits or screens.
 
+- **2026-11-17**: The limit on booted simulators is removed, with its waits, its lock and `simulators.sh wait`: the developer found it problematic, and accepted that nothing caps booted simulators. `DEV_FLOW_CHECK` stays, as a marker of its own that a project's scripts may read.
+- **2026-11-17**: A task the developer drops is abandoned with `task.sh abandon`, on their words. It refuses a PR that's open and a branch on `origin` rather than remove them, and leaves the ticket ready rather than dropped, since only that attempt goes.
+- **2026-11-17**: `publish.sh` refuses only the PR template's own comments in a body, and reads no Markdown. The developer chose it over a partial reading of Markdown's code, which two reviews kept finding gaps in, and accepted that a comment the author writes reaches the squash commit's message.
+- **2026-11-17**: dev-flow-work goes its own way from dev-flow, cut at 5.0.1: it takes no more syncs, releases its own versions from 6.0.0, is pinned by exact tag alone, and is named dev-flow-work in its package and texts while its variables, settings folder and command keep their names. A pin by commit is refused in install, after the bootstrap's build, since the tool that knows the rule is what the bootstrap builds.
+
 - **2026-11-16**: after the 5.0.0 release wrote an empty bullet over a migration's nested steps, the developer decided that the release lists the nested bullets one level up ("Promote nested bullets (Recommended)"), over refusing such a file at the candidate, a stricter gate and one more rule.
 
 - **2026-11-16**: after a run of `suites.sh` by hand waited 75 minutes on a suite whose mis-quoted label ran a command that reads its input, the developer decided that `suites.sh` gives every suite an empty input and gets no time limit ("Labels + closed input (Recommended)"): no S5 check has a limit, so it would be a cap only the suites have.
