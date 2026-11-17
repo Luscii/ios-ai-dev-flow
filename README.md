@@ -109,7 +109,6 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.
 - Optionally, dev-flow-work's own vault folder, where a run's review logs dev-flow-work's findings from any project, once per computer in `~/.config/dev-flow/settings`: `DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow-work`, a whole path from `/` or `~/`. Without it, those findings go in the project's backlog. `dev config frameworkVault` prints it, and `dev doctor` notes when it's missing.
-- Optionally, how many booted simulators this Mac takes across every project's sessions, once per computer in the same file: `DEV_FLOW_SIMULATORS=4`, a whole number from 1 up. Without it, the limit is the Mac's memory in GB over 8, rounded down, and at least 1, so 4 on a 36 GB Mac. An app's `run.sh`, `test.sh` and `simulators.sh boot` wait for a free slot before they boot a simulator, and `simulators.sh boot --watch` for two, for the phone and its Watch, which a limit of 1 never gives. The wait shuts down a preview simulator no session has rendered changed code on for an hour, read from its newest process: `XCPreviewAgent`, or an app target's own (see "Parallel agents" in `Docs/development-process.md`).
 
 ## Tests
 

@@ -668,7 +668,7 @@ public enum PreToolUseCommand {
 
       case "simctl" where reads == false && words[(index + 1)...].contains("boot"):
         return
-          "A simulator boots through ./Scripts/run.sh, which installs the app, or ./Scripts/simulators.sh boot for a check with no app to run: both wait for a slot of the Mac's limit on booted simulators, which simctl boot goes around (validate-ui skill)."
+          "A simulator boots through ./Scripts/run.sh, which installs the app, or ./Scripts/simulators.sh boot for a check with no app to run: both boot this checkout's own simulator under its lock and wait until it finished booting, which simctl boot goes around (validate-ui skill)."
 
       case "tee" where reads == false:
         if let reason = recordDenial(records, files(after: index, in: words), folders: folders, home: home) {

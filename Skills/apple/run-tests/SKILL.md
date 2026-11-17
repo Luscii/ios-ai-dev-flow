@@ -19,7 +19,7 @@ When `.dev/skills/run-tests.md` exists, read it too: the project's own additions
 ./Scripts/test.sh --device [<UDID>]          # on a connected device, or that one
 ```
 
-`test.sh` runs the test scheme, `./Scripts/config.sh testScheme`, on the checkout's own test simulator, "<name> Tests", or "<name> <worktree folder> Tests" in a worktree, created on first use with the "<name>" simulator's device type and runtime, `<name>` being `./Scripts/config.sh name`; a Mac-only app's run on the Mac. A run takes that one simulator, waits for another run on it to end, and shuts it down when it booted it, but never shuts down "<name>", so the app and its data stay ready for screenshots. It boots in a free slot of the Mac's limit: handle the wait as AGENTS.md says.
+`test.sh` runs the test scheme, `./Scripts/config.sh testScheme`, on the checkout's own test simulator, "<name> Tests", or "<name> <worktree folder> Tests" in a worktree, created on first use with the "<name>" simulator's device type and runtime, `<name>` being `./Scripts/config.sh name`; a Mac-only app's run on the Mac. A run takes that one simulator, waits for another run on it to end, and shuts it down when it booted it, but never shuts down "<name>", so the app and its data stay ready for screenshots.
 
 `--kit` is for runs while iterating: it still builds every test target, and a change in one Kit can break another's tests, so run every test before every push.
 

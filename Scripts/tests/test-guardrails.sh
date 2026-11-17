@@ -94,7 +94,7 @@ check "sqlite3 on a simulator's store is denied" 2 "never from sqlite3 on its st
 check "and through a variable the call sets" 2 "never from sqlite3 on its store" \
   codex 'DB=$(xcrun simctl get_app_container booted com.example.app data) && sqlite3 "$DB/Library/default.store" .tables'
 check "a reader that names sqlite3 passes" 0 - claude "rg -n sqlite3 Skills; xcrun simctl list devices booted"
-check "simctl boot is denied, naming the scripts that boot within the Mac's limit" 2 \
+check "simctl boot is denied, naming the scripts that boot the checkout's simulator" 2 \
   "A simulator boots through ./Scripts/run.sh, which installs the app, or ./Scripts/simulators.sh boot" \
   claude "xcrun simctl boot 5C0F7E4A"
 check "a call's CRLF line endings are read as the shell runs them" 2 "Only the developer merges a PR" \

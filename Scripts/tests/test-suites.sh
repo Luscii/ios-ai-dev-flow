@@ -84,7 +84,7 @@ expect "Without a Scripts/Tool, no Swift tests run" test "$status" -eq 0 -a ! -e
 # reported in their order. The four largest each wait for all four to start, which only four at once pass, and the
 # smallest, first by name, refuses to start before them, though its result is read first. Its engine, which suites.sh
 # builds before them and stops without, is the suite's own build. It runs as the S5 check it is, whose DEV_FLOW_CHECK
-# no suite sees, since a stand-in's slot wait would take it for its own
+# no suite sees, since a stand-in's check would take it for its own
 mkdir -p "$REPO/Sources/DevFlow" "$REPO/Scripts/tests" && echo "// The tool" > "$REPO/Sources/DevFlow/Tool.swift"
 mv "$REPO/Scripts/dev" "$REPO/Scripts/dev.bootstrap"
 printf '#!/bin/bash\n[ "$1" = engine ] && echo "%s" && exit 0\nexec "$(dirname "$0")/dev.bootstrap" "$@"\n' "$DEV_FLOW_TOOL" \

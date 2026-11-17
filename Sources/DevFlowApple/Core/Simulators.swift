@@ -302,16 +302,16 @@ public enum Simulators {
   /// A simulator by its name and its UDID
   typealias Simulator = (name: String, udid: String)
 
-  /// Boots each simulator in a free slot of the Mac's limit, waiting for them, unless a listing shows it booted or
-  /// booting, opens the Simulator app when Xcode has one, and waits until simctl bootstatus says it finished
-  /// booting, and a margin more after a boot it made, outside the Mac's lock and under the simulator's own, which
-  /// another script on it waits for. Those it booted, by UDID. The simulator's helpers keep their output on the
-  /// terminal, or in /dev/null: none of them is read through a pipe, which a helper that outlives it would hold open
+  /// Boots each simulator, unless a listing shows it booted or booting, opens the Simulator app when Xcode has
+  /// one, and waits until simctl bootstatus says it finished booting, and a margin more after a boot it made, under
+  /// the simulator's own lock, which another script on it waits for. Those it booted, by UDID. The simulator's
+  /// helpers keep their output on the terminal, or in /dev/null: none of them is read through a pipe, which a
+  /// helper that outlives it would hold open
   static func boot(_ simulators: [Simulator], _ ctx: Context) throws -> [String] {
     // Taken in the order of their UDIDs, so two scripts booting the same pair never hold one each
     let locks = try simulators.map(\.udid).sorted().map { try Xcode.holdBootLock($0, ctx) }
     defer { locks.forEach { $0.release() } }
-    let booted = try SimulatorSlots.boot(udids: simulators.map(\.udid), ctx)
+    let booted = try boot(udids: simulators.map(\.udid), ctx)
     // Some Xcode installs ship without the Simulator app; the simulator still runs without its window. In the
     // background, so it never takes the focus from what the developer is doing
     if ctx.run(["open", "-g", "-a", "Simulator"], errorOutput: FileHandle.nullDevice) != 0 {
@@ -349,6 +349,30 @@ public enum Simulators {
   /// DEV_FLOW_SHUTDOWN_TIMEOUT gives for the suites
   static func shutdownLimit(_ ctx: Context, interrupted: Bool = false) -> TimeInterval {
     Double(ctx.environment["DEV_FLOW_SHUTDOWN_TIMEOUT"] ?? "") ?? (interrupted ? 20 : 120)
+  }
+
+  /// Boots each of those simulators that no listing shows booted or booting, and returns the ones it booted, by
+  /// UDID. `starting` runs before the first boot, from which a run owns the simulators it boots: a boot that fails
+  /// may leave one booting. With none to boot, it isn't called. The caller holds each simulator's boot lock, so no
+  /// other script boots one between the listing and the boot
+  @discardableResult
+  static func boot(udids: [String], _ ctx: Context, starting: () -> Void = {}) throws -> [String] {
+    let missing = try udids.filter { try isRunning(udid: $0, ctx) == false }
+    guard missing.isEmpty == false else {
+      return []
+    }
+
+    starting()
+    for udid in missing {
+      let boot = Shell.stream(
+        ["xcrun", "simctl", "boot", udid], environment: ctx.environment, errorOutput: FileHandle.nullDevice,
+        timeout: 120,
+      )
+      guard boot.status == 0, boot.timedOut == false else {
+        throw Failure("Couldn't boot the simulator \(udid)")
+      }
+    }
+    return missing
   }
 
   /// Whether the simulator with that UDID is booted or booting

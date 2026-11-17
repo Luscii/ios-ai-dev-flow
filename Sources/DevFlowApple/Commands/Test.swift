@@ -188,9 +188,7 @@ public enum TestCommand {
     checkout, and "<name> <worktree> Tests" in a worktree. It's created on first use with the device
     type and runtime of the simulator the other scripts default to. A run takes one simulator, with none
     of xcodebuild's clones, waits for another run on it to end, and shuts down the one it booted. It
-    boots it itself, once the Mac has a free slot of its limit on booted simulators, which it waits for,
-    up to 30 minutes, shutting down meanwhile a preview simulator no session has rendered changed code on
-    for an hour.
+    boots it itself, under the simulator's own boot lock, which another script booting it waits for.
 
     --ui runs the UI tests the same way, of the scheme project.uiTestScheme names, and runs a failed test
     once more: one that passes on its retry passes the run, which names it and notes it on the checkout's
@@ -392,7 +390,9 @@ public enum TestCommand {
   }
 
   /// Runs the tests, and leaves their simulator as the run found it. The run boots one that isn't booted itself,
-  /// in a free slot of the Mac's limit, waiting for one, so xcodebuild never boots one outside the Mac's lock. The
+  /// so xcodebuild never boots one, under the simulator's own boot lock, held for the listing and the boot alone:
+  /// run.sh and simulators.sh boot hold it for theirs, so two scripts given one simulator never both boot it, and
+  /// the one that finds it booted owns nothing. The lock comes after the run's test lock, which they never take. The
   /// simulator is the run's own from the moment that boot starts, and from then on it's shut down however the run
   /// ends: after xcodebuild, after a boot that fails, which may leave it booting, or from an interruption. One
   /// booted before the run stays, as does one the run only waited for. A device or the Mac, given as nil, just runs.
@@ -420,7 +420,11 @@ public enum TestCommand {
       }
       Interrupts.shared.pop(cleanup)
     }
-    try SimulatorSlots.boot(udids: [udid], ctx) { owned = true }
+    do {
+      let boot = try Xcode.holdBootLock(udid, ctx)
+      defer { boot.release() }
+      try Simulators.boot(udids: [udid], ctx) { owned = true }
+    }
     return tests()
   }
 }

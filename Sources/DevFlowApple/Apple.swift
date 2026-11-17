@@ -43,7 +43,7 @@ public enum Apple {
     Tool.Command(
       name: "simulators",
       summary:
-        "This checkout's iPhone, Watch and iPad simulators: phone, watch, ipad (--udid for simctl), boot in a free slot (--ipad, --watch), shutdown, delete, and wait for a free slot",
+        "This checkout's iPhone, Watch and iPad simulators: phone, watch, ipad (--udid for simctl), boot (--ipad, --watch), shutdown and delete",
       run: SimulatorsCommand.run,
     ),
     Tool.Command(

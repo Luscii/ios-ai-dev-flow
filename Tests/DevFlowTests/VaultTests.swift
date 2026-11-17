@@ -113,11 +113,11 @@ struct VaultTests {
 
   @Test func `the computer's settings give a name's last value, with the number of its line`() {
     let fixture = Fixture()
-    #expect(fixture.context.computerSetting("DEV_FLOW_SIMULATORS") == nil)
+    #expect(fixture.context.computerSetting("DEV_FLOW_SAMPLE") == nil)
     fixture.write(
-      "home/.config/dev-flow/settings", "DEV_FLOW_SIMULATORS=2\n# A comment\nOTHER=1\n DEV_FLOW_SIMULATORS = '6' \n",
+      "home/.config/dev-flow/settings", "DEV_FLOW_SAMPLE=2\n# A comment\nOTHER=1\n DEV_FLOW_SAMPLE = '6' \n",
     )
-    let setting = fixture.context.computerSetting("DEV_FLOW_SIMULATORS")
+    let setting = fixture.context.computerSetting("DEV_FLOW_SAMPLE")
     #expect(setting?.value == "6")
     #expect(setting?.line == 4)
     #expect(fixture.context.settingsFile == "\(fixture.root)/home/.config/dev-flow/settings")
