@@ -26,7 +26,7 @@ git -C <worktree> fetch origin
 git -C <worktree> merge-tree --write-tree origin/main HEAD > /dev/null || git -C <worktree> rebase origin/main
 ```
 
-Rebase only on a conflict, and before the candidate (S6): a rebase makes a new candidate, whose checks and review start over. `task.sh candidate` and `publish.sh` refuse a conflicting branch, naming its files.
+Run it once the work is committed (step 3), since `merge-tree` reads only commits, and before the candidate (S6). Rebase only on a conflict, and then before the candidate: a rebase makes a new candidate, whose checks and review start over. `task.sh candidate` and `publish.sh` refuse a conflicting branch, naming its files.
 
 ## 3. Commit and pass the checks (S4–S5)
 
@@ -34,7 +34,7 @@ Rebase only on a conflict, and before the candidate (S6): a rebase makes a new c
 - `flow.sh` runs the config's checks (`./Scripts/config.sh checks`) on the commit, and reruns only those that haven't passed on it. A check that changes the sources fails: commit what it regenerated or reformatted, and `flow.sh` takes the new commit back through S4. Don't edit the worktree while they run, as with `flow.sh` in the background: a check whose worktree changed while it ran fails too.
 - With the Apple commands, `build.sh` compiles the app and its extensions and `test.sh` only the test bundles. `test.sh --kit <Kit>` is for iterating only.
 - **Size**: over `size.target` is fine up to `size.limit` (`./Scripts/config.sh size.limit`). Never squeeze code to fit. Over the limit, split the work, or ask the developer to approve a count with room for the review's fixes, and on their yes run `./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>` in the worktree (AGENTS.md).
-- **A UI change**: validate it with the `validate-ui` skill, previews first and the simulator in a subagent, with its flags on (`./Scripts/run.sh --flag <name>`), in both flag states.
+- **A UI change**: validate it with the `validate-ui` skill, previews first and the simulator in a subagent, with its flags on (`./Scripts/run.sh --flag <name>`), and off where a gate hides its entry point.
 
 ## 4. Record the candidate (S6)
 
@@ -60,7 +60,7 @@ Then record the candidate:
 `flow.sh` hands the candidate to the reviewer and records its outcomes. Act on each finding as AGENTS.md's rules for the review's findings say: what you fix by its severity, and what you ask the developer first, [recording the wait](#waiting-on-the-developer).
 
 - Record each of their answers: `task.sh decide <id> <accept|reject|extend> --reason <the developer's words>`, or `task.sh decide extend --reason <the developer's words>` for a fix beyond the ticket that no finding's id names.
-- For a choice between behaviours of the product, the options are the remedies and accepting the risk. Put the one they chose in the fix's `--reason`, and in a file outside the worktree, with what was asked and chosen, that the recheck reads: `flow.sh --context <file>`.
+- For a choice between behaviours of the product, the options are the remedies, and accepting the risk for a Medium finding only. Put the one they chose in the fix's `--reason`, and in a file outside the worktree, with what was asked and chosen, that the recheck reads: `flow.sh --context <file>`.
 
 To fix, run `./Scripts/task.sh back S4 --reason <why>`, with `--fix <id>` for a Low one you fix too, commit, and complete S4. The fix returns through the checks and a new candidate, with new captures when it changes what a screen shows. A fix that changes the design goes back to S2 instead (S1 for a routine task), as `flow.sh` names. The recheck is targeted when the fix touches only the files the findings name, and full otherwise: say otherwise with `flow.sh --coverage <targeted|full> --reason <why>`, on any run before the recheck, which the task keeps for it.
 
@@ -88,10 +88,10 @@ Every later push goes through `publish.sh` too: it updates the same PR, and keep
 
 Report the PR's URL, the captures' Artifact or page, what was verified, and what the review found and what you fixed. Push a notification when you have a push tool (Claude's `PushNotification`), one line that leads with what to act on: "PR #<number> ready for review: local review clean after 1 fix". Then stop.
 
-- A change the developer asks for, exactly as asked: `task.sh back S4 --by developer --reason <the developer's words>`, then steps 3, 4 and 7. Its candidate passes S7 without the reviewer, since the developer reviews it again. A change that goes further, such as a fix of what a PR review they asked for found: `task.sh back S4 --reason <why>`, then steps 3 to 5 and 7, with a `targeted` recheck. Either return marks the PR a draft, which GitHub doesn't merge, until `publish.sh` marks it ready with the next candidate, and is refused when GitHub doesn't take the draft: tell the developer what the refusal says. `publish.sh` marks ready every PR it updates.
+- A change the developer asks for, exactly as asked: `task.sh back S4 --by developer --reason <the developer's words>`, then steps 3, 4 and 7. Its candidate passes S7 without the reviewer, since the developer reviews it again. A change that goes further, such as a fix of what a PR review they asked for found: `task.sh back S4 --reason <why>`, then steps 3 to 5 and 7, with a `targeted` recheck: `flow.sh --coverage targeted --reason <why>`, on any run before it. Either return marks the PR a draft, which GitHub doesn't merge, and is refused when GitHub doesn't take the draft: tell the developer what the refusal says. `publish.sh` marks it ready with the next candidate, as it does every PR it updates, unless the config sets `pr.draft`, when only the developer marks a PR ready.
 - Never merge, approve, or enable auto-merge, and leave the ticket open. Don't start the feature's next slice until this PR merges: an independent ticket in another worktree is fine.
 - When the developer says the PR merged, review the run (`run-review` skill), then run `./Scripts/merged.sh` in the worktree, after closing its workspace in Xcode (`XcodeCloseWorkspace`) in a project with the Apple commands. End your reply by asking the developer to run `/compact`.
 
 ## Waiting on the developer
 
-`flow.sh` records the wait at its own stops for the developer, and the command that records their answer ends it. Any other question in the chat: `./Scripts/task.sh wait start --reason <what's asked>` right before asking, and `./Scripts/task.sh wait end` once they answer. `wait start` runs no idle step, so shut the checkout's simulators down yourself once a check is done.
+`flow.sh` records the wait at its own stops for the developer, and the command that records their answer ends it. Any other question in the chat: `./Scripts/task.sh wait start --reason <what's asked>` right before asking, and `./Scripts/task.sh wait end` once they answer. `wait start` runs no idle step, so the checkout's simulators stay booted while you wait.

@@ -220,6 +220,17 @@ expect "The block gives the config's size target and limit" '[ "$status" -eq 0 ]
   && grep -qF "estimated at 150–250 counted lines" "$PROJECT/AGENTS.md" && grep -qF "to 400, the hard limit. Over 250" "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 git -C "$PROJECT" checkout --quiet .
+# The block follows the options its rules depend on: who marks a returned PR ready, and where a PR review's findings go
+jq '.pr = {draft: true, noTrace: true}' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+  && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev install)"
+status=$?
+expect "With pr.draft and pr.noTrace, the block says only the developer marks a PR ready, and a PR review's findings go in the chat" \
+  '[ "$status" -eq 0 ] && grep -qF "Only the developer marks it ready: with the config'"'"'s \`pr.draft\`, \`publish.sh\` marks none ready." "$PROJECT/AGENTS.md" \
+  && grep -qF "change and push nothing, and give the developer your findings in the chat, since the config'"'"'s \`pr.noTrace\` keeps them off the PR." "$PROJECT/AGENTS.md" \
+  && ! grep -qF "marks it ready with the next candidate" "$PROJECT/AGENTS.md" && ! grep -qF "COMMENT" "$PROJECT/AGENTS.md" \
+  && ! grep -q "{{" "$PROJECT/AGENTS.md"'
+git -C "$PROJECT" checkout --quiet .
 
 # The doctor on the set-up project: nothing wrong, the override reported, and the later tag named
 output="$(dev doctor)"
@@ -259,6 +270,27 @@ status=$?
 unset_line="No dev-flow-work vault is set for this computer, so a run's review logs dev-flow-work's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow-work's notes, from / or ~/> in $HOME/.config/dev-flow/settings"
 expect "doctor notes it's unset, and passes" '[ "$status" -eq 0 ] && grep -qF "$unset_line" <<< "$output"'
 mv "$TMP/settings.kept" "$HOME/.config/dev-flow/settings"
+# The clone's .dev/.env line wins over the computer's, so doctor names that file
+cp "$PROJECT/.dev/.env" "$TMP/env.kept"
+echo "DEV_FLOW_FRAMEWORK_VAULT=~/Notes/clone" >> "$PROJECT/.dev/.env"
+output="$(dev doctor)"
+status=$?
+expect "doctor names the clone's .dev/.env for a dev-flow-work vault its line gives" '[ "$status" -eq 0 ] \
+  && grep -qF "The dev-flow-work vault folder $HOME/Notes/clone doesn'"'"'t exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in $PROJECT/.dev/.env" <<< "$output"'
+mv "$TMP/env.kept" "$PROJECT/.dev/.env"
+# With pr.report "local", a PR template heading publish keeps for its own section fails every publish, so doctor fails it
+jq '.pr.report = "local"' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+printf '\n## Screenshots\n' >> "$PROJECT/.github/pull_request_template.md"
+output="$(dev doctor)"
+status=$?
+expect "doctor fails a PR template with a heading pr.report \"local\" keeps for publish, naming it" '[ "$status" -eq 1 ] \
+  && grep -qF "The PR template has the heading ## Screenshots, which pr.report \"local\" keeps for publish.sh'"'"'s own section, so every publish fails: rename it" <<< "$output" \
+  && ! grep -qF "heading ## Follow-ups" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .dev/config.json
+output="$(dev doctor)"
+status=$?
+expect "and names no heading without the option" '! grep -qF "The PR template has the heading" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .
 
 # The hooks install wrote run: the set-up project's pre-commit refuses a commit on main
 output="$(git -C "$PROJECT" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m "On main" 2>&1)"
@@ -922,6 +954,13 @@ rm "$HOME/.config/dev-flow/settings"
 output="$(dev config frameworkVault)"
 status=$?
 expect "config exits 1 without it, naming the line and the file" '[ "$status" -eq 1 ] && grep -qF "$unset_line" <<< "$output"'
+cp "$PROJECT/.dev/.env" "$TMP/env.kept"
+echo "DEV_FLOW_FRAMEWORK_VAULT=" >> "$PROJECT/.dev/.env"
+output="$(dev config frameworkVault)"
+status=$?
+expect "and with the clone's empty line, names that file" '[ "$status" -eq 1 ] \
+  && grep -qF "DEV_FLOW_FRAMEWORK_VAULT in $PROJECT/.dev/.env names no folder, and wins over $HOME/.config/dev-flow/settings" <<< "$output"'
+mv "$TMP/env.kept" "$PROJECT/.dev/.env"
 mv "$TMP/settings.kept" "$HOME/.config/dev-flow/settings"
 # The size rules and the sync list a config leaves out print as the engine reads them, as the skills call them
 jq 'del(.size, .sync)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
@@ -1134,6 +1173,7 @@ TEAM="$TMP/team"
 git init --quiet -b main "$TEAM"
 mkdir -p "$TEAM/Scripts/Tool" "$TEAM/.github" "$TEAM/hooks" "$TEAM/.dev" "$TEAM/.agents/skills/opening-pr"
 printf '#!/bin/bash\necho "The team builds"\n' > "$TEAM/Scripts/build.sh"
+printf '#!/bin/bash\necho 0\n' > "$TEAM/Scripts/pr-size.sh"
 printf '#!/bin/bash\n[ $# -eq 0 ] || { echo "unknown option $1" >&2; exit 1; }\n' > "$TEAM/Scripts/generate.sh"
 echo "## Description" > "$TEAM/.github/PULL_REQUEST_TEMPLATE.md"
 printf '# Team\n\n@AGENTS.local.md\n' > "$TEAM/AGENTS.md"
@@ -1142,7 +1182,7 @@ printf '.agents/\n.claude/\nAGENTS.local.md\n' > "$TEAM/.gitignore"
 for hook in pre-commit post-checkout post-merge; do
   printf '#!/bin/bash\necho "%s" >> "%s/team-hooks.log"\n[ ! -e "%s/fail-%s" ]\n' "$hook" "$TMP" "$TMP" "$hook" > "$TEAM/hooks/$hook"
 done
-chmod +x "$TEAM/Scripts/build.sh" "$TEAM/Scripts/generate.sh" "$TEAM/hooks/"*
+chmod +x "$TEAM/Scripts/build.sh" "$TEAM/Scripts/pr-size.sh" "$TEAM/Scripts/generate.sh" "$TEAM/hooks/"*
 team_git() {
   git -C "$TEAM" -c user.name=Test -c user.email=test@example.com "$@" 2>&1
 }
@@ -1294,7 +1334,9 @@ expect "install on a private layer changes no tracked file and leaves git status
 expect "The flow's rules go in AGENTS.local.md, and name a left shim's command by the bootstrap" \
   '[ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$TEAM/AGENTS.local.md")" = 1 ] && ! grep -q "dev-flow" "$TEAM/AGENTS.md" \
   && grep -q "^\./Scripts/dev build " "$TEAM/AGENTS.local.md" && grep -q "^\./Scripts/task\.sh " "$TEAM/AGENTS.local.md" \
-  && ! grep -q "^\./Scripts/build\.sh" "$TEAM/AGENTS.local.md"'
+  && ! grep -q "^\./Scripts/build\.sh" "$TEAM/AGENTS.local.md" \
+  && grep -qF -- "-- PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/dev pr-size --up-to <count>\` in the worktree." "$TEAM/AGENTS.local.md" \
+  && ! grep -qF "./Scripts/pr-size.sh" "$TEAM/AGENTS.local.md"'
 excluded() {
   for path in "$@"; do
     grep -qxF "$path" "$TEAM/.git/info/exclude" || return 1
