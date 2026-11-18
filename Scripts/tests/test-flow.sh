@@ -1529,8 +1529,9 @@ START=(start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/t
 reset
 output="$(hookless=1 flow_from claude "${START[@]}")"
 status=$?
-expect "A start no agents' hook saw is the developer's, and saves nothing" test "$status" -eq 2 \
+expect "A start no agents' hook saw is the developer's, names its absolute path, and saves nothing" test "$status" -eq 2 \
   -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" -a -n "$(grep -F "No agents' hook saw this start" <<< "$output")" \
+  -a -n "$(grep -E "by its script's absolute path, /.+/Scripts/flow\.sh start …" <<< "$output")" \
   -a -n "$(grep -F -- "--no-hook --reason <what the developer said>" <<< "$output")"
 hook_sees "$REPO" ./Scripts/flow.sh start --model claude-opus-5-5 --effort low --no-ticket --context "$TMP/ticket.md"
 output="$(hookless=1 flow_from claude "${START[@]}")"

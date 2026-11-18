@@ -125,10 +125,10 @@ With `"local"`, the PR's body carries no local review report, and neither of its
 
 The agents' hook, for both families, also denies:
 
-- `gh pr ready`, `gh pr comment`, `gh pr review` in any form, and `gh issue comment`.
-- Any `gh api` call but a plain read: one with a method, a field or an input option, and every GraphQL call, reads included.
+- `gh pr comment`, `gh pr review` in any form, `gh issue comment`, `gh issue create`, and a comment that `gh issue close`, `gh issue reopen` or `gh pr reopen` leaves, `-c` or `--comment` in any spelling. Every project's hook denies `gh pr ready` and `gh pr close`, the flow's and the developer's.
+- Any `gh api` write, read as gh reads its options: one with a method other than `GET`, or with a field or an input and no method, and every GraphQL call, reads included.
 
-An agent reads a PR with `gh pr view` and plain `gh api` GETs. The option is the main checkout's: a worktree whose own config leaves it out or turns it off doesn't loosen it. A step `approved.sh` runs on the developer's yes, such as a change of the repository's settings, is theirs rather than an agent's trace: the hook reads an `approved.sh` call only up to the script, and `approved.sh` runs no comment, review or ready mark. The flow's own marks aren't an agent's either: a return marks the PR a draft, and `publish.sh` marks it ready on an update unless `pr.draft` is set.
+An agent reads a PR with `gh pr view` and `gh api` GETs, with fields as their query too. The option is the main checkout's: a worktree whose own config leaves it out or turns it off doesn't loosen it. A step `approved.sh` runs on the developer's yes, such as a change of the repository's settings, is theirs rather than an agent's trace: the hook reads an `approved.sh` call only up to the script, and `approved.sh` runs no comment, review or ready mark. The flow's own marks aren't an agent's either: a return marks the PR a draft, and `publish.sh` marks it ready on an update unless `pr.draft` is set.
 
 ## Running as a private layer
 

@@ -645,7 +645,7 @@ public struct Task {
     // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
     if hooked == false, noHook.isEmpty {
       gates.problems.append(
-        "No agents' hook saw this start. Run it again by its script's path, \(kind == "release" ? "./Scripts/task.sh start --release" : "./Scripts/flow.sh start") …, with its options as plain words, not from a script or bash -c. If that's refused too, ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks takes --no-hook --reason <what the developer said>"
+        "No agents' hook saw this start. Run it again by its script's absolute path, \(ctx.root)/Scripts/\(kind == "release" ? "task.sh start --release" : "flow.sh start") …, with its options as plain words, not from a script or bash -c. If that's refused too, ask the developer: Codex runs the hook once they trust it with /hooks, and a CLI without hooks takes --no-hook --reason <what the developer said>"
       )
       gates.developer = true
     }

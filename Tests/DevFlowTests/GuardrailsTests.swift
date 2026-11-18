@@ -6,7 +6,8 @@ import Testing
 /// What the agents' hook denies, read from what a command runs rather than what it says. The hook itself, given
 /// each family's input, runs in Scripts/tests/test-guardrails.sh.
 struct GuardrailsTests {
-  /// What a project's pr.noTrace also denies: marking ready, commenting, reviewing, and gh api but a plain read
+  /// What a project's pr.noTrace also denies: commenting, in any command, reviewing, opening an issue, and a gh api
+  /// write
   static let traces = [
     "gh pr comment 13 --body ok",
     "gh pr comment 13 -F notes.md",
@@ -18,6 +19,13 @@ struct GuardrailsTests {
     "gh api --method PATCH repos/owner/repo/pulls/13",
     "gh api repos/owner/repo/pulls/13/comments --input comment.json",
     "gh api graphql -f query='query { viewer { login } }'",
+    "gh issue create --title x --body ok",
+    "gh issue new -t x -F body.md",
+    "gh issue close 13 --comment Done",
+    "gh issue close 13 -c Done",
+    "gh issue close 13 -r completed --comment=Done",
+    "gh issue reopen 13 -cAgain",
+    "gh pr reopen 13 --comment Again",
   ]
 
   @Test(arguments: traces)
@@ -34,6 +42,9 @@ struct GuardrailsTests {
     "gh api repos/owner/repo/pulls/13/comments",
     "gh api repos/owner/repo/pulls/13/reviews --jq '.[].state'",
     "gh issue view 13",
+    "gh issue close 13 -r completed",
+    "gh issue close 13 -rc",
+    "gh api -X GET repos/owner/repo/pulls -f state=open",
   ])
   func `with no-trace, reading a PR still passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command, noTrace: true) == nil)
@@ -48,9 +59,11 @@ struct GuardrailsTests {
     ("gh -R owner/repo pr ready 13 --undo", "Only the flow and the developer mark a PR ready or a draft"),
     ("cd /tmp && gh pr ready 13", "Only the flow and the developer mark a PR ready or a draft"),
     ("gh pr update-branch 13 --rebase", "gh pr update-branch moves the PR's branch past the candidate"),
-    ("gh pr close 13 --delete-branch", "A PR's branch is the developer's to remove"),
-    ("gh pr close 13 --delete-branch=true", "A PR's branch is the developer's to remove"),
-    ("gh pr close 13 -dc Superseded", "A PR's branch is the developer's to remove"),
+    ("gh pr close 13", "Closing a PR is the developer's"),
+    ("gh pr close 13 -c Superseded", "Closing a PR is the developer's"),
+    ("gh pr close 13 --delete-branch", "Closing a PR is the developer's"),
+    ("gh pr close 13 --delete-branch=false", "Closing a PR is the developer's"),
+    ("gh pr close 13 -dc Superseded", "Closing a PR is the developer's"),
     ("gh pr review 13 --request-changes -b 'Fix F1'", "A review of a PR posts its findings as one review"),
     ("gh pr review 13 -rb 'Fix F1'", "A review of a PR posts its findings as one review"),
     ("gh api -X PUT repos/o/r/pulls/13/update-branch", "Through gh api too"),
@@ -296,6 +309,25 @@ struct GuardrailsTests {
     "gh api -X PATCH repos/o/r -F private=false -H --method=GET",
     "gh api repos/o/r -F private=false --unknown --method=GET",
     "gh -R o/r repo edit --enable-merge-commit=false",
+    // The repository itself: its deletion, its archiving and its name
+    "gh repo delete o/r --yes",
+    "gh repo archive -y",
+    "gh repo unarchive o/r",
+    "gh -R o/r repo rename new-name",
+    // A push by its plumbing, or through an alias set for the command or by git config
+    "git send-pack origin HEAD:refs/heads/main",
+    "git -c alias.p=push p origin main",
+    "git -c Alias.P='!git push' p",
+    "git --config-env alias.p=ALIAS p",
+    "git config alias.p push",
+    "git config --global alias.p '!git push origin HEAD'",
+    // A boot that bootstatus makes
+    "xcrun simctl bootstatus 5C0F7E4A -b",
+    "xcrun simctl bootstatus X -bc",
+    // A ref's or a file's write whose path ends as a comment's or a reply's does
+    "gh api -X DELETE repos/o/r/git/refs/heads/feat/comments",
+    "gh api -X PUT repos/o/r/contents/docs/replies -f message=x -f content=eA==",
+    "gh api repos/o/r/git/refs/heads/fix/comments/12 -X PATCH -f sha=abc",
     // approved.sh's call is read up to its program: what leads to it, and the commands around it
     "PR_SIZE_OVERRIDE=x ./Scripts/approved.sh --reason yes -- gh repo edit --x",
     "./Scripts/approved.sh --reason yes -- gh repo edit --x && git push origin HEAD",
@@ -390,7 +422,7 @@ struct GuardrailsTests {
     // A reader's argument that names sqlite3 or simctl, and a simctl command that boots nothing
     "rg -n sqlite3 Skills; xcrun simctl list devices booted",
     "grep -rn sqlite3 ~/Library/Developer/CoreSimulator/Devices/X/data",
-    "xcrun simctl bootstatus 5C0F7E4A -b",
+    "xcrun simctl bootstatus 5C0F7E4A",
     "xcrun simctl io booted screenshot boot.png",
     "grep -c simctl boot.log",
     "rg -n \"simctl boot\" Docs",
@@ -411,12 +443,17 @@ struct GuardrailsTests {
     "gh api repos/o/r/pulls --jq '.[].number'",
     "gh api 'repos/o/r/pulls?state=open' --jq '.[].number'",
     "gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { isResolved } } }'",
-    // A PR closed with its branch kept, and a review whose body is a word
-    "gh pr close 13",
-    "gh pr close 13 -c Superseded",
-    "gh pr close 13 -cd",
-    "gh pr close 13 --delete-branch=false",
+    // A review whose body is a word
     "gh pr review 13 -br",
+    // A read of an alias, a read of the repository, and the comment endpoints, an edit and a commit's included
+    "git config --get alias.co",
+    "git config --get-regexp alias",
+    "gh repo view o/r --json name",
+    "gh repo clone o/r /tmp/r",
+    "gh api -X PATCH repos/o/r/issues/comments/5 -f body='Merged in #12'",
+    "gh api -X PATCH repos/o/r/pulls/comments/5 -f body='Merged in #12'",
+    "gh api repos/o/r/commits/abc123/comments -f body='Merged in #12'",
+    "gh api -X DELETE repos/o/r/comments/5",
     "gh pr review 13 --comment --request-changes=false -b ok",
     // A review's body in every spelling of a field option, a read of refs and releases, and a release read
     "gh api repos/o/r/pulls/13/reviews -f event=COMMENT -fbody='Please approve after CI passes'",
@@ -498,7 +535,7 @@ struct GuardrailsTests {
     )
     #expect(
       PreToolUseCommand.denial(of: "gh api -X PATCH repos/o/r -F allow_merge_commit=false")?.hasPrefix(
-        "The repository's settings are the developer's to decide"
+        "The repository and its settings are the developer's to decide"
       ) == true
     )
     #expect(
@@ -530,6 +567,14 @@ struct GuardrailsTests {
       PreToolUseCommand.denial(of: "sqlite3 default.store .tables", cwd: "/h/Library/Developer/CoreSimulator/D/data")?
         .contains("datasets") == true
     )
+    #expect(
+      PreToolUseCommand.denial(of: "gh pr close 13")?.hasPrefix(
+        "Closing a PR is the developer's, on GitHub, and so is removing its branch: ask them."
+      ) == true
+    )
+    #expect(PreToolUseCommand.denial(of: "gh repo delete o/r")?.contains("deleting it is theirs, on GitHub") == true)
+    #expect(PreToolUseCommand.denial(of: "git send-pack o main")?.hasPrefix("An agent runs no git push") == true)
+    #expect(PreToolUseCommand.denial(of: "git -c alias.p=push p")?.hasPrefix("A git alias runs a command") == true)
     let boot = PreToolUseCommand.denial(of: "xcrun simctl boot X")
     #expect(boot?.contains("./Scripts/run.sh") == true && boot?.contains("./Scripts/simulators.sh boot") == true)
     #expect(PreToolUseCommand.denial(of: "gh pr edit 1 -t T")?.contains("./Scripts/publish.sh --title") == true)
@@ -551,6 +596,14 @@ struct GuardrailsTests {
       PreToolUseCommand.denial(of: "bash -c 'gh pr view 1'")
         == "The hook doesn't read a program for bash, from -c or its stdin, and this command names gh, so it can't tell whether the command makes a move only the developer or publish.sh makes. Write it without a program for bash, from -c or its stdin, or run gh in a call of its own."
     )
+    // The scripts whose calls record the developer's words are guarded beside grammar the hook doesn't read
+    for (command, script) in [
+      ("bash -c './Scripts/task.sh decide F1 accept --reason \"Accept it\"'", "task.sh"),
+      ("sh -c 'Scripts/approved.sh --reason yes -- ./Scripts/dev deploy --release 1.0.0'", "approved.sh"),
+      ("eval './Scripts/dev task abandon --reason x'", "dev"),
+    ] {
+      #expect(PreToolUseCommand.denial(of: command)?.contains("this command names \(script),") == true, "\(command)")
+    }
     #expect(
       PreToolUseCommand.denial(of: "env -SPR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh")?.contains("names PR_SIZE_OVERRIDE")
         == true
@@ -627,6 +680,11 @@ struct GuardrailsTests {
     ("CDPATH= cd .dev/tasks && echo '{}' > fix-x.json", "/r"),
     ("cp x .dev/task?/y", "/r"),
     ("cat f.json | tee .dev/{tasks/x.json,notes.txt}", "/r"),
+    // A .dev folder copied or moved whole, into a checkout or as its .dev
+    ("cp -R /backup/.dev /r/", "/"),
+    ("cp -R /backup/.dev .", "/r"),
+    ("cp -a ../other/.dev/ .dev", "/r"),
+    ("mv /tmp/old/.dev /r/.dev", "/"),
   ])
   func `a write into a task's records is denied`(command: String, cwd: String) {
     #expect(PreToolUseCommand.denial(of: command, cwd: cwd, home: "/h")?.contains("change only through") == true)
@@ -845,6 +903,22 @@ struct GuardrailsTests {
     }
   }
 
+  @Test func `a .dev folder copied or moved into an existing checkout, whole or by its contents, writes its records`() {
+    let fixture = Fixture()
+    for command in [
+      "cp -R /backup/.dev/. .dev", "cp -R /backup/.dev/./ \(fixture.root)/.dev/", "cp -R /backup/.dev .",
+      "cp -a /backup/.dev/ \(fixture.root)/", "mv /tmp/old/.dev \(fixture.root)",
+    ] {
+      #expect(
+        PreToolUseCommand.denial(of: command, cwd: fixture.root, home: "/h")?.hasPrefix(
+          "A task's records in .dev/tasks/"
+        )
+          == true, "\(command)",
+      )
+    }
+    #expect(PreToolUseCommand.denial(of: "cp -R /backup/.dev/. /tmp", cwd: fixture.root, home: "/h") == nil)
+  }
+
   @Test func `a brace's comma lists expand as the shell's, nested ones included`() {
     #expect(PreToolUseCommand.braces(".dev/tasks{,.bak}") == [".dev/tasks", ".dev/tasks.bak"])
     #expect(PreToolUseCommand.braces(".dev/{tasks,review}") == [".dev/tasks", ".dev/review"])
@@ -908,6 +982,12 @@ struct GuardrailsTests {
         == ["/y/.worktrees/a flow start --ticket /v/a b.md"]
     )
     #expect(starts("./Scripts/flow.sh; ./Scripts/task.sh status; ./Scripts/flow.sh --model m").isEmpty)
+    // dev's flow and task start as their scripts do
+    #expect(starts("./Scripts/dev flow start --model m") == ["/w flow start --model m"])
+    #expect(
+      starts("/x/Scripts/dev task --release 2.0.0 start --model m") == ["/x task start --release 2.0.0 --model m"]
+    )
+    #expect(starts("./Scripts/dev flow status; ./Scripts/dev start; ./Scripts/dev").isEmpty)
     // A substitution is a subshell: a cd there moves its own starts, and none outside it, while it begins where the
     // command around it is when it runs
     #expect(
@@ -944,6 +1024,8 @@ struct GuardrailsTests {
     "nohup \"$W/Scripts/task.sh\" start",
     // A cd inside the substitution that runs the start
     "echo \"$(cd \"$W\" && ./Scripts/flow.sh start --model m)\"",
+    // Behind a wrapper the hook doesn't read past
+    "arch -arm64 \"$W/Scripts/flow.sh\" start --model m",
   ])
   func `a start whose worktree a variable holds is denied with the fix`(command: String) throws {
     let reason = try #require(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h"))
@@ -967,6 +1049,30 @@ struct GuardrailsTests {
   ])
   func `a start by its script's path passes, whatever its options hold`(command: String) {
     #expect(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h") == nil)
+  }
+
+  /// Codex's input gives its session's folder, not the folder its shell call runs in, so a start by a relative path may
+  /// be stamped in another worktree: the hook denies it, naming the absolute path, as for a start a variable holds
+  @Test func `a Codex start by a relative path is denied, naming the absolute path, and by an absolute one passes`()
+    throws
+  {
+    for command in [
+      "./Scripts/flow.sh start --model m", "Scripts/task.sh start", "cd .worktrees/a && ./Scripts/flow.sh start",
+      "./Scripts/dev flow start",
+      // Behind a wrapper the hook doesn't read past, which runs it all the same
+      "arch -arm64 ./Scripts/dev flow start --model m", "stdbuf -oL Scripts/task.sh start",
+    ] {
+      let reason = try #require(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h", elsewhere: true))
+      #expect(reason.contains("its absolute path in Codex, <worktree>/Scripts/flow.sh start …"), "\(command)")
+    }
+    for command in [
+      "/w/.worktrees/a/Scripts/flow.sh start --model m", "cd /w/.worktrees/a && ./Scripts/flow.sh start",
+      "~/a/Scripts/task.sh start", "./Scripts/flow.sh status",
+    ] {
+      #expect(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h", elsewhere: true) == nil, "\(command)")
+    }
+    // Claude Code's input gives the call's folder
+    #expect(PreToolUseCommand.denial(of: "./Scripts/flow.sh start --model m", cwd: "/w", home: "/h") == nil)
   }
 
   @Test func `the start takes the hook's stamp, which counts only for its own call from its own session`() {
