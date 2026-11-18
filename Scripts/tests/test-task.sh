@@ -195,6 +195,14 @@ hook_sees() {
 task() {
   local root="$REPO"
   [[ " $* " != *" --release "* ]] || root="$MAIN"
+  # A switch, as the start, from a session of the new model's family
+  if [ "${1:-}" = "switch" ] && [[ " $* " == *" --model gpt-"* ]]; then
+    env -u CLAUDECODE CODEX_THREAD_ID=thread-test "$root/Scripts/task.sh" "$@" 2>&1
+    return
+  elif [ "${1:-}" = "switch" ]; then
+    env -u CODEX_THREAD_ID CLAUDECODE=1 "$root/Scripts/task.sh" "$@" 2>&1
+    return
+  fi
   if [ "${1:-}" != "start" ]; then
     "$root/Scripts/task.sh" "$@" 2>&1
     return
@@ -561,6 +569,23 @@ expect "Going back with no later results is refused" test "$status" -eq 1
 output="$(task switch --model gpt-6.1-sol --effort high)"
 status=$?
 expect "A switch needs the reason the developer gave" test "$status" -eq 1 -a "$(state '.session.model')" = "claude-opus-5-5"
+# A switch takes the start's gates before it saves anything: a model of another family than the shell's, and a
+# reviewer this computer has no working review command for
+before="$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
+output="$(env -u CODEX_THREAD_ID CLAUDECODE=1 "$REPO/Scripts/task.sh" switch --model gpt-6.1-sol --effort high \
+  --reason "The developer asked for GPT" 2>&1)"
+status=$?
+expect "A switch to a model of another family than the shell's is refused, changing nothing" test "$status" -eq 1 \
+  -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" -a -n "$(grep -F "Nothing was switched:" <<< "$output")" \
+  -a -n "$(grep -F "CLAUDECODE is set, so the claude family's CLI runs this session, but gpt-6.1-sol is a gpt model: give the session's own model" <<< "$output")"
+cp "$MAIN/.dev/.env" "$TMP/env.saved"
+echo "DEV_FLOW_REVIEW_CLAUDE=no-such-reviewer" >> "$MAIN/.dev/.env"
+output="$(task switch --model gpt-6.1-sol --effort high --reason "The developer asked for GPT")"
+status=$?
+cp "$TMP/env.saved" "$MAIN/.dev/.env"
+expect "A switch to a reviewer this computer can't run is refused, changing nothing" test "$status" -eq 1 \
+  -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" \
+  -a -n "$(grep -F "no-such-reviewer isn't installed or can't run here, so no claude-opus-5-5 review can run at S3 or S7" <<< "$output")"
 output="$(task switch --model gpt-6.1-sol --effort high --reason "The developer asked for GPT")"
 status=$?
 expect "A switch is recorded, and the reviewer comes from the other family" test "$status" -eq 0 \
@@ -661,6 +686,13 @@ rm -r "$REPO/SyncKit" "$REPO/ModelKit" "$REPO/Project.swift"
 output="$(task stage S2 completed)"
 status=$?
 expect "S2 needs a recorded design" test "$status" -eq 1 -a -n "$(grep -F "No design is recorded" <<< "$output")"
+printf '# Design\nOne engine.\n' > "$REPO/design.md"
+output="$(task design "$REPO/design.md")"
+status=$?
+rm "$REPO/design.md"
+expect "A design in the worktree that git neither tracks nor ignores is refused, as --context is" test "$status" -eq 1 \
+  -a "$(state '.designs | length')" = "0" \
+  -a -n "$(grep -F "/worktree/design.md is in the worktree, which git neither tracks nor ignores, so it would go into the PR" <<< "$output")"
 printf '# Design\nOne engine.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
 printf '# Design\nTwo engines.\n' > "$TMP/design.md"
@@ -1274,8 +1306,42 @@ status=$?
 expect "A changelog file the release couldn't read is refused, naming it" \
   test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
   -a -n "$(grep -F "Changes/chore-race-screen.md names no kind on its first line" <<< "$output")"
+# Every file says what a project does on the version that ships it, and a major one, which a project migrates, more
+# than none
 reset
 entry 'Kind: minor\n\n- The race screen shows the splits\n'
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A changelog file with no Migration bullet is refused, naming it" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "Changes/chore-race-screen.md has no - Migration: bullet" <<< "$output")"
+reset
+entry 'Kind: major\n\n- The race screen drops its splits key\n- Migration: None.\n'
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A major one whose Migration bullet says none is refused" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "Changes/chore-race-screen.md is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none" <<< "$output")"
+for migration in '- Migration:\n' '- Migration:\n\n- The race screen drops its splits key\n'; do
+  reset
+  entry "Kind: minor\n\n- The race screen shows the splits\n$migration"
+  at_s6
+  output="$(task candidate --no-ui --reason "Only the store changed")"
+  status=$?
+  expect "An empty Migration bullet is refused: $migration" test "$status" -eq 1 \
+    -a -n "$(grep -F "Changes/chore-race-screen.md has no - Migration: bullet, or an empty one" <<< "$output")"
+done
+reset
+entry 'Kind: major\n\n- The race screen drops its splits key\n- Migration:\n  none.\n'
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A major one whose Migration bullet says none on its next line is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "is Kind: major, a change a project must migrate" <<< "$output")"
+reset
+entry 'Kind: minor\n\n- The race screen shows the splits\n- Migration: none.\n'
 at_s6
 output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed")"
 status=$?
@@ -1304,10 +1370,22 @@ output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
 expect "A branch that adds its entry and changes a page passes, with no reason recorded" \
   test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null" -a "$(state '.candidates[0].pages')" = "null"
+# Only a release's branch writes CHANGELOG.md
+printf '# Changelog\n\n## Unreleased\n\n- The race screen shows the splits\n' > "$REPO/CHANGELOG.md"
+git_commit "Write the changelog"
+reset
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A branch other than a release's that changes CHANGELOG.md is refused, naming the checkout that puts it back" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "This branch changes CHANGELOG.md, which only a release's branch writes: git checkout $(git -C "$REPO" merge-base origin/main HEAD) -- CHANGELOG.md puts it back, and the change's entry goes in Changes/chore-race-screen.md" <<< "$output")"
+git -C "$REPO" rm --quiet CHANGELOG.md
+git_commit "No changelog"
 # Two other PRs' files reach origin/main, and the branch takes them in. Deleting one, a rename included, is refused
 # whether or not the branch adds its own file, naming the checkout that puts it back, unless the reason says why it
 # goes, as a revert of that PR does
-on_main feat-other.md 'Kind: patch\n\n- Other\n' fix-more.md 'Kind: patch\n\n- More\n'
+on_main feat-other.md 'Kind: patch\n\n- Other\n- Migration: none.\n' fix-more.md 'Kind: patch\n\n- More\n- Migration: none.\n'
 git -C "$REPO" mv Changes/feat-other.md Changes/feat-renamed.md
 git_commit "Rename another PR's file"
 reset
@@ -1324,7 +1402,7 @@ expect "--no-changelog-reason says why it goes, beside the branch's own entry, a
   test "$status" -eq 0 -a "$(state '.candidates[0].changelog.reason')" = "It reverts feat/other"
 # An edit of another PR's entry, as a PR that replaces what it says makes, is taken, and read as the release reads it
 git -C "$REPO" mv Changes/feat-renamed.md Changes/feat-other.md
-printf 'Kind: patch\n\n- Other, as a later PR says it\n' > "$REPO/Changes/feat-other.md"
+printf 'Kind: patch\n\n- Other, as a later PR says it\n- Migration: none.\n' > "$REPO/Changes/feat-other.md"
 git_commit "Edit another PR's entry"
 reset
 at_s6
@@ -1339,7 +1417,7 @@ output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
 expect "and read as the release reads it" test "$status" -eq 1 \
   -a -n "$(grep -F "Changes/feat-other.md names no kind on its first line" <<< "$output")"
-printf 'Kind: patch\n\n- Other\n' > "$REPO/Changes/feat-other.md"
+printf 'Kind: patch\n\n- Other\n- Migration: none.\n' > "$REPO/Changes/feat-other.md"
 git_commit "Restore another PR's entry"
 # Deleting every file is no release while CHANGELOG.md names the base's version: a release names its own
 git -C "$REPO" rm --quiet Changes/feat-other.md Changes/fix-more.md Changes/chore-race-screen.md
@@ -1384,7 +1462,7 @@ git -C "$REPO" checkout --quiet origin/main -- Changes/feat-other.md Changes/fix
 git_commit "No release, and the other PRs' files back"
 # An earlier PR of this branch's name left its file waiting on origin/main: the branch can't add its own, nor pass
 # by changing that one, which would lose its entry
-on_main chore-race-screen.md 'Kind: patch\n\n- An earlier PR of this name\n'
+on_main chore-race-screen.md 'Kind: patch\n\n- An earlier PR of this name\n- Migration: none.\n'
 reset
 at_s6
 output="$(task candidate --no-ui --reason "Only the store changed")"
@@ -2268,17 +2346,18 @@ git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -
 # start can't loosen S4. Its branch has no other test, as the gates' branch has by now
 git -C "$REPO" checkout --quiet -b chore/size-tests origin/main
 SIZE_TESTS="$REPO/.dev/tasks/chore-size-tests.json"
-configure '.size.tests = "^Fixtures/"'
+configure '.size.tests = "^Fixtures/|^SyncKit/Sources/SyncKit/Fakes/"'
 task start --model claude-opus-5-5 --effort high > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
 task stage S4 active > /dev/null
 change Sources/X.swift "struct X {}"
-change Fixtures/Helper.swift "// The fixtures' helper"
+change Fixtures/Helper.swift "@Model final class FakeRace {}"
+change SyncKit/Sources/SyncKit/Fakes/FakeSync.swift "struct FakeSync {}"
 output="$(task stage S4 completed)"
 status=$?
-expect "A change in a path size.tests matches is a test for S4" test "$status" -eq 0 \
-  -a "$(jq -r '.stages[3].status' "$SIZE_TESTS")" = "completed"
-rm -rf "$SIZE_TESTS" "$REPO/Sources" "$REPO/Fixtures"
+expect "A change in a path size.tests matches is a test for S4, whose path and lines no risk's pattern reads" \
+  test "$status" -eq 0 -a "$(jq -r '.stages[3].status' "$SIZE_TESTS")" = "completed"
+rm -rf "$SIZE_TESTS" "$REPO/Sources" "$REPO/Fixtures" "$REPO/SyncKit/Sources/SyncKit/Fakes"
 cp "$TMP/workflow.json" "$CONFIG"
 task start --model claude-opus-5-5 --effort high > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
@@ -2381,6 +2460,11 @@ expect "--no-ui-reason records the override with what matched, and stands for th
 task stage S6 active > /dev/null
 printf "shot" > "$TMP/row.png"
 "$REPO/Scripts/evidence.sh" add simulator "$TMP/row.png" --caption "The races row" --sources SummitKit/Sources/SummitKit/Views/RaceRow.swift > /dev/null 2>&1
+output="$(task candidate --no-ui --no-ui-reason "A test target's row, which no screen shows")"
+status=$?
+expect "A candidate without UI is refused while a capture of its source is kept, naming evidence.sh drop" \
+  test "$status" -eq 1 -a "$(gstate '.candidates | length')" = "1" \
+  -a -n "$(grep -F "of this commit's source is kept, so a screen may show the change: record a visual candidate, task.sh candidate, or drop each capture the candidate shouldn't have, evidence.sh drop <id>... --reason <why>" <<< "$output")"
 output="$(task candidate)"
 status=$?
 expect "A changed file with previews and no preview capture naming it refuses the candidate" test "$status" -eq 1 \
@@ -2396,6 +2480,15 @@ expect "--no-preview records why, with the files no preview capture names" test 
   -a "$(gstate '.candidates[1].ui.previews | "\(.files | join(",")) | \(.uncovered | join(",")) | \(.reason)"')" \
   = "SummitKit/Sources/SummitKit/Views/RaceRow.swift | SummitKit/Sources/SummitKit/Views/RaceRow.swift | Its previews have no races to show"
 task stage S6 active > /dev/null
+"$REPO/Scripts/evidence.sh" add preview "$TMP/row.png" --caption "The kit's previews" --sources SummitKit/Sources . \
+  > /dev/null 2>&1
+output="$(task candidate)"
+status=$?
+expect "A preview capture naming a folder further up, or the root, covers no file under it" test "$status" -eq 1 \
+  -a "$(gstate '.candidates | length')" = "2" \
+  -a -n "$(grep -F "SummitKit/Sources/SummitKit/Views/RaceRow.swift changed and have previews, and no preview capture" <<< "$output")"
+"$REPO/Scripts/evidence.sh" drop "$(jq '.[-1].id' "$REPO/.dev/tasks/chore-gates/evidence/evidence.json")" \
+  --reason "It names no changed file's own folder" > /dev/null 2>&1
 "$REPO/Scripts/evidence.sh" add preview "$TMP/row.png" --caption "The row's preview" --sources SummitKit/Sources/SummitKit/Views > /dev/null 2>&1
 output="$(task candidate)"
 status=$?
@@ -2670,6 +2763,16 @@ expect "An edit of the config HEAD doesn't commit is warned of, and the task sta
   -a -n "$(grep -F ".dev/config.json has an edit HEAD doesn't commit, which a task doesn't take, so this one starts on HEAD's" <<< "$output")"
 rm -rf "$START" "$REPO/.dev/tasks/chore-start-gates"
 git -C "$REPO" checkout HEAD -- .dev/config.json
+# and its ticket's estimate is read against that config's size target, which an uncommitted edit doesn't raise
+configure '.size.target = 500'
+printf -- '---\nstatus: ready-for-agent\nestimate: 380\n---\n\n# Race results\n' > "$TMP/race-results-01.md"
+output="$(env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 "$REPO/Scripts/flow.sh" start --model claude-opus-5-5 \
+  --effort high --ticket "$TMP/race-results-01.md" 2>&1)"
+status=$?
+git -C "$REPO" checkout HEAD -- .dev/config.json
+expect "A ticket's estimate is read against the size target HEAD's config gives, not an uncommitted edit's" \
+  test "$status" -eq 1 -a ! -e "$START" \
+  -a -n "$(grep -F "The ticket's estimate, 380 counted lines, is over the size target of 300" <<< "$output")"
 jq '.families.claude.reviewer = {model: "gpt-7", effort: "low"}' "$CONFIG" > "$TMP/other-config.json"
 output="$(DEV_FLOW_CONFIG="$TMP/other-config.json" start_from claude --model claude-opus-5-5 --effort high)"
 status=$?

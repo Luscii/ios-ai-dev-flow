@@ -1362,7 +1362,8 @@ reset claude-opus-5-5 high
 at_s7
 review_from claude code --context "$TMP/ticket.md" > /dev/null
 rm -f "$TMP/calls.log"
-"$REPO/Scripts/task.sh" switch --model gpt-6.1-sol --effort high --reason "The developer moved it to Codex" > /dev/null
+env -u CLAUDECODE CODEX_THREAD_ID=thread-test PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" switch --model gpt-6.1-sol \
+  --effort high --reason "The developer moved it to Codex" > /dev/null
 output="$(review_from other resume 1)"
 status=$?
 expect "A review by the old reviewer isn't resumed after a switch" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
@@ -1447,7 +1448,7 @@ grep -qxF -- "$deletes" "$HANDOFF" \
   && grep -qxF -- "- The branch adds no changelog entry in Changes/. The session says why it needs none: It reverts feat/other. Check that it holds, and report a finding for a change a project sees that needs one." "$HANDOFF"
 expect "With --no-changelog-reason, the handoff names another PR's entry the branch deletes, and says it adds none of its own" \
   test $? -eq 0 -a "$(state '.candidates[-1].changelog.reason')" = "It reverts feat/other"
-mkdir -p "$REPO/Changes" && printf 'Kind: patch\n\n- The race screen shows the splits\n' > "$REPO/Changes/chore-race-screen.md"
+mkdir -p "$REPO/Changes" && printf 'Kind: patch\n\n- The race screen shows the splits\n- Migration: none.\n' > "$REPO/Changes/chore-race-screen.md"
 git -C "$REPO" add Changes
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The changelog entry"
 reset claude-opus-5-5 high

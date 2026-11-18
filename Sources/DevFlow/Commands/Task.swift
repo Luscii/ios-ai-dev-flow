@@ -136,7 +136,7 @@ public struct Task {
   /// in Swift sources outside tests. Its detectors read the counted lines in each package's Sources/, whether a hunk
   /// falls inside a public protocol there, and whether one changes a public declaration as the base has it.
   public func detectedRisks(_ state: TaskState) throws -> [String] {
-    let changes = try changes()
+    let changes = try changes(state)
     return try state.config["risks"].fields.keys.sorted().filter { risk in
       let detect = state.config["risks"][risk]["detect"]
       if let pattern = detect.string ?? detect["pattern"].string,
@@ -168,7 +168,7 @@ public struct Task {
       return []
     }
 
-    let changes = try changes(outside: ["Scripts/", ".dev/"]) as NSString
+    let changes = try changes(state, outside: ["Scripts/", ".dev/"]) as NSString
     var lines: [String] = []
     for match in regex.matches(in: changes as String, range: NSRange(location: 0, length: changes.length)) {
       let line = changes.substring(with: changes.lineRange(for: NSRange(location: match.range.location, length: 0)))
@@ -624,14 +624,18 @@ public struct Task {
   }
 
   /// The config a task starts with, which it keeps: the one HEAD commits, when it commits one, so no edit a PR hasn't
-  /// reviewed gates its own task. An uncommitted edit is warned of, and left in the worktree for the ticket's work
-  func startConfig() throws -> JSON {
+  /// reviewed gates its own task. An uncommitted edit is warned of, unless `warn` is false, and left in the worktree for
+  /// the ticket's work
+  func startConfig(warn: Bool = true) throws -> JSON {
     let config = try loadConfig()
     let committed = ctx.gitOutput(["show", "HEAD:./\(Project.configFile)"])
     guard committed.succeeded, let head = try? JSONDecoder().decode(JSON.self, from: Data(committed.stdout.utf8)),
       head != config
     else {
       return config
+    }
+    guard warn else {
+      return head
     }
 
     Log.warning(
@@ -697,23 +701,25 @@ public struct Task {
     try step("after-merge", at: stage)
   }
 
-  /// The changes since origin/main as a pattern of the configuration reads them: the paths changed, untracked ones
-  /// included, and the lines changed in Swift sources outside tests, each with its + or -, all outside the folders
-  /// given, each a path from the root that ends in /. A moved or renamed file is its old path's deletion and its new
-  /// one's addition, every line included
-  func changes(outside folders: [String] = []) throws -> String {
+  /// The changes since origin/main as a pattern of the configuration reads them, outside tests as S4's rule tells
+  /// them by the task's config: the paths changed, untracked ones included, and the lines changed in Swift sources,
+  /// each with its + or -, all outside the folders given, each a path from the root that ends in /. A moved or
+  /// renamed file is its old path's deletion and its new one's addition, every line included
+  func changes(_ state: TaskState, outside folders: [String] = []) throws -> String {
     guard let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
       throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
     }
 
     // Pathspecs that only exclude leave out their folders from everything, as no pathspec would list it
     let excluded = folders.map { ":(exclude)\($0)" }
-    let sources = ["*.swift", ":(exclude)*Tests/*"] + excluded
-    var changes =
-      ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, "--"] + excluded).joined(separator: "\n") + "\n"
-    changes +=
-      ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + excluded).joined(separator: "\n") + "\n"
-    let diff = ctx.git(["diff", "--no-ext-diff", "--no-renames", base, "--"] + sources) ?? ""
+    let project = Project(json: state.config)
+    let changed = ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, "--"] + excluded)
+      .filter { CountedFiles.isTest($0, project: project) == false }
+    let untracked = ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + excluded)
+      .filter { CountedFiles.isTest($0, project: project) == false }
+    var changes = changed.joined(separator: "\n") + "\n" + untracked.joined(separator: "\n") + "\n"
+    let sources = changed.filter { $0.hasSuffix(".swift") }.map { ":(literal)\($0)" }
+    let diff = sources.isEmpty ? "" : ctx.git(["diff", "--no-ext-diff", "--no-renames", base, "--"] + sources) ?? ""
     // The changed lines, without the headers that name each file's two sides, quoted for a path git quotes
     let headers = ["+++ b/", "--- a/", "+++ \"b/", "--- \"a/", "+++ /dev/null", "--- /dev/null"]
     changes +=
@@ -722,7 +728,7 @@ public struct Task {
         (line.hasPrefix("+") || line.hasPrefix("-")) && headers.contains { line.hasPrefix($0) } == false
       }
       .joined(separator: "\n") + "\n"
-    for untracked in ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + sources) {
+    for untracked in untracked where untracked.hasSuffix(".swift") {
       if let content = try? String(contentsOfFile: "\(ctx.root)/\(untracked)", encoding: .utf8) {
         changes +=
           content.split(separator: "\n", omittingEmptySubsequences: false).lazy.map { "+" + $0 }.joined(separator: "\n")
@@ -996,6 +1002,12 @@ public enum TaskCommand {
       }
 
       let file = URL(fileURLWithPath: given).standardizedFileURL.resolvingSymlinksInPath().path
+      guard ctx.isUntracked(file) == false else {
+        throw Failure(
+          "The design's \(file) is in the worktree, which git neither tracks nor ignores, so it would go into the PR: keep it outside the worktree, as in the session's scratchpad"
+        )
+      }
+
       let version = state.json["designs"].elements.count + 1
       // The copy is what the reviewer reads, so a later edit to the file can't change a reviewed design
       let copy = "\(task.directory)/designs/v\(version).md"
@@ -1161,10 +1173,17 @@ public enum TaskCommand {
       // ones the session dropped, which the candidate records for the reviewer.
       var captures: [JSON] = []
       var dropped: [JSON] = []
-      if noUI == false, let manifest = try? JSON.read(file: URL(fileURLWithPath: "\(evidenceDir)/evidence.json")) {
+      if let manifest = try? JSON.read(file: URL(fileURLWithPath: "\(evidenceDir)/evidence.json")) {
         let shown = manifest.elements.filter { EvidenceCommand.shows($0, tree: tree, ctx: ctx) }
         captures = shown.filter { $0["dropped"] == .null }
         dropped = shown.filter { $0["dropped"] != .null }
+      }
+      // A capture kept of this source shows a screen, which a candidate without UI would hide from the reviewer
+      if noUI, captures.isEmpty == false {
+        let ids = captures.lazy.map { "\($0["id"].int ?? 0)" }.joined(separator: ", ")
+        throw Failure(
+          "Capture \(ids) of this commit's source is kept, so a screen may show the change: record a visual candidate, task.sh candidate, or drop each capture the candidate shouldn't have, evidence.sh drop <id>... --reason <why>"
+        )
       }
       // One an earlier version kept without a caption, or in a format a browser doesn't show, which the captures'
       // page couldn't show, refuses the candidate until the session keeps it again or drops it
@@ -1265,6 +1284,15 @@ public enum TaskCommand {
         throw Failure(
           "Give the new settings and what the developer asked: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>. The session's own read of an effort the task started without is flow.sh --effort <level>"
         )
+      }
+      // The start's gates on the session's model and its reviewer, so a switch saves only what can go on
+      let problems = [
+        StartGates.familyProblem(model: model, config: state.config, ctx: ctx),
+        StartGates.reviewProblem(model: model, config: state.config, ctx: ctx),
+      ]
+      .compactMap(\.self)
+      if problems.isEmpty == false {
+        throw Failure("Nothing was switched:\n" + problems.lazy.map { "- \($0)" }.joined(separator: "\n"))
       }
       try state.switchSettings(model: model, effort: effort, reason: reason)
       // The reviewer's command is read again with the reviewer, which is how a task takes a changed one

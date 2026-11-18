@@ -80,7 +80,10 @@
         "command": "./Scripts/test.sh"
       }
     ],
-    "after-merge": "./Scripts/clean-derived.sh"
+    "after-merge": "./Scripts/clean-derived.sh",
+    "validate-release": {
+      "skip": "A stand-in ships no release"
+    }
   },
   "ui": {
     "detect": "/Views/|View\\.swift$|^SummitWatch/|^SummitWidgets/|^DesignKit/|\\.strings$|\\.xcstrings$|some View|#Preview|Text\\(|Label\\("

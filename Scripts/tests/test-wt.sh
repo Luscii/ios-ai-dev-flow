@@ -243,6 +243,18 @@ expect "In the framework's own repository it installs too, and generates" test "
   -a "$(cat "$TMP/calls.log")" = "$(printf 'install in %s\ngenerate --auto in %s, scripts unset' "$FW/.worktrees/merged" "$FW/.worktrees/merged")"
 expect "A config that syncs nothing says so, and lists no files" test -n "$(grep -F "Nothing to sync" <<< "$output")" \
   -a -z "$(grep -F "Tool.swift" <<< "$output")"
+# A branch whose changelog file waits on origin/main for its release, an earlier PR's of that name, is refused before
+# anything is made, asking for another name: the branch couldn't add its own
+mkdir -p "$FW/Changes"
+printf 'Kind: patch\n\n- Keep the race map.\n- Migration: none.\n' > "$FW/Changes/feat-race-map.md"
+git -C "$FW" add -A
+git -C "$FW" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Keep the race map"
+git -C "$FW" push --quiet origin main
+output="$(WT_FROM="$FW" wt new feat/race-map)"
+status=$?
+expect "A branch whose changelog file is on origin/main is refused, naming it, with nothing made" test "$status" -eq 1 \
+  -a ! -e "$FW/.worktrees/race-map" -a -z "$(git -C "$FW" branch --list feat/race-map)" \
+  -a -n "$(grep -F "Changes/feat-race-map.md is on origin/main, the entry of an earlier PR on a branch of this name, waiting for its release, so this branch couldn't add its own: name the branch otherwise, wt.sh new <type>/<another-slug>" <<< "$output")"
 
 # A picked worktree's session starts in it: Claude Code, named, unless the main checkout's .dev/.env names this
 # computer's CLI in DEV_FLOW_SESSION, which gets the name in DEV_FLOW_SESSION_NAME. The fakes log their folder, the

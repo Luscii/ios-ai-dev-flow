@@ -841,7 +841,7 @@ task candidate --no-ui --reason "Only the store changed" > /dev/null
 fake exit 1
 flow_from claude > /dev/null
 echo "DEV_FLOW_REVIEW_GPT=$TMP/bin/review-gpt" > "$MAIN/.dev/.env"
-task switch --model claude-opus-5-5 --effort max --reason "The developer asked for max" > /dev/null
+env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" switch --model claude-opus-5-5 --effort max --reason "The developer asked for max" > /dev/null
 fake exit 0
 output="$(flow_from claude)"
 status=$?
@@ -995,7 +995,15 @@ expect "The stop records the wait on the developer, with its message as the reas
   test "$(state '.waiting.reason')" = "This session works as claude-sonnet-5-5, but the task saved claude-opus-5-5. Only the developer changes the model. Ask them, then: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>"
 output="$(flow_from claude --model claude-opus-5-5 --effort high)"
 status=$?
-expect "The saved settings run as usual" test "$status" -eq 0
+expect "The saved settings run as usual, and end the wait their stop opened, as after a mistyped --model" \
+  test "$status" -eq 0 -a "$(state '.waiting')" = "null" \
+  -a "$(state '[.events[] | select(.event == "wait")] | map(.status) | join(" ")')" = "start end"
+task wait start --reason "Which color do the splits take?" > /dev/null
+output="$(flow_from claude --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A wait on another question stays open through a run with the saved settings" test "$status" -eq 0 \
+  -a "$(state '.waiting.reason')" = "Which color do the splits take?"
+task wait end > /dev/null
 echo "99999" > "$REPO/.dev/tasks/flow.lock"
 output="$(flow_from claude)"
 status=$?
@@ -1005,10 +1013,10 @@ status=$?
 expect "A chore's start needs the context the reviewers read" test "$status" -eq 1 \
   -a -n "$(grep -F -- "--context" <<< "$output")"
 
-# The ticket the task works is named at start, ready for an agent and estimated, or a chore says it has none. Its
-# estimate is over the size target, as one the developer approved as one PR is
+# The ticket the task works is named at start, ready for an agent and estimated, or a chore says it has none
 reset
-printf -- '---\ndate: 2026-11-03\nstatus: ready-for-agent\nestimate: 380\n---\n\n# Race splits\n' > "$TMP/race-splits-01.md"
+printf -- '---\ndate: 2026-11-03\nstatus: ready-for-agent\nestimate: 300\n---\n\n# Race splits\n' > "$TMP/race-splits-01.md"
+printf -- '---\nstatus: ready-for-agent\nestimate: 380\n---\n\n# Race results\n' > "$TMP/race-results-01.md"
 printf -- '---\nstatus: done\nestimate: 250\n---\n\n# Race form\n' > "$TMP/race-form-01.md"
 printf -- '---\nstatus: ready-for-agent\n---\n\n# Race export\n\nestimate: 250\n' > "$TMP/race-export-01.md"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --context "$TMP/ticket.md")"
@@ -1033,6 +1041,23 @@ expect "A ticket whose frontmatter gives no estimate is refused, naming the line
   -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
   -a -n "$(grep -F "The ticket has no estimate, so it isn't sized yet" <<< "$output")" \
   -a -n "$(grep -F "write estimate: <counted lines> in its frontmatter: $TMP/race-export-01.md" <<< "$output")"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-results-01.md")"
+status=$?
+expect "A ticket estimated over the size target is refused, naming the split" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -F "The ticket's estimate, 380 counted lines, is over the size target of 300, so it's more than one PR: propose its split to the developer as the writing-tickets skill's Size says" <<< "$output")"
+# A ticket another worktree's task works is refused, naming that worktree
+git -C "$REPO" worktree add --quiet -b fix/race-splits "$TMP/other" origin/main
+mkdir -p "$TMP/other/.dev/tasks"
+jq -n --arg ticket "$TMP/race-splits-01.md" '{task: "fix-race-splits", ticket: $ticket}' \
+  > "$TMP/other/.dev/tasks/fix-race-splits.json"
+output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/race-splits-01.md")"
+status=$?
+git -C "$REPO" worktree remove --force "$TMP/other"
+git -C "$REPO" branch --quiet -D fix/race-splits
+expect "A ticket another worktree's task works is refused, naming the worktree" test "$status" -eq 1 \
+  -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -F "The task in $(cd "$TMP" && pwd -P)/other works this ticket already" <<< "$output")"
 output="$(flow_from claude start --model claude-opus-5-5 --effort high --ticket "$TMP/missing-01.md")"
 status=$?
 expect "A ticket that isn't a note is refused, saying it needs a note's path" test "$status" -eq 1 \
@@ -1354,7 +1379,7 @@ output="$(flow_from claude --effort xhigh)"
 status=$?
 expect "With none open, it records the wait, with its message as the reason, as flow.sh's other stops for the developer do" \
   test "$status" -eq 2 -a "$(state '.waiting.reason')" = "This session works at xhigh, but the task saved high. Only the developer changes the effort. Ask them, then: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
-task switch --model claude-opus-5-5 --effort xhigh --reason "The developer asked for xhigh" > /dev/null
+env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" switch --model claude-opus-5-5 --effort xhigh --reason "The developer asked for xhigh" > /dev/null
 expect "task.sh switch, which records their answer, ends the wait" test "$(state '.waiting')" = "null" \
   -a "$(state '.session.effort')" = "xhigh"
 

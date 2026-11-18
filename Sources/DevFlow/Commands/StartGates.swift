@@ -60,7 +60,7 @@ enum StartGates {
     let running = Agents.running(config, ctx: ctx)
     if let other = running.first(where: { $0.family != family }) {
       return
-        "\(other.variable) is set, so the \(other.family) family's CLI runs this session, but \(model) is a \(family) model: start with the session's own model"
+        "\(other.variable) is set, so the \(other.family) family's CLI runs this session, but \(model) is a \(family) model: give the session's own model"
     }
     guard let own = Agents.shell(of: family, ctx: ctx) else {
       return
@@ -69,7 +69,7 @@ enum StartGates {
 
     if running.isEmpty {
       return
-        "\(own) isn't set, so the \(family) family's CLI doesn't run this session, but \(model) is a \(family) model: start with the session's own model"
+        "\(own) isn't set, so the \(family) family's CLI doesn't run this session, but \(model) is a \(family) model: give the session's own model"
     }
     return nil
   }

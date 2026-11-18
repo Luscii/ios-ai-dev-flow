@@ -174,6 +174,30 @@ public enum ChangesCommand {
         history: history.map { Dated(date: $0.date, text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines)) },
       )
     }
+
+    /// Refuses an entry with no `- Migration:` bullet or an empty one, and a major one's that says none, as a project
+    /// must migrate. The bullet runs on over its indented and blank lines, as the release reads it
+    func requireMigration(named name: String) throws {
+      let lines = entry.split(separator: "\n", omittingEmptySubsequences: false)
+      let bullet = lines.firstIndex { $0.hasPrefix("- Migration:") }.map { start in
+        ([lines[start].dropFirst("- Migration:".count)]
+          + lines[(start + 1)...].prefix { $0.isEmpty || $0.first == " " || $0.first == "\t" })
+          .joined(separator: " ")
+          .trimmingCharacters(in: .whitespaces)
+      }
+      guard let bullet, bullet.isEmpty == false else {
+        throw Failure(
+          "\(name) has no - Migration: bullet, or an empty one: say what a project does on the version that ships it, or - Migration: none. when it has nothing to do"
+        )
+      }
+
+      let first = bullet.drop { $0.isLetter == false }.prefix { $0.isLetter }
+      if kind == .major, first.lowercased() == "none" {
+        throw Failure(
+          "\(name) is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none"
+        )
+      }
+    }
   }
 
   /// A History entry to gather, with the position of its file's merge and its own position in the file
@@ -342,8 +366,15 @@ public enum ChangesCommand {
       )
     }
 
+    // The changelog is the release's to write, from the waiting files
+    if ctx.gitOutput(["diff", "--quiet", base, "HEAD", "--", "CHANGELOG.md"]).succeeded == false {
+      throw Failure(
+        "This branch changes CHANGELOG.md, which only a release's branch writes: git checkout \(base) -- CHANGELOG.md puts it back, and the change's entry goes in \(file(of: branch))"
+      )
+    }
     for (_, file) in changed.filter({ $0.status != "D" }) {
-      _ = try Change.read((try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? "", named: file)
+      let text = (try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? ""
+      try Change.read(text, named: file).requireMigration(named: file)
     }
     let file = file(of: branch)
     if changed.contains(where: { $0.status == "A" && $0.path == file }) {

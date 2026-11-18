@@ -592,8 +592,9 @@ extension TaskState {
       captures.contains { capture in
         capture["kind"].string == "preview"
           && capture["sources"].elements.compactMap(\.string).contains { source in
-            let folder = Self.fromRoot(source)
-            return folder.isEmpty || file == folder || file.hasPrefix(folder + "/")
+            // The file, or the folder it's in: one further up, the root's included, names no file's previews
+            let named = Self.fromRoot(source)
+            return file == named || file.split(separator: "/").dropLast().joined(separator: "/") == named
           }
       } == false
     }
