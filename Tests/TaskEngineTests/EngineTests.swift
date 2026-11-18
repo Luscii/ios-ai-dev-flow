@@ -1928,6 +1928,8 @@ struct RunReviewTests {
     // A reason that ends its sentence reads once, before merged.sh's period
     let ended = try RunLog(entries: [empty.review(logged: [], nothing: "Looked at the record.", at: at)])
     #expect(ended.outcome == "nothing to log: Looked at the record")
+    let path = try RunLog(entries: [empty.review(logged: [], nothing: ".dev/tasks/race.json.", at: at)])
+    #expect(path.outcome == "nothing to log: .dev/tasks/race.json")
   }
 
   @Test func `the task is at its active or blocked stage, else the first pending one, else the last`() throws {

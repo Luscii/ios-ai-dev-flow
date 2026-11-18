@@ -26,7 +26,7 @@ public struct RunLog: Equatable {
     }
 
     if let nothing = review["nothing"].string {
-      return "nothing to log: \(nothing.trimmingCharacters(in: CharacterSet(charactersIn: ".")))"
+      return "nothing to log: \(nothing.replacing(/\.+$/, with: ""))"
     }
 
     let notes = review["logged"].elements.compactMap(\.string).map { path in
