@@ -36,6 +36,12 @@ extension Context {
     (git(arguments) ?? "").split(separator: "\0").map(String.init)
   }
 
+  /// Whether the file is in the worktree where git neither tracks nor ignores it, so a commit of everything would put
+  /// it in the PR, as a session's note given as a review's context
+  internal func isUntracked(_ file: String) -> Bool {
+    git(["ls-files", "--others", "--exclude-standard", "--", file])?.isEmpty == false
+  }
+
   /// The environment gh runs with. In a clone with another remote beside origin, gh may take that one's repository
   /// as the one its calls are about, as it does a fork's `upstream`, so GH_REPO names origin's, the one publish
   /// pushes to. A clone with only origin, or an origin whose URL names no repository, leaves gh to find it as it does

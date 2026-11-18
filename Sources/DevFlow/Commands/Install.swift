@@ -1522,6 +1522,10 @@ public enum DoctorCommand {
           problems.append("\(Project.configFile)'s steps.\(name) runs \(problem)")
         }
 
+      // Found by its stage only once the merge it follows can't be undone
+      case .missing where ["after-merge", "validate-release"].contains(name):
+        problems.append(Steps.fix(name, .missing))
+
       default:
         break
       }

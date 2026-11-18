@@ -125,11 +125,18 @@ public enum PublishLint {
   static func body(_ body: String, template: String, facts: Facts) -> [String] {
     var problems: [String] = []
     let sections = sections(of: body)
-    let missing = self.sections(of: template).map(\.heading).filter { heading in
+    let headings = self.sections(of: template).map(\.heading)
+    let missing = headings.filter { heading in
       sections.contains { $0.heading == heading } == false
     }
     if missing.isEmpty == false {
       problems.append("The body misses the PR template's \(missing.joined(separator: ", "))")
+    }
+    let empty = sections.filter { $0.text.isEmpty && headings.contains($0.heading) }.map(\.heading)
+    if empty.isEmpty == false {
+      problems.append(
+        "The body leaves the PR template's \(empty.joined(separator: ", ")) empty: fill in each as the template's comment asks"
+      )
     }
     func section(_ name: String) -> String? {
       sections.first { $0.heading == "## \(name)" }?.text

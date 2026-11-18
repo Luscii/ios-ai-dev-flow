@@ -838,7 +838,8 @@ expect "A mark-viewed that fails leaves the PR published and the review material
 # The report credits the reviewer that ran the review, even after the developer switches the session's family
 reset
 to_s8 "[]" "[]" --no-ui
-task switch --model gpt-6.1-sol --effort high --reason "The developer moved the task to Codex" > /dev/null
+env -u CLAUDECODE CODEX_THREAD_ID=thread-test PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" switch --model gpt-6.1-sol \
+  --effort high --reason "The developer moved the task to Codex" > /dev/null
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "A switch after the review keeps its reviewer in the report" test "$status" -eq 0 \
@@ -879,6 +880,11 @@ body "$TMP/bad.md" "The developer reviews a finished candidate."
 grep -v "^## How to verify" "$TMP/bad.md" > "$TMP/missing.md"
 refused "A body missing a heading of the template is refused, naming it" "misses the PR template's ## How to verify" \
   --title "Publish the review package" --body "$TMP/missing.md"
+body "$TMP/empty.md" ""
+grep -v "^The suites.$" "$TMP/empty.md" > "$TMP/empty-verify.md"
+refused "A body that leaves sections of the template empty is refused, naming them" \
+  "leaves the PR template's ## Why, ## How to verify empty: fill in each as the template's comment asks" \
+  --title "Publish the review package" --body "$TMP/empty-verify.md"
 # One of the template's own comments, as the template has it, with a comment of the author's that isn't one
 { echo '<!-- A note of the author'"'"'s -->'; grep -m 1 -F '<!--' "$SCRIPTS/../Templates/pull_request_template.md"; } >> "$TMP/bad.md"
 refused "A body keeping a comment of the template is refused" "keeps a comment of the PR template" --title "Publish the review package" --body "$TMP/bad.md"

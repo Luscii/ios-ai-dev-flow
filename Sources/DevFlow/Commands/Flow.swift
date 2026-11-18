@@ -65,7 +65,7 @@ public enum FlowCommand {
           }
 
           // A note of the session's in the worktree, which git neither tracks nor ignores, would go into the PR
-          if ctx.git(["ls-files", "--others", "--exclude-standard", "--", file])?.isEmpty == false {
+          if ctx.isUntracked(file) {
             throw Failure(
               "--context's \(file) is in the worktree, which git neither tracks nor ignores, so it would go into the PR: keep it outside the worktree, as in the session's scratchpad"
             )
@@ -118,9 +118,22 @@ public enum FlowCommand {
         }
 
         // A ticket is sized before its task starts, so a split is made on its notes, not on a started task
-        guard Merged.estimate(text.replacing("\r\n", with: "\n")) != nil else {
+        guard let estimate = Merged.estimate(text.replacing("\r\n", with: "\n")) else {
           throw Failure(
             "The ticket has no estimate, so it isn't sized yet: estimate it as the writing-tickets skill says, and write estimate: <counted lines> in its frontmatter: \(ticket)"
+          )
+        }
+
+        let target = ctx.project.sizeTarget
+        guard estimate <= target else {
+          throw Failure(
+            "The ticket's estimate, \(estimate) counted lines, is over the size target of \(target), so it's more than one PR: propose its split to the developer as the writing-tickets skill's Size says, each part up to \(target), and start one part's note once they approve: \(ticket)"
+          )
+        }
+
+        if let holder = holder(of: ticket, ctx) {
+          throw Failure(
+            "The task in \(holder) works this ticket already: go on there, or abandon that task there on the developer's word, task.sh abandon --reason <their words>, before starting it here: \(ticket)"
           )
         }
       } else if context.isEmpty {
@@ -156,7 +169,7 @@ public enum FlowCommand {
     // without is recorded once the session reads it.
     if model.isEmpty == false, model != savedModel {
       let say =
-        "This session works as \(model), but the task saved \(savedModel). Only the developer changes the model. Ask them, then: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>"
+        "\(settingsStop)as \(model), but the task saved \(savedModel). Only the developer changes the model. Ask them, then: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>"
       try waitOn(task, say, at: state)
       task.idle()
       throw Failure(say, code: 2)
@@ -167,7 +180,7 @@ public enum FlowCommand {
       }
     } else if effort.isEmpty == false, effort != savedEffort {
       let say =
-        "This session works at \(effort), but the task saved \(savedEffort). Only the developer changes the effort. Ask them, then: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
+        "\(settingsStop)at \(effort), but the task saved \(savedEffort). Only the developer changes the effort. Ask them, then: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
       try waitOn(task, say, at: state)
       task.idle()
       throw Failure(say, code: 2)
@@ -176,6 +189,14 @@ public enum FlowCommand {
       Log.warning(
         "This turn runs at \(turn), but the task saved \(savedEffort). When the developer changed the session's effort, record it: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
       )
+    }
+    // The wait a stop above opened, as on a mistyped --model, ends on a run that gives the saved settings
+    if model.isEmpty == false || effort.isEmpty == false {
+      try task.update { saved in
+        if saved.json["waiting"]["reason"].string?.hasPrefix(settingsStop) == true {
+          try saved.wait("end", reason: "")
+        }
+      }
     }
 
     state = try task.load()
@@ -392,6 +413,9 @@ public enum FlowCommand {
     Exits 0 at the session's turn, 2 at the developer's, 130 when interrupted, and 1 on failure.
     """
 
+  /// How a stop on settings the task didn't save starts, which tells its wait from the others
+  static let settingsStop = "This session works "
+
   /// Records the wait on the developer's answer at a stop of flow.sh's, at the stage given or the current one, unless
   /// the timings count the stage as theirs already, blocked or their own, or a wait is open, which is kept. Returns
   /// whether a wait is recorded
@@ -408,6 +432,24 @@ public enum FlowCommand {
       }
     }
     return true
+  }
+
+  /// The other worktree whose saved task works the ticket, or nil, so no two tasks work one ticket
+  static func holder(of ticket: String, _ ctx: Context) -> String? {
+    let note = WorktreeCommand.physical(ticket)
+    let worktrees = ctx.gitOutput(["worktree", "list", "--porcelain"]).lines.compactMap {
+      $0.wholeMatch(of: /worktree (.+)/).map { String($0.1) }
+    }
+    return worktrees.first { worktree in
+      let tasks = "\(worktree)/\(Task.folder)"
+      return WorktreeCommand.physical(worktree) != WorktreeCommand.physical(ctx.root)
+        && ((try? FileManager.default.contentsOfDirectory(atPath: tasks)) ?? []).contains { file in
+          file.hasSuffix(".json")
+            && (try? JSON.read(file: URL(fileURLWithPath: "\(tasks)/\(file)")))?["ticket"]
+              .string
+              .map(WorktreeCommand.physical) == note
+        }
+    }
   }
 
   /// One runner per worktree at a time, flow.sh or a review.sh or task.sh check run as its own command, from before a

@@ -113,6 +113,14 @@ public enum WorktreeCommand {
     guard ctx.gitOutput(["fetch", "--quiet", "origin", "main"], in: main, errorOutput: .terminal).succeeded else {
       throw Failure("Couldn't fetch origin/main, so the worktree would start from an old main")
     }
+
+    // In dev-flow-work, a branch's changelog file is named after it, and one waiting for its release is an earlier PR's
+    let entry = ChangesCommand.file(of: branch)
+    if ctx.isFramework, ctx.gitOutput(["cat-file", "-e", "origin/main:\(entry)"], in: main).succeeded {
+      throw Failure(
+        "\(entry) is on origin/main, the entry of an earlier PR on a branch of this name, waiting for its release, so this branch couldn't add its own: name the branch otherwise, wt.sh new <type>/<another-slug>"
+      )
+    }
     guard
       ctx.gitOutput(
         ["worktree", "add", "--quiet", "-b", branch, path, "origin/main"], in: main, errorOutput: .terminal,

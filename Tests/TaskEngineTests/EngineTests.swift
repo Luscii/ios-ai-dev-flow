@@ -503,6 +503,8 @@ struct CandidateGateTests {
     let file = "RaceKit/Sources/RaceKit/Views/RaceView.swift"
     for captures in [
       [Self.preview([])], [Self.preview([file], kind: "simulator")], [Self.preview(["RaceKit/Sources/RaceKit/Vie"])],
+      // A folder further up than the file's own, the root's included
+      [Self.preview(["RaceKit/Sources"])], [Self.preview(["."])],
     ] {
       #expect(
         throws: TaskError(
@@ -520,7 +522,7 @@ struct CandidateGateTests {
 
   @Test func `a source covers its files however it was written, from the root`() throws {
     let file = "RaceKit/Sources/RaceKit/Views/RaceView.swift"
-    for source in ["./RaceKit/Sources/RaceKit/Views", ".", "RaceKit/Sources/RaceKit/Kit/../Views/", "./\(file)"] {
+    for source in ["./RaceKit/Sources/RaceKit/Views", "RaceKit/Sources/RaceKit/Kit/../Views/", "./\(file)"] {
       var state = try Self.atS6()
       try Self.record(&state, noUI: false, captures: [Self.preview([source])], previewed: [file])
       #expect(state.lastCandidate["ui"]["previews"]["uncovered"] == [], "\(source)")

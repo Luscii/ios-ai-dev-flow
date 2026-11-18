@@ -680,6 +680,24 @@ output="$(dev doctor)"
 status=$?
 expect "doctor reads a command as bash does, past leading assignments, quoted values included, and quotes" '[ "$status" -eq 0 ]'
 git -C "$PROJECT" checkout --quiet .
+# after-merge and validate-release, which their stages would find missing only after the merge, fail doctor when
+# neither the config nor a convention script gives them, naming the fix; deploy, run only on the developer's yes, doesn't
+jq 'del(.steps["after-merge"], .steps["validate-release"], .steps.deploy)' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+  && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev doctor)"
+status=$?
+expect "doctor fails a project with no after-merge or validate-release step, naming the fix" '[ "$status" -eq 1 ] \
+  && grep -qF "This project has no after-merge step. Give steps.after-merge in .dev/config.json, its command or {\"skip\": \"<why>\"}, or an executable Scripts/after-merge.sh" <<< "$output" \
+  && grep -qF "This project has no validate-release step." <<< "$output" && ! grep -qF "no deploy step" <<< "$output" \
+  && grep -q "2 problem(s)" <<< "$output"'
+for step in after-merge validate-release; do
+  printf '#!/bin/bash\n' > "$PROJECT/Scripts/$step.sh" && chmod +x "$PROJECT/Scripts/$step.sh"
+done
+output="$(dev doctor)"
+status=$?
+expect "A convention script stands for each" '[ "$status" -eq 0 ]'
+rm "$PROJECT/Scripts/after-merge.sh" "$PROJECT/Scripts/validate-release.sh"
+git -C "$PROJECT" checkout --quiet .
 # verify-ui is no step of the flow's: a config that still names it, with a skip doctor would have refused, passes,
 # and doctor's list of the steps names neither it nor a Scripts/verify-ui.sh
 jq '.steps["verify-ui"] = {skip: ""}' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
