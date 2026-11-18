@@ -599,6 +599,10 @@ public struct Task {
       )
       gates.developer = true
     }
+    if let refusal = Setup.mainOptionsProblem(ctx) {
+      gates.problems.append("\(refusal), then start again")
+      gates.developer = true
+    }
     // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's
     if hooked == false, noHook.isEmpty {
       gates.problems.append(

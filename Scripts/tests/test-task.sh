@@ -441,6 +441,15 @@ output="$(task start --model claude-opus-5-5 --effort high)"
 status=$?
 expect "An uncounted pattern beside the prefixes starts the task" test "$status" -eq 0 \
   -a "$(state '.config.size.uncounted[2].pattern')" = "^[A-Za-z]+Kit/SourceryTemplates/"
+# An option of the wrong type in the main checkout's config, which the agents' hook reads pr.noTrace from, refuses a
+# worktree's start whose own options are right, naming the main checkout, the developer's to fix
+reset
+configure '.pr = {noTrace: "true"}' "$MAIN/.dev/config.json"
+output="$(task start --model claude-opus-5-5 --effort high)"
+status=$?
+expect "A worktree's start is refused an option of the wrong type in its main checkout's config, naming it" \
+  test "$status" -eq 2 -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
+  -a -n "$(grep -F "In the main checkout, $MAIN: pr.noTrace in .dev/config.json is \"true\": give true or false, and this worktree's install and the agents' hook read its options. Fix it there, then start again" <<< "$output")"
 reset
 echo "{" > "$CONFIG"
 refused "A broken configuration is refused" "" --model claude-opus-5-5 --effort high

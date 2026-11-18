@@ -688,6 +688,13 @@ struct Setup {
     } catch {
       return "\(error). Fix it: nothing was changed"
     }
+    return mainOptionsProblem(ctx).map { "\($0): nothing was changed" }
+  }
+
+  /// In a worktree, an option of the main checkout's config its readers would take for left out, which a worktree's
+  /// install reads install.private from, and the agents' hook pr.noTrace: install, doctor, S4, S5 and the start refuse
+  /// it. Nil in the main checkout, or with no config there to read
+  static func mainOptionsProblem(_ ctx: Context) -> String? {
     guard ctx.isLinkedWorktree, let main = try? WorktreeCommand.mainCheckout(ctx),
       let config = try? JSON.read(file: URL(fileURLWithPath: "\(main)/\(Project.configFile)"))
     else {
@@ -699,7 +706,7 @@ struct Setup {
       return nil
     } catch {
       return
-        "In the main checkout, \(main): \(error), and this worktree's install and the agents' hook read its options. Fix it there: nothing was changed"
+        "In the main checkout, \(main): \(error), and this worktree's install and the agents' hook read its options. Fix it there"
     }
   }
 
