@@ -33,7 +33,7 @@ Three roles share the work: the **session** (the agent working the ticket), the 
 | S8 | Final gate: nothing changed since the review, and no finding is left to fix | session |
 | PR | `publish.sh` opens the PR, with a report of everything above | session |
 | S9 | The developer reviews the PR. A change sends the task back, which marks the PR a draft until `publish.sh` updates it, so it can't merge at what the task went back from | developer |
-| S10 | The developer merges. The session reviews the run for the flow's own problems, then `merged.sh` records the merge, closes the ticket and cleans up | developer |
+| S10 | The developer merges. The session reviews the run for the flow's own problems and for what a skill should have told it, proposing tickets to fix the flow, fix a skill or add one, then `merged.sh` records the merge, closes the ticket and cleans up | developer |
 
 A release has a checklist of its own, S11 (release validation) and S12 (deploy and monitor). dev-flow-work's own release runs none: its version is its tag, which `merged.sh` makes on the merge.
 

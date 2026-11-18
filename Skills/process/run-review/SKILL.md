@@ -1,25 +1,28 @@
 ---
 name: run-review
-description: Review how the flow itself went on a task's run, and log the findings the developer picks as needs-triage tickets where each fix belongs. Use when the developer says a PR merged (before merged.sh), when a release's S12 completes, or for "review the run". A problem mid-run needs only task.sh note.
+description: Review how the flow went on a task's run and what its skills should have said, and log the findings the developer picks as needs-triage tickets where each fix belongs, a skill's with the change it proposes. Use when the developer says a PR merged (before merged.sh), when a release's S12 completes, or for "review the run". A problem or a skill lesson mid-run needs only task.sh note.
 ---
 
 # Reviewing a Run
 
-Review how the flow itself went on the run, what broke, needed a workaround or misled, and log each finding the developer chooses where its fix lands. Its rules are in `Docs/development-process.md` ("The run's review").
+Review how the flow itself went on the run, what broke, needed a workaround or misled, and what the run taught that a skill should carry, so the next task starts from it, and log each finding the developer chooses where its fix lands. Its rules are in `Docs/development-process.md` ("The run's review").
 
 Run it while the task's record exists: when the developer says the PR merged, before `./Scripts/merged.sh` removes the worktree, and for a release once its S12 completes. It's never a gate: when the developer would rather skip it, run `merged.sh`, which records the run as "not reviewed".
 
-A release's run is its own task in the main checkout: give each `task.sh` command below its `--release <version>`, the note and the outcome included.
+A release's run is its own task in the main checkout, reviewed for the same flow and skill findings: give each `task.sh` command below its `--release <version>`, the note and the outcome included.
 
 When `.dev/skills/run-review.md` exists, read it too: the project's own additions to this skill, such as a part of its process whose findings go to another backlog.
 
 ## 1. Note at once, during the run
 
-The moment the flow breaks or needs a workaround, at any stage, note it, as AGENTS.md says:
+The moment the flow breaks or needs a workaround, at any stage, note it, as AGENTS.md says, and so too a skill lesson: a skill that was wrong or stale, what you had to work out that a skill could have told you, or the developer's correction of how the project does something.
 
 ```bash
 ./Scripts/task.sh note "<the command, what it printed or refused, and what you did instead>"
+./Scripts/task.sh note "<what the task needed or the developer corrected, in their words, and what the skill said or left out>"
 ```
+
+A skill's change waits for this review, out of the task's PR. A rule the developer asks to have written down goes in the repository at once, as AGENTS.md says.
 
 The task records its anomalies by itself: the checks, review runs and steps that didn't pass, the returns to S4 that fixed no finding, each reason given to pass a gate, and the agents' hook's denials in the worktree.
 
@@ -32,8 +35,15 @@ The task records its anomalies by itself: the checks, review runs and steps that
 
 It lists the run's notes and anomalies, oldest first. Add what this session saw of the run and didn't note, then sort each one:
 
-- **A finding**: the flow broke, hung, or refused or denied what it should have let through; a message or a rule misled, or left you to guess; or it needed a workaround, a retry or a manual step that the flow should take itself.
-- **Not a finding**: a gate that caught the task's own mistake as designed, such as a failing test, a lint error or the reviewer's finding on the code, and an escape used for the case its rule names, such as `--no-tests` for a change with nothing to test.
+- **A flow finding**: the flow broke, hung, or refused or denied what it should have let through; a message or a rule misled, or left you to guess; or it needed a workaround, a retry or a manual step that the flow should take itself.
+- **A skill finding**, which a later task would need again:
+  - a skill you followed was wrong or stale;
+  - you had to work out what a skill could have told you, such as where something lives or which pattern the project follows;
+  - the developer corrected how the project does something, and no skill carries it;
+  - the task did a kind of work the project does often, and no skill covers it: a new skill.
+
+  A skill that already said what was needed, but didn't load or wasn't followed, is a finding on its description, or on what points to it, with its content left as it is.
+- **Not a finding**: a gate that caught the task's own mistake as designed, such as a failing test, a lint error or the reviewer's finding on the code; an escape used for the case its rule names, such as `--no-tests` for a change with nothing to test; and a lesson only this task needed, such as one screen's quirk or one bug's cause.
 - **Already tracked**: an open ticket in the backlog it would go to covers it. It's no new ticket: when the developer chooses it, its evidence goes in that ticket's Comments.
 
 ## 3. Tell whose it is
@@ -41,9 +51,11 @@ It lists the run's notes and anomalies, oldest first. Add what this session saw 
 - **dev-flow-work's**: the `dev` tool's commands and the scripts that run them, the git hooks and the agents' hook, the generic skills and `Docs/development-process.md`, which `.dev/framework` links, the AGENTS.md block `dev install` writes, and the templates.
 - **The project's**: its `.dev/config.json` (its checks, risks, steps and size rules), its own step scripts, its notes in `.dev/` (`skills/`, `datasets.md`, `platforms.md`), the skills only it has, and its AGENTS.md outside the block.
 
+A skill finding goes by who needs the lesson. One any project would need is dev-flow-work's, as a change to a generic skill, which carries no project's values, or a new one. One only this project needs is the project's, as a change to a skill only it has or to its `.dev/skills/<skill>.md` addition to a generic skill, or a new skill of its own.
+
 ## 4. Ask, only with findings
 
-With no finding, ask nothing, and record what the review looked at (step 6). With findings, ask the developer which to log, as one question whose options are the findings, the costliest first, each saying what happened and whose backlog it goes to, with several answers allowed (Claude's `AskUserQuestion`, or the chat without one). A single finding is asked as log it or not. Past four, the same call asks a second question for the next four, and so on.
+With no finding, ask nothing, and record what the review looked at (step 6). With findings, ask the developer which to log, as one question whose options are the findings, the flow's and the skills' together, the costliest first, each labelled flow or skill, saying what happened and whose backlog it goes to, with several answers allowed (Claude's `AskUserQuestion`, or the chat without one). A single finding is asked as log it or not. Past four, the same call asks a second question for the next four, and so on.
 
 ## 5. Log each one chosen
 
@@ -67,7 +79,7 @@ source-project: <folder>
 
 ## What happened
 
-<The project and its task, the stage, the command and what it printed or refused, and the workaround. For a dev-flow-work finding in the project's backlog: "dev-flow-work's, logged here since this computer names no folder for dev-flow-work's notes".>
+<The project and its task, the stage, the command and what it printed or refused, and the workaround. For a skill finding: what the task needed, what the skill said or left out, and what that cost, the developer's correction in their words included. For a dev-flow-work finding in the project's backlog: "dev-flow-work's, logged here since this computer names no folder for dev-flow-work's notes".>
 
 ## Evidence
 
@@ -75,6 +87,15 @@ source-project: <folder>
 - <the lines of the log or the output that show it, copied in, since the worktree's logs go with it>
 
 ## Comments
+```
+
+A skill finding's ticket adds, before `## Comments`, the change it proposes, in a few bullets:
+
+```markdown
+## Proposed change
+
+- <the skill it touches, by its path, or "new skill: <name>", used for <what would trigger it>>
+- <what it should say, one bullet per point>
 ```
 
 It has no acceptance criteria or `estimate:` yet: the developer's triage gives them (`writing-tickets` skill). Its task line goes at the end of `## Tasks` in the folder's `<folder>-tasks.md`, with an id unique in the file and no priority, blocker or release group, which the triage gives too. A dev-flow-work finding in the project's backlog starts it with `Triage (dev-flow-work):`.
