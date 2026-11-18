@@ -719,6 +719,11 @@ struct GuardrailsTests {
     // A cd in the step moves its relative program, and a named program is read by its name, with the step's words
     #expect(deny("./deploy.sh", "cd ios && ./deploy.sh", "\(root)/ios"))
     #expect(deny("./deploy.sh", "cd ios && ./deploy.sh", root) == false)
+    // A subshell's cd moves only its own commands, so the program after it is the root's
+    let subshell = "(cd ios && ./archive.sh) && ./Scripts/upload.sh"
+    #expect(deny("./Scripts/upload.sh", subshell, root))
+    #expect(deny("./archive.sh", subshell, "\(root)/ios"))
+    #expect(deny("./Scripts/upload.sh", subshell, "\(root)/ios") == false)
     #expect(deny("/usr/local/bin/bundle exec fastlane release --verbose", "bundle exec fastlane release", root))
     #expect(deny("bundle exec fastlane test", "bundle exec fastlane release", root) == false)
     // Every program a compound step runs, as the developer decided

@@ -470,20 +470,26 @@ public enum PreToolUseCommand {
 
   /// The programs a deploy step runs, each with its words, as the hook reads a call's: past each simple command's
   /// assignments and wrappers, less a shell builtin, which runs none, so a step's setup isn't its deploy. A relative
-  /// program is read from the folder the step's cd or pushd moved to, as a path from the checkout's root, with no
-  /// leading slash; every other path is absolute. Each is guarded, since which of several deploys can't be told from
-  /// its words, as the developer decided on 2026-11-18
+  /// program is read from the folder the step's cd or pushd moved to, in its scope, as starts reads a start's, as a
+  /// path from the checkout's root, with no leading slash; every other path is absolute. Each is guarded, since which
+  /// of several deploys can't be told from its words, as the developer decided on 2026-11-18
   static func invocations(of step: String, home: String) -> [[String]] {
-    var folder = "/"
-    var outside = false
+    // Each scope's folder, and whether a cd took it outside the checkout: a subshell's cd moves only its own
+    var places: [[Int]: (folder: String, outside: Bool)] = [[]: ("/", false)]
     var found: [[String]] = []
-    for words in ShellCommands(step).commands {
+    let shell = ShellCommands(step)
+    for (words, scope) in zip(shell.commands, shell.scopes) {
+      let around = (0...scope.count).reversed().lazy.compactMap { places[Array(scope.prefix($0))] }.first
+      var (folder, outside) = around ?? ("/", false)
       let moving = movement(words)
       if ["cd", "pushd"].contains(moving.first ?? ""),
         let target = moving.dropFirst().first(where: { $0.hasPrefix("-") == false })
       {
         outside = outside || target.hasPrefix("/") || target.hasPrefix("~")
         folder = resolve(target, from: folder, home: home)
+      }
+      places[scope] = (folder, outside)
+      if ["cd", "pushd"].contains(moving.first ?? "") {
         continue
       }
       let runs = executed(words)
