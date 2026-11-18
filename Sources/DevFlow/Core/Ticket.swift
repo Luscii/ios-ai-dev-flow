@@ -47,8 +47,7 @@ extension Task {
     state.recordTicketScope(sha, change: change.map { ($0.by, $0.reason, diff ?? "") })
   }
 
-  /// Takes the ticket's note when it changed since the task last took it, and says whether it did. A task
-  /// started before the flow recorded its note has nothing to compare
+  /// Takes the ticket's note when it changed since the task last took it, and says whether it did
   func takeTicketChange(_ state: inout TaskState, by: String, reason: String) throws -> Bool {
     guard let recorded = state.json["ticketSha"].string, let scope = ticketScope(state),
       Shell.sha256(of: Data(scope.utf8)) != recorded

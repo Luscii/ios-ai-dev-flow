@@ -9,8 +9,8 @@ struct ApprovedTests {
   // MARK: Internal
 
   @Test(arguments: [
-    "PR_SIZE_OVERRIDE=\"One PR, the developer's choice\" ./Scripts/pr-size.sh",
-    "PR_SIZE_OVERRIDE=yes Scripts/pr-size.sh HEAD",
+    "PR_SIZE_OVERRIDE=\"One PR, the developer's choice\" ./Scripts/pr-size.sh --up-to 650",
+    "PR_SIZE_OVERRIDE=yes Scripts/pr-size.sh --up-to 650 HEAD",
     // Up to the count the developer approves, with room for the local review's fixes
     "PR_SIZE_OVERRIDE=yes ./Scripts/pr-size.sh --up-to 750",
     "PR_SIZE_OVERRIDE=yes ./Scripts/pr-size.sh --up-to 750 HEAD",
@@ -70,6 +70,8 @@ struct ApprovedTests {
     "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh HEAD --up-to 750",
     "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750 --up-to 900",
     "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750 HEAD extra",
+    // A size past the limit with no count, which the developer always gives
+    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh HEAD",
     // A deploy: the checkout's own bootstrap, and nothing after deploy
     "./Scripts/deploy.sh", "./Scripts/dev deploy now", "./Scripts/dev deploy --help", "./Scripts/dev publish",
     "./dev deploy", "/tmp/Scripts/dev deploy", "DEV_FLOW_APPROVED=1 ./Scripts/dev deploy",

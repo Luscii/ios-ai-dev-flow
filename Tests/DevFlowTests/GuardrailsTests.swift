@@ -234,7 +234,7 @@ struct GuardrailsTests {
     "xcrun simctl get_app_container booted com.example.app data | xargs -I{} sqlite3 {}/Library/default.store .tables",
     "find ~/Library/Developer/CoreSimulator -name '*.store' -exec sqlite3 {} .tables \\;",
     "sqlite3 <<'EOF'\n.open ~/Library/Developer/CoreSimulator/Devices/X/data/store.sqlite\n.tables\nEOF",
-    // A simulator's boot outside the Mac's limit
+    // A simulator's boot outside the scripts' boot lock
     "xcrun simctl boot 5C0F7E4A",
     "xcrun simctl --set ~/sims boot X",
     "/usr/bin/xcrun simctl boot \"iPhone 17\" && open -a Simulator",

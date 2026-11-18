@@ -83,11 +83,6 @@ public enum Tool {
       name: "deploy", summary: "Run the project's deploy step, only when the developer asks", run: DeployCommand.run,
     ),
     Command(
-      name: "setup-hooks",
-      summary: "Install the git hooks (pre-commit: no commit on main; pre-push: main, publish's pushes, size limit)",
-      run: SetupHooksCommand.run,
-    ),
-    Command(
       name: "wt", summary: "Make a ticket's worktree from origin/main (new), or pick one and start a session in it",
       run: WorktreeCommand.run,
     ),

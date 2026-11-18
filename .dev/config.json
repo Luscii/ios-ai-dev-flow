@@ -80,8 +80,8 @@
         "command": "./Scripts/suites.sh"
       }
     ],
-    "idle": "./Scripts/simulators.sh shutdown",
-    "after-merge": "./Scripts/simulators.sh delete",
+    "idle": { "skip": "No check or suite here makes a real simulator: each stands in xcrun" },
+    "after-merge": { "skip": "No check or suite here makes a real simulator to delete" },
     "validate-release": { "skip": "A version is its tag, made on the merge" },
     "deploy": { "skip": "A version is its tag, made on the merge" }
   },

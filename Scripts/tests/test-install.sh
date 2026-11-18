@@ -294,7 +294,7 @@ expect "A Codex config of the project's own gets the flow's block after its sett
 { cat "$FW/Templates/codex-apple.toml"; echo; tail -n +4 "$FW/Templates/codex-config.toml"; } > "$PROJECT/.codex/config.toml"
 cp "$PROJECT/.codex/config.toml" "$TMP/codex.old"
 rm "$PROJECT/Scripts/flow.sh"
-outside=".codex/config.toml has the flow's entries outside its dev-flow block, as versions before 3.0.0 wrote the whole file: remove them, or the file when nothing else in it is the project's, then install again"
+outside=".codex/config.toml has the flow's entries outside its dev-flow-work block: remove them, or the file when nothing else in it is the project's, then install again"
 output="$(dev install)"
 status=$?
 expect "install refuses the whole Codex config an earlier version wrote, writing nothing" '[ "$status" -eq 1 ] \
@@ -566,21 +566,12 @@ expect "until DEV_FLOW_REVIEWER_ENV names it" '[ "$status" -eq 0 ] && ! grep -q 
 mv "$TMP/env.kept" "$PROJECT/.dev/.env"
 rm "$TMP/cli/codex.needs"
 
-# A config from before 1.6.0 still passes, the vault named whole warned of
-cp "$PROJECT/.dev/config.json" "$TMP/current.json"
-jq '.project.vault = "~/Notes/summit"' "$TMP/current.json" > "$PROJECT/.dev/config.json"
-output="$(dev doctor)"
-status=$?
-expect "doctor passes a config from before 1.6.0, warning of the whole path" '[ "$status" -eq 0 ] \
-  && grep -qF ".dev/config.json'"'"'s project.vault, ~/Notes/summit, is each clone'"'"'s to set now: write DEV_FLOW_VAULT=<the folder of the project'"'"'s notes, from / or ~/> in $PROJECT/.dev/.env, which git ignores, and remove it from the config" <<< "$output"'
-cp "$TMP/current.json" "$PROJECT/.dev/config.json"
-
 # Behind its version: the block's marker names another version
 sed -i '' 's/<!-- dev-flow 1.2.0 -->/<!-- dev-flow 1.1.0 -->/' "$PROJECT/AGENTS.md"
 output="$(dev doctor)"
 status=$?
 expect "doctor fails a project behind its version, naming the block's" \
-  '[ "$status" -eq 1 ] && grep -q "AGENTS.md'"'"'s dev-flow block is version 1.1.0, not 1.2.0" <<< "$output"'
+  '[ "$status" -eq 1 ] && grep -q "AGENTS.md'"'"'s dev-flow-work block is version 1.1.0, not 1.2.0" <<< "$output"'
 git -C "$PROJECT" checkout --quiet AGENTS.md
 
 # A dangling skill link, a missing shim, an MCP config install can't read, hooks not installed, and a config that
@@ -598,7 +589,7 @@ expect "doctor names a dangling link, a missing shim, an unreadable MCP config, 
   && grep -q ".mcp.json isn.t a JSON object with its mcpServers an object, so Xcode.s MCP server can.t be added to it" <<< "$output" \
   && grep -q "core.hooksPath isn'"'"'t Scripts/hooks" <<< "$output" \
   && grep -q ".dev/config.json lacks steps.check, a list of checks each with its name and command" <<< "$output" \
-  && grep -q "AGENTS.md'"'"'s dev-flow block differs from version 1.2.0'"'"'s" <<< "$output" \
+  && grep -q "AGENTS.md'"'"'s dev-flow-work block differs from version 1.2.0'"'"'s" <<< "$output" \
   && grep -q "6 problem(s)" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .
 git -C "$PROJECT" config core.hooksPath Scripts/hooks
@@ -917,14 +908,8 @@ output="$(export DEV_FLOW_VAULT="$TMP/vaults"; dev config vault)"
 status=$?
 expect "config refuses a clone without its vault file, whatever 1.6.0's DEV_FLOW_VAULT says, naming the line and where" '[ "$status" -eq 1 ] \
   && grep -qF "write DEV_FLOW_VAULT=<the folder of the project'"'"'s notes, from / or ~/> in $PROJECT/.dev/.env, which git ignores" <<< "$output"'
-cp "$PROJECT/.dev/config.json" "$TMP/current.json"
-jq '.project.vault = "~/Notes/summit"' "$TMP/current.json" > "$PROJECT/.dev/config.json"
-expect "config prints a config's whole path from ~ without the file, as configs named it before 1.6.0" '[ "$(dev config vault)" = "$HOME/Notes/summit" ]'
-jq '.project.vault = "/Volumes/Notes/summit"' "$TMP/current.json" > "$PROJECT/.dev/config.json"
-expect "config prints a config's whole path from / without the file" '[ "$(dev config vault)" = "/Volumes/Notes/summit" ]'
 echo "DEV_FLOW_VAULT=$TMP/vaults/summit" > "$PROJECT/.dev/.env"
-expect "config prints the file's vault over the config's" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
-cp "$TMP/current.json" "$PROJECT/.dev/config.json"
+expect "config prints the file's vault" '[ "$(dev config vault)" = "$TMP/vaults/summit" ]'
 output="$(dev config nothing)"
 status=$?
 expect "config exits 1 for a key the file lacks" '[ "$status" -eq 1 ] && grep -q "has no nothing" <<< "$output"'
@@ -1024,7 +1009,7 @@ output="$(dev doctor)"
 status=$?
 expect "and doctor names it as install does, after the link install fixes, which it names install for" '[ "$status" -eq 1 ] \
   && grep -qF "AGENTS.md has 1 opening and 0 closing dev-flow marker(s): leave one of each around the flow'"'"'s block, or none, then install again" <<< "$output" \
-  && ! grep -qF "has no dev-flow block" <<< "$output" && grep -qF "2 problem(s). ./Scripts/dev install fixes the first 1" <<< "$output"'
+  && ! grep -qF "has no dev-flow-work block" <<< "$output" && grep -qF "2 problem(s). ./Scripts/dev install fixes the first 1" <<< "$output"'
 cp "$TMP/agents.saved" "$PROJECT/AGENTS.md"
 
 # An AGENTS.md or a Codex config that isn't UTF-8, as a Latin-1 é makes one, read as empty, and install replaced it
@@ -1041,7 +1026,7 @@ for file in AGENTS.md .codex/config.toml; do
   output="$(dev doctor)"
   status=$?
   expect "and doctor names $file as not UTF-8, not as lacking the block" '[ "$status" -eq 1 ] \
-    && grep -qF "$file isn'"'"'t UTF-8" <<< "$output" && ! grep -qF "has no dev-flow block" <<< "$output"'
+    && grep -qF "$file isn'"'"'t UTF-8" <<< "$output" && ! grep -qF "has no dev-flow-work block" <<< "$output"'
   cp "$TMP/agents.saved" "$PROJECT/AGENTS.md"
   cp "$TMP/codex.saved" "$PROJECT/.codex/config.toml"
 done

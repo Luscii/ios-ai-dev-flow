@@ -271,8 +271,7 @@ public struct TaskState {
     json["candidates"].elements.last ?? .null
   }
 
-  /// The developer's current approval of a size past the limit, the last one recorded, or null: a task saved before
-  /// 3.0.0 has none
+  /// The developer's current approval of a size past the limit, the last one recorded, or null
   public var sizeApproval: JSON {
     json["sizeApprovals"].elements.last ?? .null
   }

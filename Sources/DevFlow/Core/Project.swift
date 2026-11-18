@@ -23,7 +23,6 @@ public struct Project: Sendable {
     let listed = Set(project["platforms"].elements.compactMap(\.string))
     platforms = listed.isEmpty ? ["ios"] : listed
     environmentPrefix = project["environmentPrefix"].string ?? "APP"
-    vault = project["vault"].string
     skills = project["skills"].elements.compactMap(\.string)
     let size = json["size"]
     sizeTarget = size["target"].int ?? 300
@@ -79,9 +78,6 @@ public struct Project: Sendable {
   public let platforms: Set<String>
   /// The prefix of the variables the app reads at launch, as <PREFIX>_DEVELOPMENT_FLAGS
   public let environmentPrefix: String
-  /// The product folder in the vault, with the specs, the tickets and the tasks, as configs named it before
-  /// 1.6.0: read only as a whole path, when the clone's .dev/.env doesn't set it (Context.vault)
-  public let vault: String?
   /// The skill sets to install: process, apple
   public let skills: [String]
   public let sizeTarget: Int

@@ -631,7 +631,7 @@ public enum PreToolUseCommand {
           }) == true
         {
           return
-            "core.hooksPath is where git runs the hooks from, Scripts/hooks as install sets it, and setting it otherwise turns them off: only the developer changes it, and ./Scripts/setup-hooks.sh sets it back."
+            "core.hooksPath is where git runs the hooks from, Scripts/hooks as install sets it, and setting it otherwise turns them off: only the developer changes it, and ./Scripts/dev install sets it back."
         }
         // A push is the tool's, from inside it, publish.sh's of a PR's branch and merged.sh's of dev-flow-work's version tag,
         // or the developer's, as they decided on 2026-11-13, run on their yes as they decided on 2026-11-15

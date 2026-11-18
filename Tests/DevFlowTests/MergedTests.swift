@@ -226,12 +226,12 @@ struct MergedTests {
     let again = try #require(
       Merged.tickRelease(
         ticked, version: "1.7.0", date: "2026-11-05", release: "released as 1.7.0",
-        review: "The run's review: nothing to log, having looked at the record.",
+        review: "The run's review: nothing to log: the record.",
       )
     )
     #expect(
       again
-        == "- [x] Release: 1.7.0, released as 1.7.0 🆔 r-170 ✅ 2026-11-04\n    - The run's review: nothing to log, having looked at the record.\n    - Shipped with the splits\n- [ ] Feature: Next\n"
+        == "- [x] Release: 1.7.0, released as 1.7.0 🆔 r-170 ✅ 2026-11-04\n    - The run's review: nothing to log: the record.\n    - Shipped with the splits\n- [ ] Feature: Next\n"
     )
   }
 
@@ -324,7 +324,7 @@ struct MergedTests {
     let reviewed = try RunLog(entries: [
       RunLog(entries: []).review(logged: [], nothing: "the notes", at: "2026-11-04T11:00:00Z")
     ])
-    #expect(Merged.review(reviewed, record: record) == "The run's review: nothing to log, having looked at the notes.")
+    #expect(Merged.review(reviewed, record: record) == "The run's review: nothing to log: the notes.")
   }
 
   // MARK: Private

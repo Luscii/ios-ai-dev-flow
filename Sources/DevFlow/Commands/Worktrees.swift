@@ -1,22 +1,5 @@
 import Foundation
 
-// MARK: - SetupHooksCommand
-
-/// setup-hooks.sh: the git hooks, from Scripts/hooks. The path is relative, so every worktree runs the hooks
-/// from its own checkout.
-public enum SetupHooksCommand {
-  public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show("Usage: setup-hooks.sh\n\nSets up git hooks by pointing to the Scripts directory")
-    }
-    let code = ctx.run(["git", "-C", ctx.root, "config", "core.hooksPath", "Scripts/hooks"])
-    if code != 0 {
-      throw Exit(code)
-    }
-    Log.write("Git hooks configured to use Scripts/hooks/")
-  }
-}
-
 // MARK: - WorktreeCommand
 
 /// wt.sh: make a ticket's worktree (new), or pick one, name the session, and start it there: Claude Code, or the

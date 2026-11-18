@@ -36,7 +36,7 @@ When the config names a UI-test scheme (`./Scripts/config.sh uiTestScheme`), `--
 ```
 
 - **A failed test runs once more.** One that passes on its retry passes the run, which prints "Passed only on its retry, so it may be flaky" with its name and notes it on the task for the run's review: leave the note. A test that fails twice fails the run, with each repetition's failure under "Why the tests failed".
-- **The Watch's UI tests**, `./Scripts/config.sh watchUITestScheme`, run after the app's on the checkout's test Watch simulator, "<test simulator> Watch", once the first run's simulator is shut down. When the run stops because it's still booted, free it with `./Scripts/simulators.sh shutdown` once no check here is using it, then run only `./Scripts/test.sh --ui --watch`.
+- **The Watch's UI tests**, `./Scripts/config.sh watchUITestScheme`, run after the app's on the checkout's test Watch simulator, "<test simulator> Watch". `./Scripts/test.sh --ui --watch` runs only them.
 - **A run reads its own result bundle**, which the log names under "Test session results": a passing run that can't read it fails, so run it again.
 - **A pass's settings**: a variable `TEST_RUNNER_<NAME>` in the environment reaches the tests as `<NAME>`, such as a pass's language, appearance or text size from a project's script.
 

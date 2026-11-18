@@ -1,9 +1,8 @@
 @testable import DevFlow
 import Testing
 
-/// The vault in a clone: DEV_FLOW_VAULT in its main checkout's .dev/.env, or a whole path in the config, as
-/// configs named it before 1.6.0. Scripts/tests/test-install.sh and test-merged.sh run it through config, doctor
-/// and merged, from a worktree too
+/// The vault in a clone: DEV_FLOW_VAULT in its main checkout's .dev/.env. Scripts/tests/test-install.sh and
+/// test-merged.sh run it through config, doctor and merged, from a worktree too
 struct VaultTests {
   /// A checkout whose computer names dev-flow-work's folder in its settings file, with the clone's .dev/.env given
   static func frameworkVault(file: String?) -> String? {
@@ -15,10 +14,10 @@ struct VaultTests {
     return fixture.context.frameworkVault
   }
 
-  /// A checkout outside any repository, with the vault file and the config's project.vault given
-  static func context(file: String?, vault: String? = nil, environment: [String: String] = [:]) -> Context {
+  /// A checkout outside any repository, with the vault file given
+  static func context(file: String?, environment: [String: String] = [:]) -> Context {
     let fixture = Fixture()
-    fixture.write(Project.configFile, vault.map { #"{"project": {"vault": "\#($0)"}}"# } ?? "{}")
+    fixture.write(Project.configFile, "{}")
     if let file {
       fixture.write(".dev/.env", file)
     }
@@ -67,20 +66,11 @@ struct VaultTests {
     #expect(Self.context(file: "DEV_FLOW_VAULT=/Volumes/Notes#1\n").vault == "/Volumes/Notes#1")
   }
 
-  @Test func `a whole path in the config reads when the file doesn't set the vault, and the file's wins`() {
-    #expect(Self.context(file: nil, vault: "~/Notes/summit").vault == "/Users/someone/Notes/summit")
-    #expect(Self.context(file: "OTHER=1", vault: "/Volumes/Notes/summit").vault == "/Volumes/Notes/summit")
-    #expect(
-      Self.context(file: "DEV_FLOW_VAULT=/Volumes/Here", vault: "/Volumes/Notes/summit").vault == "/Volumes/Here"
-    )
-  }
-
-  @Test func `no file, an empty or relative value, or a folder name in the config is no vault, naming the line`() {
+  @Test func `no file, or an empty or relative value, is no vault, naming the line`() {
     let contexts = [
       Self.context(file: nil),
       Self.context(file: "DEV_FLOW_VAULT=\n"),
       Self.context(file: "DEV_FLOW_VAULT=Notes/summit\n"),
-      Self.context(file: nil, vault: "summit"),
     ]
     for ctx in contexts {
       #expect(ctx.vault == nil)
@@ -92,7 +82,7 @@ struct VaultTests {
   }
 
   @Test func `the environment's DEV_FLOW_VAULT, 1.6.0's, isn't read`() {
-    #expect(Self.context(file: nil, vault: "summit", environment: ["DEV_FLOW_VAULT": "/Volumes/Notes"]).vault == nil)
+    #expect(Self.context(file: nil, environment: ["DEV_FLOW_VAULT": "/Volumes/Notes"]).vault == nil)
   }
 
   @Test func `a worktree reads its main checkout's file, not one of its own`() {
@@ -109,18 +99,5 @@ struct VaultTests {
     #expect(worktree.vaultFile == "\(WorktreeCommand.physical(fixture.root))/.dev/.env")
     #expect(worktree.vault == "/Volumes/Notes/summit")
     #expect(main.vault == "/Volumes/Notes/summit")
-  }
-
-  @Test func `the computer's settings give a name's last value, with the number of its line`() {
-    let fixture = Fixture()
-    #expect(fixture.context.computerSetting("DEV_FLOW_SAMPLE") == nil)
-    fixture.write(
-      "home/.config/dev-flow/settings", "DEV_FLOW_SAMPLE=2\n# A comment\nOTHER=1\n DEV_FLOW_SAMPLE = '6' \n",
-    )
-    let setting = fixture.context.computerSetting("DEV_FLOW_SAMPLE")
-    #expect(setting?.value == "6")
-    #expect(setting?.line == 4)
-    #expect(fixture.context.settingsFile == "\(fixture.root)/home/.config/dev-flow/settings")
-    #expect(fixture.context.computerSetting("MISSING") == nil)
   }
 }
