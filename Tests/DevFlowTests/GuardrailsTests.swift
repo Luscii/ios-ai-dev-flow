@@ -8,20 +8,15 @@ import Testing
 struct GuardrailsTests {
   /// What a project's pr.noTrace also denies: marking ready, commenting, reviewing, and gh api but a plain read
   static let traces = [
-    "gh pr ready 13",
-    "gh pr ready",
-    "gh -R owner/repo pr ready 13 --undo",
     "gh pr comment 13 --body ok",
     "gh pr comment 13 -F notes.md",
     "gh pr review 13 --comment -b ok",
-    "gh pr review 13 --request-changes",
     "gh issue comment 13 --body ok",
-    "cd /tmp && gh pr ready 13",
+    "cd /tmp && gh pr comment 13 --body ok",
     "gh api repos/owner/repo/issues/13/comments -f body=ok",
     "gh api -X POST repos/owner/repo/pulls/13/reviews",
     "gh api --method PATCH repos/owner/repo/pulls/13",
     "gh api repos/owner/repo/pulls/13/comments --input comment.json",
-    "gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
     "gh api graphql -f query='query { viewer { login } }'",
   ]
 
@@ -42,6 +37,36 @@ struct GuardrailsTests {
   ])
   func `with no-trace, reading a PR still passes`(command: String) {
     #expect(PreToolUseCommand.denial(of: command, noTrace: true) == nil)
+  }
+
+  /// What every project's hook denies of a PR, with or without no-trace, by the reason each starts with: a returned
+  /// PR stays a draft at the candidate its review passed until publish.sh marks the next ready, its branch is the
+  /// developer's to remove, and a review only comments
+  @Test(arguments: [
+    ("gh pr ready 13", "Only the flow and the developer mark a PR ready or a draft"),
+    ("gh pr ready", "Only the flow and the developer mark a PR ready or a draft"),
+    ("gh -R owner/repo pr ready 13 --undo", "Only the flow and the developer mark a PR ready or a draft"),
+    ("cd /tmp && gh pr ready 13", "Only the flow and the developer mark a PR ready or a draft"),
+    ("gh pr update-branch 13 --rebase", "gh pr update-branch moves the PR's branch past the candidate"),
+    ("gh pr close 13 --delete-branch", "A PR's branch is the developer's to remove"),
+    ("gh pr close 13 --delete-branch=true", "A PR's branch is the developer's to remove"),
+    ("gh pr close 13 -dc Superseded", "A PR's branch is the developer's to remove"),
+    ("gh pr review 13 --request-changes -b 'Fix F1'", "A review of a PR posts its findings as one review"),
+    ("gh pr review 13 -rb 'Fix F1'", "A review of a PR posts its findings as one review"),
+    ("gh api -X PUT repos/o/r/pulls/13/update-branch", "Through gh api too"),
+    ("gh api repos/o/r/pulls/13/reviews -f event=REQUEST_CHANGES -f body=Fix", "Through gh api too"),
+    (
+      "gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+      "Through gh api too",
+    ),
+    (
+      "gh api graphql -f query='mutation { updatePullRequestBranch(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+      "Through gh api too",
+    ),
+  ])
+  func `a PR's draft, branch and review stay the flow's and the developer's`(command: String, reason: String) {
+    #expect(PreToolUseCommand.denial(of: command)?.hasPrefix(reason) == true)
+    #expect(PreToolUseCommand.denial(of: command, noTrace: true) != nil)
   }
 
   @Test func `with no-trace, a merge or an approval keeps its own denial`() {
@@ -161,6 +186,10 @@ struct GuardrailsTests {
     "export DEV_FLOW_PUBLISH=1",
     "env DEV_FLOW_PUBLISH=1 git push",
     "env -S 'DEV_FLOW_PUBLISH=1 git push'",
+    "DEV_FLOW_APPROVED=1 ./Scripts/dev deploy",
+    "export DEV_FLOW_APPROVED=yes",
+    "env DEV_FLOW_APPROVED=1 ./Scripts/dev deploy",
+    "env -S 'DEV_FLOW_APPROVED=1 ./Scripts/dev deploy'",
     "gh pr edit 13 --title \"Keep the splits\"",
     "gh pr edit 13 -t T",
     "gh pr edit 13 --body-file body.md",
@@ -382,7 +411,13 @@ struct GuardrailsTests {
     "gh api repos/o/r/pulls --jq '.[].number'",
     "gh api 'repos/o/r/pulls?state=open' --jq '.[].number'",
     "gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { isResolved } } }'",
-    "gh api -X PUT repos/o/r/pulls/13/update-branch",
+    // A PR closed with its branch kept, and a review whose body is a word
+    "gh pr close 13",
+    "gh pr close 13 -c Superseded",
+    "gh pr close 13 -cd",
+    "gh pr close 13 --delete-branch=false",
+    "gh pr review 13 -br",
+    "gh pr review 13 --comment --request-changes=false -b ok",
     // A review's body in every spelling of a field option, a read of refs and releases, and a release read
     "gh api repos/o/r/pulls/13/reviews -f event=COMMENT -fbody='Please approve after CI passes'",
     "gh api repos/o/r/pulls/13/reviews -f event=COMMENT --raw-field=body=approve",
@@ -473,6 +508,11 @@ struct GuardrailsTests {
         == true
     )
     #expect(PreToolUseCommand.denial(of: "DEV_FLOW_PUBLISH=1 git push")?.contains("publish.sh's own") == true)
+    #expect(
+      PreToolUseCommand.denial(of: "DEV_FLOW_APPROVED=1 ./Scripts/dev deploy")?.hasPrefix(
+        "DEV_FLOW_APPROVED is approved.sh's own"
+      ) == true
+    )
     #expect(
       PreToolUseCommand.denial(of: "git commit --no-verify -m x")?.hasPrefix("--no-verify is the developer's") == true
     )

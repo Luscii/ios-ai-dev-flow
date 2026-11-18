@@ -417,6 +417,14 @@ output="$(flow_from claude)"
 status=$?
 expect "Its candidate passes S7 without the reviewer" test "$status" -eq 0 -a "$(state '.stages[6].status')" = "completed" \
   -a "$(state '.candidates[-1].directed.reason')" = "Shorten the title" -a "$(wc -l < "$TMP/calls.log" | tr -d ' ')" = "$CALLS"
+# The session's own return to S7 takes the pass from the candidate it keeps, which the reviewer then reads
+task back S7 --reason "Have the reviewer read the title" > /dev/null
+output="$(flow_from claude)"
+status=$?
+expect "After the session's own return to S7, flow.sh hands the developer's candidate to the reviewer" \
+  test "$status" -eq 0 -a "$(state '.candidates[-1].directed')" = "null" \
+  -a "$(wc -l < "$TMP/calls.log" | tr -d ' ')" -gt "$CALLS" \
+  -a "$(state '.stages[6].review.commit')" = "$(state '.candidates[-1].commit')"
 
 # A GPT session, GPT-6.1 Sol at high, on a schema change: Opus 5.5 reviews the design, a rejected design goes
 # back to the session, and S4 waits for the developer's approval of the model design
