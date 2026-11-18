@@ -187,7 +187,7 @@ public enum ChangesCommand {
       }
       guard let bullet, bullet.isEmpty == false else {
         throw Failure(
-          "\(name) has no - Migration: bullet, or an empty one: say what a project does on the version that ships it, or - Migration: none. when it has nothing to do"
+          "\(name) has no - Migration: bullet, or an empty one: say what a project does on the version that ships it beyond the bump's dev install, or - Migration: none. when nothing remains, as for a change that reaches a project only through what install writes, such as the AGENTS.md block or a skill"
         )
       }
 
