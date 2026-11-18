@@ -323,9 +323,9 @@ public enum Simulators {
     return booted
   }
 
-  /// How long a shutdown and the listing that checks it may take together, in seconds: 15, so the idle step's two
-  /// minutes try each of a checkout's five simulators, after a first listing's 30 seconds, when each is stuck, or
-  /// DEV_FLOW_SIMCTL_TIMEOUT's for the suites
+  /// How long a shutdown and the listing that checks it may take together, in seconds, besides the stop of one past
+  /// it: 15, or DEV_FLOW_SIMCTL_TIMEOUT's for the suites. simulators.sh shutdown runs a checkout's at once, so the
+  /// idle step's two minutes try each of them, however many are stuck
   static func shutdownLimit(_ ctx: Context) -> TimeInterval {
     simctlLimit(15, ctx)
   }
@@ -378,6 +378,24 @@ public enum Simulators {
     )
     let left = limit - Date().timeIntervalSince(started)
     return call.output.succeeded || left > 0 && (try? isRunning(udid: udid, ctx, limit: left)) == false
+  }
+
+  /// Shuts those simulators down at once, each as shutDown(udid:) does, and says of each, in their order, whether
+  /// it's shut down now
+  static func shutDown(udids: [String], _ ctx: Context) -> [Bool] {
+    final class Results: @unchecked Sendable {
+      let lock: NSLock = .init()
+      var values: [Bool]
+      init(_ count: Int) {
+        values = Array(repeating: false, count: count)
+      }
+    }
+    let results = Results(udids.count)
+    DispatchQueue.concurrentPerform(iterations: udids.count) { index in
+      let done = shutDown(udid: udids[index], ctx)
+      results.lock.withLock { results.values[index] = done }
+    }
+    return results.values
   }
 
   /// A simctl call whose output is read whole, a query as `xcrun simctl list devices available`, or a create or a

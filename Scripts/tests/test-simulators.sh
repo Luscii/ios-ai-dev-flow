@@ -35,9 +35,10 @@ WORKTREE="$MAIN/.worktrees/race"
 # without it. With $TMP/list-hangs, the listing without "available" never answers. The one the lookups read, with "available", fails with
 # $TMP/list-fails and never answers with $TMP/available-hangs, the pairs' listing fails with $TMP/pairs-fails, and
 # with $TMP/boot-slow a boot takes 2 seconds, touching $TMP/booting as it starts. With $TMP/create-slow a create
-# takes a second, with $TMP/hangs-<command> that simctl command never answers, with
-# $TMP/available-hangs-after-shutdown the listing with "available" never answers once a shutdown was called, and with
-# $TMP/delete-fails-<udid> that simulator's delete fails
+# takes a second, with $TMP/hangs-<command> that simctl command never answers, ignoring SIGTERM with
+# $TMP/ignores-term, with $TMP/available-hangs-after-shutdown the listing with "available" never answers once a
+# shutdown was called, and takes a second before that with $TMP/available-slow, and with $TMP/delete-fails-<udid>
+# that simulator's delete fails
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
@@ -59,10 +60,11 @@ if [ "\$2" = "--set" ]; then
   exit 0
 fi
 [ "\$*" != "simctl list devices" ] || [ ! -e "$TMP/list-hangs" ] || exec "$TMP/list-sleep" 60
-[ ! -e "$TMP/hangs-\$2" ] || exec "$TMP/list-sleep" 60
+[ ! -e "$TMP/hangs-\$2" ] || { [ ! -e "$TMP/ignores-term" ] || trap '' TERM; exec "$TMP/list-sleep" 60; }
 if [ "\$*" = "simctl list devices available" ]; then
   [ ! -e "$TMP/available-hangs-after-shutdown" ] || ! grep -q "^xcrun simctl shutdown" "$TMP/calls.log" \
     || exec "$TMP/list-sleep" 60
+  [ ! -e "$TMP/available-slow" ] || sleep 1
   [ ! -e "$TMP/list-fails" ] || { echo "simctl: CoreSimulatorService couldn't be reached" >&2; exit 1; }
   [ ! -e "$TMP/available-hangs" ] || exec "$TMP/list-sleep" 60
 fi
@@ -104,7 +106,10 @@ case "\$2 \$3" in
     # stuck leaves it booted and fails; raced fails too, as simctl does for one another run just shut down
     mode="\$(cat "$TMP/shutdown-mode" 2> /dev/null)"
     [ "\$mode" != "stuck" ] || exit 1
+    # One edit of the booted list at a time, since shutdown runs its simulators' at once
+    until mkdir "$TMP/booted.lock" 2> /dev/null; do sleep 0.05; done
     grep -v "^\$3\$" "\$B" > "\$B.next"; mv "\$B.next" "\$B"
+    rmdir "$TMP/booted.lock"
     [ "\$mode" != "raced" ] || exit 149
     ;;
   "boot "*)
@@ -445,8 +450,9 @@ hung shutdown "$WORKTREE" delete
 expect "and delete deletes them all the same" test "$status" -eq 0 -a -z "$(udid_of "Summit race")" \
   -a -z "$(udid_of "Summit race Watch")" -a -n "$(grep -F "Deleted the Summit race simulator" <<< "$output")"
 expect "with nothing left running" stopped "Deleted the Summit race Watch simulator"
-# A shutdown and the listing that checks it share one limit, so with all five of the checkout's simulators stuck,
-# and each check's listing stalled too, every one is tried in about five limits, not ten
+# The checkout's simulators are shut down at once, each within one limit shared by its shutdown and the listing that
+# checks it: with all five stuck, ignoring SIGTERM for the ten seconds before their SIGKILL, each check's listing
+# stalled, and a slow first listing, every one is tried in about one limit and its stop, not five
 : > "$TMP/booted"
 for name in "Summit race Watch" "Summit race iPad" "Summit race" "Summit race Tests Watch" "Summit race Tests"; do
   udid="CCCCCCCC-0000-4000-8000-00000000000$(wc -l < "$TMP/booted" | tr -d ' ')"
@@ -454,13 +460,13 @@ for name in "Summit race Watch" "Summit race iPad" "Summit race" "Summit race Te
   echo "$udid" >> "$TMP/booted"
 done
 : > "$TMP/calls.log"
-touch "$TMP/hangs-shutdown" "$TMP/available-hangs-after-shutdown"
+touch "$TMP/hangs-shutdown" "$TMP/ignores-term" "$TMP/available-hangs-after-shutdown" "$TMP/available-slow"
 started=$SECONDS
 output="$(DEV_FLOW_SIMCTL_TIMEOUT=2 simulators "$WORKTREE" shutdown)"
 status=$?
-rm "$TMP/hangs-shutdown" "$TMP/available-hangs-after-shutdown"
-expect "Five stuck simulators whose checks stall are each tried, in one limit apiece, and named" test "$status" -eq 1 \
-  -a "$(calls shutdown)" = "5" -a "$((SECONDS - started))" -lt 16 -a -z "$(/usr/bin/pgrep -f "$TMP/list-sleep")" \
+rm "$TMP/hangs-shutdown" "$TMP/ignores-term" "$TMP/available-hangs-after-shutdown" "$TMP/available-slow"
+expect "Five stuck simulators whose checks stall are each tried at once, and named" test "$status" -eq 1 \
+  -a "$(calls shutdown)" = "5" -a "$((SECONDS - started))" -lt 25 -a -z "$(/usr/bin/pgrep -f "$TMP/list-sleep")" \
   -a -n "$(grep -F "Couldn't shut down Summit race Watch, Summit race iPad, Summit race, Summit race Tests Watch, Summit race Tests: still booted" <<< "$output")"
 
 # logs.sh streams the log of the checkout's simulator, where the app logs, and the Mac's with --mac

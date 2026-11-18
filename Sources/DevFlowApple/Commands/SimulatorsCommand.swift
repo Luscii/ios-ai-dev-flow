@@ -133,27 +133,22 @@ public enum SimulatorsCommand {
       Xcode.removeLocks(simulators.map { Xcode.simulatorLock($0, ctx) } + ["\(Xcode.gateFolder(ctx)).lock"])
 
     case "shutdown":
-      // Each is tried, so one that stays booted doesn't keep the others up, from one listing, before any is shut
-      // down, so one that fails changes nothing
+      // From one listing, before any is shut down, so one that fails changes nothing. Each booted one is tried at
+      // once, so one that's stuck, however long its stop takes, keeps neither the others up nor the idle step past
+      // its limit
       let listing = try Simulators.available(ctx)
-      var left: [String] = []
-      var stopped = 0
-      for simulator in checkoutSimulators(ctx) {
-        guard let udid = Simulators.running(simulator, in: listing) else {
-          continue
-        }
-
-        if Simulators.shutDown(udid: udid, ctx) {
-          Log.success("Shut down the \(simulator) simulator")
-          stopped += 1
-        } else {
-          left.append(simulator)
-        }
+      let running = checkoutSimulators(ctx).compactMap { name in
+        Simulators.running(name, in: listing).map { (name: name, udid: $0) }
       }
+      let stopped = Simulators.shutDown(udids: running.map(\.udid), ctx)
+      for (simulator, done) in zip(running, stopped) where done {
+        Log.success("Shut down the \(simulator.name) simulator")
+      }
+      let left = zip(running, stopped).filter { $0.1 == false }.map(\.0.name)
       if left.isEmpty == false {
         throw Failure("Couldn't shut down \(left.joined(separator: ", ")): still booted")
       }
-      if stopped == 0 {
+      if running.isEmpty {
         Log.success("None of this checkout's simulators is booted")
       }
 
@@ -185,7 +180,7 @@ public enum SimulatorsCommand {
     first use as above. It leaves one booted already as it is,
     and returns once simctl bootstatus says each finished booting, and 5 s more after its own boot: no
     simulator boots with simctl boot. shutdown shuts down
-    this checkout's simulators that are booted, its tests' and its Watch UI tests' too, and creates none: a
+    this checkout's simulators that are booted, at once, its tests' and its Watch UI tests' too, and creates none: a
     project's idle step, which the flow runs once a task's candidate is recorded and at each stop of flow.sh
     for the developer, not at a wait recorded in the chat with task.sh wait start. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, then
     the lock files of its simulators and its build gate, and refuses to run in the main checkout. Both read
