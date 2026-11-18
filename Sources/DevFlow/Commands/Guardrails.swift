@@ -556,7 +556,7 @@ public enum PreToolUseCommand {
         }
         if words[pr] == "api", Self.movesThroughAPI(Array(words[(pr + 1)...])) {
           return
-            "Through gh api too, only the developer merges, approves or queues a PR, only the flow marks one ready or moves its branch, a review's event is COMMENT, only publish.sh opens one, and no agent writes a branch, main or master included, or a tag: stop at S9 and tell the developer it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>. A comment or a reply passes whatever it names, and so does a review's body= text."
+            "Through gh api too, only the developer merges, approves or queues a PR, only publish.sh opens one, and no agent writes a branch, main or master included, or a tag, marks a PR ready, updates its branch or requests changes on it: stop at S9 and tell the developer it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>. A comment or a reply passes whatever it names, and so does a review's body= text."
         }
         // A release creates its tag or removes it, as the developer decided on 2026-11-13
         if words[pr] == "release", let action, ["create", "new", "delete"].contains(words[action]) {
