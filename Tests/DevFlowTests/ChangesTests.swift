@@ -85,6 +85,29 @@ struct ChangesTests {
     #expect(gathered.migrations.isEmpty)
   }
 
+  @Test func `a none under its bullet's line is dropped too, as S6 reads none, and none said with more is listed`() {
+    let gathered = ChangesCommand.migrations(["- First\n- Migration:\n  none.", "- Second\n- Migration: None needed."])
+    #expect(gathered.entries == ["- First", "- Second"])
+    #expect(gathered.migrations == ["- None needed."])
+  }
+
+  @Test func `a major entry's migration that says none as the release reads it is refused, and more than none passes`()
+    throws
+  {
+    let refusal = "a.md is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none"
+    for bullet in ["- Migration: None.", "- Migration:\n  none."] {
+      let change = try ChangesCommand.Change.read("Kind: major\n\n- Drops a key\n\(bullet)\n", named: "a.md")
+      do {
+        try change.requireMigration(named: "a.md")
+        Issue.record("\(bullet) passed")
+      } catch let failure as Failure {
+        #expect(failure.message == refusal)
+      }
+    }
+    try ChangesCommand.Change.read("Kind: major\n\n- Drops a key\n- Migration: None needed.\n", named: "a.md")
+      .requireMigration(named: "a.md")
+  }
+
   @Test func `a migration that says more than none is listed, in merge order, without its prefix`() {
     let gathered = ChangesCommand.migrations([
       "- First\n- Migration: none. Run `./Scripts/dev install` after the bump.",

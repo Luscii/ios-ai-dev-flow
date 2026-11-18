@@ -190,7 +190,18 @@ new_repo
 lines 501 > Kit/Sources/Kit/Huge.swift
 commit_all "huge"
 check "over the limit fails" 1 501 ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
-check "override allows going over, up to its count" 0 501 env PR_SIZE_OVERRIDE="approved" ./Scripts/pr-size.sh --up-to 550 "$(git rev-parse HEAD)"
+# The approval is the worktree's task's to record, so a checkout with none refuses it, saying so, before any count:
+# test-publish.sh and test-approved.sh run it with a task
+output="$(env PR_SIZE_OVERRIDE="approved" ./Scripts/pr-size.sh --up-to 550 "$(git rev-parse HEAD)" 2>&1)"
+status=$?
+if [ "$status" -eq 1 ] && grep -qF "has no task to record it, so nothing would keep the developer's yes: run it in the task's worktree" <<< "$output" \
+  && ! grep -qF "PR size:" <<< "$output"; then
+  echo "ok:   override with no task to record it is refused, before any count"
+else
+  echo "FAIL: override with no task to record it is refused, before any count (exit $status)"
+  echo "$output" | sed 's/^/    /'
+  failures=$((failures + 1))
+fi
 check "override without a count is refused, before any count" 1 - env PR_SIZE_OVERRIDE="approved" ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
 check "pre-push rejects over the limit" 1 501 push "$(git rev-parse HEAD)"
 check "pre-push skips tags" 0 - sh -c "echo 'refs/tags/v1 $(git rev-parse HEAD) refs/tags/v1 $ZERO_SHA' | ./Scripts/hooks/pre-push origin url"

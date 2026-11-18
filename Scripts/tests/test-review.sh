@@ -1393,8 +1393,9 @@ grep -qxF -- "- S4 completed with no test added or changed, though the changes t
   && grep -qxF -- "- The changes match the project's ui.detect, which names what a screen shows: +  Text(\"Splits\"). The session said why they need no captures: The flow page names the new step" "$HANDOFF" \
   && ! grep -qE "keeps every screen the same|a screen did change|· no tests" "$HANDOFF" \
   && grep -qxF -- "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: This CLI runs no hooks. Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes." "$HANDOFF" \
+  && grep -qxF -- "- The task started with --no-ticket, a chore with no ticket, so no ticket's gate ran on it: a note ready for an agent, an estimate within the size target, one task per ticket. Its context files give its why and what done looks like. Report as a code finding a change that is a ticket's work rather than that chore." "$HANDOFF" \
   && grep -qxF -- "- The branch adds no changelog entry in Changes/. The session says why it needs none: Only a suite changed. Check that it holds, and report a finding for a change a project sees that needs one." "$HANDOFF"
-expect "The handoff shows the no-tests reason, the UI override as the session wrote it, the start without the hook and no changelog entry, for the reviewer to check" \
+expect "The handoff shows the no-tests reason, the UI override as the session wrote it, the start without the hook or a ticket and no changelog entry, for the reviewer to check" \
   test $? -eq 0
 grep -qxF -- "- Size: past the 500-line limit, approved by the developer up to 540 counted lines: One feature" "$HANDOFF" \
   && grep -qxF -- "- Ran on the developer's yes at S5: \`gh release delete v1\`, exit 0: Yes" "$HANDOFF" \
@@ -1408,7 +1409,7 @@ jq '.candidates[-1].pages = {reason: "The README says nothing of the splits"}' \
 code_result "[]"
 review_from claude code --context "$TMP/ticket.md" > /dev/null
 expect "The handoff shows why the branch changes neither page that describes the flow, for the reviewer to check" \
-  grep -qxF -- "- The branch adds its changelog entry and changes neither README.md nor Docs/development-flow.html, which describe the flow. The session says why neither describes what it changed: The README says nothing of the splits. Check that it holds, and report a finding for what either page says that the change makes wrong." "$HANDOFF"
+  grep -qxF -- "- The branch has its changelog entry and changes neither README.md nor Docs/development-flow.html, which describe the flow. The session says why neither describes what it changed: The README says nothing of the splits. Check that it holds, and report a finding for what either page says that the change makes wrong." "$HANDOFF"
 # One --no-changelog-reason passes both of the changelog gate's refusals, so the handoff says which the branch met: a
 # deletion of another PR's entry waiting in Changes/, as a revert of that PR makes, and no entry of its own. The
 # stand-in is dev-flow-work's checkout while it has Sources/DevFlow/Tool.swift, so the candidate passes the real gate, and
@@ -1416,22 +1417,23 @@ expect "The handoff shows why the branch changes neither page that describes the
 case_head="$(git -C "$REPO" rev-parse HEAD)"
 cp "$MAIN/.git/info/exclude" "$TMP/exclude"
 printf '/Sources/DevFlow/Tool.swift\n' >> "$MAIN/.git/info/exclude"
-# framework_s7 <candidate option>...: the routine task at S7 in dev-flow-work's checkout, its candidate recorded through
-# the changelog gate with these options
+# framework_s7 <S4 option>...: the routine task at S7 in dev-flow-work's checkout, its S4 completed through the
+# changelog gate with these options, which its candidate reads
 framework_s7() {
   mkdir -p "$REPO/Sources/DevFlow" && echo "// The tool" > "$REPO/Sources/DevFlow/Tool.swift"
   task classify routine --reason "A fix on an established pattern" > /dev/null
-  for stage in S4 S5; do
-    task stage "$stage" active > /dev/null
-    [ "$stage" = "S5" ] && task check > /dev/null
-    task stage "$stage" completed > /dev/null
-  done
+  task stage S4 active > /dev/null
+  task stage S4 completed "$@" > /dev/null
+  task stage S5 active > /dev/null
+  task check > /dev/null
+  task stage S5 completed > /dev/null
   task stage S6 active > /dev/null
-  task candidate --no-ui --reason "Only the store changed" "$@" > /dev/null
+  task candidate --no-ui --reason "Only the store changed" > /dev/null
   task stage S7 active > /dev/null
 }
-# Another PR's entry reaches origin/main, and the branch takes it in, then deletes it
+# Two other PRs' entries reach origin/main, and the branch takes them in, then deletes one
 mkdir -p "$MAIN/Changes" && printf 'Kind: patch\n\n- Other\n' > "$MAIN/Changes/feat-other.md"
+printf 'Kind: patch\n\n- More\n- Migration: none.\n' > "$MAIN/Changes/fix-more.md"
 git -C "$MAIN" add Changes
 git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Another PR's entry"
 git -C "$MAIN" push --quiet origin HEAD:main
@@ -1457,6 +1459,17 @@ code_result "[]"
 review_from claude code --context "$TMP/ticket.md" > /dev/null
 grep -qxF -- "$deletes" "$HANDOFF" && ! grep -qF "The branch adds no changelog entry" "$HANDOFF"
 expect "and only a branch that adds none of its own is said to add none" \
+  test $? -eq 0 -a "$(state '.candidates[-1].changelog.reason')" = "It reverts feat/other"
+# An edit of another PR's waiting entry is the branch's entry, as a PR that replaces what that one says makes
+git -C "$REPO" rm --quiet Changes/chore-race-screen.md
+printf 'Kind: patch\n\n- More, as this PR says it\n- Migration: none.\n' > "$REPO/Changes/fix-more.md"
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -am "Edit another PR's entry"
+reset claude-opus-5-5 high
+framework_s7 --no-changelog-reason "It reverts feat/other" --no-pages-reason "The README says nothing of the splits"
+code_result "[]"
+review_from claude code --context "$TMP/ticket.md" > /dev/null
+grep -qxF -- "$deletes" "$HANDOFF" && ! grep -qF "The branch adds no changelog entry" "$HANDOFF"
+expect "and a branch that edits another PR's waiting entry isn't either" \
   test $? -eq 0 -a "$(state '.candidates[-1].changelog.reason')" = "It reverts feat/other"
 git -C "$REPO" reset --quiet --hard "$case_head"
 git -C "$MAIN" reset --quiet --hard "$BASE"

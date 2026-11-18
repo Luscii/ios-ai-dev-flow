@@ -225,11 +225,12 @@ public struct Task {
   /// session's reason (`noTests`), and reads the paths changed, of which those a risk's own PR may not touch need
   /// the session's reason too (`sharedPR`); S8's completion and PR's activation the candidate's diff and captures
   /// as they are now, which the gate compares with what S6 recorded. S4's and S5's completion read the worktree's
-  /// tree, which S4 records and S5 compares with it.
+  /// tree, which S4 records and S5 compares with it. In the framework's own checkout, S4's completion runs the
+  /// changelog's and the pages' gates, with the session's reasons for none (`changelog`, `pages`), which it records.
   /// A release's S11 is validated on a commit, which the checkout still holds, with no changes, once its step ran
   public func stage(
     _ id: String, _ status: String, reason: String = "", noTests: String = "", sharedPR: String = "",
-    validated: String = "",
+    validated: String = "", changelog: String = "", pages: String = "",
   ) throws {
     // S4's rules read the changes since the branch left main as it is now, fetched before the state's lock
     if id == "S4", status == "completed" {
@@ -250,14 +251,31 @@ public struct Task {
       let untested = completesS4 ? try untestedSources(state) : []
       let changed = completesS4 ? ChangedFiles(ctx)?.changedPaths() ?? [] : []
       let tree = state.isTicket && status == "completed" && (id == "S4" || id == "S5") ? try currentTree() : ""
+      if completesS4, ctx.isFramework {
+        try requireChanges(tree: tree, changelog: changelog, pages: pages)
+      }
       let hashes =
         state.isTicket && ((id == "S8" && status == "completed") || (id == "PR" && status == "active"))
         ? material(state) : []
       try state.setStage(
         id, status, reason: reason, designSha: designSha(state), detected: detected, head: head,
         material: hashes, tree: tree, untested: untested, noTests: noTests, changed: changed, sharedPR: sharedPR,
+        changelog: changelog, pages: pages,
       )
     }
+  }
+
+  /// The changelog's and the pages' gates on S4's tree, read as the commit it would be, so a release that changes.sh
+  /// gathered before its commit is told as one. The commit is a snapshot no ref names, with HEAD as its parent
+  func requireChanges(tree: String, changelog: String, pages: String) throws {
+    let identity = ["-c", "user.name=dev-flow", "-c", "user.email=dev-flow@localhost"]
+    let commit = ctx.isDirty ? ctx.git(identity + ["commit-tree", tree, "-p", "HEAD", "-m", "S4's snapshot"]) : "HEAD"
+    guard let commit, let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
+      throw Failure("S4's snapshot can't be read against origin/main, so its changelog gates can't run: see git status")
+    }
+
+    try ChangesCommand.requireEntry(branch: branch ?? "", base: base, commit: commit, reason: changelog, ctx: ctx)
+    try ChangesCommand.requirePages(branch: branch ?? "", base: base, commit: commit, reason: pages, ctx: ctx)
   }
 
   /// Runs the checks named, or every configured one, on the commit the worktree holds, recording each result
@@ -325,8 +343,13 @@ public struct Task {
   /// is one a task started on before every step had to be given: it runs nothing, recorded as a skip, so the merge
   /// it follows still finishes (the developer, 2026-11-18)
   public func step(_ name: String, at stage: String) throws {
-    let state = try load()
-    let entry = Steps.entry(name, in: state.config)
+    try step(name, at: stage, state: load())
+  }
+
+  /// step(_:at:), or for a worktree with no saved task, as a refused start leaves, the step of the config HEAD
+  /// commits, whatever the working copy holds, or of the working copy's where HEAD commits none, recorded nowhere
+  func step(_ name: String, at stage: String, state: TaskState?) throws {
+    let entry = try Steps.entry(name, in: state?.config ?? committedConfig() ?? loadConfig())
     if case .malformed = entry {
       throw Failure(Steps.fix(name, entry))
     }
@@ -337,25 +360,29 @@ public struct Task {
         } else {
           "this task's config, from before every step had to be given, has none"
         }
-      try update {
-        $0.recordStep(
-          name: name, stage: stage, source: "skip", command: nil, reason: reason, status: "skipped", exit: nil,
-          log: nil, started: nil,
-        )
+      try state.map { _ in
+        try update {
+          $0.recordStep(
+            name: name, stage: stage, source: "skip", command: nil, reason: reason, status: "skipped", exit: nil,
+            log: nil, started: nil,
+          )
+        }
       }
       Log.info("\(name) skipped: \(reason)")
       return
     }
 
-    let log = "\(directory)/steps/\(state.json["steps"].elements.count + 1)-\(name).log"
+    let log = "\(directory)/steps/\((state?.json["steps"].elements.count ?? 0) + 1)-\(name).log"
     Log.step("\(name) at \(stage): \(command). The log is in \(ctx.relative(log)).")
     let started = Shell.now()
     let code = Steps.run(command, environment: ctx.environment, log: log, ctx: ctx)
-    try update {
-      $0.recordStep(
-        name: name, stage: stage, source: "config", command: command, reason: nil,
-        status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
-      )
+    try state.map { _ in
+      try update {
+        $0.recordStep(
+          name: name, stage: stage, source: "config", command: command, reason: nil,
+          status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
+        )
+      }
     }
     guard code == 0 else {
       Log.write(Steps.tail(log))
@@ -656,10 +683,7 @@ public struct Task {
   /// the ticket's work
   func startConfig(warn: Bool = true) throws -> JSON {
     let config = try loadConfig()
-    let committed = ctx.gitOutput(["show", "HEAD:./\(Project.configFile)"])
-    guard committed.succeeded, let head = try? JSONDecoder().decode(JSON.self, from: Data(committed.stdout.utf8)),
-      head != config
-    else {
+    guard let head = committedConfig(), head != config else {
       return config
     }
     guard warn else {
@@ -670,6 +694,12 @@ public struct Task {
       "\(Project.configFile) has an edit HEAD doesn't commit, which a task doesn't take, so this one starts on HEAD's. Commit the edit as the ticket's work, and it reaches the tasks started after it merges"
     )
     return head
+  }
+
+  /// The configuration HEAD commits, or nil when it commits none that parses
+  func committedConfig() -> JSON? {
+    let committed = ctx.gitOutput(["show", "HEAD:./\(Project.configFile)"])
+    return committed.succeeded ? try? JSONDecoder().decode(JSON.self, from: Data(committed.stdout.utf8)) : nil
   }
 
   /// Where the task keeps its copy of a context file, which a review reads once the file is gone from its path: named
@@ -719,8 +749,13 @@ public struct Task {
 
   /// The project's after-merge step, the cleanup before the worktree goes, by a merge at S10 or an abandon at the
   /// task's stage: once at that stage, so a rerun runs it again only when it failed, and a merge after an abandon that
-  /// stopped short of the removal still cleans up what the task built since
-  func afterMergeStep(at stage: String) throws {
+  /// stopped short of the removal still cleans up what the task built since. With no stage, for a worktree with no
+  /// saved task, it runs from HEAD's config, or the working copy's where HEAD commits none, every time, as nothing
+  /// records it. A step that fails keeps what it did
+  func afterMergeStep(at stage: String?) throws {
+    guard let stage else {
+      return try step("after-merge", at: "the abandon", state: nil)
+    }
     if try load().json["steps"].elements.contains(where: {
       $0["name"] == "after-merge" && $0["stage"] == .string(stage) && $0["status"] != "failed"
     }) {
@@ -906,6 +941,17 @@ public enum TaskCommand {
         "--logged and --nothing-to-log record the run's review: task.sh run-review --logged <note>, once for each note, or task.sh run-review --nothing-to-log --reason <what it looked at>"
       )
     }
+    // The changelog's and the pages' escapes complete S4 in the framework's checkout, which records them for the
+    // candidate's gates
+    for (flag, given) in [("--no-changelog-reason", noChangelogReason), ("--no-pages-reason", noPagesReason)]
+    where given.isEmpty == false {
+      guard command == "stage", positional.starts(with: ["S4", "completed"]) else {
+        throw Failure("\(flag) completes S4, which records it for the candidate: task.sh stage S4 completed \(flag) <why>")
+      }
+      guard ctx.isFramework else {
+        throw Failure("\(flag) is for a branch of dev-flow-work's own checkout, which keeps changelog files and pages")
+      }
+    }
     // A note after another's --logged would go unrecorded, and the review is recorded once
     if command == "run-review", let stray = positional.first {
       throw Failure(
@@ -935,6 +981,14 @@ public enum TaskCommand {
         )
       }
 
+      // The framework's own release is a chore's task, which merged.sh tags, as AGENTS.md says
+      if ctx.isFramework {
+        throw Failure(
+          "dev-flow-work's release starts as a chore, not a release's task: ./Scripts/wt.sh new chore/release-<x-y-z>, then ./Scripts/flow.sh start --no-ticket --context <a file giving the version>, as its AGENTS.md says"
+        )
+      }
+      // The effort the session's CLI gives in its shell, as flow.sh start reads it
+      let effort = effort.isEmpty ? Agents.effort(ctx: ctx) ?? "" : effort
       try task.show(task.start(model: model, effort: effort, call: ["task"] + arguments, noHook: noHook ? reason : ""))
 
     case "status":
@@ -974,6 +1028,7 @@ public enum TaskCommand {
           "--shared-pr completes S4, saying why a risk's own PR shares other paths: task.sh stage S4 completed --shared-pr <why>"
         )
       }
+
       // A release is validated before S11 completes, once nothing else keeps S11 from completing, on the commit the
       // main checkout holds before the step runs, which S11 records only if the checkout holds it still
       let validated = id == "S11" && status == "completed" ? task.headCommit() : ""
@@ -984,6 +1039,7 @@ public enum TaskCommand {
       }
       try task.stage(
         id, status, reason: reason, noTests: noTests ? reason : "", sharedPR: sharedPR, validated: validated,
+        changelog: noChangelogReason, pages: noPagesReason,
       )
       task.recorded("\(id) \(status == "active" ? "is active" : status)\(reason.isEmpty ? "" : ": \(reason)")")
       // A release's run is reviewed once its last stage completes, from its record, which no worktree takes with it
@@ -1173,20 +1229,16 @@ public enum TaskCommand {
         throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
       }
 
-      // In the framework's own checkout, the branch adds its changelog entry, which waits in Changes/ for the
-      // release, or says why it needs none. A branch that adds it changes the pages that describe the flow too, or
-      // says why neither describes what it changed
+      // In the framework's own checkout, the branch has its changelog entry, which waits in Changes/ for the
+      // release, and changes the pages that describe the flow, or S4 recorded why not, which the gates read again
+      // here, as origin/main may have moved
+      let s4 = try state.stage("S4")
+      let noChangelogReason = s4["changelog"]["reason"].string ?? ""
+      let noPagesReason = s4["pages"]["reason"].string ?? ""
       if ctx.isFramework {
-        try ChangesCommand.requireEntry(branch: task.branch ?? "", base: base, reason: noChangelogReason, ctx: ctx)
-        try ChangesCommand.requirePages(branch: task.branch ?? "", base: base, reason: noPagesReason, ctx: ctx)
-      } else if noChangelogReason.isEmpty == false {
-        throw Failure(
-          "--no-changelog-reason is for a branch of dev-flow-work's own checkout, which keeps changelog files"
-        )
-      } else if noPagesReason.isEmpty == false {
-        throw Failure(
-          "--no-pages-reason is for a branch of dev-flow-work's own checkout, whose pages describe the flow"
-        )
+        let branch = task.branch ?? ""
+        try ChangesCommand.requireEntry(branch: branch, base: base, commit: "HEAD", reason: noChangelogReason, ctx: ctx)
+        try ChangesCommand.requirePages(branch: branch, base: base, commit: "HEAD", reason: noPagesReason, ctx: ctx)
       }
 
       let commit = ctx.headCommit ?? ""
@@ -1395,6 +1447,8 @@ public enum TaskCommand {
       stage S12 completed --reason <the developer's words>  Complete a release's deploy and watch, on the developer's word
         --no-tests --reason <why>               Complete S4 with no test, saying why the change needs none
         --shared-pr <why>                       Complete S4 with paths a risk's own PR leaves out, saying why they land together
+        --no-changelog-reason <why>             Complete S4 with no Changes/ entry of the branch's, in dev-flow-work's own checkout
+        --no-pages-reason <why>                 Complete S4 with neither README.md nor the flow page changed, in dev-flow-work's own checkout
       back <id> --reason <why>                  Return to an earlier stage, invalidating the later results
         --fix <id>                              Each Low finding the fix addresses too
         --by developer --reason <the developer's words>  To S4, S5 or S6, for a change the developer asked for on the PR, exactly as asked
@@ -1405,8 +1459,6 @@ public enum TaskCommand {
         --no-ui --reason <why>                  Nothing a screen shows changed
         --no-ui-reason <what>                   What keeps every screen the same, when the changes match ui.detect
         --no-preview --reason <why>             Why a visual candidate's previews can't show the change
-        --no-changelog-reason <why>             Why the branch adds no Changes/ file, in dev-flow-work's own checkout
-        --no-pages-reason <why>                 Why neither README.md nor the flow page describes the change, in dev-flow-work's own checkout
       decide <id> <accept|reject|extend> --reason <the developer's words>  Record the developer's decision on a finding
       decide extend --reason <the developer's words>  Record the developer's word on a fix beyond the ticket that no finding names
       decide round --reason <the developer's words>  Record the developer granting a round of fixes past the two allowed

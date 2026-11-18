@@ -309,6 +309,18 @@ struct GateTests {
     }
   }
 
+  @Test func `a risk given as both a risk and one whose logic is kept is refused`() throws {
+    var state = try started()
+    #expect(
+      throws: TaskError(
+        "schema is given as both --risk and --logic-unchanged: a risk whose logic the changes change takes --risk, and one whose paths they touch with its logic kept takes --logic-unchanged"
+      )
+    ) {
+      try state.classify(as: "design", risks: ["schema"], unchanged: ["schema"], reason: "Both", detected: ["schema"])
+    }
+    #expect(state.stageStatus("S1") == "active")
+  }
+
   @Test func `a detected risk whose logic is kept stays routine`() throws {
     var state = try started()
     try state.classify(
@@ -679,6 +691,27 @@ struct TreeTests {
 
   static func next(_ state: TaskState, tree: String) throws -> JSON {
     try state.next(designSha: "missing", head: "abc1234def", tree: tree, changed: [])
+  }
+
+  @Test func `s 4's completion records its changelog and pages reasons, and the next one decides them again`()
+    throws
+  {
+    var state = try started()
+    try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
+    try state.setStage("S4", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [])
+    try state.setStage(
+      "S4", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+      tree: "tree", changelog: "Only a suite changed", pages: "Nothing they describe",
+    )
+    #expect(try state.stage("S4")["changelog"] == ["reason": "Only a suite changed"])
+    #expect(try state.stage("S4")["pages"] == ["reason": "Nothing they describe"])
+    try state.setStage("S5", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [])
+    try state.back(to: "S4", reason: "A fix", fixes: [], by: "")
+    try state.setStage(
+      "S4", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [], tree: "tree",
+    )
+    #expect(try state.stage("S4")["changelog"] == .null)
+    #expect(try state.stage("S4")["pages"] == .null)
   }
 
   @Test func `s 4's completion records the tree, which a return keeps in its history`() throws {
@@ -1967,6 +2000,17 @@ struct RunReviewTests {
       ]
     )
     #expect(try started().runRecord(RunLog(entries: [])).isEmpty)
+  }
+
+  @Test func `a task started with no ticket is an escape of the run, with its context`() throws {
+    var state = try started()
+    state.recordTicket("")
+    state.addContext(["/tmp/chore.md"])
+    #expect(
+      state.runRecord(RunLog(entries: [])) == [
+        "2026-10-26T10:00:00Z · Started with --no-ticket, as a chore with no ticket's gates: /tmp/chore.md"
+      ]
+    )
   }
 
   @Test func `the last candidate's escapes, for the PR's report, are the classification's, its s 4's and its own`()

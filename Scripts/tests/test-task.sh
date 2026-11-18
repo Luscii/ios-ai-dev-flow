@@ -156,11 +156,21 @@ next_candidate() {
 
 # at_s6: a routine task implemented, its commit checked, and S6 active
 at_s6() {
+  at_s4
+  from_s4
+}
+
+# at_s4: a started routine task with its change committed, at S4
+at_s4() {
   task start --model claude-opus-5-5 --effort high > /dev/null
   task classify routine --reason "A fix on an established pattern" > /dev/null
   commit RaceScreen.swift "struct RaceScreen {}"
   task stage S4 active > /dev/null
-  task stage S4 completed > /dev/null
+}
+
+# from_s4 [option]...: completes S4 with the options given, and S5, with S6 active
+from_s4() {
+  task stage S4 completed "$@" > /dev/null
   task stage S5 active > /dev/null
   task check > /dev/null
   task stage S5 completed > /dev/null
@@ -797,6 +807,12 @@ output="$(env -u CODEX_THREAD_ID CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="$HOOK_SESS
 status=$?
 expect "A release started with --release before start is the call the hook stamped, and starts" test "$status" -eq 0 \
   -a -e "$MAIN/.dev/tasks/release-9.9.9.json"
+hook_sees "$MAIN" "$MAIN/Scripts/task.sh" start --release 9.9.8 --model claude-opus-5-5
+output="$(env -u CODEX_THREAD_ID CLAUDECODE=1 CLAUDE_EFFORT=xhigh CLAUDE_CODE_SESSION_ID="$HOOK_SESSION" \
+  "$MAIN/Scripts/task.sh" start --release 9.9.8 --model claude-opus-5-5 2>&1)"
+status=$?
+expect "A release's start from Claude Code reads its effort from CLAUDE_EFFORT, as flow.sh start does" \
+  test "$status" -eq 0 -a "$(jq -r .session.effort "$MAIN/.dev/tasks/release-9.9.8.json")" = "xhigh"
 task stage S11 completed --release 1.23.0 > /dev/null
 task stage S12 active --release 1.23.0 > /dev/null
 output="$(task back S11 --release 1.23.0 --reason "Release validation needs another pass")"
@@ -909,8 +925,9 @@ checked="$(git -C "$REPO" rev-parse HEAD | cut -c 1-7)"
 output="$(task run-review)"
 status=$?
 lines="$(grep '^- ' <<< "$output")"
-expect "run-review lists the notes, the denials and a failed check, oldest first, with no review yet" \
-  test "$status" -eq 0 -a "$(wc -l <<< "$lines" | tr -d ' ')" = "5" \
+expect "run-review lists the notes, the denials, the start with no ticket and a failed check, oldest first, with no review yet" \
+  test "$status" -eq 0 -a "$(wc -l <<< "$lines" | tr -d ' ')" = "6" \
+  -a -n "$(grep -F "Started with --no-ticket, as a chore with no ticket's gates: " <<< "$lines")" \
   -a -n "$(head -n 1 <<< "$lines" | grep -F "Note at S1: The start refused the variable's path")" \
   -a -n "$(tail -n 1 <<< "$lines" | grep -F "Check test on $checked: failed. It exited with 1")" \
   -a -n "$(grep -F "The run's review: not reviewed" <<< "$output")" -a -n "$(grep -F "Record it once reviewed" <<< "$output")"
@@ -1146,15 +1163,14 @@ expect "The candidate records the commit, its base, its checks, and its diff" te
 expect "A project's candidate records no changelog reason, since only the framework keeps changelog files" \
   test "$(state '.candidates[0].changelog')" = "null"
 reset
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed")"
-status=$?
-expect "In a project, --no-changelog-reason is refused" test "$status" -eq 1 \
-  -a -n "$(grep -F -- "--no-changelog-reason is for a branch of dev-flow-work's own checkout" <<< "$output")"
-output="$(task candidate --no-ui --reason "Only the store changed" --no-pages-reason "Only a suite changed")"
-status=$?
-expect "In a project, --no-pages-reason is refused" test "$status" -eq 1 \
-  -a -n "$(grep -F -- "--no-pages-reason is for a branch of dev-flow-work's own checkout" <<< "$output")"
+at_s4
+for flag in --no-changelog-reason --no-pages-reason; do
+  output="$(task stage S4 completed $flag "Only a suite changed")"
+  status=$?
+  expect "In a project, $flag is refused" test "$status" -eq 1 \
+    -a "$(state '.stages[] | select(.id == "S4") | .status')" = "active" \
+    -a -n "$(grep -F -- "$flag is for a branch of dev-flow-work's own checkout" <<< "$output")"
+done
 
 # In a project, the checks run on a commit that holds what install writes from its config and framework, here this
 # repository's files: a config that changes it, as a check added without install, fails before any check runs,
@@ -1267,6 +1283,14 @@ old_main="$(git -C "$REPO" rev-parse origin/main)"
 cp "$MAIN/.git/info/exclude" "$TMP/exclude"
 printf '/Sources/DevFlow/Tool.swift\n' >> "$MAIN/.git/info/exclude"
 mkdir -p "$REPO/Sources/DevFlow" && echo "// The tool" > "$REPO/Sources/DevFlow/Tool.swift"
+# Its release starts as a chore, never as a release's task in its main checkout
+mkdir -p "$MAIN/Sources/DevFlow" && echo "// The tool" > "$MAIN/Sources/DevFlow/Tool.swift"
+output="$(task start --release 1.50.0 --model claude-opus-5-5 --effort high)"
+status=$?
+rm -r "$MAIN/Sources/DevFlow" && rmdir "$MAIN/Sources"
+expect "dev-flow-work's main checkout refuses a release's task, naming the chore a release starts as" test "$status" -eq 1 \
+  -a ! -e "$MAIN/.dev/tasks/release-1.50.0.json" \
+  -a -n "$(grep -F "dev-flow-work's release starts as a chore, not a release's task: ./Scripts/wt.sh new chore/release-<x-y-z>, then ./Scripts/flow.sh start --no-ticket" <<< "$output")"
 # git_commit <message>: commits everything on the branch checked out
 git_commit() {
   git -C "$REPO" add -A
@@ -1293,105 +1317,132 @@ on_main() {
   git -C "$REPO" fetch --quiet origin main
   git -C "$REPO" -c user.name=Test -c user.email=test@example.com merge --quiet --no-edit origin/main
 }
+# s4 <jq path>: S4's record, as the gates leave it
+s4() {
+  state ".stages[] | select(.id == \"S4\") | $1"
+}
+# S4 refuses what the gates refuse, before any check runs, and takes their escapes, which it records for the candidate
 reset
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+at_s4
+output="$(task stage S4 completed)"
 status=$?
-expect "A framework branch without its changelog entry is refused, naming the file and the flag" \
-  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+expect "S4 refuses a framework branch without its changelog entry, naming the file and its flag" \
+  test "$status" -eq 1 -a "$(s4 .status)" = "active" \
   -a -n "$(grep -F "This branch adds no changelog entry. Write it in Changes/chore-race-screen.md" <<< "$output")" \
-  -a -n "$(grep -F -- "--no-changelog-reason <why>" <<< "$output")"
-output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed" \
-  --no-pages-reason "Nothing they describe")"
+  -a -n "$(grep -F -- "task.sh stage S4 completed --no-changelog-reason <why>" <<< "$output")"
+output="$(task stage S4 completed --no-changelog-reason "Only a suite changed" --no-pages-reason "Nothing they describe")"
 status=$?
-expect "--no-pages-reason on a branch that adds no entry is refused, since it needs no page changed" \
-  test "$status" -eq 1 -a -n "$(grep -F "and this one adds no entry" <<< "$output")"
+expect "--no-pages-reason on a branch that has no entry is refused, since it needs no page changed" \
+  test "$status" -eq 1 -a -n "$(grep -F "and this one has no entry" <<< "$output")"
+output="$(task stage S5 active --no-changelog-reason "Only a suite changed")"
+status=$?
+expect "--no-changelog-reason goes with S4's completion alone" test "$status" -eq 1 \
+  -a -n "$(grep -F -- "--no-changelog-reason completes S4, which records it for the candidate" <<< "$output")"
+from_s4 --no-changelog-reason "Only a suite changed"
+expect "--no-changelog-reason passes it, and S4 records why" test "$(s4 .changelog.reason)" = "Only a suite changed" \
+  -a "$(s4 .pages)" = "null" -a "$(state '.stages[] | select(.id == "S6") | .status')" = "active"
 output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed")"
 status=$?
-expect "--no-changelog-reason passes it, changing no page, and the candidate records why" \
+expect "The candidate takes no escape of its own, naming S4's" test "$status" -eq 1 \
+  -a -n "$(grep -F -- "--no-changelog-reason completes S4, which records it for the candidate: task.sh stage S4 completed --no-changelog-reason <why>" <<< "$output")"
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "The candidate's gates read S4's reason, and the candidate records it" \
   test "$status" -eq 0 -a "$(state '.candidates[0].changelog.reason')" = "Only a suite changed" \
   -a "$(state '.candidates[0].pages')" = "null"
 reset
 entry '- No kind\n'
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+at_s4
+output="$(task stage S4 completed)"
 status=$?
-expect "A changelog file the release couldn't read is refused, naming it" \
-  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+expect "A changelog file the release couldn't read is refused, naming it" test "$status" -eq 1 -a "$(s4 .status)" = "active" \
+  -a -n "$(grep -F "Changes/chore-race-screen.md names no kind on its first line" <<< "$output")"
+# S4 reads the worktree as the commit it would be, untracked files included
+reset
+at_s4
+mkdir -p "$REPO/Changes" && printf -- '- Not committed, with no kind\n' > "$REPO/Changes/chore-race-screen.md"
+output="$(task stage S4 completed)"
+status=$?
+rm "$REPO/Changes/chore-race-screen.md"
+expect "and so is one not committed yet" test "$status" -eq 1 \
   -a -n "$(grep -F "Changes/chore-race-screen.md names no kind on its first line" <<< "$output")"
 # Every file says what a project does on the version that ships it, and a major one, which a project migrates, more
-# than none
+# than none, as the release reads none: alone, on its line or under it
 reset
 entry 'Kind: minor\n\n- The race screen shows the splits\n'
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+at_s4
+output="$(task stage S4 completed)"
 status=$?
 expect "A changelog file with no Migration bullet is refused, naming it and the install every bump runs" \
-  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  test "$status" -eq 1 -a "$(s4 .status)" = "active" \
   -a -n "$(grep -F "Changes/chore-race-screen.md has no - Migration: bullet, or an empty one: say what a project does on the version that ships it beyond the bump's dev install, or - Migration: none. when nothing remains, as for a change that reaches a project only through what install writes, such as the AGENTS.md block or a skill" <<< "$output")"
+for migration in '- Migration: None.\n' '- Migration:\n  none.\n'; do
+  reset
+  entry "Kind: major\n\n- The race screen drops its splits key\n$migration"
+  at_s4
+  output="$(task stage S4 completed)"
+  status=$?
+  expect "A major one whose Migration bullet says none is refused: $migration" test "$status" -eq 1 \
+    -a -n "$(grep -F "Changes/chore-race-screen.md is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none" <<< "$output")"
+done
 reset
-entry 'Kind: major\n\n- The race screen drops its splits key\n- Migration: None.\n'
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+entry 'Kind: major\n\n- The race screen drops its splits key\n- Migration: None needed, the key was never read.\n'
+at_s4
+output="$(task stage S4 completed --no-pages-reason "Only a suite changed")"
 status=$?
-expect "A major one whose Migration bullet says none is refused" \
-  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
-  -a -n "$(grep -F "Changes/chore-race-screen.md is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none" <<< "$output")"
+expect "and one that says more than none passes, as the release lists it" test "$status" -eq 0 \
+  -a "$(s4 .status)" = "completed"
 for migration in '- Migration:\n' '- Migration:\n\n- The race screen drops its splits key\n'; do
   reset
   entry "Kind: minor\n\n- The race screen shows the splits\n$migration"
-  at_s6
-  output="$(task candidate --no-ui --reason "Only the store changed")"
+  at_s4
+  output="$(task stage S4 completed)"
   status=$?
   expect "An empty Migration bullet is refused: $migration" test "$status" -eq 1 \
     -a -n "$(grep -F "Changes/chore-race-screen.md has no - Migration: bullet, or an empty one" <<< "$output")"
 done
 reset
-entry 'Kind: major\n\n- The race screen drops its splits key\n- Migration:\n  none.\n'
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
-status=$?
-expect "A major one whose Migration bullet says none on its next line is refused" test "$status" -eq 1 \
-  -a -n "$(grep -F "is Kind: major, a change a project must migrate" <<< "$output")"
-reset
 entry 'Kind: minor\n\n- The race screen shows the splits\n- Migration: none.\n'
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "Only a suite changed")"
+at_s4
+output="$(task stage S4 completed --no-changelog-reason "Only a suite changed")"
 status=$?
 expect "--no-changelog-reason on a branch that adds its entry is refused" \
-  test "$status" -eq 1 -a -n "$(grep -F "and this one adds Changes/chore-race-screen.md" <<< "$output")"
-output="$(task candidate --no-ui --reason "Only the store changed")"
+  test "$status" -eq 1 -a -n "$(grep -F "and this one has Changes/chore-race-screen.md" <<< "$output")"
+output="$(task stage S4 completed)"
 status=$?
 expect "A branch that adds its entry and changes neither page that describes the flow is refused, naming both and the flag" \
-  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  test "$status" -eq 1 -a "$(s4 .status)" = "active" \
   -a -n "$(grep -F "changes neither README.md nor Docs/development-flow.html, which describe the flow" <<< "$output")" \
-  -a -n "$(grep -F -- "--no-pages-reason <why>" <<< "$output")"
-output="$(task candidate --no-ui --reason "Only the store changed" --no-pages-reason "Only a suite changed")"
+  -a -n "$(grep -F -- "task.sh stage S4 completed --no-pages-reason <why>" <<< "$output")"
+from_s4 --no-pages-reason "Only a suite changed"
+output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
-expect "--no-pages-reason passes it, and the candidate records why" \
-  test "$status" -eq 0 -a "$(state '.candidates[0].pages.reason')" = "Only a suite changed" \
-  -a "$(state '.candidates[0].changelog')" = "null"
+expect "--no-pages-reason passes it, and S4 and the candidate record why" \
+  test "$status" -eq 0 -a "$(s4 .pages.reason)" = "Only a suite changed" \
+  -a "$(state '.candidates[0].pages.reason')" = "Only a suite changed" -a "$(state '.candidates[0].changelog')" = "null"
 mkdir -p "$REPO/Docs" && echo "<p>The race screen</p>" >> "$REPO/Docs/development-flow.html"
 git_commit "The flow page"
 reset
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed" --no-pages-reason "Only a suite changed")"
+at_s4
+output="$(task stage S4 completed --no-pages-reason "Only a suite changed")"
 status=$?
 expect "--no-pages-reason on a branch that changes a page is refused, naming it" \
   test "$status" -eq 1 -a -n "$(grep -F "and this one changes Docs/development-flow.html" <<< "$output")"
+from_s4
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
 expect "A branch that adds its entry and changes a page passes, with no reason recorded" \
-  test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null" -a "$(state '.candidates[0].pages')" = "null"
+  test "$status" -eq 0 -a "$(s4 .changelog)" = "null" -a "$(s4 .pages)" = "null" \
+  -a "$(state '.candidates[0].changelog')" = "null" -a "$(state '.candidates[0].pages')" = "null"
 # Only a release's branch writes CHANGELOG.md
 printf '# Changelog\n\n## Unreleased\n\n- The race screen shows the splits\n' > "$REPO/CHANGELOG.md"
 git_commit "Write the changelog"
 reset
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+at_s4
+output="$(task stage S4 completed)"
 status=$?
 expect "A branch other than a release's that changes CHANGELOG.md is refused, naming the checkout that puts it back" \
-  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  test "$status" -eq 1 -a "$(s4 .status)" = "active" \
   -a -n "$(grep -F "This branch changes CHANGELOG.md, which only a release's branch writes: git checkout $(git -C "$REPO" merge-base origin/main HEAD) -- CHANGELOG.md puts it back, and the change's entry goes in Changes/chore-race-screen.md" <<< "$output")"
 git -C "$REPO" rm --quiet CHANGELOG.md
 git_commit "No changelog"
@@ -1402,14 +1453,15 @@ on_main feat-other.md 'Kind: patch\n\n- Other\n- Migration: none.\n' fix-more.md
 git -C "$REPO" mv Changes/feat-other.md Changes/feat-renamed.md
 git_commit "Rename another PR's file"
 reset
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+at_s4
+output="$(task stage S4 completed)"
 status=$?
 expect "A branch that renames another PR's waiting file is refused with its own entry, naming the checkout that puts it back" \
-  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  test "$status" -eq 1 -a "$(s4 .status)" = "active" \
   -a -n "$(grep -F "This branch deletes another PR's entry waiting for the release, Changes/feat-other.md: git checkout $(git -C "$REPO" rev-parse origin/main) -- Changes/feat-other.md puts it back" <<< "$output")" \
-  -a -n "$(grep -F -- "Or say why, as a revert of that PR does: task.sh candidate --no-changelog-reason <why>" <<< "$output")"
-output="$(task candidate --no-ui --reason "Only the store changed" --no-changelog-reason "It reverts feat/other")"
+  -a -n "$(grep -F -- "Or say why, as a revert of that PR does: task.sh stage S4 completed --no-changelog-reason <why>" <<< "$output")"
+from_s4 --no-changelog-reason "It reverts feat/other"
+output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
 expect "--no-changelog-reason says why it goes, beside the branch's own entry, and the candidate records it" \
   test "$status" -eq 0 -a "$(state '.candidates[0].changelog.reason')" = "It reverts feat/other"
@@ -1422,11 +1474,30 @@ at_s6
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
 expect "A branch's edit of another PR's entry is taken" test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null"
+# and is the branch's entry, with no file of its own, for both gates
+edited="$(git -C "$REPO" rev-parse HEAD)"
+git -C "$REPO" rm --quiet Changes/chore-race-screen.md Docs/development-flow.html
+git_commit "Only the edit, and no page"
+reset
+at_s4
+output="$(task stage S4 completed --no-changelog-reason "Only a suite changed")"
+status=$?
+expect "An edit of another PR's entry alone is the branch's entry" test "$status" -eq 1 \
+  -a -n "$(grep -F "and this one has Changes/feat-other.md" <<< "$output")"
+output="$(task stage S4 completed)"
+status=$?
+expect "and the pages' gate reads it so" test "$status" -eq 1 \
+  -a -n "$(grep -F "This branch has its changelog entry, a change every project sees, and changes neither" <<< "$output")"
+output="$(task stage S4 completed --no-pages-reason "Only a suite changed")"
+status=$?
+expect "which its escape passes" test "$status" -eq 0 -a "$(s4 .pages.reason)" = "Only a suite changed"
+git -C "$REPO" checkout --quiet "$edited" -- Changes/chore-race-screen.md Docs/development-flow.html
+git_commit "The branch's entry and page back"
 printf -- '- Other, with no kind\n' > "$REPO/Changes/feat-other.md"
 git_commit "Break another PR's entry"
 reset
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+at_s4
+output="$(task stage S4 completed)"
 status=$?
 expect "and read as the release reads it" test "$status" -eq 1 \
   -a -n "$(grep -F "Changes/feat-other.md names no kind on its first line" <<< "$output")"
@@ -1436,21 +1507,29 @@ git_commit "Restore another PR's entry"
 git -C "$REPO" rm --quiet Changes/feat-other.md Changes/fix-more.md Changes/chore-race-screen.md
 git_commit "Gather all"
 reset
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+at_s4
+output="$(task stage S4 completed)"
 status=$?
 expect "A branch that deletes every file, its changelog naming no other version, is no release" test "$status" -eq 1 \
   -a -n "$(grep -F "This branch deletes other PRs' entries waiting for the release, Changes/feat-other.md, Changes/fix-more.md:" <<< "$output")"
+# A release gathered and not committed yet is one, as S4 reads the commit its worktree would be
+reset
+at_s4
 printf '# Changelog\n\n## 1.1.0\n\n- Other\n- More\n' > "$REPO/CHANGELOG.md"
+output="$(task stage S4 completed)"
+status=$?
+expect "A release's branch, whose changelog names another first version than its base's, needs no entry, before its commit too" \
+  test "$status" -eq 0 -a "$(s4 .changelog)" = "null"
 git_commit "Release 1.1.0"
 reset
 at_s6
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
-expect "A release's branch, whose changelog names another first version than its base's, needs no entry" \
-  test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null"
-# A PR merges its file into origin/main after the release gathered the others: publish.sh, after its fetch, and the
-# candidate refuse the release, --no-changelog-reason or not, naming the file and AGENTS.md's remedy
+expect "and its candidate needs none" test "$status" -eq 0 -a "$(state '.candidates[0].changelog')" = "null"
+# A PR merges its file into origin/main after the release gathered the others: publish.sh, after its fetch, the
+# candidate, though S4 passed before, and S4 refuse the release, its escape or not, naming the file and the remedy
+reset
+at_s6
 git -C "$REPO" checkout --quiet -B others origin/main
 printf 'Kind: patch\n\n- Later\n' > "$REPO/Changes/fix-later.md"
 git_commit "A later PR's entry"
@@ -1458,17 +1537,19 @@ git -C "$REPO" push --quiet origin HEAD:main
 git -C "$REPO" checkout --quiet chore/race-screen
 git -C "$REPO" branch --quiet -D others
 remedy="This release's merge with origin/main holds Changes/fix-later.md, which a PR merged after the release gathered the others. Revert the release's commits, merge origin/main, run ./Scripts/changes.sh release again, then write the version's intro and its pin in Templates/Tool/Package.swift again"
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "The candidate refuses a release whose merge with origin/main holds a file, naming the file and the remedy" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" -a -n "$(grep -F "$remedy" <<< "$output")"
 output="$(publish)"
 status=$?
-expect "publish.sh refuses a release whose merge with origin/main holds a file, after its fetch" test "$status" -eq 1 \
-  -a -n "$(grep -F "$remedy" <<< "$output")"
+expect "and so does publish.sh, after its fetch" test "$status" -eq 1 -a -n "$(grep -F "$remedy" <<< "$output")"
 for reason in "" "Only a suite changed"; do
   reset
-  at_s6
-  output="$(task candidate --no-ui --reason "Only the store changed" ${reason:+--no-changelog-reason "$reason"})"
+  at_s4
+  output="$(task stage S4 completed ${reason:+--no-changelog-reason "$reason"})"
   status=$?
-  expect "and so does its candidate, naming the file and the remedy${reason:+, with --no-changelog-reason}" \
-    test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" -a -n "$(grep -F "$remedy" <<< "$output")"
+  expect "and so does S4${reason:+, with --no-changelog-reason}" test "$status" -eq 1 -a -n "$(grep -F "$remedy" <<< "$output")"
 done
 git -C "$REPO" rm --quiet CHANGELOG.md
 git -C "$REPO" checkout --quiet origin/main -- Changes/feat-other.md Changes/fix-more.md
@@ -1477,8 +1558,8 @@ git_commit "No release, and the other PRs' files back"
 # by changing that one, which would lose its entry
 on_main chore-race-screen.md 'Kind: patch\n\n- An earlier PR of this name\n- Migration: none.\n'
 reset
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+at_s4
+output="$(task stage S4 completed)"
 status=$?
 expect "A branch whose file an earlier PR's waiting entry holds is refused, naming a fresh branch" \
   test "$status" -eq 1 \
@@ -1487,8 +1568,8 @@ expect "A branch whose file an earlier PR's waiting entry holds is refused, nami
 printf -- '- This PR'"'"'s entry\n' >> "$REPO/Changes/chore-race-screen.md"
 git_commit "Change the earlier entry"
 reset
-at_s6
-output="$(task candidate --no-ui --reason "Only the store changed")"
+at_s4
+output="$(task stage S4 completed)"
 status=$?
 expect "and changing that file doesn't pass for the branch's own entry" \
   test "$status" -eq 1 -a -n "$(grep -F "holds an earlier PR's entry" <<< "$output")"

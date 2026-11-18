@@ -698,6 +698,12 @@ struct Review {
         "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: \(none). Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes."
       )
     }
+    // A chore's task, which passed no ticket's gate
+    if state.ticket == "" {
+      lines.append(
+        "- The task started with --no-ticket, a chore with no ticket, so no ticket's gate ran on it: a note ready for an agent, an estimate within the size target, one task per ticket. Its context files give its why and what done looks like. Report as a code finding a change that is a ticket's work rather than that chore."
+      )
+    }
     for event in state.json["events"].elements where event["event"] == "ticket" {
       let by = event["by"].string ?? ""
       lines.append(
@@ -844,8 +850,7 @@ struct Review {
             "- The branch deletes \(deleted.joined(separator: ", ")), waiting in Changes/ for the release, as \(what). The session says why: \(changelog). Check that it holds, as for a revert of that PR, and report a finding for an entry a project still needs."
           )
         }
-        let own = ChangesCommand.file(of: ctx.currentBranch ?? "")
-        if changed.contains(where: { $0.status == "A" && $0.path == own }) == false {
+        if ChangesCommand.entry(of: ctx.currentBranch ?? "", changed: changed) == nil {
           lines.append(
             "- The branch adds no changelog entry in Changes/. The session says why it needs none: \(changelog). Check that it holds, and report a finding for a change a project sees that needs one."
           )
@@ -853,7 +858,7 @@ struct Review {
       }
       if let pages = candidateRecord["pages"]["reason"].string {
         lines.append(
-          "- The branch adds its changelog entry and changes neither \(ChangesCommand.pages.joined(separator: " nor ")), which describe the flow. The session says why neither describes what it changed: \(pages). Check that it holds, and report a finding for what either page says that the change makes wrong."
+          "- The branch has its changelog entry and changes neither \(ChangesCommand.pages.joined(separator: " nor ")), which describe the flow. The session says why neither describes what it changed: \(pages). Check that it holds, and report a finding for what either page says that the change makes wrong."
         )
       }
     }

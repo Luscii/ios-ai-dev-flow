@@ -191,13 +191,14 @@ public enum FlowCommand {
         "This turn runs at \(turn), but the task saved \(savedEffort). When the developer changed the session's effort, record it: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
       )
     }
-    // The wait a stop above opened, as on a mistyped --model, ends on a run that gives the saved settings
-    if model.isEmpty == false || effort.isEmpty == false {
-      try task.update { saved in
-        if saved.json["waiting"]["reason"].string?.hasPrefix(settingsStop) == true {
-          try saved.wait("end", reason: "")
-        }
+    // The wait a stop above opened, as on a mistyped --model, ends on a run that gives the setting it stopped on, whose
+    // other value threw above, and every other run stops on it again, until then or task.sh switch
+    if let open = state.json["waiting"]["reason"].string, open.hasPrefix(settingsStop) {
+      guard open.hasPrefix("\(settingsStop)as ") ? model.isEmpty == false : effort.isEmpty == false else {
+        task.idle()
+        throw Failure(open, code: 2)
       }
+      try task.update { try $0.wait("end", reason: "") }
     }
 
     state = try task.load()
@@ -328,9 +329,14 @@ public enum FlowCommand {
             detected: task.detectedRisks(current), changed: ChangedFiles(ctx)?.changedPaths() ?? [],
           )
           let covered = Set(strays.paths).isSubset(of: shared["paths"].elements.compactMap(\.string))
+          // And its changelog's and pages' reasons, which S4's gates refuse once they no longer apply
+          let changes = try current.stage(stage)
           // The flow's own return keeps the change the developer directed, and the wait the session opened
           try task.update { try $0.back(to: stage, reason: reason, fixes: [], by: "flow") }
-          try task.stage(stage, "completed", noTests: noTests, sharedPR: covered ? shared["reason"].string ?? "" : "")
+          try task.stage(
+            stage, "completed", noTests: noTests, sharedPR: covered ? shared["reason"].string ?? "" : "",
+            changelog: changes["changelog"]["reason"].string ?? "", pages: changes["pages"]["reason"].string ?? "",
+          )
           Log.step(
             "\(title(stage, state)) again, since \(reason), and completed on the new commit: the checks run on it"
           )
