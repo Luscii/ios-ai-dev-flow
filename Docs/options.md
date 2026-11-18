@@ -46,9 +46,8 @@ The suites shorten the flow's limits with these variables, read from the environ
 |---|---|---|
 | `DEV_FLOW_REVIEW_TIMEOUT` | A review's run, in seconds | 30 minutes |
 | `DEV_FLOW_IDLE_TIMEOUT` | The `idle` step, in seconds | 2 minutes |
-| `DEV_FLOW_BOOT_TIMEOUT` | The wait for a simulator to finish booting, in seconds | 3 minutes |
 | `DEV_FLOW_BOOT_MARGIN` | The wait after a boot, in seconds | 5 seconds |
-| `DEV_FLOW_SIMCTL_TIMEOUT` | Every `simctl` call but bootstatus's wait, in seconds | Each call's own: 30 seconds for a listing, a create or a pair, 20 for a shutdown, 2 minutes for a boot, 5 for the others |
+| `DEV_FLOW_SIMCTL_TIMEOUT` | Every `simctl` call, in seconds | Each call's own: 30 seconds for a listing, a create or a pair, 15 for a shutdown with the listing that checks it, 2 minutes for a boot, 3 for the wait for it to finish, 5 for the others |
 | `DEV_FLOW_POLL_INTERVAL` | `mark-viewed.sh`'s wait between its reads of the PR, in seconds | 2 seconds |
 
 ## In `.dev/config.json`

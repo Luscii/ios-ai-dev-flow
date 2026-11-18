@@ -35,7 +35,9 @@ WORKTREE="$MAIN/.worktrees/race"
 # without it. With $TMP/list-hangs, the listing without "available" never answers. The one the lookups read, with "available", fails with
 # $TMP/list-fails and never answers with $TMP/available-hangs, the pairs' listing fails with $TMP/pairs-fails, and
 # with $TMP/boot-slow a boot takes 2 seconds, touching $TMP/booting as it starts. With $TMP/create-slow a create
-# takes a second, and with $TMP/hangs-<command> that simctl command never answers
+# takes a second, with $TMP/hangs-<command> that simctl command never answers, with
+# $TMP/available-hangs-after-shutdown the listing with "available" never answers once a shutdown was called, and with
+# $TMP/delete-fails-<udid> that simulator's delete fails
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
@@ -59,6 +61,8 @@ fi
 [ "\$*" != "simctl list devices" ] || [ ! -e "$TMP/list-hangs" ] || exec "$TMP/list-sleep" 60
 [ ! -e "$TMP/hangs-\$2" ] || exec "$TMP/list-sleep" 60
 if [ "\$*" = "simctl list devices available" ]; then
+  [ ! -e "$TMP/available-hangs-after-shutdown" ] || ! grep -q "^xcrun simctl shutdown" "$TMP/calls.log" \
+    || exec "$TMP/list-sleep" 60
   [ ! -e "$TMP/list-fails" ] || { echo "simctl: CoreSimulatorService couldn't be reached" >&2; exit 1; }
   [ ! -e "$TMP/available-hangs" ] || exec "$TMP/list-sleep" 60
 fi
@@ -92,6 +96,7 @@ case "\$2 \$3" in
     echo "pair-\$3"
     ;;
   "delete "*)
+    [ ! -e "$TMP/delete-fails-\$3" ] || exit 1
     grep -v "|\$3|" "\$D" > "\$D.next"; mv "\$D.next" "\$D"
     grep -v "\$3" "\$P" > "\$P.next"; mv "\$P.next" "\$P"
     ;;
@@ -422,6 +427,10 @@ expect "with nothing left running" \
 hung boot "$WORKTREE" boot
 expect "A boot that doesn't answer fails boot at its limit, naming it" test "$status" -eq 1 -a ! -s "$TMP/booted"
 expect "with nothing left running" stopped "xcrun simctl boot $(udid_of "Summit race") didn't answer in 1 seconds"
+hung bootstatus "$WORKTREE" boot
+expect "A bootstatus that doesn't answer fails boot at its limit, naming it" test "$status" -eq 1
+expect "with nothing left running" \
+  stopped "The Summit race simulator didn't finish booting in 1 seconds: xcrun simctl bootstatus $(udid_of "Summit race")"
 hung delete "$WORKTREE" delete
 expect "A delete that doesn't answer fails delete at its limit, naming it" test "$status" -eq 1 -a -n "$(udid_of "Summit race Watch")"
 expect "with nothing left running" stopped "xcrun simctl delete $(udid_of "Summit race Watch") didn't answer in 1 seconds"
@@ -436,6 +445,23 @@ hung shutdown "$WORKTREE" delete
 expect "and delete deletes them all the same" test "$status" -eq 0 -a -z "$(udid_of "Summit race")" \
   -a -z "$(udid_of "Summit race Watch")" -a -n "$(grep -F "Deleted the Summit race simulator" <<< "$output")"
 expect "with nothing left running" stopped "Deleted the Summit race Watch simulator"
+# A shutdown and the listing that checks it share one limit, so with all five of the checkout's simulators stuck,
+# and each check's listing stalled too, every one is tried in about five limits, not ten
+: > "$TMP/booted"
+for name in "Summit race Watch" "Summit race iPad" "Summit race" "Summit race Tests Watch" "Summit race Tests"; do
+  udid="CCCCCCCC-0000-4000-8000-00000000000$(wc -l < "$TMP/booted" | tr -d ' ')"
+  echo "$name|$udid|$PHONE_TYPE|$IOS" >> "$TMP/devices"
+  echo "$udid" >> "$TMP/booted"
+done
+: > "$TMP/calls.log"
+touch "$TMP/hangs-shutdown" "$TMP/available-hangs-after-shutdown"
+started=$SECONDS
+output="$(DEV_FLOW_SIMCTL_TIMEOUT=2 simulators "$WORKTREE" shutdown)"
+status=$?
+rm "$TMP/hangs-shutdown" "$TMP/available-hangs-after-shutdown"
+expect "Five stuck simulators whose checks stall are each tried, in one limit apiece, and named" test "$status" -eq 1 \
+  -a "$(calls shutdown)" = "5" -a "$((SECONDS - started))" -lt 16 -a -z "$(/usr/bin/pgrep -f "$TMP/list-sleep")" \
+  -a -n "$(grep -F "Couldn't shut down Summit race Watch, Summit race iPad, Summit race, Summit race Tests Watch, Summit race Tests: still booted" <<< "$output")"
 
 # logs.sh streams the log of the checkout's simulator, where the app logs, and the Mac's with --mac
 cp "$SCRIPTS/logs.sh" "$WORKTREE/Scripts/"
@@ -656,9 +682,16 @@ simulators "$WORKTREE" ipad > /dev/null
 GATE_LOCK="$GATES/Summit-$(digest "${WORKTREE#/private}").lock"
 mkdir -p "$GATE_LOCK.holders" && touch "$GATE_LOCK"
 locks="$(ls "$GATES" | wc -l | tr -d ' ')"
+# The phone's delete fails after the booted Watch's went, and the run after it deletes the phone
+touch "$TMP/delete-fails-$(udid_of "Summit race")"
 output="$(simulators "$WORKTREE" delete)"
 status=$?
-expect "delete leaves no lock file of the worktree's simulators, their boots or its build gate, and keeps the main checkout's" \
+rm "$TMP/delete-fails-$(udid_of "Summit race")"
+expect "A delete that fails partway fails, with the simulators before it deleted" test "$status" -eq 1 \
+  -a -z "$(udid_of "Summit race Watch")" -a -n "$(udid_of "Summit race")"
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+expect "and the run after it leaves no lock file of the worktree's simulators, their boots or its build gate, and keeps the main checkout's" \
   test "$status" -eq 0 -a "$locks" -ge 10 \
   -a "$(ls "$GATES" | paste -sd ' ' -)" = "simulator-$(digest Summit).lock simulator-$(digest Summit).lock.holders"
 

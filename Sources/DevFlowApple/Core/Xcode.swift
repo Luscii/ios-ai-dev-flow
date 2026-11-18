@@ -266,12 +266,9 @@ public enum Xcode {
     return "\(folder)/simulator-\(boot ? "boot-" : "")\(digest).lock"
   }
 
-  /// Deletes the lock files of a worktree about to be removed, with their holders' records: its gate's, its
-  /// simulators', by their names, and their boots', by their UDIDs, which would otherwise pile up beside the gates
-  static func removeLocks(simulators: [String], udids: [String], _ ctx: Context) {
-    let locks =
-      ["\(gateFolder(ctx)).lock"] + simulators.map { simulatorLock($0, ctx) }
-      + udids.map { simulatorLock($0, boot: true, ctx) }
+  /// Deletes lock files of a worktree about to be removed, with their holders' records, such as its gate's and its
+  /// simulators', which would otherwise pile up beside the gates
+  static func removeLocks(_ locks: [String]) {
     for lock in locks {
       try? FileManager.default.removeItem(atPath: lock)
       try? FileManager.default.removeItem(atPath: "\(lock).holders")

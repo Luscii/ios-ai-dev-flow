@@ -111,7 +111,7 @@ public enum SimulatorsCommand {
       // One listing, before any is deleted, so one that fails changes nothing
       let listing = try Simulators.available(ctx)
       let simulators = checkoutSimulators(ctx)
-      var deleted: [String] = []
+      var deleted = 0
       for simulator in simulators {
         guard let udid = Simulators.named(simulator, in: listing)?.udid else {
           continue
@@ -123,12 +123,14 @@ public enum SimulatorsCommand {
         }
 
         Log.success("Deleted the \(simulator) simulator")
-        deleted.append(udid)
+        // Its boot's lock, by its UDID, at once: a run after a later delete failed no longer lists it
+        Xcode.removeLocks([Xcode.simulatorLock(udid, boot: true, ctx)])
+        deleted += 1
       }
-      if deleted.isEmpty {
+      if deleted == 0 {
         Log.success("This worktree has no simulators to delete")
       }
-      Xcode.removeLocks(simulators: simulators, udids: deleted, ctx)
+      Xcode.removeLocks(simulators.map { Xcode.simulatorLock($0, ctx) } + ["\(Xcode.gateFolder(ctx)).lock"])
 
     case "shutdown":
       // Each is tried, so one that stays booted doesn't keep the others up, from one listing, before any is shut

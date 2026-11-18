@@ -296,8 +296,8 @@ public enum Simulators {
       Log.info("Simulator app not found; the simulator runs without a window")
     }
     // The listing says Booted long before the system has started, and an app installed then is never registered for
-    // notifications (iOS 27.2). DEV_FLOW_BOOT_TIMEOUT gives the limit in seconds for the suites
-    let limit = Double(ctx.environment["DEV_FLOW_BOOT_TIMEOUT"] ?? "") ?? 180
+    // notifications (iOS 27.2). DEV_FLOW_SIMCTL_TIMEOUT gives the limit in seconds for the suites
+    let limit = simctlLimit(180, ctx)
     for (name, udid) in simulators {
       let wait = Shell.stream(["xcrun", "simctl", "bootstatus", udid], environment: ctx.environment, timeout: limit)
       guard wait.status == 0, wait.timedOut == false else {
@@ -323,10 +323,11 @@ public enum Simulators {
     return booted
   }
 
-  /// How long a shutdown may take, in seconds: 20, so the idle step's two minutes try each of a checkout's
-  /// simulators when one is stuck, or DEV_FLOW_SIMCTL_TIMEOUT's for the suites
+  /// How long a shutdown and the listing that checks it may take together, in seconds: 15, so the idle step's two
+  /// minutes try each of a checkout's five simulators, after a first listing's 30 seconds, when each is stuck, or
+  /// DEV_FLOW_SIMCTL_TIMEOUT's for the suites
   static func shutdownLimit(_ ctx: Context) -> TimeInterval {
-    simctlLimit(20, ctx)
+    simctlLimit(15, ctx)
   }
 
   /// Boots each of those simulators that no listing shows booted or booting, and returns the ones it booted, by
@@ -349,9 +350,11 @@ public enum Simulators {
     return missing
   }
 
-  /// Whether the simulator with that UDID is booted or booting
-  static func isRunning(udid: String, _ ctx: Context) throws -> Bool {
-    try available(ctx).contains { $0.contains("(\(udid)) (Booted)") || $0.contains("(\(udid)) (Booting)") }
+  /// Whether the simulator with that UDID is booted or booting, from a listing within the limit given or its own
+  static func isRunning(udid: String, _ ctx: Context, limit: TimeInterval? = nil) throws -> Bool {
+    try available(ctx, limit: limit).contains {
+      $0.contains("(\(udid)) (Booted)") || $0.contains("(\(udid)) (Booting)")
+    }
   }
 
   /// The UDID of the simulator of that name in the listing while it's booted or booting, and nil otherwise
@@ -365,22 +368,25 @@ public enum Simulators {
   }
 
   /// Shuts a running simulator down, and says whether it's shut down now. One another run shut down meanwhile
-  /// counts, since simctl fails the shutdown of a simulator already shut down, but only once a listing says so
+  /// counts, since simctl fails the shutdown of a simulator already shut down, but only once a listing says so,
+  /// within what the shutdown left of their one limit, its stop included
   static func shutDown(udid: String, _ ctx: Context) -> Bool {
+    let limit = shutdownLimit(ctx)
+    let started = Date()
     let call = Shell.capture(
-      ["xcrun", "simctl", "shutdown", udid], environment: ctx.environment, errorOutput: .discard,
-      timeout: shutdownLimit(ctx),
+      ["xcrun", "simctl", "shutdown", udid], environment: ctx.environment, errorOutput: .discard, timeout: limit,
     )
-    return call.output.succeeded || (try? isRunning(udid: udid, ctx)) == false
+    let left = limit - Date().timeIntervalSince(started)
+    return call.output.succeeded || left > 0 && (try? isRunning(udid: udid, ctx, limit: left)) == false
   }
 
   /// A simctl call whose output is read whole, a query as `xcrun simctl list devices available`, or a create or a
-  /// pair, within 30 seconds, which DEV_FLOW_SIMCTL_TIMEOUT gives for the suites. One that fails or doesn't answer
-  /// fails the script, naming it: a listing is never read as an empty one, which would make a second simulator of a
-  /// name, or say none is booted
-  static func listing(_ arguments: [String], _ ctx: Context) throws -> Output {
+  /// pair, within the limit given, or 30 seconds, which DEV_FLOW_SIMCTL_TIMEOUT gives for the suites. One that fails
+  /// or doesn't answer fails the script, naming it: a listing is never read as an empty one, which would make a
+  /// second simulator of a name, or say none is booted
+  static func listing(_ arguments: [String], _ ctx: Context, limit given: TimeInterval? = nil) throws -> Output {
     let command = ["xcrun", "simctl"] + arguments
-    let limit = simctlLimit(30, ctx)
+    let limit = given ?? simctlLimit(30, ctx)
     let call = Shell.capture(command, environment: ctx.environment, timeout: limit)
     guard call.timedOut == false else {
       throw Failure("\(command.joined(separator: " ")) didn't answer in \(Int(limit)) seconds")
@@ -464,9 +470,9 @@ public enum Simulators {
     return rest.prefix { $0.hasPrefix("==") == false }.filter { $0.isEmpty == false }
   }
 
-  /// The simulators simctl lists as available
-  static func available(_ ctx: Context) throws -> [String] {
-    try listing(["list", "devices", "available"], ctx).lines
+  /// The simulators simctl lists as available, within the limit given or a listing's own
+  static func available(_ ctx: Context, limit: TimeInterval? = nil) throws -> [String] {
+    try listing(["list", "devices", "available"], ctx, limit: limit).lines
   }
 
   /// The first available simulator whose device type is an iPhone, whatever its name, of the newest iOS runtime that

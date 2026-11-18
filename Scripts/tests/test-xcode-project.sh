@@ -1116,7 +1116,7 @@ expect "A bootstatus that fails fails run.sh, naming it, with nothing installed"
   && ! grep -qE "^xcrun simctl (uninstall|install) " "$TMP/calls.log"'
 touch "$TMP/bootstatus-hangs"
 started=$SECONDS
-DEV_FLOW_BOOT_TIMEOUT=1 run run.sh
+DEV_FLOW_SIMCTL_TIMEOUT=1 run run.sh
 rm "$TMP/bootstatus-hangs"
 expect "One that never answers is stopped at its limit, with nothing installed and nothing left running" \
   '[ "$status" -eq 1 ] && [ "$((SECONDS - started))" -lt 20 ] \
