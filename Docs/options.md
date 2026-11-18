@@ -4,7 +4,16 @@ dev-flow-work has the options below, for a project that shares its repository wi
 
 ## In `.dev/.env`
 
-The main checkout's `.dev/.env` is each clone's own file, which git ignores. It's read on every run.
+The main checkout's `.dev/.env` is each clone's own file, which git ignores. It's read on every run, and these are all its lines:
+
+| Line | What it gives | Where |
+|---|---|---|
+| `DEV_FLOW_VAULT` | The folder of the project's notes | The process doc's Tickets |
+| `DEV_FLOW_FRAMEWORK_VAULT` | The folder where a run's review logs dev-flow-work's findings | Below |
+| `DEV_FLOW_REVIEWER_ENV` | A reviewer's variables | Below |
+| `DEV_FLOW_REVIEW_<FAMILY>` | The review command of a family another CLI runs | The process doc's Reviews |
+| `DEV_FLOW_SHELL_<FAMILY>` | The variable that CLI sets, by which the start tells its family | The process doc's "What the start refuses" |
+| `DEV_FLOW_SESSION` | The CLI `wt.sh` starts a session with | The process doc's Worktrees |
 
 ### `DEV_FLOW_REVIEWER_ENV`: a reviewer's variables, by name or with a value
 
@@ -28,6 +37,20 @@ DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow-work
 ```
 
 It wins over the same line in `~/.config/dev-flow/settings`, which is used only when `.dev/.env` doesn't have the line at all. A line that is there but empty, or that isn't a whole path, names no folder, and the settings file still isn't used: the findings then go to the project's own backlog, as they do on a computer that names no folder.
+
+## In the environment, for the suites
+
+The suites shorten the flow's limits with these variables, read from the environment of the command that runs. A run that sets one leaves no record of it, so a session never does.
+
+| Variable | What it limits | Left out |
+|---|---|---|
+| `DEV_FLOW_REVIEW_TIMEOUT` | A review's run, in seconds | 30 minutes |
+| `DEV_FLOW_IDLE_TIMEOUT` | The `idle` step, in seconds | 2 minutes |
+| `DEV_FLOW_BOOT_TIMEOUT` | The wait for a simulator to finish booting, in seconds | 3 minutes |
+| `DEV_FLOW_BOOT_MARGIN` | The wait after a boot, in seconds | 5 seconds |
+| `DEV_FLOW_SHUTDOWN_TIMEOUT` | A simulator's shutdown, in seconds | 2 minutes, 20 seconds after an interruption |
+| `DEV_FLOW_SIMCTL_TIMEOUT` | Every `simctl` call, in seconds | Each call's own |
+| `DEV_FLOW_POLL_INTERVAL` | `mark-viewed.sh`'s wait between its reads of the PR, in seconds | 2 seconds |
 
 ## In `.dev/config.json`
 
@@ -71,7 +94,7 @@ The viewed ticks still follow the built-in rules. A project whose command counts
 
 ### `pr.draft`
 
-`publish.sh` opens a new PR as a draft. Only the developer marks it ready, and an update never changes that: `publish.sh` marks ready none of the PRs it updates, as it does without the option. A return, `task.sh back`, still marks the PR a draft, so a PR the developer had marked ready can't merge at the candidate the task went back from. They mark it ready again once the next candidate is published, as the developer decided on 2026-11-16.
+`publish.sh` opens a new PR as a draft, and leaves a PR it updates a draft or ready as it finds it: only the developer marks one ready. Without the option, `publish.sh` marks ready every PR it updates. A return, `task.sh back`, still marks the PR a draft, so a PR the developer had marked ready can't merge at the candidate the task went back from. They mark it ready again once the next candidate is published, as the developer decided on 2026-11-16.
 
 ### `pr.title`
 
@@ -88,7 +111,7 @@ With `"local"`, the PR's body carries no local review report, and neither of its
 - **On the PR**, `publish.sh` writes two sections of its own after the body's, each only when it has something to show:
   - `## Screenshots`: the captures chosen with `--screenshot`.
   - `## Follow-ups`: each finding of the code review and of the design review that was neither fixed nor decided, with its place, what was found and its remedy. It names no reviewer, model, severity or finding number.
-- **A PR template can't use those two headings**, since an update replaces what's under them.
+- **A PR template with either heading fails every publish**, the first one included, since `publish.sh` takes what a body writes under them for its own, and the body then misses the template's heading. `dev doctor` fails such a template while the option is on.
 - **For the developer's review**, the full report is in `.dev/review/<PR>/report.md` in the worktree. If it can't be written, `publish.sh` says so, and running it again writes it.
 - **After the merge**, `merged.sh` puts the full report in the ticket's note, quoted under the merge's comment. It builds it from the task's record, so the note has it even when the file is missing.
 

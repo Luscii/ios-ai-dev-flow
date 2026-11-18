@@ -37,6 +37,21 @@ struct VaultTests {
     #expect(Self.frameworkVault(file: line + "\n") == nil)
   }
 
+  @Test
+  func `without a folder, the message names the file read: the clone's when it has the line, the computer's else`() {
+    let fixture = Fixture()
+    let ctx = fixture.context
+    #expect(ctx.frameworkVaultFile == ctx.settingsFile)
+    #expect(ctx.frameworkVaultUnset.hasPrefix("No dev-flow-work vault is set for this computer"))
+    #expect(ctx.frameworkVaultUnset.hasSuffix(" in \(ctx.settingsFile)"))
+    fixture.write(".dev/.env", "DEV_FLOW_FRAMEWORK_VAULT=\n")
+    #expect(ctx.frameworkVaultFile == ctx.vaultFile)
+    #expect(
+      ctx.frameworkVaultUnset
+        == "DEV_FLOW_FRAMEWORK_VAULT in \(ctx.vaultFile) names no folder, and wins over \(ctx.settingsFile), so a run's review logs dev-flow-work's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow-work's notes, from / or ~/> there, or remove the line"
+    )
+  }
+
   @Test func `the file's DEV_FLOW_VAULT is the vault, with a leading ~ from HOME`() {
     #expect(Self.context(file: "DEV_FLOW_VAULT=~/Notes/summit\n").vault == "/Users/someone/Notes/summit")
     #expect(Self.context(file: "DEV_FLOW_VAULT=/Volumes/Notes/summit").vault == "/Volumes/Notes/summit")

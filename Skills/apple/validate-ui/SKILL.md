@@ -62,7 +62,7 @@ While it runs, don't build or test in the worktree. It returns each screenshot's
 ```
 
 - Boot only through the scripts, never `xcrun simctl boot`: `run.sh`, or for a check with no app to run, or before an install that keeps the app's data, `./Scripts/simulators.sh boot` (`--ipad` for the iPad).
-- The flow's idle step shuts the checkout's simulators down when the candidate is recorded and at `flow.sh`'s stops for the developer, not at `task.sh wait start`: boot again to resume. At any other time, once no check of the checkout is using them, shut them down yourself with `./Scripts/simulators.sh shutdown`.
+- The flow's idle step shuts the checkout's simulators down when the candidate is recorded and at `flow.sh`'s stops for the developer, not at `task.sh wait start`: boot again to resume.
 - To keep the app's data, as a dataset load or a check across launches needs, install with `simctl` from the folder `build.sh` builds into (a project's own steps, such as a Watch app's, reuse `$PRODUCTS`):
   ```bash
   N=$(./Scripts/config.sh name)

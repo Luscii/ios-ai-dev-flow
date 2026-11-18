@@ -1534,7 +1534,7 @@ output="$(hookless=1 flow_from claude "${START[@]}" --no-hook --reason "The deve
 status=$?
 expect "A start with --no-hook takes no --coverage, which would share its reason, and saves nothing" test "$status" -eq 1 \
   -a ! -e "$REPO/.dev/tasks/chore-race-screen.json" \
-  -a -n "$(grep -F "Say what the recheck covers, and why, on a run of its own: flow.sh --coverage <targeted|full> --reason <why>" <<< "$output")"
+  -a -n "$(grep -F "Say what the recheck covers, and why, on any run before it: flow.sh --coverage <targeted|full> --reason <why>" <<< "$output")"
 reset
 output="$(flow_from claude "${START[@]}" --no-hook --reason "No hooks here")"
 status=$?

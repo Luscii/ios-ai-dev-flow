@@ -219,7 +219,7 @@ public enum ChangesCommand {
   static let usage = """
     Usage: changes.sh release
 
-    The changelog's entries waiting for a release, one file per PR in Changes/<branch>.md, in dev-flow-work's own checkout.
+    The changelog's entries waiting for a release, one file per PR in Changes/<branch, with - for />.md, in dev-flow-work's own checkout.
     Their rules are in AGENTS.md and Docs/development-process.md's Releases.
 
     Commands:

@@ -85,7 +85,7 @@ public enum FlowCommand {
     }
     if coverage.isEmpty == false, ["targeted", "full"].contains(coverage) == false || why.isEmpty || noHook {
       throw Failure(
-        "Say what the recheck covers, and why, on a run of its own: flow.sh --coverage <targeted|full> --reason <why>"
+        "Say what the recheck covers, and why, on any run before it: flow.sh --coverage <targeted|full> --reason <why>"
       )
     }
     // A reason is the one of --coverage or --no-hook, never a run's own

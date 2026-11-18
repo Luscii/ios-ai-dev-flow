@@ -287,10 +287,26 @@ struct Setup {
     let checks = ((try? Steps.checks(config)) ?? []).compactMap { check in
       check["command"].string.map { "\(check["name"].string ?? "") (`\($0)`)" }
     }
-    let rules = try read("Templates/AGENTS.md")
+    // The rules name a left shim's command by the bootstrap too, as approved.sh takes a size approval there, before
+    // the checks go in, which run what the config gives
+    let template = commands.map(\.name).filter { left.contains("Scripts/\($0).sh") }.reduce(
+      try read("Templates/AGENTS.md").replacing("{{apple}}\n", with: appleRules)
+    ) { $0.replacing("./Scripts/\($1).sh", with: "./Scripts/dev \($1)") }
+    // Who marks a returned PR ready, and where a PR review's findings go, follow the options (Docs/options.md)
+    let ready =
+      ctx.project.prDraft
+      ? "Only the developer marks it ready: with the config's `pr.draft`, `publish.sh` marks none ready."
+      : "`publish.sh` marks it ready with the next candidate, as it does every PR it updates."
+    let findings =
+      ctx.project.prNoTrace
+      ? "give the developer your findings in the chat, since the config's `pr.noTrace` keeps them off the PR"
+      : "post your findings as one review with the `COMMENT` event"
+    let rules =
+      template
       .replacing("{{commands}}", with: table.joined(separator: "\n"))
-      .replacing("{{apple}}\n", with: appleRules)
       .replacing("{{checks}}", with: checks.joined(separator: ", "))
+      .replacing("{{ready}}", with: ready)
+      .replacing("{{findings}}", with: findings)
       .replacing("{{target}}", with: "\(ctx.project.sizeTarget)")
       .replacing("{{limit}}", with: "\(ctx.project.sizeLimit)")
     block = "\(Self.opening) \(version) -->\n\(rules)\(Self.closing)"
@@ -1264,7 +1280,8 @@ public enum DoctorCommand {
         "\(local) sets disableAllHooks, which turns off every hook, the agents' guardrails included: remove it"
       )
     }
-    let problems = fixable + refused + configProblems(ctx) + schemeProblems(ctx) + ignoreProblems(ctx)
+    let problems =
+      fixable + refused + configProblems(ctx) + schemeProblems(ctx) + ignoreProblems(ctx) + templateProblems(ctx)
     computerWarnings(ctx).forEach { Log.warning($0) }
     if let merges = mergeSettings(ctx) {
       Log.warning(merges)
@@ -1272,7 +1289,7 @@ public enum DoctorCommand {
     // dev-flow-work's own vault is optional: without it, a run's review logs dev-flow-work's findings in the project's backlog
     if let vault = ctx.frameworkVault, ctx.directoryExists(vault) == false {
       Log.info(
-        "The dev-flow-work vault folder \(vault) doesn't exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in \(ctx.settingsFile)"
+        "The dev-flow-work vault folder \(vault) doesn't exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in \(ctx.frameworkVaultFile)"
       )
     } else if ctx.frameworkVault == nil {
       Log.info(ctx.frameworkVaultUnset)
@@ -1407,6 +1424,19 @@ public enum DoctorCommand {
       [".worktrees/"] + (ctx.fileExists("\(ctx.root)/Scripts/Tool/Package.swift") ? ["Scripts/Tool/.build/"] : [])
     return folders.filter { ctx.gitOutput(["check-ignore", "-q", $0]).succeeded == false }.map {
       "git doesn't ignore \($0): add it to .gitignore"
+    }
+  }
+
+  /// With pr.report "local", each heading of the PR template that publish keeps for its own section: it drops what a
+  /// body writes under it, so every publish misses the template's heading
+  static func templateProblems(_ ctx: Context) -> [String] {
+    guard ctx.project.prLocalReport, let template = try? PublishCommand.template(ctx) else {
+      return []
+    }
+
+    let headings = [PublishCommand.localHeadings.screenshots, PublishCommand.localHeadings.followUps]
+    return headings.filter { template.split(separator: "\n").contains(Substring($0)) }.map {
+      "The PR template has the heading \($0), which pr.report \"local\" keeps for publish.sh's own section, so every publish fails: rename it"
     }
   }
 
@@ -1628,7 +1658,7 @@ public enum ConfigCommand {
 
       value = .string(vault)
     }
-    // dev-flow-work's own vault is this computer's, in its settings file outside any project
+    // dev-flow-work's own vault, from the clone's .dev/.env or this computer's settings file outside any project
     if key == "frameworkVault" {
       guard let vault = ctx.frameworkVault else {
         throw Failure(ctx.frameworkVaultUnset)
@@ -1678,7 +1708,7 @@ public enum ConfigCommand {
     Keys besides the file's:
       checks                                          The checks S5 runs, one "name: command" per line
       vault                                           This clone's vault folder: DEV_FLOW_VAULT in the main checkout's .dev/.env
-      frameworkVault                                  dev-flow-work's vault folder on this computer: DEV_FLOW_FRAMEWORK_VAULT in ~/.config/dev-flow/settings
+      frameworkVault                                  dev-flow-work's vault folder: DEV_FLOW_FRAMEWORK_VAULT in the main checkout's .dev/.env when it has the line, or else in ~/.config/dev-flow/settings
       scheme, configuration, testScheme, devBundleID  The build names the Apple commands use: the config's, or Xcode's defaults
       size.target, size.limit, sync, platforms, environmentPrefix, kitDependencies  The engine's default, when the file leaves one out
     """

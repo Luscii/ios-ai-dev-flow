@@ -151,15 +151,27 @@ public struct Context: Sendable {
   /// names none. The same line in the clone's .dev/.env wins whatever its value, an empty one included, so a clone
   /// that names its own folder never logs in the computer's
   var frameworkVault: String? {
-    let name = "DEV_FLOW_FRAMEWORK_VAULT"
-    return (Self.setting(name, in: vaultFile) ?? Self.setting(name, in: settingsFile)).flatMap { folder in
+    Self.setting("DEV_FLOW_FRAMEWORK_VAULT", in: frameworkVaultFile).flatMap { folder in
       folder.hasPrefix("~/") ? "\(home)\(folder.dropFirst())" : folder.hasPrefix("/") ? folder : nil
     }
   }
 
-  /// Why no dev-flow-work vault is found, with the line that sets it and its file. Read only when frameworkVault is nil
+  /// The file frameworkVault reads: the clone's .dev/.env when it has the line, the settings file otherwise
+  var frameworkVaultFile: String {
+    if Self.setting("DEV_FLOW_FRAMEWORK_VAULT", in: vaultFile) == nil {
+      settingsFile
+    } else {
+      vaultFile
+    }
+  }
+
+  /// Why no dev-flow-work vault is found, with the line that sets it and the file it's read from. Read only when
+  /// frameworkVault is nil
   var frameworkVaultUnset: String {
-    "No dev-flow-work vault is set for this computer, so a run's review logs dev-flow-work's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow-work's notes, from / or ~/> in \(settingsFile)"
+    let line = "DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow-work's notes, from / or ~/>"
+    return frameworkVaultFile == vaultFile
+      ? "DEV_FLOW_FRAMEWORK_VAULT in \(vaultFile) names no folder, and wins over \(settingsFile), so a run's review logs dev-flow-work's findings in the project's backlog: write \(line) there, or remove the line"
+      : "No dev-flow-work vault is set for this computer, so a run's review logs dev-flow-work's findings in the project's backlog: write \(line) in \(settingsFile)"
   }
 
   /// A line of this clone's .dev/.env, the vault's file, or nil when it's missing or empty: how this computer

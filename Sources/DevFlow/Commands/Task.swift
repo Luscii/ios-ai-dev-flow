@@ -1339,7 +1339,7 @@ public enum TaskCommand {
     Commands:
       start --release <version> --model <id>    Start a release's task; a ticket's starts with flow.sh start
         --effort <level>                        The session's effort, when it can read it
-        --no-hook --reason <what the developer said>  Why no agents' hook saw the start: a CLI without hooks, or the developer's own start
+        --no-hook --reason <what the developer said>  Why no agents' hook saw the start: a CLI without hooks, or Codex before it's trusted
       status                                    Show the checklist
       classify <routine|design> --reason <why>  Complete S1: a design task goes through S2–S3, a routine one skips them
         --risk <kind>                           Each risk the task has, of those below

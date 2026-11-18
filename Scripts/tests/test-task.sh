@@ -2601,6 +2601,7 @@ status=$?
 expect "A branch with a commit before its task starts is refused, with the way to start it" test "$status" -eq 1 \
   -a ! -e "$START" -a -n "$(grep -F "not origin/main's head" <<< "$output")" \
   -a -n "$(grep -F "git rebase origin/main, ./Scripts/sync-worktrees.sh $REPO, ./Scripts/install.sh, ./Scripts/generate.sh --auto, git reset origin/main, which keeps the work uncommitted, the start again" <<< "$output")" \
+  -a -n "$(grep -F "the work committed again at S4, then, when the branch is on origin, git merge -s ours origin/chore/start-gates before the candidate" <<< "$output")" \
   -a -z "$(grep -F "git merge --ff-only" <<< "$output")"
 # The way it names: the branch back at origin/main's head, with its work uncommitted
 git -C "$REPO" reset --quiet origin/main

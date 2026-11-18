@@ -152,8 +152,10 @@ enum StartGates {
     // The setup wt new gives a new worktree, as the commands to run in this one
     let sync = ctx.isLinkedWorktree ? ["./Scripts/sync-worktrees.sh \(Shell.quoted(ctx.root))"] : []
     let setup = (sync + WorktreeCommand.setupSteps(ctx).map(\.command)).map { "\($0), " }.joined()
+    // A branch already on origin takes its commits there in, so publish's push needs no force a ruleset may refuse
+    let branch = ctx.currentBranch ?? "<branch>"
     return fresh
-      + "A branch with commits of its own starts this way: git rebase origin/main, \(setup)git reset origin/main, which keeps the work uncommitted, the start again, and the work committed again at S4"
+      + "A branch with commits of its own starts this way: git rebase origin/main, \(setup)git reset origin/main, which keeps the work uncommitted, the start again, and the work committed again at S4, then, when the branch is on origin, git merge -s ours origin/\(branch) before the candidate"
   }
 
   /// Why a release can't start here: it validates and ships origin/main's head, on a record the main checkout keeps
