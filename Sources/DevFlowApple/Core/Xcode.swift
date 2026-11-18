@@ -213,7 +213,7 @@ public enum Xcode {
     let root = URL(fileURLWithPath: ctx.root).resolvingSymlinksInPath().path
     let digest = SHA256.hash(data: Data(root.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
     let name = ctx.project.name.replacing(" ", with: "_")
-    return "\(ctx.home)/Library/Developer/Xcode/DerivedData/dev-flow-gate/\(name)-\(digest)"
+    return "\(derivedDataLocation(ctx))/dev-flow-gate/\(name)-\(digest)"
   }
 
   /// The gate's folder for an SDK's builds: its own for the app's default destination's, the Mac's for a Mac-only
@@ -238,29 +238,41 @@ public enum Xcode {
     return try body()
   }
 
-  /// A test run's lock on its simulator, by the simulator's name, beside the gates' locks: exclusive, and held
-  /// until it's released or the process ends. A run takes it before it finds its simulator, or makes it
-  /// on first use, and keeps it until the simulator is shut down again: two runs started together would each make
-  /// one, no clone keeps two runs on one simulator apart, and the first to end would shut it down under the other
-  static func holdTestLock(_ simulator: String, _ ctx: Context) throws -> Hold {
-    let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
-    let digest = SHA256.hash(data: Data(simulator.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
-    return try hold(
-      "\(folder)/simulator-\(digest).lock", shared: false, named: "the test simulator's lock",
-      waiting: "another test run on this simulator", ctx,
+  /// A simulator's lock, by its name: exclusive, and held until it's released or the process ends. A script takes it
+  /// to find the simulator, or make it on first use, and pair a Watch, so two at once make one. A test run takes it
+  /// before it finds its simulator, and keeps it until the simulator is shut down again: no clone keeps two runs on
+  /// one simulator apart, and the first to end would shut it down under the other
+  static func holdSimulatorLock(_ simulator: String, _ ctx: Context) throws -> Hold {
+    try hold(
+      simulatorLock(simulator, ctx), shared: false, named: "the \(simulator) simulator's lock",
+      waiting: "another script on the \(simulator) simulator", ctx,
     )
   }
 
-  /// A boot's lock on its simulator, by its UDID, beside the gates' locks: exclusive, held from the boot through
-  /// simctl bootstatus and the margin after a fresh boot, so another script on that simulator goes on only once its
-  /// system has started. test.sh takes it for its listing and its boot alone, after its test lock
+  /// A boot's lock on its simulator, by its UDID: exclusive, held from the boot through simctl bootstatus and the
+  /// margin after a fresh boot, so another script on that simulator goes on only once its system has started.
+  /// test.sh takes it for its listing and its boot alone, after the simulator's lock
   static func holdBootLock(_ udid: String, _ ctx: Context) throws -> Hold {
-    let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
-    let digest = SHA256.hash(data: Data(udid.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
-    return try hold(
-      "\(folder)/simulator-boot-\(digest).lock", shared: false, named: "the simulator's boot lock",
+    try hold(
+      simulatorLock(udid, boot: true, ctx), shared: false, named: "the simulator's boot lock",
       waiting: "another script's boot of this simulator", ctx,
     )
+  }
+
+  /// The lock file of a simulator, by its name, or of its boot, by its UDID, beside the gates' locks
+  static func simulatorLock(_ key: String, boot: Bool = false, _ ctx: Context) -> String {
+    let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
+    let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
+    return "\(folder)/simulator-\(boot ? "boot-" : "")\(digest).lock"
+  }
+
+  /// Deletes lock files of a worktree about to be removed, with their holders' records, such as its gate's and its
+  /// simulators', which would otherwise pile up beside the gates
+  static func removeLocks(_ locks: [String]) {
+    for lock in locks {
+      try? FileManager.default.removeItem(atPath: lock)
+      try? FileManager.default.removeItem(atPath: "\(lock).holders")
+    }
   }
 
   /// build.sh's build, the zero-warnings gate: into the gate's folder, or the folder given, under the gate's lock,
@@ -571,7 +583,8 @@ public enum Xcode {
 
     let mode = shared ? LOCK_SH : LOCK_EX
     if flock(lock, mode | LOCK_NB) != 0 {
-      Log.info("Waiting for \(waiting) to finish\(holders(of: path))...")
+      // On stderr, so a script whose output is read, as simulators.sh phone --udid, prints only its answer
+      Log.info("Waiting for \(waiting) to finish\(holders(of: path))...", to: .stderr)
       guard flock(lock, mode) == 0 else {
         close(lock)
         throw Failure("Couldn't take \(name), \(path)")

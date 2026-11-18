@@ -34,7 +34,11 @@ WORKTREE="$MAIN/.worktrees/race"
 # file, as simctl does for a set whose folder is missing, and in JSON the file $TMP/set-<name>.json, failing
 # without it. With $TMP/list-hangs, the listing without "available" never answers. The one the lookups read, with "available", fails with
 # $TMP/list-fails and never answers with $TMP/available-hangs, the pairs' listing fails with $TMP/pairs-fails, and
-# with $TMP/boot-slow a boot takes 2 seconds, touching $TMP/booting as it starts
+# with $TMP/boot-slow a boot takes 2 seconds, touching $TMP/booting as it starts. With $TMP/create-slow a create
+# takes a second, with $TMP/hangs-<command> that simctl command never answers, ignoring SIGTERM with
+# $TMP/ignores-term, with $TMP/available-hangs-after-shutdown the listing with "available" never answers once a
+# shutdown was called, and takes a second before that with $TMP/available-slow, and with $TMP/delete-fails-<udid>
+# that simulator's delete fails
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/xcrun" <<EOF
 #!/bin/bash
@@ -56,7 +60,11 @@ if [ "\$2" = "--set" ]; then
   exit 0
 fi
 [ "\$*" != "simctl list devices" ] || [ ! -e "$TMP/list-hangs" ] || exec "$TMP/list-sleep" 60
+[ ! -e "$TMP/hangs-\$2" ] || { [ ! -e "$TMP/ignores-term" ] || trap '' TERM; exec "$TMP/list-sleep" 60; }
 if [ "\$*" = "simctl list devices available" ]; then
+  [ ! -e "$TMP/available-hangs-after-shutdown" ] || ! grep -q "^xcrun simctl shutdown" "$TMP/calls.log" \
+    || exec "$TMP/list-sleep" 60
+  [ ! -e "$TMP/available-slow" ] || sleep 1
   [ ! -e "$TMP/list-fails" ] || { echo "simctl: CoreSimulatorService couldn't be reached" >&2; exit 1; }
   [ ! -e "$TMP/available-hangs" ] || exec "$TMP/list-sleep" 60
 fi
@@ -80,6 +88,7 @@ case "\$2 \$3" in
       | {pairs: (map({key: "pair-\(.[0])", value: {watch: {udid: .[0]}, phone: {udid: .[1]}, state: "(active, connected)"}}) | from_entries)}' "\$P"
     ;;
   "create "*)
+    [ ! -e "$TMP/create-slow" ] || sleep 1
     udid="\$(printf '%08d-0000-0000-0000-000000000000' "\$(( \$(wc -l < "\$D") + 1 ))")"
     echo "\$3|\$udid|\$4|\$5" >> "\$D"
     echo "\$udid"
@@ -89,6 +98,7 @@ case "\$2 \$3" in
     echo "pair-\$3"
     ;;
   "delete "*)
+    [ ! -e "$TMP/delete-fails-\$3" ] || exit 1
     grep -v "|\$3|" "\$D" > "\$D.next"; mv "\$D.next" "\$D"
     grep -v "\$3" "\$P" > "\$P.next"; mv "\$P.next" "\$P"
     ;;
@@ -96,7 +106,10 @@ case "\$2 \$3" in
     # stuck leaves it booted and fails; raced fails too, as simctl does for one another run just shut down
     mode="\$(cat "$TMP/shutdown-mode" 2> /dev/null)"
     [ "\$mode" != "stuck" ] || exit 1
+    # One edit of the booted list at a time, since shutdown runs its simulators' at once
+    until mkdir "$TMP/booted.lock" 2> /dev/null; do sleep 0.05; done
     grep -v "^\$3\$" "\$B" > "\$B.next"; mv "\$B.next" "\$B"
+    rmdir "$TMP/booted.lock"
     [ "\$mode" != "raced" ] || exit 149
     ;;
   "boot "*)
@@ -157,11 +170,12 @@ reset() {
 EOF
 }
 
-# simulators <checkout> <args...>: runs that checkout's copy of the script with the stand-in
+# simulators <checkout> <args...>: runs that checkout's copy of the script with the stand-in, and a HOME of its own,
+# which holds the simulators' locks
 simulators() {
   local checkout="$1"
   shift
-  (cd "$checkout" && PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="" ./Scripts/simulators.sh "$@" 2>&1)
+  (cd "$checkout" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/simulators.sh "$@" 2>&1)
 }
 
 # calls <simctl command>: how many times the stand-in ran it
@@ -266,25 +280,36 @@ status=$?
 expect "Without a watchOS runtime the Watch can't be created" test "$status" -eq 1 -a "$(calls pair)" = "0" \
   -a -n "$(grep -F "No watchOS runtime" <<< "$output")"
 
-# Without a Summit simulator, the main checkout runs on the newest runtime's iPhone, and each worktree on one of
-# its own like it, so parallel tickets never install over each other
+# Without a Summit simulator, the main checkout makes it like the newest runtime's iPhone, never taking another's,
+# and each worktree one of its own like it, so parallel tickets never install over each other
 git -C "$MAIN" worktree add --quiet -b feat/climb "$MAIN/.worktrees/climb"
 reset
 echo "iPhone 17 Pro Max|$SUMMIT_UDID|$PHONE_TYPE|$IOS" > "$TMP/devices"
 output="$(simulators "$MAIN" phone)"
 status=$?
-expect "Without a Summit simulator, the main checkout runs on the stock iPhone" test "$status" -eq 0 \
-  -a "$output" = "iPhone 17 Pro Max" -a "$(calls create)" = "0"
+expect "Without a Summit simulator, the main checkout makes it like the stock iPhone" test "$status" -eq 0 \
+  -a "$(tail -1 <<< "$output")" = "Summit" -a "$(calls create)" = "1" \
+  -a -n "$(grep -xF "xcrun simctl create Summit $PHONE_TYPE $IOS" "$TMP/calls.log")"
 race="$(simulators "$WORKTREE" phone)"
 climb="$(simulators "$MAIN/.worktrees/climb" phone)"
 output="$race $climb"
-expect "Each worktree gets a simulator of its own, like the stock iPhone" test "$(tail -1 <<< "$race")" = "Summit race" \
-  -a "$(tail -1 <<< "$climb")" = "Summit climb" -a "$(calls create)" = "2" \
+expect "Each worktree gets a simulator of its own, like it" test "$(tail -1 <<< "$race")" = "Summit race" \
+  -a "$(tail -1 <<< "$climb")" = "Summit climb" -a "$(calls create)" = "3" \
   -a -n "$(grep -xF "xcrun simctl create Summit climb $PHONE_TYPE $IOS" "$TMP/calls.log")"
+output="$(simulators "$MAIN" watch)"
+status=$?
+expect "The main checkout's Watch is its own, paired with Summit, never the stock iPhone" test "$status" -eq 0 \
+  -a "$(tail -1 <<< "$output")" = "Summit Watch" \
+  -a -n "$(grep -xF "xcrun simctl pair $(udid_of "Summit Watch") $(udid_of Summit)" "$TMP/calls.log")"
+printf '%s\n' "$(udid_of Summit)" "$(udid_of "Summit Watch")" > "$TMP/booted"
+output="$(simulators "$MAIN" shutdown)"
+status=$?
+expect "and shutdown finds it, and shuts it down with Summit" test "$status" -eq 0 -a ! -s "$TMP/booted" \
+  -a -n "$(grep -F "Shut down the Summit Watch simulator" <<< "$output")"
 
-# On a Mac whose iPhones are all named after projects, the main checkout runs on the newest runtime's, found by its
-# device type, past an iPad of that runtime and before the foldable's runtime of its version, and a worktree gets
-# one of its own like it
+# On a Mac whose iPhones are all named after projects, the main checkout makes Summit like the newest runtime's, found
+# by its device type, past an iPad of that runtime and before the foldable's runtime of its version, and a worktree
+# gets one of its own like it
 reset
 printf '%s\n' "Harbor|5C3A1F0E-0000-4000-8000-000000000001|$PHONE_TYPE|$IOS" \
   "Quill iPad|5C3A1F0E-0000-4000-8000-000000000002|$IPAD_TYPE|$NEW_IOS" \
@@ -292,8 +317,9 @@ printf '%s\n' "Harbor|5C3A1F0E-0000-4000-8000-000000000001|$PHONE_TYPE|$IOS" \
   "Fold|5C3A1F0E-0000-4000-8000-000000000004|com.apple.CoreSimulator.SimDeviceType.iPhone-Duo|$FOLDABLE" > "$TMP/devices"
 output="$(simulators "$MAIN" phone)"
 status=$?
-expect "With only iPhones named after projects, the main checkout runs on the newest runtime's, by its device type" \
-  test "$status" -eq 0 -a "$output" = "Quill" -a "$(calls create)" = "0"
+expect "With only iPhones named after projects, the main checkout makes Summit like the newest runtime's, by its device type" \
+  test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "Summit" \
+  -a -n "$(grep -xF "xcrun simctl create Summit $NEW_PHONE_TYPE $NEW_IOS" "$TMP/calls.log")"
 output="$(simulators "$WORKTREE" phone)"
 status=$?
 expect "And a worktree gets one of its own, like it" test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "Summit race" \
@@ -353,16 +379,106 @@ status=$?
 expect "Without an iOS runtime with an iPad Pro, the iPad can't be created" test "$status" -eq 1 -a "$(calls create)" = "3" \
   -a -n "$(grep -F "No iOS runtime with an iPad Pro" <<< "$output")"
 
+# Two scripts at once find or make each simulator under its lock, so they make one of each, and pair the Watch once,
+# however slow a create is. The one that waits says so on stderr, so each prints only the UDID on stdout
+reset
+touch "$TMP/create-slow"
+# udid_now <kind> <file>: the worktree's simulators.sh <kind> --udid, its stdout alone in the file, its stderr beside it
+udid_now() {
+  (cd "$WORKTREE" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/simulators.sh "$1" --udid \
+    > "$2" 2>> "$TMP/waits")
+}
+: > "$TMP/waits"
+for kind in phone ipad watch; do
+  udid_now "$kind" "$TMP/first-$kind" &
+  udid_now "$kind" "$TMP/second-$kind"
+  wait $!
+done
+rm "$TMP/create-slow"
+output="$(cat "$TMP/waits")"
+status=0
+expect "Two scripts at once make one phone, one iPad and one Watch, and pair the Watch once" \
+  test "$(calls create)" = "3" -a "$(calls pair)" = "1" -a "$(grep -c "^Summit race|" "$TMP/devices")" = "1" \
+  -a "$(grep -c "^Summit race iPad|" "$TMP/devices")" = "1" -a "$(grep -c "^Summit race Watch|" "$TMP/devices")" = "1"
+expect "and each prints only the UDID, the one that waited saying so on stderr" \
+  test "$(cat "$TMP/first-phone" "$TMP/second-phone" | sort -u)" = "$(udid_of "Summit race")" \
+  -a "$(cat "$TMP/first-ipad" "$TMP/second-ipad" | sort -u)" = "$(udid_of "Summit race iPad")" \
+  -a "$(cat "$TMP/first-watch" "$TMP/second-watch" | sort -u)" = "$(udid_of "Summit race Watch")" \
+  -a -n "$(grep -F "Waiting for another script on the Summit race simulator to finish" <<< "$output")"
+
+# Every simctl call stops at its limit, DEV_FLOW_SIMCTL_TIMEOUT's in the suites: a create, a pair, a boot or a delete
+# that doesn't answer fails the script, naming it, and a shutdown that doesn't is left for the next step, with
+# nothing left running
+# hung <simctl command> <checkout> <args...>: the script, with that simctl command never answering and a limit of 1 s
+hung() {
+  touch "$TMP/hangs-$1"
+  started=$SECONDS
+  output="$(DEV_FLOW_SIMCTL_TIMEOUT=1 DEV_FLOW_BOOT_MARGIN=0 simulators "${@:2}")"
+  status=$?
+  rm "$TMP/hangs-$1"
+}
+# stopped <text>: the run ended at the call's limit, with nothing left running, and said the text
+stopped() {
+  [ "$((SECONDS - started))" -lt 20 ] && [ -z "$(/usr/bin/pgrep -f "$TMP/list-sleep")" ] && grep -qF "$1" <<< "$output"
+}
+reset
+hung create "$WORKTREE" phone
+expect "A create that doesn't answer fails phone at its limit, naming it" test "$status" -eq 1 -a -z "$(udid_of "Summit race")"
+expect "with nothing left running" stopped "xcrun simctl create Summit race $PHONE_TYPE $IOS didn't answer in 1 seconds"
+hung pair "$WORKTREE" watch
+expect "A pair that doesn't answer fails watch at its limit, naming it" test "$status" -eq 1
+expect "with nothing left running" \
+  stopped "xcrun simctl pair $(udid_of "Summit race Watch") $(udid_of "Summit race") didn't answer in 1 seconds"
+hung boot "$WORKTREE" boot
+expect "A boot that doesn't answer fails boot at its limit, naming it" test "$status" -eq 1 -a ! -s "$TMP/booted"
+expect "with nothing left running" stopped "xcrun simctl boot $(udid_of "Summit race") didn't answer in 1 seconds"
+hung bootstatus "$WORKTREE" boot
+expect "A bootstatus that doesn't answer fails boot at its limit, naming it" test "$status" -eq 1
+expect "with nothing left running" \
+  stopped "The Summit race simulator didn't finish booting in 1 seconds: xcrun simctl bootstatus $(udid_of "Summit race")"
+hung delete "$WORKTREE" delete
+expect "A delete that doesn't answer fails delete at its limit, naming it" test "$status" -eq 1 -a -n "$(udid_of "Summit race Watch")"
+expect "with nothing left running" stopped "xcrun simctl delete $(udid_of "Summit race Watch") didn't answer in 1 seconds"
+printf '%s\n' "$(udid_of "Summit race")" "$(udid_of "Summit race Watch")" > "$TMP/booted"
+: > "$TMP/calls.log"
+hung shutdown "$WORKTREE" shutdown
+expect "Shutdowns that don't answer each stop at their limit, so every simulator is tried, and fail shutdown, naming them" \
+  test "$status" -eq 1 -a "$(calls shutdown)" = "2" \
+  -a -n "$(grep -F "Couldn't shut down Summit race Watch, Summit race: still booted" <<< "$output")"
+expect "with nothing left running" stopped "still booted"
+hung shutdown "$WORKTREE" delete
+expect "and delete deletes them all the same" test "$status" -eq 0 -a -z "$(udid_of "Summit race")" \
+  -a -z "$(udid_of "Summit race Watch")" -a -n "$(grep -F "Deleted the Summit race simulator" <<< "$output")"
+expect "with nothing left running" stopped "Deleted the Summit race Watch simulator"
+# The checkout's simulators are shut down at once, each within one limit shared by its shutdown and the listing that
+# checks it: with all five stuck, ignoring SIGTERM for the ten seconds before their SIGKILL, each check's listing
+# stalled, and a slow first listing, every one is tried in about one limit and its stop, not five
+: > "$TMP/booted"
+for name in "Summit race Watch" "Summit race iPad" "Summit race" "Summit race Tests Watch" "Summit race Tests"; do
+  udid="CCCCCCCC-0000-4000-8000-00000000000$(wc -l < "$TMP/booted" | tr -d ' ')"
+  echo "$name|$udid|$PHONE_TYPE|$IOS" >> "$TMP/devices"
+  echo "$udid" >> "$TMP/booted"
+done
+: > "$TMP/calls.log"
+touch "$TMP/hangs-shutdown" "$TMP/ignores-term" "$TMP/available-hangs-after-shutdown" "$TMP/available-slow"
+started=$SECONDS
+output="$(DEV_FLOW_SIMCTL_TIMEOUT=2 simulators "$WORKTREE" shutdown)"
+status=$?
+rm "$TMP/hangs-shutdown" "$TMP/ignores-term" "$TMP/available-hangs-after-shutdown" "$TMP/available-slow"
+expect "Five stuck simulators whose checks stall are each tried at once, and named" test "$status" -eq 1 \
+  -a "$(calls shutdown)" = "5" -a "$((SECONDS - started))" -lt 25 -a -z "$(/usr/bin/pgrep -f "$TMP/list-sleep")" \
+  -a -n "$(grep -F "Couldn't shut down Summit race Watch, Summit race iPad, Summit race, Summit race Tests Watch, Summit race Tests: still booted" <<< "$output")"
+
 # logs.sh streams the log of the checkout's simulator, where the app logs, and the Mac's with --mac
 cp "$SCRIPTS/logs.sh" "$WORKTREE/Scripts/"
 reset
-output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="" ./Scripts/logs.sh 2>&1)"
+output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/logs.sh 2>&1)"
 status=$?
 R="$(udid_of "Summit race")"
 expect "logs.sh streams the worktree's simulator's log" test "$status" -eq 0 -a -n "$R" \
   -a -n "$(grep -F "xcrun simctl spawn $R log stream --predicate process == \"Summit\"" "$TMP/calls.log")"
 : > "$TMP/calls.log"
-output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="" ./Scripts/logs.sh --mac 2>&1)"
+output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/logs.sh --mac 2>&1)"
 status=$?
 expect "logs.sh --mac streams the Mac's log" test "$status" -eq 0 -a "$(calls spawn)" = "0" \
   -a -n "$(grep -F "log stream --predicate process == \"Summit\"" "$TMP/calls.log")"
@@ -448,7 +564,7 @@ expect "and so does delete, before it deletes any" test "$status" -eq 1 -a "$(ca
   -a -n "$(grep -F "Summit race iPad|" "$TMP/devices")" -a -n "$(grep -F "xcrun simctl list devices available failed" <<< "$output")"
 touch "$TMP/available-hangs"
 started=$SECONDS
-output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" DEV_FLOW_ROOT="" DEV_FLOW_SIMCTL_TIMEOUT=1 ./Scripts/simulators.sh shutdown 2>&1)"
+output="$(cd "$WORKTREE" && PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SIMCTL_TIMEOUT=1 ./Scripts/simulators.sh shutdown 2>&1)"
 status=$?
 rm "$TMP/available-hangs"
 expect "A listing that doesn't answer fails shutdown at its limit, naming it, with none shut down" test "$status" -eq 1 \
@@ -558,6 +674,52 @@ expect "With the phone booted, it boots the Watch alone, and pairs it no more" \
 output="$(simulators "$WORKTREE" shutdown --ipad)"
 status=$?
 expect "--ipad goes with boot alone" test "$status" -eq 1 -a -n "$(grep -F "Unknown option: --ipad" <<< "$output")"
+
+# delete leaves no lock file of the worktree's simulators, by their names and their boots' UDIDs, nor of its build
+# gate, and keeps the main checkout's. A lock's name has the SHA-256 of what it locks, the gate's of the worktree's
+# path as Foundation resolves it, without the /private a temporary folder's real path starts with
+GATES="$TMP/home/Library/Developer/Xcode/DerivedData/dev-flow-gate"
+digest() { printf '%s' "$1" | shasum -a 256 | cut -c1-12; }
+reset
+rm -rf "$GATES"
+simulators "$MAIN" phone > /dev/null
+booting --watch > /dev/null
+simulators "$WORKTREE" ipad > /dev/null
+GATE_LOCK="$GATES/Summit-$(digest "${WORKTREE#/private}").lock"
+mkdir -p "$GATE_LOCK.holders" && touch "$GATE_LOCK"
+locks="$(ls "$GATES" | wc -l | tr -d ' ')"
+# The phone's delete fails after the booted Watch's went, and the run after it deletes the phone
+touch "$TMP/delete-fails-$(udid_of "Summit race")"
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+rm "$TMP/delete-fails-$(udid_of "Summit race")"
+expect "A delete that fails partway fails, with the simulators before it deleted" test "$status" -eq 1 \
+  -a -z "$(udid_of "Summit race Watch")" -a -n "$(udid_of "Summit race")"
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+expect "and the run after it leaves no lock file of the worktree's simulators, their boots or its build gate, and keeps the main checkout's" \
+  test "$status" -eq 0 -a "$locks" -ge 10 \
+  -a "$(ls "$GATES" | paste -sd ' ' -)" = "simulator-$(digest Summit).lock simulator-$(digest Summit).lock.holders"
+
+# A Mac-only app has no simulators: phone, watch, ipad and boot refuse, saying so, and make none, and shutdown and
+# delete, its idle and after-merge steps, still run
+reset
+cp "$WORKTREE/.dev/config.json" "$TMP/config.json"
+jq '.project.platforms = ["macos"]' "$TMP/config.json" > "$WORKTREE/.dev/config.json"
+for command in phone watch ipad boot; do
+  output="$(simulators "$WORKTREE" "$command")"
+  status=$?
+  expect "A Mac-only app's $command refuses, saying it has no simulators" test "$status" -eq 1 -a "$(calls create)" = "0" \
+    -a -n "$(grep -F "Summit ships only on the Mac (project.platforms), so it has no simulators" <<< "$output")"
+done
+output="$(simulators "$WORKTREE" shutdown)"
+status=$?
+expect "and its shutdown runs, finding none booted" test "$status" -eq 0 \
+  -a -n "$(grep -F "None of this checkout's simulators is booted" <<< "$output")"
+output="$(simulators "$WORKTREE" delete)"
+status=$?
+expect "and so does its delete" test "$status" -eq 0 -a -n "$(grep -F "no simulators to delete" <<< "$output")"
+cp "$TMP/config.json" "$WORKTREE/.dev/config.json"
 
 # wait, which waited for a free slot of the limit, is no command
 output="$(simulators "$MAIN" wait)"

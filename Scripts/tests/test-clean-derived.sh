@@ -110,6 +110,35 @@ expect "the main checkout refuses, and keeps its folder" $? 1 \
   "ModuleCache.noindex Summit-main Summit-other" "This is the main checkout"
 [ "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" ] && pass "and its simulator" || fail "and its simulator" ""
 
+# With Xcode's DerivedData in a custom location, the build gates are there too, beside their lock files and the
+# simulators': clean-derived deletes the worktree's gate, then none of its lock files is left, and another
+# checkout's stay. A lock's name has the SHA-256 of what it locks, the gate's of the checkout's path as Foundation
+# resolves it, without the /private a temporary folder's real path starts with
+CUSTOM="$TMP/custom"
+mkdir -p "$TMP/home/Library/Preferences" "$CUSTOM/Summit-merged"
+/usr/libexec/PlistBuddy -c "Add :IDECustomDerivedDataLocation string $CUSTOM" \
+  "$TMP/home/Library/Preferences/com.apple.dt.Xcode.plist" > /dev/null
+/usr/libexec/PlistBuddy -c "Add :WorkspacePath string $MAIN/.worktrees/merged/Summit.xcworkspace" \
+  "$CUSTOM/Summit-merged/info.plist" > /dev/null
+digest() { printf '%s' "$1" | shasum -a 256 | cut -c1-12; }
+GATES="$CUSTOM/dev-flow-gate"
+GATE="$GATES/Summit-$(digest "${MAIN#/private}/.worktrees/merged")"
+OTHER_GATE="$GATES/Summit-$(digest "${MAIN#/private}/.worktrees/other")"
+mkdir -p "$GATE/Build" "$GATE.lock.holders" "$OTHER_GATE.lock.holders" "$GATES/simulator-$(digest "Summit merged").lock.holders"
+touch "$GATE.lock" "$OTHER_GATE.lock" "$GATES/simulator-$(digest "Summit merged").lock" \
+  "$GATES/simulator-boot-$(digest 00000005-0000-0000-0000-000000000000).lock"
+echo "Summit merged|00000005-0000-0000-0000-000000000000" >> "$TMP/devices"
+clean "$MAIN/.worktrees/merged"
+status=$?
+left="$(ls "$GATES" | LC_ALL=C sort | paste -sd ' ' -)"
+if [ "$status" -eq 0 ] && [ ! -e "$CUSTOM/Summit-merged" ] && grep -qF "Deleted this worktree's build gate's DerivedData" "$TMP/output" \
+  && [ "$left" = "$(basename "$OTHER_GATE").lock $(basename "$OTHER_GATE").lock.holders" ]; then
+  pass "With a custom DerivedData location, the worktree's gate goes from there, and none of its lock files is left"
+else
+  fail "With a custom DerivedData location, the worktree's gate goes from there, and none of its lock files is left" \
+    "exit $status, left: $left"
+fi
+
 echo ""
 if [ "$failures" -eq 0 ]; then
   echo "All clean-derived tests passed"

@@ -108,7 +108,8 @@ public struct TestOptions {
   }
 
   /// The test simulator's name, created first if it doesn't exist, with the device type and runtime of the
-  /// simulator the other scripts default to (the main checkout's when it exists)
+  /// simulator the other scripts default to (the main checkout's when it exists), under the lock of its name that
+  /// test.sh holds
   public static func resolveTestSimulator(_ ctx: Context) throws -> String? {
     let listing = try Simulators.available(ctx)
     let simulator = simulator(ctx)
@@ -127,7 +128,7 @@ public struct TestOptions {
   }
 
   /// The test Watch simulator's name, created unpaired on first use with the Watch type and runtime
-  /// simulators.sh watch picks
+  /// simulators.sh watch picks, under the lock of its name that test.sh holds
   public static func resolveTestWatch(_ ctx: Context) throws -> String? {
     let name = Simulators.testWatchName(ctx)
     if try Simulators.exists(name, ctx) {
@@ -140,7 +141,8 @@ public struct TestOptions {
       return nil
     }
 
-    return Simulators.create(name, type: type, runtime: runtime, ctx) != nil ? name : nil
+    try Simulators.create(name, type: type, runtime: runtime, ctx)
+    return name
   }
 }
 
@@ -265,13 +267,13 @@ public enum TestCommand {
     return elsewhere || options.onlyTesting.isEmpty == false ? [first] : [first] + (watch.map { [$0] } ?? [])
   }
 
-  /// One scheme's run. One run at a time on a simulator, by its name, from before it's found, or made on first use,
-  /// until it's shut down again
+  /// One scheme's run. One run at a time on a simulator, under its lock by its name, from before it's found, or made
+  /// on first use, until it's shut down again
   static func test(_ run: Run, _ options: TestOptions, _ target: Simulators.Target, _ ctx: Context) throws {
     var target = target
     let onSimulator = target.useDevice == false && target.useMac == false
     let own = run.watch ? Simulators.testWatchName(ctx) : TestOptions.simulator(ctx)
-    let lock = onSimulator ? try Xcode.holdTestLock(target.simulator ?? own, ctx) : nil
+    let lock = onSimulator ? try Xcode.holdSimulatorLock(target.simulator ?? own, ctx) : nil
     defer { lock?.release() }
     // Tests run on their own simulator unless another destination is given
     if onSimulator, target.simulator == nil {
@@ -383,7 +385,7 @@ public enum TestCommand {
 
       Shell.duringInterruption(
         ["xcrun", "simctl", "shutdown", udid], environment: ctx.environment,
-        limit: Simulators.shutdownLimit(ctx, interrupted: true),
+        limit: Simulators.shutdownLimit(ctx),
       )
     }
     defer {
