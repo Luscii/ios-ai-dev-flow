@@ -31,12 +31,12 @@ struct StartGatesTests {
     let claude = StartGates.familyProblem(model: "claude-opus-5-5", config: families, ctx: ctx)
     #expect(
       claude
-        == "CLAUDECODE isn't set, so the claude family's CLI doesn't run this session, but claude-opus-5-5 is a claude model: start with the session's own model"
+        == "CLAUDECODE isn't set, so the claude family's CLI doesn't run this session, but claude-opus-5-5 is a claude model: give the session's own model"
     )
     let codex = ctx.with(["CODEX_THREAD_ID": "thread-7"])
     #expect(
       StartGates.familyProblem(model: "claude-opus-5-5", config: families, ctx: codex)
-        == "CODEX_THREAD_ID is set, so the gpt family's CLI runs this session, but claude-opus-5-5 is a claude model: start with the session's own model"
+        == "CODEX_THREAD_ID is set, so the gpt family's CLI runs this session, but claude-opus-5-5 is a claude model: give the session's own model"
     )
     #expect(StartGates.familyProblem(model: "gpt-6.1-sol", config: families, ctx: codex) == nil)
     #expect(StartGates.familyProblem(model: "other-2", config: families, ctx: ctx.with(["OTHER_CLI": "1"])) == nil)
