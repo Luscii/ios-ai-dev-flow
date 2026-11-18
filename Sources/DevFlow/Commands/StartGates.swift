@@ -158,12 +158,12 @@ enum StartGates {
       + "A branch with commits of its own starts this way: git rebase origin/main, \(setup)git reset origin/main, which keeps the work uncommitted, the start again, and the work committed again at S4, then, when the branch is on origin, git merge -s ours origin/\(branch) before the candidate"
   }
 
-  /// Why a release can't start here: it validates and ships origin/main's head, on a record the main checkout keeps
-  /// past every worktree, which merged.sh removes with its record
-  private static func releaseProblem(_ ctx: Context) -> String? {
+  /// Why a release can't start or deploy here: it validates and ships origin/main's head, on a record the main
+  /// checkout keeps past every worktree, which merged.sh removes with its record
+  static func releaseProblem(_ ctx: Context) -> String? {
     if ctx.isLinkedWorktree {
       return
-        "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task runs in the main checkout, at origin/main"
+        "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task and its deploy run in the main checkout, at origin/main"
     }
     let fetch = ctx.gitOutput(["fetch", "--quiet", "origin", "main"])
     guard fetch.succeeded else {

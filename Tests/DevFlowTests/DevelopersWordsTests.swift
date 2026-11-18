@@ -289,6 +289,9 @@ struct DevelopersWordsTests {
     ("./Scripts/task.sh back S4 --reason \"Rename it\" --by developer", "task.sh back", ["Rename it"]),
     ("./Scripts/task.sh stage S7 skipped --reason \"Skip it\"", "task.sh stage", ["Skip it"]),
     ("./Scripts/task.sh stage --reason \"Skip it\" S7 skipped", "task.sh stage", ["Skip it"]),
+    // The developer's approval of a risk, and a release's S12 completed, which is the developer's stage
+    ("./Scripts/task.sh approve schema --reason \"Yes, the model's right\"", "task.sh approve", ["Yes, the model's right"]),
+    ("./Scripts/task.sh stage S12 completed --release 2.4.0 --reason \"It's out\"", "task.sh stage", ["It's out"]),
     ("env DEBUG=1 bash ./Scripts/task.sh answer 1 --reason \"Use B\"", "task.sh answer", ["Use B"]),
     // Each --reason is checked, and a call without one is the command's to refuse
     ("./Scripts/task.sh decide F1 accept --reason A --reason B", "task.sh decide", ["A", "B"]),
@@ -306,6 +309,11 @@ struct DevelopersWordsTests {
     command: String, name: String, words: [String],
   ) {
     #expect(DevelopersWords.call(ShellCommands(command).commands[0]) == DevelopersWords.Call(name: name, words: words))
+  }
+
+  @Test func `a stage a variable holds, completed, may be S12, so its words are left unread`() {
+    let commands = ShellCommands("./Scripts/task.sh --release 2.4.0 stage \"$STAGE\" completed --reason x").commands
+    #expect(DevelopersWords.call(commands[0]) == DevelopersWords.Call(name: "task.sh stage", words: nil))
   }
 
   @Test func `task.sh and the hook read a call's leading --release options alike`() {
@@ -361,7 +369,8 @@ struct DevelopersWordsTests {
   }
 
   @Test(arguments: [
-    "./Scripts/task.sh approve config --reason \"The developer approved the design in the chat\"",
+    // A release's S11, the session's, completes on its own reason
+    "./Scripts/task.sh stage S11 completed --release 2.4.0 --reason \"Validated on the archive\"",
     "./Scripts/task.sh switch --model claude-opus-5-5 --reason \"They changed it\"",
     "./Scripts/task.sh decide --help",
     "./Scripts/task.sh decide F1 accept --reason x -h",

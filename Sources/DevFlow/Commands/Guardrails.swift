@@ -75,13 +75,18 @@ public enum PreToolUseCommand {
         command,
       )
     }
-    // The no-trace option is the main checkout's, which a worktree's own config, absent or edited, can't loosen
-    let policy = Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root)
+    // The no-trace option and the deploy step are the main checkout's, which a worktree's own config, absent or
+    // edited, can't loosen
+    let main = (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root
+    let config = (try? JSON.read(file: URL(fileURLWithPath: "\(main)/\(Project.configFile)"))) ?? .null
+    let deploy: String? = if case .command(let step) = Steps.entry("deploy", in: config) { step } else { nil }
     // Codex's input, which names its turn, gives its session's folder, not the workdir its shell call may run in.
     // A reason that records the developer's words is checked against the session's transcript (DevelopersWords)
     let turn = call?["turn_id"].string
-    if let reason = denial(of: command, cwd: cwd, home: ctx.home, elsewhere: turn != nil, noTrace: policy.prNoTrace)
-      ?? DevelopersWords.denial(of: commands, transcript: call?["transcript_path"].string, turn: turn)
+    if let reason = denial(
+      of: command, cwd: cwd, home: ctx.home, elsewhere: turn != nil, noTrace: Project(json: config).prNoTrace,
+      deploy: deploy,
+    ) ?? DevelopersWords.denial(of: commands, transcript: call?["transcript_path"].string, turn: turn)
     {
       throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
     }
@@ -105,9 +110,11 @@ public enum PreToolUseCommand {
   /// redirections write, then from a guarded word anywhere in it beside grammar the reader doesn't read, where those
   /// commands may not be what the shell runs. A relative path is read from the folder the command starts in, and
   /// from each one a cd or pushd moves it to. With noTrace, the project's pr.noTrace, marking a PR ready, commenting,
-  /// reviewing and any gh api call but a plain read are denied too
+  /// reviewing and any gh api call but a plain read are denied too, and with deploy, the main checkout's deploy step,
+  /// each program it runs
   static func denial(
     of command: String, cwd: String = "/", home: String = "", elsewhere: Bool = false, noTrace: Bool = false,
+    deploy: String? = nil,
   ) -> String? {
     let shell = ShellCommands(command)
     // The folders the command moves through: the one it starts in, then each one a cd or pushd moves to, past its
@@ -122,6 +129,7 @@ public enum PreToolUseCommand {
         }
       }
     }
+    let deploys = deploy.map { invocations(of: $0, home: home) } ?? []
     if let reason = shell.commands
       .lazy
       .compactMap({ words in
@@ -129,7 +137,7 @@ public enum PreToolUseCommand {
         // rules here read only what leads to it
         denial(
           of: approved(words).map { Array(words[...$0]) } ?? words, in: command, folders: folders, home: home,
-          noTrace: noTrace,
+          noTrace: noTrace, deploys: deploys,
         )
       })
       .first
@@ -456,6 +464,39 @@ public enum PreToolUseCommand {
     return [word]
   }
 
+  /// The programs a deploy step runs, each with its words, as the hook reads a call's: past each simple command's
+  /// assignments and wrappers, less a shell builtin, which runs none, so a step's setup isn't its deploy. A relative
+  /// program is read from the folder the step's cd or pushd moved to, as a path from the checkout's root, with no
+  /// leading slash; every other path is absolute. Each is guarded, since which of several deploys can't be told from
+  /// its words, as the developer decided on 2026-11-18
+  static func invocations(of step: String, home: String) -> [[String]] {
+    var folder = "/"
+    var outside = false
+    var found: [[String]] = []
+    for words in ShellCommands(step).commands {
+      let moving = movement(words)
+      if ["cd", "pushd"].contains(moving.first ?? ""),
+        let target = moving.dropFirst().first(where: { $0.hasPrefix("-") == false })
+      {
+        outside = outside || target.hasPrefix("/") || target.hasPrefix("~")
+        folder = resolve(target, from: folder, home: home)
+        continue
+      }
+      let runs = executed(words)
+      guard runs < words.count, builtins.contains(words[runs]) == false else {
+        continue
+      }
+
+      var call = Array(words[runs...])
+      if call[0].contains("/") {
+        let path = resolve(call[0], from: folder, home: home)
+        call[0] = call[0].hasPrefix("/") || call[0].hasPrefix("~") || outside ? path : String(path.dropFirst())
+      }
+      found.append(call)
+    }
+    return found
+  }
+
   // MARK: Private
 
   /// The words that can lead a simple command before its assignments and its name, time's -p among them
@@ -472,6 +513,12 @@ public enum PreToolUseCommand {
 
   /// What makes git config write the setting it names rather than read it
   private static let writes: Set = ["set", "unset", "--add", "--replace-all", "--unset", "--unset-all"]
+
+  /// The shell's builtins and keywords that run no program, which a deploy step's setup is
+  private static let builtins: Set = [
+    "cd", "pushd", "popd", "export", "set", "unset", "true", "false", ":", "echo", "printf", "test", "[", "local",
+    "declare", "readonly", "umask", "ulimit", "trap", "shopt",
+  ]
 
   /// The shells whose language the guarded commands are written in
   private static let shells: Set = ["bash", "dash", "fish", "ksh", "sh", "zsh"]
@@ -501,10 +548,15 @@ public enum PreToolUseCommand {
   /// spaces and all, and a word a reader is given is only a name. An option's value that spells an option counts as
   /// that option. With noTrace, the project's pr.noTrace, the traces an agent leaves on GitHub are denied too
   private static func denial(
-    of words: [String], in call: String, folders: [String], home: String, noTrace: Bool,
+    of words: [String], in call: String, folders: [String], home: String, noTrace: Bool, deploys: [[String]],
   ) -> String? {
     let names = assigned(in: words)
     let runs = executed(words)
+    if runs < words.count, deploys.contains(where: { invokes(Array(words[runs...]), $0, folders: folders, home: home) })
+    {
+      return
+        "The project's deploy step ships a release, which is the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- ./Scripts/dev deploy --release <version>, which runs it in the main checkout at the commit the release's S11 validated."
+    }
     let reads = runs < words.count && readers.contains((words[runs] as NSString).lastPathComponent)
     if names.contains("PR_SIZE_OVERRIDE") {
       return
@@ -748,6 +800,28 @@ public enum PreToolUseCommand {
   private static func removalDenial(_ paths: [String], folders: [String], home: String) -> String? {
     paths.contains { path in folders.contains { holdsRecords(resolve(path, from: $0, home: home)) } }
       ? removal : recordDenial(removal, paths, folders: folders, home: home)
+  }
+
+  /// Whether a call's words, from the program it runs, start with a deploy step's invocation: its program by its path
+  /// within a checkout, the folder up from it with the flow's config, from any folder the command moves through, when
+  /// the step gives a relative one, by its path when an absolute one, and by its name otherwise
+  private static func invokes(_ call: [String], _ invocation: [String], folders: [String], home: String) -> Bool {
+    guard call.dropFirst().starts(with: invocation.dropFirst()) else {
+      return false
+    }
+
+    let step = invocation[0]
+    guard step.contains("/") else {
+      return (call[0] as NSString).lastPathComponent == step
+    }
+
+    return folders.contains { folder in
+      let path = resolve(call[0], from: folder, home: home)
+      return step.hasPrefix("/")
+        ? path == step
+        : path.hasSuffix("/\(step)")
+          && FileManager.default.fileExists(atPath: "\(path.dropLast(step.count))\(Project.configFile)")
+    }
   }
 
   /// The grammar a simple command hands a program it runs to read, which the hook doesn't: eval's arguments, a

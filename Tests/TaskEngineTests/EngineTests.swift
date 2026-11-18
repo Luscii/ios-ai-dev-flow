@@ -952,6 +952,47 @@ struct ReleaseTests {
     try set(&state, "S12", "completed")
     #expect(state.stageStatus("S12") == "completed")
   }
+
+  @Test func `S11 records the commit it validated, never a checkout with changes, and S12 completes on words`() throws {
+    var state = try Self.release()
+    let set = { (state: inout TaskState, id: String, status: String, reason: String, head: String) in
+      try state.setStage(id, status, reason: reason, designSha: "", detected: [], head: head, material: [])
+    }
+    #expect(throws: TaskError.self) { try set(&state, "S11", "completed", "", "dirty") }
+    try set(&state, "S11", "completed", "", "abc1234567")
+    #expect(try state.stage("S11")["commit"] == "abc1234567")
+    #expect(throws: TaskError.self) { try set(&state, "S12", "completed", "", "") }
+    try set(&state, "S12", "completed", "It's out and fine", "")
+    #expect(state.stageStatus("S12") == "completed")
+  }
+
+  @Test func `a deploy ships only the commit S11 validated, recorded, and starts S12`() throws {
+    var state = try Self.release()
+    #expect { try state.deploy(command: "./Scripts/deploy.sh", commit: "abc1234567") } throws: {
+      "\($0)".contains("release-1.0.0's S11 is active: a deploy ships the commit S11 validated")
+    }
+    try state.setStage("S11", "completed", reason: "", designSha: "", detected: [], head: "abc1234567", material: [])
+    #expect { try state.deploy(command: "./Scripts/deploy.sh", commit: "def7654321") } throws: {
+      "\($0)".contains("release-1.0.0's S11 validated abc1234, and HEAD is def7654, origin/main's head")
+    }
+    #expect(state.json["events"].elements.contains { $0["event"] == "deploy" } == false)
+    try state.deploy(command: "./Scripts/deploy.sh", commit: "abc1234567")
+    #expect(state.stageStatus("S12") == "active")
+    let deploys = state.json["events"].elements.filter { $0["event"] == "deploy" }
+    #expect(deploys.map { $0["commit"] } == ["abc1234567"] && deploys[0]["command"] == "./Scripts/deploy.sh")
+    // A second deploy of the commit, after a failed one, keeps S12 as it is
+    try state.deploy(command: "./Scripts/deploy.sh", commit: "abc1234567")
+    #expect(state.json["events"].elements.count(where: { $0["event"] == "deploy" }) == 2)
+  }
+
+  @Test func `a release validated before S11 recorded its commit deploys nothing`() throws {
+    var state = try Self.release()
+    try state.setStage("S11", "completed", reason: "", designSha: "", detected: [], head: "abc1234567", material: [])
+    state.json["stages"][0]["commit"] = .null
+    #expect { try state.deploy(command: "./Scripts/deploy.sh", commit: "abc1234567") } throws: {
+      "\($0)".contains("S11 recorded no commit, as it completed before dev-flow-work recorded one")
+    }
+  }
 }
 
 // MARK: - TitleTests

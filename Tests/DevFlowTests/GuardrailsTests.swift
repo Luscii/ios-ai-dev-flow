@@ -687,6 +687,43 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: command, cwd: "/r", home: "/h") == nil)
   }
 
+  @Test func `each program the deploy step runs is denied, in any checkout, with the step's words, past its setup`() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    for checkout in [root, "\(root)/.worktrees/w"] {
+      try FileManager.default.createDirectory(atPath: "\(checkout)/.dev", withIntermediateDirectories: true)
+      FileManager.default.createFile(atPath: "\(checkout)/.dev/config.json", contents: Data("{}".utf8))
+    }
+    let deny = { (command: String, step: String, cwd: String) in
+      PreToolUseCommand.denial(of: command, cwd: cwd, home: "/h", deploy: step)?
+        .hasPrefix("The project's deploy step ships a release, which is the developer's") == true
+    }
+    let step = "export DEPLOY_ENV=production && ./Scripts/deploy.sh --prod && echo done"
+    for (command, cwd) in [
+      ("./Scripts/deploy.sh --prod", root), ("Scripts/deploy.sh --prod --verbose", root),
+      ("cd .worktrees/w && ./Scripts/deploy.sh --prod", root), ("\(root)/.worktrees/w/Scripts/deploy.sh --prod", "/"),
+      ("DEPLOY_ENV=production bash Scripts/deploy.sh --prod", root), ("env X=1 ./Scripts/deploy.sh --prod", root),
+    ] {
+      #expect(deny(command, step, cwd), "\(command)")
+    }
+    // The step's setup, its other words, another program, a mere mention, and a folder that's no checkout pass
+    for command in [
+      "export DEPLOY_ENV=production", "echo done", "./Scripts/deploy.sh --staging", "./Scripts/test.sh --prod",
+      "cat Scripts/deploy.sh", "\(root)/other/Scripts/deploy.sh --prod",
+      "./Scripts/approved.sh --reason Yes -- ./Scripts/deploy.sh --prod",
+    ] {
+      #expect(deny(command, step, root) == false, "\(command)")
+    }
+    // A cd in the step moves its relative program, and a named program is read by its name, with the step's words
+    #expect(deny("./deploy.sh", "cd ios && ./deploy.sh", "\(root)/ios"))
+    #expect(deny("./deploy.sh", "cd ios && ./deploy.sh", root) == false)
+    #expect(deny("/usr/local/bin/bundle exec fastlane release --verbose", "bundle exec fastlane release", root))
+    #expect(deny("bundle exec fastlane test", "bundle exec fastlane release", root) == false)
+    // Every program a compound step runs, as the developer decided
+    #expect(deny("./Scripts/build.sh", "./Scripts/build.sh && ./Scripts/upload.sh", root))
+    #expect(deny("./Scripts/upload.sh", "./Scripts/build.sh && ./Scripts/upload.sh", root))
+  }
+
   @Test func `a record whose folder doesn't exist yet counts, and the denial says how a fixture's is written`() throws {
     let (fixture, _) = AgentsTests.context([:])
     let made = "\(fixture.root)/made"

@@ -12,10 +12,11 @@ extension TaskState {
   /// completes by publishing the candidate. S5 needs the tree S4 completed on (`tree`), as the candidate does. A
   /// ticket's stages go in order: each takes a status once every stage before it is completed, or skipped as the
   /// flow skips them, S2–S3 by a routine classification and S7 by the developer's decision, the only skip a stage
-  /// takes. S10's completion, the merge merged.sh checks, is exempt. A release's stages go in order too, and its
-  /// validation, S11, is never skipped.
+  /// takes. S10's completion, the merge merged.sh checks, is exempt. A release's stages go in order too, its
+  /// validation, S11, is never skipped and completes on a commit, which a deploy ships, and S12, the developer's,
+  /// completes on their words.
   public func gate(
-    _ id: String, _ status: String, reason _: String, designSha: String, detected: [String], head: String,
+    _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
     material: [String], tree: String = "", untested: [String] = [], noTests: String = "", changed: [String] = [],
     sharedPR: String = "",
   ) throws {
@@ -28,6 +29,16 @@ extension TaskState {
       if let open = try stages[..<position(id)].first(where: { $0["status"] != "completed" }) {
         throw TaskError(
           "\(open["id"].string ?? "") is \(open["status"].string ?? "pending"), before \(id): a release's stages go in order, so complete \(open["id"].string ?? "") first: task.sh stage \(open["id"].string ?? "") completed --release <version>"
+        )
+      }
+      if id == "S11", status == "completed", head == "dirty" {
+        throw TaskError(
+          "S11 validates the commit the release ships, and the main checkout has changes no commit holds: remove them, or commit them on a branch, then complete S11 again"
+        )
+      }
+      if id == "S12", status == "completed", reason.isEmpty {
+        throw TaskError(
+          "S12 is the developer's: complete it with their words, task.sh stage S12 completed --release <version> --reason <the developer's words>"
         )
       }
       return
@@ -104,7 +115,7 @@ extension TaskState {
         if let first = missing.first {
           let approvals = missing.compactMap { config["risks"][$0]["approval"].string }.joined(separator: "; ")
           throw TaskError(
-            "An architecture review doesn't replace the developer's approval: \(approvals), for design v\(version.int ?? 0). Ask the developer, then: task.sh approve \(first) --reason <what the developer approved, and where>"
+            "An architecture review doesn't replace the developer's approval: \(approvals), for design v\(version.int ?? 0). Ask the developer, then: task.sh approve \(first) --reason <the developer's words>"
           )
         }
       }

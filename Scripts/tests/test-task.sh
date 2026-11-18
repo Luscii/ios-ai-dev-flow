@@ -992,6 +992,11 @@ task stage S11 completed --release 1.27.0 > /dev/null
 task stage S12 active --release 1.27.0 > /dev/null
 output="$(task stage S12 completed --release 1.27.0)"
 status=$?
+expect "A release's S12, the developer's, completes only on their words" test "$status" -eq 1 \
+  -a "$(jq -r '.stages[1].status' "$MAIN/.dev/tasks/release-1.27.0.json")" = "active" \
+  -a -n "$(grep -F "S12 is the developer's: complete it with their words, task.sh stage S12 completed --release <version> --reason <the developer's words>" <<< "$output")"
+output="$(task stage S12 completed --release 1.27.0 --reason "1.27.0 is out and fine")"
+status=$?
 expect "A release's S12 completion prints its notes, not reviewed yet, and how to record the review" \
   test "$status" -eq 0 -a -n "$(grep -F "Note at S11: The archive's upload stalled" <<< "$output")" \
   -a -n "$(grep -F "Note at S11: -x was refused" <<< "$output")" \
@@ -1776,39 +1781,106 @@ expect "and the developer's return after it is refused, naming the session's, so
   test "$status" -eq 1 -a "$(state '.directed')" = "null" -a "$(state '.stages[5].status')" = "active" \
   -a -n "$(grep -F "The session's own return to S4 since the PR's last publish (A change of the session's own) puts its change in the next candidate too, which gets the independent review: task.sh back S4 --reason <why>" <<< "$output")"
 
-# dev deploy runs the project's deploy step, only as approved.sh's step on the developer's yes, which sets its marker:
-# any other call is refused, naming approved.sh's, and so is a skip, none, or an argument
+# dev deploy runs the project's deploy step, only as approved.sh's step on the developer's yes, which sets its marker,
+# and only in the main checkout, with no changes, at origin/main's head, which must be the commit the release's S11
+# validated, recorded on its task: any other call is refused, naming what's wrong
 deploy() {
-  (cd "$REPO" && DEV_FLOW_SCRIPTS="$REPO/Scripts" DEV_FLOW_APPROVED="${APPROVED-A1}" "$DEV_FLOW_TOOL" deploy "$@" 2>&1)
+  local root="${DEPLOY_FROM:-$MAIN}"
+  (cd "$root" && DEV_FLOW_SCRIPTS="$root/Scripts" DEV_FLOW_APPROVED="${APPROVED-A1}" "$DEV_FLOW_TOOL" deploy "$@" 2>&1)
 }
-output="$(APPROVED='' deploy)"
+release() {
+  jq -r "$1" "$MAIN/.dev/tasks/release-1.40.0.json"
+}
+reset
+git -C "$MAIN" fetch --quiet origin main && git -C "$MAIN" merge --quiet --ff-only origin/main
+validated="$(git -C "$MAIN" rev-parse HEAD)"
+printf '#!/bin/bash\necho "shipped from $(pwd)"\n' > "$MAIN/Scripts/deploy.sh"
+chmod +x "$MAIN/Scripts/deploy.sh"
+echo "true" > "$TMP/validate"
+configure ".steps.deploy = \"./Scripts/deploy.sh\" | .steps[\"validate-release\"] = \"bash $TMP/validate\"" "$MAIN/.dev/config.json"
+output="$(APPROVED='' deploy --release 1.40.0)"
 status=$?
 expect "A deploy approved.sh doesn't run is refused, naming its call" test "$status" -eq 1 \
-  -a -n "$(grep -F 'A deploy is the developer'"'"'s: ask them, and on their yes run ./Scripts/approved.sh --reason "<their words>" -- ./Scripts/dev deploy' <<< "$output")"
+  -a -n "$(grep -F 'A deploy is the developer'"'"'s: ask them, and on their yes run ./Scripts/approved.sh --reason "<their words>" -- ./Scripts/dev deploy --release <version>' <<< "$output")"
 output="$(deploy now)"
 status=$?
-expect "A deploy given an argument it doesn't take is refused" test "$status" -eq 1 \
-  -a -n "$(grep -F "Unknown option: now" <<< "$output")"
-configure '.steps.deploy = {skip: "Nothing ships from here"}'
-output="$(deploy)"
+expect "A deploy that names no release is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "Give the release whose task validated what ships, and nothing else: dev deploy --release <version>" <<< "$output")"
+output="$(DEPLOY_FROM="$REPO" deploy --release 1.40.0)"
+status=$?
+expect "A deploy from a linked worktree is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "a release's task and its deploy run in the main checkout, at origin/main" <<< "$output")"
+output="$(deploy --release 1.40.0)"
+status=$?
+expect "A deploy with no release's task is refused, naming how it starts" test "$status" -eq 1 \
+  -a -n "$(grep -F "No task is saved for release-1.40.0. Start it with: task.sh start --release <version>" <<< "$output")" \
+  -a -z "$(grep -F "shipped from" <<< "$output")"
+task start --release 1.40.0 --model claude-opus-5-5 --effort high > /dev/null
+output="$(deploy --release 1.40.0)"
+status=$?
+expect "and so is one before its S11 completed" test "$status" -eq 1 \
+  -a -n "$(grep -F "release-1.40.0's S11 is active: a deploy ships the commit S11 validated" <<< "$output")"
+# S11 validates a commit: not a checkout with changes, before its step runs, nor one that moves while it runs
+touch "$MAIN/stray.txt"
+output="$(task stage S11 completed --release 1.40.0)"
+status=$?
+rm "$MAIN/stray.txt"
+expect "S11 is refused on a main checkout with changes, before its step runs" test "$status" -eq 1 \
+  -a "$(release '.stages[0].status')" = "active" -a "$(release '.steps | length')" = "0" \
+  -a -n "$(grep -F "S11 validates the commit the release ships, and the main checkout has changes no commit holds" <<< "$output")"
+printf 'git -C "%s" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m Moved\n' "$MAIN" \
+  > "$TMP/validate"
+output="$(task stage S11 completed --release 1.40.0)"
+status=$?
+moved="$(git -C "$MAIN" rev-parse HEAD)"
+expect "S11 whose checkout moved while its step ran stays active, naming both commits, and records none" \
+  test "$status" -eq 1 -a "$(release '.stages[0].status')" = "active" -a "$(release '.stages[0].commit')" = "null" \
+  -a -n "$(grep -F "The main checkout moved from ${validated:0:7} to ${moved:0:7} while validate-release ran" <<< "$output")"
+git -C "$MAIN" reset --quiet --hard "$validated"
+echo "true" > "$TMP/validate"
+task stage S11 completed --release 1.40.0 > /dev/null
+expect "S11 records the commit it validated" test "$(release '.stages[0].commit')" = "$validated"
+touch "$MAIN/stray.txt"
+output="$(deploy --release 1.40.0)"
+status=$?
+rm "$MAIN/stray.txt"
+expect "A deploy from a main checkout with changes is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "The main checkout has changes no commit holds, which a deploy would ship with the release" <<< "$output")"
+# origin/main moved past what S11 validated: at its head, the deploy is refused, as the developer decided, and behind
+# it too
+git -C "$MAIN" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m "Merged after S11"
+git -C "$MAIN" push --quiet origin HEAD:main
+next="$(git -C "$MAIN" rev-parse HEAD)"
+output="$(deploy --release 1.40.0)"
+status=$?
+expect "A deploy of a commit S11 didn't validate is refused, naming both" test "$status" -eq 1 \
+  -a -n "$(grep -F "release-1.40.0's S11 validated ${validated:0:7}, and HEAD is ${next:0:7}, origin/main's head: a deploy ships only the commit its release validated, so the commits since go in the next release's task" <<< "$output")" \
+  -a "$(release '[.events[] | select(.event == "deploy")] | length')" = "0"
+git -C "$MAIN" reset --quiet --hard "$validated"
+output="$(deploy --release 1.40.0)"
+status=$?
+expect "and so is a deploy from behind origin/main" test "$status" -eq 1 \
+  -a -n "$(grep -F "HEAD is ${validated:0:7}, not origin/main's head ${next:0:7}" <<< "$output")"
+git -C "$MAIN" push --quiet --force origin HEAD:main
+output="$(deploy --release 1.40.0)"
+status=$?
+expect "The commit S11 validated deploys from the main checkout, recorded on the release's task, whose S12 starts" \
+  test "$status" -eq 0 -a -n "$(grep -F "deploy: ./Scripts/deploy.sh, from $MAIN at ${validated:0:7}" <<< "$output")" \
+  -a -n "$(grep -F "shipped from $MAIN" <<< "$output")" -a "$(release '.stages[1].status')" = "active" \
+  -a "$(release '[.events[] | select(.event == "deploy")][0] | "\(.commit) \(.command)"')" = "$validated ./Scripts/deploy.sh"
+configure '.steps.deploy = {skip: "Nothing ships from here"}' "$MAIN/.dev/config.json"
+output="$(deploy --release 1.40.0)"
 status=$?
 expect "A skipped deploy is refused with its reason" test "$status" -eq 1 \
   -a -n "$(grep -F "This project skips deploy: Nothing ships from here" <<< "$output")"
 # A Scripts/deploy.sh the config doesn't name is no step: the flow finds no script by convention
-configure 'del(.steps.deploy)'
-printf '#!/bin/bash\necho "shipped from $(pwd)"\n' > "$REPO/Scripts/deploy.sh"
-chmod +x "$REPO/Scripts/deploy.sh"
-output="$(deploy)"
+configure 'del(.steps.deploy)' "$MAIN/.dev/config.json"
+output="$(deploy --release 1.40.0)"
 status=$?
 expect "A project with no deploy step is refused the deploy, with a Scripts/deploy.sh there too" test "$status" -eq 1 \
   -a -n "$(grep -F 'This project has no deploy step. Give steps.deploy in .dev/config.json, its command or {"skip": "<why>"}' <<< "$output")" \
   -a -z "$(grep -F "shipped from" <<< "$output")"
-configure '.steps.deploy = "./Scripts/deploy.sh"'
-output="$(deploy)"
-status=$?
-expect "The config's deploy step deploys, from the worktree's root" test "$status" -eq 0 \
-  -a -n "$(grep -F "deploy: ./Scripts/deploy.sh, from $REPO" <<< "$output")" -a -n "$(grep -F "shipped from $REPO" <<< "$output")"
-rm "$REPO/Scripts/deploy.sh"
+rm "$MAIN/Scripts/deploy.sh"
 
 # A fix returns by its finding's route: a design finding to S1 or S2, and a fix beyond the ticket only once
 # The developer extends it
@@ -2725,7 +2797,7 @@ output="$(env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 CLAUDE_CODE_SESSI
 status=$?
 expect "A release's start in a linked worktree is refused, naming the main checkout, and starts nothing" \
   test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/release-1.24.0.json" -a ! -e "$MAIN/.dev/tasks/release-1.24.0.json" \
-  -a -n "$(grep -F "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task runs in the main checkout, at origin/main" <<< "$output")"
+  -a -n "$(grep -F "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task and its deploy run in the main checkout, at origin/main" <<< "$output")"
 output="$(start_from claude --release 1.24.0 --model claude-opus-5-5 --effort high)"
 status=$?
 expect "A release's start on a HEAD that isn't origin/main's is refused, naming the fast-forward, and starts nothing" \

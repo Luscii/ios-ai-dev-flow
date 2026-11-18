@@ -226,14 +226,22 @@ public struct Task {
   /// the session's reason too (`sharedPR`); S8's completion and PR's activation the candidate's diff and captures
   /// as they are now, which the gate compares with what S6 recorded. S4's and S5's completion read the worktree's
   /// tree, which S4 records and S5 compares with it.
+  /// A release's S11 is validated on a commit, which the checkout still holds, with no changes, once its step ran
   public func stage(
     _ id: String, _ status: String, reason: String = "", noTests: String = "", sharedPR: String = "",
+    validated: String = "",
   ) throws {
     // S4's rules read the changes since the branch left main as it is now, fetched before the state's lock
     if id == "S4", status == "completed" {
       ctx.fetchMain()
     }
     try update { state in
+      let head = headCommit()
+      if validated.isEmpty == false, head != validated {
+        throw Failure(
+          "The main checkout moved from \(validated.prefix(7)) to \(head == "dirty" ? "changes no commit holds" : String(head.prefix(7))) while validate-release ran, so S11 validated neither as the release ships it: complete S11 again, which validates what it holds then"
+        )
+      }
       let completesS4 = state.isTicket && id == "S4" && status == "completed"
       if completesS4 {
         try checkSetup()
@@ -246,7 +254,7 @@ public struct Task {
         state.isTicket && ((id == "S8" && status == "completed") || (id == "PR" && status == "active"))
         ? material(state) : []
       try state.setStage(
-        id, status, reason: reason, designSha: designSha(state), detected: detected, head: headCommit(),
+        id, status, reason: reason, designSha: designSha(state), detected: detected, head: head,
         material: hashes, tree: tree, untested: untested, noTests: noTests, changed: changed, sharedPR: sharedPR,
       )
     }
@@ -966,13 +974,17 @@ public enum TaskCommand {
           "--shared-pr completes S4, saying why a risk's own PR shares other paths: task.sh stage S4 completed --shared-pr <why>"
         )
       }
-      // A release is validated before S11 completes, once nothing else keeps S11 from completing
-      if id == "S11", status == "completed" {
+      // A release is validated before S11 completes, once nothing else keeps S11 from completing, on the commit the
+      // main checkout holds before the step runs, which S11 records only if the checkout holds it still
+      let validated = id == "S11" && status == "completed" ? task.headCommit() : ""
+      if validated.isEmpty == false {
         var trial = try task.load()
-        try trial.setStage(id, status, reason: reason, designSha: "", detected: [], head: "", material: [])
+        try trial.setStage(id, status, reason: reason, designSha: "", detected: [], head: validated, material: [])
         try task.step("validate-release", at: "S11")
       }
-      try task.stage(id, status, reason: reason, noTests: noTests ? reason : "", sharedPR: sharedPR)
+      try task.stage(
+        id, status, reason: reason, noTests: noTests ? reason : "", sharedPR: sharedPR, validated: validated,
+      )
       task.recorded("\(id) \(status == "active" ? "is active" : status)\(reason.isEmpty ? "" : ": \(reason)")")
       // A release's run is reviewed once its last stage completes, from its record, which no worktree takes with it
       if task.kind == "release", id == "S12", status == "completed" {
@@ -1047,7 +1059,7 @@ public enum TaskCommand {
     case "approve":
       var state = try task.load()
       guard let risk = positional.first, reason.isEmpty == false else {
-        throw Failure("Give the risk and what the developer approved, and where: task.sh approve <risk> --reason <why>")
+        throw Failure("Give the risk and the developer's words: task.sh approve <risk> --reason <the developer's words>")
       }
 
       try state.approve(risk: risk, reason: reason, designSha: task.designSha(state))
@@ -1375,9 +1387,10 @@ public enum TaskCommand {
         --logic-unchanged <kind>                Each risk whose paths the changes touch without changing their logic
       classify --amend --reason <why>           Correct the classification's reason while S4 is active
       design <file>                             Record the design's next version, while S2 is active
-      approve <risk> --reason <what the developer approved, and where>  Record the developer's approval of the design
+      approve <risk> --reason <the developer's words>  Record the developer's approval of the design
       stage <id> <active|completed> [--reason <why>]  Set a stage's status, in order
       stage S7 skipped --reason <the developer's words>  Skip the independent review, on the developer's decision
+      stage S12 completed --reason <the developer's words>  Complete a release's deploy and watch, on the developer's word
         --no-tests --reason <why>               Complete S4 with no test, saying why the change needs none
         --shared-pr <why>                       Complete S4 with paths a risk's own PR leaves out, saying why they land together
       back <id> --reason <why>                  Return to an earlier stage, invalidating the later results
