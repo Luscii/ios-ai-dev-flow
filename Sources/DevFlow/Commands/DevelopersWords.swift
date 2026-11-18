@@ -57,8 +57,7 @@ enum DevelopersWords {
   /// gives a call words the hook can't read
   static func call(_ words: [String]) -> Call? {
     let runs = PreToolUseCommand.executed(words)
-    let program = runs < words.count ? (words[runs] as NSString).lastPathComponent : ""
-    guard PreToolUseCommand.readers.contains(program) == false, PreToolUseCommand.builtins.contains(program) == false,
+    guard PreToolUseCommand.mentions(words) == false,
       let script = words.indices.dropFirst(runs).first(where: { index in
         let name = (words[index] as NSString).lastPathComponent
         // dev as a word of another call's names it only with a command after it

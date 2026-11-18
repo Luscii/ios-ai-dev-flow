@@ -166,6 +166,9 @@ rm -f "$STAMP"
 check "a Codex start by a relative path is denied, naming the absolute path" 2 "its absolute path in Codex" \
   codex "./Scripts/flow.sh start --model gpt-6.1-sol" "$REPO"
 check "and leaves no stamp" 0 - find "$REPO/.dev" -name hook-stamp.json
+check "and so is one behind a wrapper the hook doesn't read past, from another folder" 2 "its absolute path in Codex" \
+  codex "arch -arm64 ./Scripts/dev flow start --model gpt-6.1-sol" "$REPO"
+check "which leaves no stamp either" 0 - find "$REPO/.dev" -name hook-stamp.json
 codex "$REPO/Scripts/flow.sh start --model gpt-6.1-sol" "$TMP/elsewhere" > /dev/null
 check "one by its absolute path is stamped in its worktree" 0 true \
   jq -e '. == {call: ["flow", "start", "--model", "gpt-6.1-sol"], session: "s2"}' "$STAMP"

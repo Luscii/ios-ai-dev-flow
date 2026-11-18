@@ -903,6 +903,22 @@ struct GuardrailsTests {
     }
   }
 
+  @Test func `a .dev folder copied or moved into an existing checkout, whole or by its contents, writes its records`() {
+    let fixture = Fixture()
+    for command in [
+      "cp -R /backup/.dev/. .dev", "cp -R /backup/.dev/./ \(fixture.root)/.dev/", "cp -R /backup/.dev .",
+      "cp -a /backup/.dev/ \(fixture.root)/", "mv /tmp/old/.dev \(fixture.root)",
+    ] {
+      #expect(
+        PreToolUseCommand.denial(of: command, cwd: fixture.root, home: "/h")?.hasPrefix(
+          "A task's records in .dev/tasks/"
+        )
+          == true, "\(command)",
+      )
+    }
+    #expect(PreToolUseCommand.denial(of: "cp -R /backup/.dev/. /tmp", cwd: fixture.root, home: "/h") == nil)
+  }
+
   @Test func `a brace's comma lists expand as the shell's, nested ones included`() {
     #expect(PreToolUseCommand.braces(".dev/tasks{,.bak}") == [".dev/tasks", ".dev/tasks.bak"])
     #expect(PreToolUseCommand.braces(".dev/{tasks,review}") == [".dev/tasks", ".dev/review"])
@@ -1008,6 +1024,8 @@ struct GuardrailsTests {
     "nohup \"$W/Scripts/task.sh\" start",
     // A cd inside the substitution that runs the start
     "echo \"$(cd \"$W\" && ./Scripts/flow.sh start --model m)\"",
+    // Behind a wrapper the hook doesn't read past
+    "arch -arm64 \"$W/Scripts/flow.sh\" start --model m",
   ])
   func `a start whose worktree a variable holds is denied with the fix`(command: String) throws {
     let reason = try #require(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h"))
@@ -1041,6 +1059,8 @@ struct GuardrailsTests {
     for command in [
       "./Scripts/flow.sh start --model m", "Scripts/task.sh start", "cd .worktrees/a && ./Scripts/flow.sh start",
       "./Scripts/dev flow start",
+      // Behind a wrapper the hook doesn't read past, which runs it all the same
+      "arch -arm64 ./Scripts/dev flow start --model m", "stdbuf -oL Scripts/task.sh start",
     ] {
       let reason = try #require(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h", elsewhere: true))
       #expect(reason.contains("its absolute path in Codex, <worktree>/Scripts/flow.sh start …"), "\(command)")

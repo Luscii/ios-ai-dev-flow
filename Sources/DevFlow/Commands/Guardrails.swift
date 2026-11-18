@@ -320,10 +320,10 @@ public enum PreToolUseCommand {
         held = holds(target) || held && relative(target)
       }
       places[scope] = (folder, held)
-      // A start's script elsewhere than the word the shell runs, as echo's argument, is only mentioned, so a variable
-      // there holds no start. Its stamp may serve the session's next start, which is harmless: the session's CLI ran
-      // the hook
-      let runs = executed(words)
+      // A start's script among a reader's or a builtin's words, as echo's argument, is only mentioned, so a variable
+      // there holds no start, while behind any other program, a wrapper the hook doesn't read past included, it may
+      // run. A mention's stamp may serve the session's next start, which is harmless: the session's CLI ran the hook
+      let runs = mentions(words) ? words.count : executed(words)
       for (index, word) in words.enumerated().dropLast() {
         var name = (word as NSString).lastPathComponent
         var call = Array(words[(index + 1)...])
@@ -339,7 +339,7 @@ public enum PreToolUseCommand {
         if ["flow.sh", "task.sh"].contains(name), call.first == "start" {
           let script = resolve(word, from: folder, home: home) as NSString
           let root = (script.deletingLastPathComponent as NSString).deletingLastPathComponent
-          let unread = index == runs && (holds(word) || held && relative(word))
+          let unread = index >= runs && (holds(word) || held && relative(word))
           starts.append((root, [String(name.dropLast(3))] + call, unread))
         }
       }
@@ -356,6 +356,13 @@ public enum PreToolUseCommand {
 
     let name = (words[runs] as NSString).lastPathComponent
     return name == "approved.sh" || name == "dev" && words.dropFirst(runs + 1).first == "approved" ? runs : nil
+  }
+
+  /// Whether a simple command only names its words: a reader's or a builtin's, which runs none of them
+  static func mentions(_ words: [String]) -> Bool {
+    let runs = executed(words)
+    let program = runs < words.count ? (words[runs] as NSString).lastPathComponent : ""
+    return readers.contains(program) || builtins.contains(program)
   }
 
   /// The index of the word a simple command runs, past the reserved words and the assignments that lead it and the
@@ -817,12 +824,12 @@ public enum PreToolUseCommand {
         if word.hasSuffix("mv"), let reason = removalDenial(operands, folders: folders, home: home) {
           return reason
         }
-        // A .dev folder takes its tasks/ with it, to the target or into it
+        // A .dev folder takes its tasks/ with it, to the target or into it, and so do its contents, .dev/.
         if let target,
           let reason = recordDenial(
             records,
             [target] + operands.map { "\(target)/\(($0 as NSString).lastPathComponent)" }
-              + operands.filter { ($0 as NSString).lastPathComponent == Project.folder }
+              + operands.filter { (($0 as NSString).standardizingPath as NSString).lastPathComponent == Project.folder }
               .flatMap { _ in ["\(target)/tasks", "\(target)/\(Task.folder)"] },
             folders: folders, home: home,
           )
