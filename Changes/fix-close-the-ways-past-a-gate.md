@@ -4,7 +4,7 @@ Kind: minor
 - The session's own return to S7 or later on a candidate the developer directed takes the candidate's pass: `flow.sh` hands it to the reviewer instead of completing S7.
 - The agents' hook denies, in every project, `gh pr ready` (its `--undo` included), `gh pr update-branch`, `gh pr close` with `--delete-branch` and `gh pr review --request-changes`, and through `gh api` marking a PR ready, updating its branch and a review's `REQUEST_CHANGES` event. A returned PR stays a draft at the candidate its review passed until `publish.sh` marks the next ready.
 - `dev deploy` runs only as approved.sh's step, `./Scripts/approved.sh --reason "<the developer's words>" -- ./Scripts/dev deploy`, which records their words and sets `DEV_FLOW_APPROVED` to the record's id for the step it runs. Any other call is refused, naming that one, and the agents' hook denies an agent setting `DEV_FLOW_APPROVED`.
-- Migration: none for the project's files, since install writes the block's new deploy rule on the bump. A developer who deploys from their own terminal runs `./Scripts/dev deploy` through `approved.sh` too, or the project's deploy command itself.
+- Migration: a developer who deploys from their own terminal runs `./Scripts/dev deploy` through `approved.sh` too, or the project's deploy command itself.
 
 ## History
 

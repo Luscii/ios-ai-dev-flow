@@ -1313,9 +1313,9 @@ entry 'Kind: minor\n\n- The race screen shows the splits\n'
 at_s6
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
-expect "A changelog file with no Migration bullet is refused, naming it" \
+expect "A changelog file with no Migration bullet is refused, naming it and the install every bump runs" \
   test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
-  -a -n "$(grep -F "Changes/chore-race-screen.md has no - Migration: bullet" <<< "$output")"
+  -a -n "$(grep -F "Changes/chore-race-screen.md has no - Migration: bullet, or an empty one: say what a project does on the version that ships it beyond the bump's dev install, or - Migration: none. when nothing remains, as for a change that reaches a project only through what install writes, such as the AGENTS.md block or a skill" <<< "$output")"
 reset
 entry 'Kind: major\n\n- The race screen drops its splits key\n- Migration: None.\n'
 at_s6
