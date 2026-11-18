@@ -117,7 +117,7 @@ public enum ApprovedCommand {
       git [-C <folder>] push <remote> --delete <branch>...                                A branch's removal, not main's
       git [-C <folder>] push <remote> v<version>                                          A project's release tag, of a main commit
       gh release create <tag> --verify-tag [<flags>] | gh release delete <tag>            A release of a tag that exists
-      ./Scripts/dev deploy                                                                A deploy, by the project's deploy step
+      ./Scripts/dev deploy --release <version>                                            A deploy of a release, by the project's deploy step
 
     Options:
       --reason "<the developer's words>"  What the developer said yes with
@@ -129,7 +129,7 @@ public enum ApprovedCommand {
 
   /// What approved.sh runs, for a refusal of anything else
   static let steps =
-    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh --up-to <count>), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), a project's release tag (git push <remote> v<version>), a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>), and a deploy (./Scripts/dev deploy). Run any other command yourself, as the hook lets it through, or ask the developer."
+    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh --up-to <count>), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), a project's release tag (git push <remote> v<version>), a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>), and a deploy (./Scripts/dev deploy --release <version>). Run any other command yourself, as the hook lets it through, or ask the developer."
 
   /// The words approved.sh runs for the step, or why it won't: as given, but a branch's removal names each branch as
   /// refs/heads/<name>, so a tag of the same name on the remote, which this clone may not hold, is never what goes,
@@ -180,7 +180,9 @@ public enum ApprovedCommand {
         gh(Array(words.dropFirst()))
       case "git":
         git(Array(words.dropFirst()), from: folder, ctx: ctx)
-      case let first where (first as NSString).lastPathComponent == "dev" && Array(words.dropFirst()) == ["deploy"]:
+      case let first
+      where (first as NSString).lastPathComponent == "dev" && words.count == 4
+        && words[1...2] == ["deploy", "--release"]:
         deploy(first, from: folder, ctx: ctx)
       default:
         steps
@@ -326,7 +328,8 @@ public enum ApprovedCommand {
     return nil
   }
 
-  /// <checkout>/Scripts/dev deploy: the project's deploy step, by the bootstrap of the checkout it ships from
+  /// <checkout>/Scripts/dev deploy --release <version>: the project's deploy step, by the bootstrap of the checkout it
+  /// ships from, which checks the release itself
   private static func deploy(_ dev: String, from folder: String, ctx: Context) -> String? {
     let scripts = (PreToolUseCommand.resolve(dev, from: folder, home: ctx.home) as NSString).deletingLastPathComponent
     let checkout = (scripts as NSString).deletingLastPathComponent

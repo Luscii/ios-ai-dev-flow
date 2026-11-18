@@ -4,7 +4,8 @@ import TaskEngine
 // MARK: - DevelopersWords
 
 /// The agents' hook's check of a `--reason` that records the developer's words: approved.sh's, with the value its size
-/// step gives PR_SIZE_OVERRIDE, and task.sh's answer, decide, back --by developer and a stage's skip. The whole reason
+/// step gives PR_SIZE_OVERRIDE, and task.sh's abandon, answer, decide, approve, back --by developer, a stage's skip
+/// and a release's S12 completed. The whole reason
 /// must be in what the developer typed or answered in the session's current turn, as its transcript holds it, Claude
 /// Code's or Codex 0.165.0's, or the call is denied, and so is one whose words or transcript the hook can't read.
 /// Tests: Tests/DevFlowTests/DevelopersWordsTests.swift, and the hook's cases in Scripts/tests/test-guardrails.sh and
@@ -48,7 +49,7 @@ enum DevelopersWords {
   }
 
   /// The checked call a simple command runs, or nil: approved.sh in the one shape it runs, and task.sh's abandon,
-  /// answer, decide, back --by developer and stage <id> skipped, each by any path or as dev's command, past the wrappers the
+  /// answer, decide, approve, back --by developer, stage <id> skipped and stage S12 completed, each by any path or as dev's command, past the wrappers the
   /// guard reads. A word a variable or a substitution holds, where the hook reads whether the call is checked, reads
   /// as checked, and anywhere in a checked call leaves its words unread. xargs leaves every call it runs unread, a
   /// help call included, as the developer decided on 2026-11-16: it gives a call words the hook can't read
@@ -122,12 +123,20 @@ enum DevelopersWords {
         switch command {
         case "abandon",
           "answer",
+          "approve",
           "decide":
           true
+
         case "back":
           by.contains { $0 == "developer" || held($0) }
+
         case "stage":
-          positional.dropFirst().first.map { $0 == "skipped" || held($0) } == true
+          // A skip, and a release's S12 completed, the developer's stage
+          positional.dropFirst().first.map { status in
+            status == "skipped" || held(status)
+              || status == "completed" && positional.first.map { $0 == "S12" || held($0) } == true
+          } == true
+
         default:
           held(command)
         }

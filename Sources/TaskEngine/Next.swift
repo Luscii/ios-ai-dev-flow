@@ -135,7 +135,7 @@ extension TaskState {
         let approvals = missing.compactMap { config["risks"][$0]["approval"].string }.joined(separator: "; ")
         return turn(
           "developer", "S4",
-          "\(approvals), for design v\(design["version"].int ?? 0). Ask the developer, then: task.sh approve \(missing[0]) --reason <what the developer approved, and where>",
+          "\(approvals), for design v\(design["version"].int ?? 0). Ask the developer, then: task.sh approve \(missing[0]) --reason <the developer's words>",
         )
       }
       return step(id, "activate")

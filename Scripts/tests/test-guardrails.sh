@@ -381,7 +381,7 @@ check "a transcript the hook can't open denies the call, naming it" 2 "$TMP/miss
 check "a line the hook can't read denies it, since it may be their latest message" 2 "isn't an entry the hook can read" \
   claude "$decide \"Accept the risk (Recommended)\"" "$REPO" "$TMP/torn.jsonl"
 check "the agent's own reasons, a help call and a checked command only mentioned pass unchecked" 0 - claude \
-  "./Scripts/task.sh back S4 --reason \"The review found F1\"; ./Scripts/task.sh approve config --reason \"Approved in the chat\"; ./Scripts/task.sh decide --help; echo $decide x" \
+  "./Scripts/task.sh back S4 --reason \"The review found F1\"; ./Scripts/task.sh stage S11 completed --release 2.4.0 --reason \"Validated\"; ./Scripts/task.sh decide --help; echo $decide x" \
   "$REPO" "$TMP/missing.jsonl"
 
 # Codex 0.165.0's rollout: the entries after the start of the hook's turn, t1
@@ -470,6 +470,18 @@ jq '.pr.noTrace = true' "$SCRIPTS/tests/config.json" > "$TMP/worktree/.dev/confi
 cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
 check "A worktree's own pr.noTrace doesn't turn it on either: the main checkout's is the project's" 0 - \
   from_worktree "gh pr comment 13 -b ok"
+
+# The main checkout's deploy step: the hook denies each program it runs, past its setup, from the main checkout and
+# from a worktree, whose own config doesn't loosen it
+deploy="The project's deploy step ships a release, which is the developer's"
+jq '.steps.deploy = "export DEPLOY_ENV=production && ./Scripts/deploy.sh"' "$SCRIPTS/tests/config.json" \
+  > "$REPO/.dev/config.json"
+check "The deploy step's program is denied to Claude" 2 "$deploy" claude "./Scripts/deploy.sh"
+check "and to Codex, run by bash with more words" 2 "$deploy" codex "bash Scripts/deploy.sh --verbose"
+check "and from a worktree, whose own config skips it" 2 "$deploy" from_worktree "./Scripts/deploy.sh"
+check "The step's setup passes" 0 - claude "export DEPLOY_ENV=production"
+cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
+check "A project that skips its deploy has none denied" 0 - claude "./Scripts/deploy.sh"
 
 check "No case logs a denial on a task of the checkout running the suite" 0 - test "$(logs)" = "$LOGS"
 

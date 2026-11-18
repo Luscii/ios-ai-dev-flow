@@ -125,6 +125,26 @@ enum StartGates {
     }
   }
 
+  /// Why a release can't start or deploy here: it validates and ships origin/main's head, on a record the main
+  /// checkout keeps past every worktree, which merged.sh removes with its record
+  static func releaseProblem(_ ctx: Context) -> String? {
+    if ctx.isLinkedWorktree {
+      return
+        "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task and its deploy run in the main checkout, at origin/main"
+    }
+    let fetch = ctx.gitOutput(["fetch", "--quiet", "origin", "main"])
+    guard fetch.succeeded else {
+      return
+        "Couldn't fetch origin/main, so the release's commit can't be checked: \(fetch.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    let head = ctx.headCommit ?? ""
+    let main = ctx.git(["rev-parse", "origin/main"]) ?? ""
+    return head == main
+      ? nil
+      : "HEAD is \(head.prefix(7)), not origin/main's head \(main.prefix(7)): a release validates and ships what origin/main holds, so bring the main checkout to it first, git merge --ff-only origin/main"
+  }
+
   // MARK: Private
 
   /// HEAD isn't origin/main's head, fetched now, or the fetch failed. A HEAD only behind it gets the fast-forward, and
@@ -156,26 +176,6 @@ enum StartGates {
     let branch = ctx.currentBranch ?? "<branch>"
     return fresh
       + "A branch with commits of its own starts this way: git rebase origin/main, \(setup)git reset origin/main, which keeps the work uncommitted, the start again, and the work committed again at S4, then, when the branch is on origin, git merge -s ours origin/\(branch) before the candidate"
-  }
-
-  /// Why a release can't start here: it validates and ships origin/main's head, on a record the main checkout keeps
-  /// past every worktree, which merged.sh removes with its record
-  private static func releaseProblem(_ ctx: Context) -> String? {
-    if ctx.isLinkedWorktree {
-      return
-        "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task runs in the main checkout, at origin/main"
-    }
-    let fetch = ctx.gitOutput(["fetch", "--quiet", "origin", "main"])
-    guard fetch.succeeded else {
-      return
-        "Couldn't fetch origin/main, so the release's commit can't be checked: \(fetch.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
-    }
-
-    let head = ctx.headCommit ?? ""
-    let main = ctx.git(["rev-parse", "origin/main"]) ?? ""
-    return head == main
-      ? nil
-      : "HEAD is \(head.prefix(7)), not origin/main's head \(main.prefix(7)): a release validates and ships what origin/main holds, so bring the main checkout to it first, git merge --ff-only origin/main"
   }
 
   /// The files the config syncs that the main checkout has and this worktree doesn't

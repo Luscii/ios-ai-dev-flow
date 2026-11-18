@@ -246,8 +246,13 @@ extension TaskState {
     }
     let last = lastCandidate
     let reviewed = designVerdict.review
+    let validated = isTicket == false && id == "S11" && status == "completed"
     update(stage: i) { stage in
       stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
+      // The commit a release's S11 validated, the only one its deploy ships
+      if validated {
+        stage["commit"] = .string(head)
+      }
       // S3 completed after a return, on the review the developer decided, keeps that review as S8 reads it
       if id == "S3", status == "completed", stage["review"] == .null {
         stage["review"] = reviewed
@@ -519,6 +524,33 @@ extension TaskState {
         return step
       }
     )
+  }
+
+  // MARK: deploy
+
+  /// Records a release's deploy, which ships only the commit its S11 validated, as the developer decided on
+  /// 2026-11-18, and sets S12, the developer's stage of deploying and watching the release, active when it's pending
+  public mutating func deploy(command: String, commit: String) throws {
+    let validation = try stage("S11")
+    let name = json["task"].string ?? ""
+    guard validation["status"] == "completed" else {
+      throw TaskError(
+        "\(name)'s S11 is \(validation["status"].string ?? "pending"): a deploy ships the commit S11 validated, so complete it first: task.sh stage S11 completed --release <version>"
+      )
+    }
+    guard validation["commit"].string == commit else {
+      let validated =
+        validation["commit"].string.map { "validated \($0.prefix(7))" }
+        ?? "recorded no commit, as it completed before dev-flow-work recorded one"
+      throw TaskError(
+        "\(name)'s S11 \(validated), and HEAD is \(commit.prefix(7)), origin/main's head: a deploy ships only the commit its release validated, so the commits since go in the next release's task"
+      )
+    }
+
+    record(event: ["event": "deploy", "commit": .string(commit), "command": .string(command)])
+    if stageStatus("S12") == "pending" {
+      try setStage("S12", "active", reason: "", designSha: "", detected: [], head: "", material: [])
+    }
   }
 
   // MARK: back
