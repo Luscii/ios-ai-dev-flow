@@ -461,11 +461,10 @@ status=$?
 expect "A clone without its vault file is refused, naming the line to write in the main checkout's" '[ "$status" -eq 1 ] \
   && says "No vault is set for this clone: write DEV_FLOW_VAULT=<the folder of the project'"'"'s notes, from / or ~/> in $MAIN/.dev/.env, which git ignores" \
   && unchanged'
-jq '.project.vault = "summit"' "$TMP/config.json" > "$WT/.dev/config.json"
 echo "DEV_FLOW_VAULT=$TMP/vault/summit" > "$WT/.dev/.env"
 output="$(export DEV_FLOW_VAULT="$TMP/vault"; merged)"
 status=$?
-expect "Nor does the worktree's own file, 1.6.0's DEV_FLOW_VAULT, or a folder name in the config stand in for it" \
+expect "Nor does the worktree's own file or 1.6.0's DEV_FLOW_VAULT stand in for it" \
   '[ "$status" -eq 1 ] && says "No vault is set for this clone" && unchanged'
 rm "$WT/.dev/.env"
 mv "$TMP/env.saved" "$MAIN/.dev/.env"
@@ -533,19 +532,14 @@ expect "A CRLF note is marked done, with its estimate, under its one Comments he
 clean
 ready race-squash race-splits-01-screen 152
 merge squash
-jq --arg vault "$TMP/vault/summit" '.project.vault = $vault' "$TMP/config.json" > "$WT/.dev/config.json"
 printf '# The hook reads no variables\n' > "$TMP/vault/summit/issues/summit-41-hook-variables.md"
 run task.sh run-review --logged "$TMP/vault/summit/issues/summit-41-hook-variables.md"
-mv "$MAIN/.dev/.env" "$TMP/env.saved"
 output="$(merged)"
 status=$?
-mv "$TMP/env.saved" "$MAIN/.dev/.env"
 comment="PR #152, merged as \`${MERGE:0:7}\`: 3 counted lines against the estimate of 250."
 expect "A squash merge counts the size pr-size gave at the PR's head, and its branch is deleted, as the flow merges" \
   '[ "$status" -eq 0 ] && done_with race-splits-01-screen "$comment" && ticked race-splits-01-screen && gone \
     && ! says "not squashed"'
-expect "The vault is found as the config's whole path without the file, as configs named it before 1.6.0" \
-  'ticked race-splits-01-screen'
 logged="The run's review: logged [[summit-41-hook-variables]]."
 expect "A reviewed run's comment gives the tickets its review logged, and no notes or anomalies" \
   'grep -qxF "$logged" "$NOTE" && ! grep -qF "Its notes and anomalies" "$NOTE"'
@@ -637,7 +631,7 @@ expect "A worktree git won't remove stops the run, with the ticket done and the 
 git -C "$MAIN" worktree unlock "$WT"
 stopped="$(grep -F "The run's review:" "$NOTE")"
 run task.sh note "The worktree was locked"
-run task.sh run-review --nothing-to-log --reason "the record, with the lock noted"
+run task.sh run-review --nothing-to-log --reason "the record, with the lock noted."
 ran="$(grep -c "after-merge in" "$TMP/after/calls.log")"
 output="$(merged)"
 status=$?
@@ -646,7 +640,7 @@ expect "The run after it removes the worktree, with one stamp on the line and on
   '[ "$status" -eq 0 ] && ticked race-splits-01-screen && done_with race-splits-01-screen "$comment" && gone'
 expect "and runs the after-merge step, which passed on the run before, no more" \
   '[ "$ran" = "1" ] && [ "$(grep -c "after-merge in" "$TMP/after/calls.log")" = "1" ]'
-reviewed="The run's review: nothing to log, having looked at the record, with the lock noted."
+reviewed="The run's review: nothing to log: the record, with the lock noted."
 expect "and writes the run's review again, as recorded since the run that stopped" \
   '[ "$stopped" = "The run'"'"'s review: not reviewed." ] && grep -qxF "$reviewed" "$NOTE" \
     && [ "$(grep -c "The run'"'"'s review:" "$NOTE")" = "1" ]'
@@ -999,7 +993,7 @@ release_line="$(grep -F -- "Release: 1.10.1" "$BACKLOG")"
 under="$(grep -A2 -F -- "- [x] Release: 1.10.1" "$BACKLOG" | tail -n +2)"
 expect "The run after it writes the run's review under the line again, with one stamp on the line" \
   '[ "$status" -eq 0 ] && gone && [ "$(grep -o "✅" <<< "$release_line" | wc -l | tr -d " ")" = "1" ] \
-    && [ "$(head -n 1 <<< "$under")" = "    - The run'"'"'s review: nothing to log, having looked at the release'"'"'s record." ] \
+    && [ "$(head -n 1 <<< "$under")" = "    - The run'"'"'s review: nothing to log: the release'"'"'s record." ] \
     && ! grep -qE "not reviewed|^        - " <<< "$under"'
 
 # With no Release: line of its version, it's refused among the first checks, before its tag, and recorded once the line

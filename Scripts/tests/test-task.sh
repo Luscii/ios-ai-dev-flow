@@ -972,7 +972,7 @@ second="$(task run-review --nothing-to-log --reason "Again")"
 expect "Fragments in the log, one mid-character, leave the notes and the review around them readable" \
   test -n "$(grep -F "Note at S1: After the fragment" <<< "$output")" \
   -a -n "$(grep -F "Note at S1: After the cut character" <<< "$output")" \
-  -a -n "$(grep -F "The run's review: nothing to log, having looked at the record after a fragment" <<< "$output")" \
+  -a -n "$(grep -F "The run's review: nothing to log: the record after a fragment" <<< "$output")" \
   -a -n "$(grep -F "The run's review is recorded already" <<< "$second")"
 
 # A release's S12, once completed, prints the run's record and outcome, which the release's own record keeps after it
@@ -1177,7 +1177,7 @@ output="$(task check)"
 status=$?
 expect "A config that changes what install writes, as a check added without install, fails before any check runs, naming the file and install" \
   test "$status" -eq 1 -a "$(state '.checks | length')" = "3" \
-  -a -n "$(grep -F "AGENTS.md's dev-flow block differs from version" <<< "$output")" \
+  -a -n "$(grep -F "AGENTS.md's dev-flow-work block differs from version" <<< "$output")" \
   -a -n "$(grep -F "Run ./Scripts/dev install, then commit what it changes" <<< "$output")"
 install_setup
 output="$(task check)"
@@ -1508,44 +1508,25 @@ status=$?
 expect "A commit no check passed on is refused its candidate, which writes nothing" test "$status" -eq 1 \
   -a ! -e "$REPO/.dev/tasks/chore-race-screen/candidates" \
   -a -n "$(grep -F "didn't pass on $(git -C "$REPO" rev-parse --short=7 HEAD). Run: task.sh check" <<< "$output")"
-# A capture an earlier version kept, as HEIC or without a caption, refuses the candidate, naming each, until the
-# session drops it, which the candidate records for the reviewer; alone, once dropped, it leaves no capture
+# A capture the session drops leaves the candidate, which records it for the reviewer; alone, once dropped, it leaves
+# no capture
 reset
 at_s6
 "$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Home" > /dev/null 2>&1
-EVIDENCE="$REPO/.dev/tasks/chore-race-screen/evidence"
-printf "shot" > "$EVIDENCE/2-old.heic"
-printf "shot" > "$EVIDENCE/3-old.png"
-jq '. + [(.[0] | .id = 2 | .file = "2-old.heic"), (.[0] | .id = 3 | .file = "3-old.png" | .caption = "")]' \
-  "$EVIDENCE/evidence.json" > "$TMP/evidence.json" && mv "$TMP/evidence.json" "$EVIDENCE/evidence.json"
+"$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Settings" > /dev/null 2>&1
+"$REPO/Scripts/evidence.sh" drop 2 --reason "Not this change's screen" > /dev/null 2>&1
 output="$(task candidate)"
 status=$?
-expect "A capture the page can't show refuses the candidate, naming each and how to drop it" test "$status" -eq 1 \
-  -a "$(state '.candidates // [] | length')" = "0" \
-  -a -n "$(grep -F "The captures' page can't show capture 2 (2-old.heic), 3 (3-old.png) of this commit" <<< "$output")" \
-  -a -n "$(grep -F "then drop it: evidence.sh drop <id>... --reason <why>" <<< "$output")"
-"$REPO/Scripts/evidence.sh" drop 2 3 --reason "Kept before captions" > /dev/null 2>&1
-output="$(task candidate)"
-status=$?
-expect "Once they're dropped, the others are the candidate's, and it records the dropped ones" test "$status" -eq 0 \
+expect "A dropped capture leaves the candidate, which records it" test "$status" -eq 0 \
   -a "$(state '[.candidates[0].ui.captures[].id] | map(tostring) | join(" ")')" = "1" \
-  -a "$(state '[.candidates[0].ui.dropped[] | "\(.id) \(.dropped.reason)"] | join(", ")')" \
-  = "2 Kept before captions, 3 Kept before captions"
+  -a "$(state '[.candidates[0].ui.dropped[] | "\(.id) \(.dropped.reason)"] | join(", ")')" = "2 Not this change's screen"
 reset
 at_s6
-mkdir -p "$EVIDENCE"
-printf "shot" > "$EVIDENCE/1-old.heic"
 "$REPO/Scripts/evidence.sh" add simulator "$TMP/shot.png" --caption "Home" > /dev/null 2>&1
-jq '.[0].file = "1-old.heic"' "$EVIDENCE/evidence.json" > "$TMP/evidence.json" && mv "$TMP/evidence.json" "$EVIDENCE/evidence.json"
+"$REPO/Scripts/evidence.sh" drop 1 --reason "Not this change's screen" > /dev/null 2>&1
 output="$(task candidate)"
 status=$?
-expect "With only one the page can't show, the refusal names it" test "$status" -eq 1 \
-  -a -n "$(grep -F "can't show capture 1 (1-old.heic) of this commit" <<< "$output")" \
-  -a "$(state '.candidates // [] | length')" = "0"
-"$REPO/Scripts/evidence.sh" drop 1 --reason "Kept before captions" > /dev/null 2>&1
-output="$(task candidate)"
-status=$?
-expect "and once it's dropped, the candidate has no capture" test "$status" -eq 1 \
+expect "and with its only capture dropped, the candidate has none" test "$status" -eq 1 \
   -a -n "$(grep -F "No UI capture shows" <<< "$output")" -a "$(state '.candidates // [] | length')" = "0"
 # Back to the candidate the review cases below continue from
 reset

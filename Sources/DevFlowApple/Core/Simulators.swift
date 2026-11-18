@@ -87,21 +87,6 @@ public enum Simulators {
     }
   }
 
-  /// Waits for the simulator to boot, a second at a time
-  public static func waitForBoot(_ name: String, maxWait: Int = 30, _ ctx: Context) -> Bool {
-    Log.debug("Waiting for simulator to boot...")
-    for waited in 0..<maxWait {
-      let listing = ctx.capture(["xcrun", "simctl", "list", "devices"], errorOutput: .terminal).lines
-      if named(name, in: listing)?.line.contains("(Booted)") == true {
-        Log.debug("Simulator booted in \(waited)s")
-        return true
-      }
-      sleep(1)
-    }
-    Log.error("Simulator failed to boot within \(maxWait)s")
-    return false
-  }
-
   /// The simulator this checkout runs on and takes screenshots with: the project's name in the main checkout, and in a
   /// worktree one of its own, "<name> <worktree folder>", so two tickets' checks never install over each other.
   /// Its Watch pair is "<name> Watch". See "Parallel agents" in Docs/development-process.md.

@@ -1015,7 +1015,7 @@ refused "A candidate past the limit isn't published without the developer's appr
   --title "Publish the review package" --body "$TMP/template.md"
 expect "and nothing changes in the task" test "$(state '(.stages[] | select(.id == "PR")) | .status')" = "pending" \
   -a "$(state '.sizeApprovals // [] | length')" = "0"
-output="$(cd "$REPO" && env PR_SIZE_OVERRIDE="One PR, by the developer's choice" ./Scripts/pr-size.sh 2>&1)"
+output="$(cd "$REPO" && env PR_SIZE_OVERRIDE="One PR, by the developer's choice" ./Scripts/pr-size.sh --up-to "$(size | cut -d' ' -f1)" 2>&1)"
 status=$?
 APPROVED="$(state '.sizeApprovals[-1].count')"
 expect "The developer's run with PR_SIZE_OVERRIDE records the approval" test "$status" -eq 0 \
@@ -1077,7 +1077,7 @@ cp "$TMP/config.saved" "$REPO/.dev/config.json"
 # An approval a check records, as an app's check.sh runs pr-size.sh under task.sh check or flow.sh, outlives the
 # check's own record
 reset
-echo "./Scripts/pr-size.sh" > "$TMP/checks/check"
+echo "./Scripts/pr-size.sh --up-to 700" > "$TMP/checks/check"
 commit "// change $RANDOM"
 task stage S4 completed --no-tests --reason "A stand-in's change, with no behavior to test" > /dev/null
 task stage S5 active > /dev/null

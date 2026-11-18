@@ -64,15 +64,15 @@ The hooks catch an agent's mistake, not an agent set on getting around them. The
 ## What's in this repository
 
 - `Sources/TaskEngine`: the task's state, stages, gates, findings and timings. It is the only writer of a task's state.
-- `Sources/DevFlow`: the flow's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `changes` (dev-flow-work's own releases), `mark-viewed`, `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `suites`, `deploy`, `setup-hooks`, `wt`, `sync-worktrees`, `install`, `doctor`, `config`, `approved`.
+- `Sources/DevFlow`: the flow's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `changes` (dev-flow-work's own releases), `mark-viewed`, `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `suites`, `deploy`, `wt`, `sync-worktrees`, `install`, `doctor`, `config`, `approved`.
 - `Sources/DevFlowApple`: the commands for Apple projects: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-packages`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources; the shims, where `./Scripts/<command>.sh` runs `dev <command>`; the git hooks; and the bash suites in `tests/`.
-- `Templates/`: what a project starts from: its `.dev/config.json`, the thin `Tool/` package, the PR template, the dev-flow block of `AGENTS.md`, Codex's guardrails hook, and Xcode's MCP server for both agents of a project with the `apple` skill set, which install merges among the project's own entries.
+- `Templates/`: what a project starts from: its `.dev/config.json`, the thin `Tool/` package, the PR template, the dev-flow-work block of `AGENTS.md`, Codex's guardrails hook, and Xcode's MCP server for both agents of a project with the `apple` skill set, which install merges among the project's own entries.
 - `Skills/`: the generic skills, in two sets a project's config picks from: `process`, for every project, and `apple`, for an Apple app. They read a project's values through `dev config`, and its specifics from its `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/<skill>.md`.
 - `Docs/development-process.md`: every rule of the flow, then the reference of its commands, refusals and checks, which every project links as its own `Docs/development-process.md`.
 - `Docs/development-flow.html`: the flow explained on one page, with a walk through a ticket's stages. Open it in a browser.
-- A clone of this repository, such as a fork, gives its `.dev/config.json` its own `project.name`: its worktrees' simulators are named after it, so two clones of one name would share them.
+- A second clone of this repository gives its `.dev/config.json` its own `project.name`: its worktrees' simulators are named after it, so two clones of one name would share them.
 - What `dev install` writes here from this repository's sources, and commits: the shims in `Scripts/`, the `process` skills linked into `.agents/skills` and `.claude/skills` from `Skills/process/`, and the agents' hooks in `.claude/settings.json` and `.codex/config.toml`, which run the main checkout's tool, built from `main`, with Claude's auto memory off.
 
 ## Using dev-flow-work in a project
@@ -83,7 +83,7 @@ To set a project up:
 
 1. From a dev-flow-work checkout at the version you'll pin, copy `Scripts/dev` into the project's `Scripts/`, `Templates/Tool/` to `Scripts/Tool/`, and `Templates/config.json` to `.dev/config.json`.
 2. Fill in `.dev/config.json`: the project's name, bundle IDs, build names (scheme, configuration, test scheme and, for UI tests, the UI-test schemes), platforms, development flags, checks, size rules, the files a worktree needs copied in, Kit layer rules and skill sets, beside the review settings, risks and checklists the flow reads.
-3. Run `./Scripts/dev install`. It sets the checkout up on the pinned version: the shims, the git hooks and the agents' hooks, `.dev/.gitignore`, the skills, the process doc, the templates, the dev-flow block of `AGENTS.md`, and Claude's auto memory off (`autoMemoryEnabled: false`), so no flow rule lives in an agent's private memory. It writes through a symlinked file, and changes nothing when the project has its own file where a shim, a git hook or a skill goes, its own `core.hooksPath`, or no `.dev/config.json`, naming what to move. Running it again changes nothing.
+3. Run `./Scripts/dev install`. It sets the checkout up on the pinned version: the shims, the git hooks and the agents' hooks, `.dev/.gitignore`, the skills, the process doc, the templates, the dev-flow-work block of `AGENTS.md`, and Claude's auto memory off (`autoMemoryEnabled: false`), so no flow rule lives in an agent's private memory. It writes through a symlinked file, and changes nothing when the project has its own file where a shim, a git hook or a skill goes, its own `core.hooksPath`, or no `.dev/config.json`, naming what to move. Running it again changes nothing.
 4. Run `./Scripts/dev doctor` to check the setup. Commit what install wrote on a branch of its own, since the hooks install just set up refuse a commit on `main`, push it with `git push --no-verify`, since they pass only `publish.sh`'s pushes, and merge its PR.
 
 The project keeps `.dev/` and `Scripts/` at its repository's top, where git runs the hooks from: install and doctor refuse a project in a subfolder, whose hooks would never run. They also refuse an `AGENTS.md` or a `.codex/config.toml` that isn't UTF-8, which install can't merge the flow's block into without losing the project's text: save it as UTF-8.
@@ -120,4 +120,4 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - [`Docs/development-process.md`](Docs/development-process.md): every rule, then the reference of each command, refusal and check.
 - [`Docs/development-history.md`](Docs/development-history.md): the dated decisions behind the rules, newest first, which only this repository keeps.
 - [`AGENTS.md`](AGENTS.md): the rules coding agents follow in this repository, with the sections of the block every project's AGENTS.md gets, word for word.
-- [`CHANGELOG.md`](CHANGELOG.md): what each version changed, and how to migrate. What the next version will change waits in [`Changes/`](Changes/), one file per PR.
+- [`CHANGELOG.md`](CHANGELOG.md): what each version changed, and how to migrate. What the next version will change waits in `Changes/`, one file per PR.

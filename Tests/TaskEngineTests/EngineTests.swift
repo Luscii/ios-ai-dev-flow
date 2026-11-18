@@ -155,8 +155,7 @@ struct ChecklistTests {
 
 // MARK: - ReviewCommandTests
 
-/// A review continues its reviewer's session only through the command the task keeps, and a task started before
-/// 2.1.0 keeps none, so its reviews continue as they did
+/// A review continues its reviewer's session only through the command the task keeps
 struct ReviewCommandTests {
   static func resumed(cli: String, command: JSON) throws -> JSON {
     var state = try GateTests.atS7()
@@ -170,8 +169,8 @@ struct ReviewCommandTests {
     #expect(try Self.resumed(cli: "codex", command: "./Scripts/review-gpt.sh")["resume"] == .null)
   }
 
-  @Test func `a task started before 2.1.0 continues its review as it did`() throws {
-    #expect(try Self.resumed(cli: "codex", command: .null)["resume"] == 1)
+  @Test func `a task that keeps no command starts its review anew`() throws {
+    #expect(try Self.resumed(cli: "codex", command: .null)["resume"] == .null)
   }
 }
 
@@ -1925,7 +1924,12 @@ struct RunReviewTests {
       try reviewed.review(logged: [], nothing: "The record", at: at)
     }
     let clean = try RunLog(entries: [empty.review(logged: [], nothing: "the notes and anomalies, none", at: at)])
-    #expect(clean.outcome == "nothing to log, having looked at the notes and anomalies, none")
+    #expect(clean.outcome == "nothing to log: the notes and anomalies, none")
+    // A reason that ends its sentence reads once, before merged.sh's period
+    let ended = try RunLog(entries: [empty.review(logged: [], nothing: "Looked at the record.", at: at)])
+    #expect(ended.outcome == "nothing to log: Looked at the record")
+    let path = try RunLog(entries: [empty.review(logged: [], nothing: ".dev/tasks/race.json.", at: at)])
+    #expect(path.outcome == "nothing to log: .dev/tasks/race.json")
   }
 
   @Test func `the task is at its active or blocked stage, else the first pending one, else the last`() throws {
@@ -2722,6 +2726,7 @@ struct ResumedAnswerTests {
   @Test func `two refused answers in a row start afresh whatever they name, and two other failures resume`() throws {
     for refused in [true, false] {
       var state = try GateTests.atS7()
+      state.json["reviewCommand"] = "codex"
       state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
       for (run, ids) in [(1, "[F1]"), (2, "[F2]")] {
         state.startRun(

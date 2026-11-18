@@ -114,7 +114,6 @@ bash Scripts/tests/test-names.sh  # The names check; the S5 check right after fo
 ./Scripts/merged.sh          # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed
 ./Scripts/changes.sh         # Gather the PRs' changelog files into a release: changes.sh release
 ./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
-./Scripts/setup-hooks.sh     # Install the git hooks (pre-commit: no commit on main; pre-push: main, publish's pushes, size limit)
 ./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start a session in it
 ./Scripts/install.sh         # Write what derives from this repository: the shims, the process skills, the agents' hooks
 ./Scripts/doctor.sh          # Check the setup against the framework version it runs on

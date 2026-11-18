@@ -111,7 +111,7 @@ public enum ApprovedCommand {
     in the main checkout's .dev/approved.log. Its rules are in Docs/development-process.md's Working with the developer.
 
     Steps:
-      PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh [--up-to <count>] [<commit>]  A size past the limit, up to a count
+      PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count> [<commit>]    A size past the limit, up to a count
       gh api -X PATCH repos/<owner>/<repo> [-F <key>=<value>]...                          The repository's settings
       gh repo edit [<repo>] --<setting>[=<value>]...                                      The repository's settings
       git [-C <folder>] push <remote> --delete <branch>...                                A branch's removal, not main's
@@ -280,9 +280,8 @@ public enum ApprovedCommand {
 
   private static let form = #"approved.sh --reason "<the developer's words>" -- <step>"#
 
-  /// PR_SIZE_OVERRIDE=<their words> <checkout>/Scripts/pr-size.sh [--up-to <count>] [<commit>]: the size check run
-  /// with the developer's approval, which pr-size.sh records on that checkout's task up to the count they gave, or
-  /// up to its own. Where a private layer's team keeps its own Scripts/pr-size.sh, the check runs by the bootstrap,
+  /// PR_SIZE_OVERRIDE=<their words> <checkout>/Scripts/pr-size.sh --up-to <count> [<commit>]: the size check run
+  /// with the developer's approval, which pr-size.sh records on that checkout's task up to the count they gave. Where a private layer's team keeps its own Scripts/pr-size.sh, the check runs by the bootstrap,
   /// <checkout>/Scripts/dev pr-size, as the AGENTS.md block's commands name it
   private static func size(_ words: [String], from folder: String, ctx: Context) -> String? {
     let script = PreToolUseCommand.resolve(words.dropFirst().first ?? "", from: folder, home: ctx.home)
@@ -290,7 +289,7 @@ public enum ApprovedCommand {
     let call = bootstrap ? 3 : 2
     guard (call...call + 3).contains(words.count), words[0].count > "PR_SIZE_OVERRIDE=".count else {
       return
-        "A size past the limit is PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh [--up-to <count>] [<commit>], with nothing else: \(steps)"
+        "A size past the limit is PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh --up-to <count> [<commit>], with nothing else: \(steps)"
     }
 
     let scripts = (script as NSString).deletingLastPathComponent
@@ -308,17 +307,19 @@ public enum ApprovedCommand {
     guard bootstrap || Setup.keepsOwn("pr-size", layer) == false else {
       let dev = ((words[1] as NSString).deletingLastPathComponent as NSString).appendingPathComponent("dev")
       return
-        "\(words[1]) is the project's own script, not the framework's size check: give the check by the bootstrap, PR_SIZE_OVERRIDE=\"<their words>\" \(dev) pr-size [--up-to <count>] [<commit>]."
+        "\(words[1]) is the project's own script, not the framework's size check: give the check by the bootstrap, PR_SIZE_OVERRIDE=\"<their words>\" \(dev) pr-size --up-to <count> [<commit>]."
     }
 
     var rest = words.dropFirst(call)
-    if rest.first == "--up-to" {
-      guard let count = rest.dropFirst().first.flatMap({ Int($0) }), count > 0 else {
-        return "--up-to takes the count the developer approves, a whole number of lines."
-      }
-
-      rest = rest.dropFirst(2)
+    guard rest.first == "--up-to" else {
+      return
+        "A size past the limit is approved up to a count, with room for the local review's fixes: give it with --up-to <count>."
     }
+    guard let count = rest.dropFirst().first.flatMap({ Int($0) }), count > 0 else {
+      return "--up-to takes the count the developer approves, a whole number of lines."
+    }
+
+    rest = rest.dropFirst(2)
     if let word = rest.first, rest.count > 1 || word.hasPrefix("-") {
       return "pr-size.sh takes --up-to <count> and then a commit, not \(rest.joined(separator: " "))."
     }

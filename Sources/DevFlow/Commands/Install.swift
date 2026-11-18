@@ -374,8 +374,8 @@ struct Setup {
 
   /// The settings with the guardrails' hook after the project's own, or nil when they run it already: a
   /// synchronous command hook with no `if` condition and a timeout of at least 600 seconds, under a matcher that
-  /// covers each of the guarded tools. The guard's hook of any version elsewhere, as 2.2.0's entry under Bash or
-  /// 4.0.1's of the worktree's own tool, gives way to that one entry, so it runs once a call
+  /// covers each of the guarded tools. The guard's hook elsewhere, under another matcher or of the worktree's own
+  /// tool, gives way to that one entry, so it runs once a call
   static func guarded(_ settings: JSON) -> JSON? {
     let entries = settings["hooks"]["PreToolUse"].array ?? []
     let isGuard = { (hook: JSON) in
@@ -945,15 +945,14 @@ struct Setup {
   }
 
   /// The project's .codex/config.toml with the flow's block, and whether that changed it. The flow's entries
-  /// outside the block, as versions before 3.0.0 wrote the whole file, throw: TOML refuses a table defined twice,
-  /// and the hook would run twice. A table the block doesn't define, as Xcode's without the Apple set, is the
-  /// project's
+  /// outside the block throw: TOML refuses a table defined twice, and the hook would run twice. A table the block
+  /// doesn't define, as Xcode's without the Apple set, is the project's
   func codexConfig() throws -> (text: String, changed: Bool) {
     let merged = try merged(Self.codexFile, codexBlock, marker: "# ")
     let outside = merged.text.replacing(codexBlock, with: "")
     if (["pre-tool-use"] + (codexXcode.isEmpty ? [] : ["[mcp_servers.xcode]"])).contains(where: outside.contains) {
       throw Failure(
-        "\(Self.codexFile) has the flow's entries outside its dev-flow block, as versions before 3.0.0 wrote the whole file: remove them, or the file when nothing else in it is the project's, then install again"
+        "\(Self.codexFile) has the flow's entries outside its dev-flow-work block: remove them, or the file when nothing else in it is the project's, then install again"
       )
     }
     return merged
@@ -964,7 +963,7 @@ struct Setup {
     _ = try merged(agentsFile, block)
     let existing = (try? String(contentsOfFile: "\(ctx.root)/\(agentsFile)", encoding: .utf8)) ?? ""
     guard let range = blockRange(in: existing) else {
-      return "\(agentsFile) has no dev-flow block (\(Self.opening) \(version) --> … \(Self.closing))"
+      return "\(agentsFile) has no dev-flow-work block (\(Self.opening) \(version) --> … \(Self.closing))"
     }
 
     let found = existing[range]
@@ -974,8 +973,8 @@ struct Setup {
     let marker = found.split(separator: "\n").first.map(String.init) ?? ""
     let other = marker.replacing("\(Self.opening) ", with: "").replacing(" -->", with: "")
     return other == version
-      ? "\(agentsFile)'s dev-flow block differs from version \(version)'s"
-      : "\(agentsFile)'s dev-flow block is version \(other), not \(version)"
+      ? "\(agentsFile)'s dev-flow-work block differs from version \(version)'s"
+      : "\(agentsFile)'s dev-flow-work block is version \(other), not \(version)"
   }
 
   /// The project's Claude settings as install merges the flow's entries into them, or none when the file is missing.
@@ -1060,7 +1059,8 @@ struct Setup {
       },
       {
         try codexConfig().changed
-          ? ["\(Self.codexFile) has no dev-flow block, or not version \(version)'s: run ./Scripts/dev install"] : []
+          ? ["\(Self.codexFile) has no dev-flow-work block, or not version \(version)'s: run ./Scripts/dev install"]
+          : []
       },
     ]
     for check in checks {
@@ -1166,7 +1166,7 @@ public enum InstallCommand {
     }
     if let agents, agents.changed {
       try Setup.save(agents.text, to: "\(ctx.root)/\(setup.agentsFile)")
-      written.append("\(setup.agentsFile) (the dev-flow \(setup.version) block)")
+      written.append("\(setup.agentsFile) (the dev-flow-work \(setup.version) block)")
     }
     if settings.changed {
       try Setup.save(settings.text, to: "\(ctx.root)/\(Setup.settingsFile)")
@@ -1388,11 +1388,6 @@ public enum DoctorCommand {
       }
     } else {
       warnings.append(ctx.vaultUnset)
-    }
-    if let folder = ctx.project.vault, folder.isEmpty == false {
-      warnings.append(
-        "\(Project.configFile)'s project.vault, \(folder), is each clone's to set now: write DEV_FLOW_VAULT=<the folder of the project's notes, from / or ~/> in \(ctx.vaultFile), which git ignores, and remove it from the config"
-      )
     }
     if StartGates.usesXcode(ctx), let main = try? WorktreeCommand.mainCheckout(ctx) {
       let folders = StartGates.xcodeStatus(ctx).flatMap(StartGates.permittedFolders)
@@ -1625,7 +1620,7 @@ public enum ConfigCommand {
     }
 
     var value = json["project"][key]
-    // The vault is this clone's: DEV_FLOW_VAULT in the main checkout's .dev/.env, or a whole path the config names
+    // The vault is this clone's: DEV_FLOW_VAULT in the main checkout's .dev/.env
     if key == "vault" {
       guard let vault = ctx.vault else {
         throw Failure(ctx.vaultUnset)

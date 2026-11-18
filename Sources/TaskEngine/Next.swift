@@ -35,7 +35,7 @@ extension TaskState {
           "review \(last["id"].int ?? 0)'s last two \(same ? "runs failed the same way" : "answers were refused"): \(runs.last?["reason"].string ?? "")"
         )
       } else if let last, last["reviewer"] == json["reviewer"], last["session"] != .null,
-        json["reviewCommand"] == .null || last["cli"] == json["reviewCommand"]
+        last["cli"] == json["reviewCommand"]
       {
         result["resume"] = last["id"]
       } else {
@@ -72,8 +72,8 @@ extension TaskState {
       )
     }
 
-    // A tree S4's rules didn't see, as a commit after S4 gives, or a task 2.2.0 took past S4 with none, goes back
-    // through them: the flow returns to S4 and completes it on this commit, keeping the reasons that still cover it
+    // A tree S4's rules didn't see, as a commit after S4 gives, goes back through them: the flow returns to S4 and
+    // completes it on this commit, keeping the reasons that still cover it
     func unseen() throws -> JSON? {
       guard try stage("S4")["tree"].string != tree else {
         return nil

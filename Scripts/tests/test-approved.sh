@@ -232,9 +232,14 @@ git -C "$REPO" add -A && git -C "$REPO" -c user.name=Test -c user.email=test@exa
 reason="One PR, by the developer's choice"
 output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh)"
 status=$?
-expect "a size past the limit, run on the developer's yes, is recorded up to its count" \
-  test "$status" -eq 0 -a "$(state '.sizeApprovals[-1] | "\(.count) \(.reason)"')" = "600 $reason" \
-  -a "$(state '.approved[-1] | "\(.command[1]) \(.status)"')" = "./Scripts/pr-size.sh 0"
+expect "a size past the limit without a count is refused, recording nothing, naming --up-to" \
+  test "$status" -eq 1 -a "$(state '.sizeApprovals // [] | length')" = "0" \
+  -a -n "$(grep -F "give it with --up-to <count>" <<< "$output")"
+output="$(cd "$REPO" && env PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh 2>&1)"
+status=$?
+expect "and so is the size check run with the override and no count" \
+  test "$status" -eq 1 -a "$(state '.sizeApprovals // [] | length')" = "0" \
+  -a -n "$(grep -F 'PR_SIZE_OVERRIDE approves a count, with room for the local review'"'"'s fixes: ./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>' <<< "$output")"
 
 # Up to the count the developer gives, with room for the local review's fixes: the later checks pass up to it, and
 # only a count past it asks again. A count below the size measured approves nothing
@@ -261,7 +266,7 @@ expect "a count past it fails, and says to ask for a count again" \
 output="$(approved "$REPO" --reason "Up to 640" -- PR_SIZE_OVERRIDE="Up to 640" ./Scripts/pr-size.sh --up-to 640)"
 status=$?
 expect "a count below the size measured fails the check and records nothing" \
-  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" -a "$(state '.sizeApprovals[-1].count')" = "650" \
+  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "1" -a "$(state '.sizeApprovals[-1].count')" = "650" \
   -a -n "$(grep -F "651 / 300 added lines" <<< "$output")" -a -n "$(grep -F "past the 640 lines the developer approved" <<< "$output")"
 output="$(cd "$REPO" && ./Scripts/pr-size.sh --up-to 700 2>&1)"
 status=$?
@@ -273,7 +278,7 @@ git -C "$REPO" add -A && git -C "$REPO" -c user.name=Test -c user.email=test@exa
 output="$(approved "$REPO" --reason "Up to 350" -- PR_SIZE_OVERRIDE="Up to 350" ./Scripts/pr-size.sh --up-to 350)"
 status=$?
 expect "within the limit too, a count below the size measured fails the check and records nothing" \
-  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" \
+  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "1" \
   -a -n "$(grep -F "PR size: 400 / 300 added lines of logic and infrastructure, past the 350 lines the developer approved" <<< "$output")"
 
 # A yes to a count past the limit, given while the size is still within it, holds once the review's fixes get there;
@@ -281,7 +286,7 @@ expect "within the limit too, a count below the size measured fails the check an
 output="$(approved "$REPO" --reason "Up to 480" -- PR_SIZE_OVERRIDE="Up to 480" ./Scripts/pr-size.sh --up-to 480)"
 status=$?
 expect "a count within the limit records nothing, and says so" \
-  test "$status" -eq 0 -a "$(state '.sizeApprovals | length')" = "2" \
+  test "$status" -eq 0 -a "$(state '.sizeApprovals | length')" = "1" \
   -a -n "$(grep -F "Nothing is recorded: 480 lines are within the 500-line limit" <<< "$output")"
 reason="Up to 700, for the review's fixes"
 output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh --up-to 700)"
@@ -463,8 +468,8 @@ expect "past the count approved, the check by the bootstrap names the approval b
 output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/pr-size.sh --up-to 750)"
 status=$?
 expect "approved.sh refuses the team's own pr-size.sh, which records nothing, naming the check by the bootstrap" \
-  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "3" -a -z "$(grep -F "The team counts" <<< "$output")" \
-  -a -n "$(grep -F 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size [--up-to <count>]' <<< "$output")"
+  test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" -a -z "$(grep -F "The team counts" <<< "$output")" \
+  -a -n "$(grep -F 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count> [<commit>]' <<< "$output")"
 output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/dev pr-size --up-to 750)"
 status=$?
 expect "and runs the check by the bootstrap on the developer's yes, which records it" \

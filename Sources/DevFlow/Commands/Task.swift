@@ -252,15 +252,6 @@ public struct Task {
     }
   }
 
-  /// Returns to an earlier stage, as `task.sh back <id> --reason <why>` does from a review
-  public func back(to id: String, reason: String) throws {
-    try update {
-      let before = $0
-      try $0.back(to: id, reason: reason, fixes: [], by: "")
-      try holdPR(before)
-    }
-  }
-
   /// Runs the checks named, or every configured one, on the commit the worktree holds, recording each result
   /// with that commit and its log, for S5. Fails on the first check that doesn't pass, and in a project before
   /// any runs on a commit install would change.
@@ -1081,9 +1072,6 @@ public enum TaskCommand {
         task.recorded("The ticket's note is now \(note)")
         return
       }
-      guard state.json["ticketSha"] != .null else {
-        throw Failure("This task started before the flow recorded its ticket's note, so it has nothing to compare")
-      }
       guard task.ticketScope(state) != nil else {
         throw Failure("No note is at \(path)")
       }
@@ -1183,17 +1171,6 @@ public enum TaskCommand {
         let ids = captures.lazy.map { "\($0["id"].int ?? 0)" }.joined(separator: ", ")
         throw Failure(
           "Capture \(ids) of this commit's source is kept, so a screen may show the change: record a visual candidate, task.sh candidate, or drop each capture the candidate shouldn't have, evidence.sh drop <id>... --reason <why>"
-        )
-      }
-      // One an earlier version kept without a caption, or in a format a browser doesn't show, which the captures'
-      // page couldn't show, refuses the candidate until the session keeps it again or drops it
-      let unshowable = captures.filter {
-        EvidenceCommand.unshown([$0["file"].string ?? ""]).isEmpty == false || ($0["caption"].string ?? "").isEmpty
-      }
-      if unshowable.isEmpty == false {
-        let named = unshowable.lazy.map { "\($0["id"].int ?? 0) (\($0["file"].string ?? ""))" }.joined(separator: ", ")
-        throw Failure(
-          "The captures' page can't show capture \(named) of this commit, which an earlier version kept without a caption or in a format a browser doesn't show. Keep it again if the candidate needs it, as PNG, JPEG, GIF or WebP with --caption <what it shows>, then drop it: evidence.sh drop <id>... --reason <why>"
         )
       }
       if noUI == false, captures.isEmpty {
@@ -1303,12 +1280,6 @@ public enum TaskCommand {
       task.recorded(
         "The session runs as \(Settings(state.json["session"])?.at ?? "") from \(state.currentStage) on, and the reviewer is \(Settings(state.json["reviewer"])?.at ?? "")"
       )
-
-    case "next":
-      // Internal, for the flow command
-      let state = try task.load()
-      let next = try task.next(state)
-      Log.write(compact(next))
 
     case "path":
       _ = try task.load()

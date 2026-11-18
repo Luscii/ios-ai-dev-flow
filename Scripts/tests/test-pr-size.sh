@@ -190,7 +190,8 @@ new_repo
 lines 501 > Kit/Sources/Kit/Huge.swift
 commit_all "huge"
 check "over the limit fails" 1 501 ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
-check "override allows going over" 0 501 env PR_SIZE_OVERRIDE="approved" ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
+check "override allows going over, up to its count" 0 501 env PR_SIZE_OVERRIDE="approved" ./Scripts/pr-size.sh --up-to 550 "$(git rev-parse HEAD)"
+check "override without a count is refused, before any count" 1 - env PR_SIZE_OVERRIDE="approved" ./Scripts/pr-size.sh "$(git rev-parse HEAD)"
 check "pre-push rejects over the limit" 1 501 push "$(git rev-parse HEAD)"
 check "pre-push skips tags" 0 - sh -c "echo 'refs/tags/v1 $(git rev-parse HEAD) refs/tags/v1 $ZERO_SHA' | ./Scripts/hooks/pre-push origin url"
 

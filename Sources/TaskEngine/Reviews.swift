@@ -134,8 +134,7 @@ extension TaskState {
     return outcome
   }
 
-  /// The ticket note the task started with: its path, "" for a chore with none, or nil for a task started
-  /// without saying, before 1.2.0
+  /// The ticket note the task started with: its path, "" for a chore with none, or nil for a release's
   public var ticket: String? {
     json["ticket"].string
   }

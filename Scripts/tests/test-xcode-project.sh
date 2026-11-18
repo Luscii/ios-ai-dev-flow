@@ -103,8 +103,6 @@ if [ "\$1" = test ] && [ -n "\$bundle" ]; then
   for part in tests summary; do
     [ ! -e "$TMP/ui/\$scheme.\$part.json" ] || cp "$TMP/ui/\$scheme.\$part.json" "\$bundle/\$part.json"
   done
-  # A listing that fails from now on, as one after the run might
-  [ ! -e "$TMP/list-fails-after-test" ] || touch "$TMP/list-fails"
   [ ! -e "$TMP/ui/\$scheme.fails" ] || exit 65
 fi
 if [ "\$1" = test ] && [ -e "$TMP/test-fails" ]; then
@@ -568,15 +566,15 @@ run test.sh --ui
 expect "A passing run whose tree can't be read fails, naming its bundle" '[ "$status" -eq 1 ] \
   && grep -qE "read the tests of this run.s result bundle, $UI_BUNDLE, so a test that passed only on its retry" "$TMP/output"'
 
-# With project.watchUITestScheme, --ui then runs the Watch's UI tests on a test Watch simulator it creates unpaired,
-# booted only once the iPhone's is shut down. --only and another destination run the first alone, --watch the Watch's
+# With project.watchUITestScheme, --ui then runs the Watch's UI tests on a test Watch simulator it creates unpaired.
+# --only and another destination run the first alone, --watch the Watch's
 configure ', "uiTestScheme": "LanternUITests", "watchUITestScheme": "LanternWatchUITests"'
 schemes Lantern LanternUITests LanternWatchUITests
 ui_tree LanternUITests "$PASSED"
 ui_tree LanternWatchUITests "$PASSED"
 run test.sh --ui --skip LampUITests/testOil
 WATCH="$(sed -n 's/^    Lantern Tests Watch (\([0-9A-F-]*\)) .*/\1/p' "$TMP/devices")"
-expect "--ui then runs the Watch's scheme on a test Watch simulator it creates, once the iPhone's is shut down" \
+expect "--ui then runs the Watch's scheme on a test Watch simulator it creates" \
   '[ "$status" -eq 0 ] && [ -n "$WATCH" ] && grep -qF "The Watch'"'"'s UI tests passed" "$TMP/output" \
   && called "xcrun simctl create Lantern Tests Watch com\.apple\.CoreSimulator\.SimDeviceType\.Apple-Watch-Series-11-46mm com\.apple\.CoreSimulator\.SimRuntime\.watchOS-27-0" \
   && called "xcodebuild test -project Lantern\.xcodeproj -scheme LanternUITests .* -skip-testing:LampUITests/testOil" \
@@ -596,30 +594,22 @@ expect "--ui --watch runs the Watch's UI tests alone, on the test Watch simulato
   && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] && ! grep -q "^xcrun simctl create" "$TMP/calls.log" \
   && called "xcodebuild test .* -scheme LanternWatchUITests .*,id=$WATCH .* -only-testing:LampUITests/testLights"'
 # The iPhone's test simulator still booted after its run, booted before it or left by a shutdown that failed: the
-# run stops before the Watch's, naming the remedy, and shuts down no simulator it didn't boot
+# Watch's run goes on, and the run shuts down no simulator it didn't boot
 sed -i '' "s/($TESTS) (Shutdown)/($TESTS) (Booted)/" "$TMP/devices"
 run test.sh --ui
-expect "With the test simulator booted before the run, the Watch's UI tests don't run, and the remedy is named" \
-  '[ "$status" -eq 1 ] && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] \
-  && ! grep -qE "^xcrun simctl (boot|shutdown)" "$TMP/calls.log" && grep -qF "($TESTS) (Booted)" "$TMP/devices" \
-  && grep -qF "Lantern Tests is still booted, so the Watch'"'"'s UI tests didn'"'"'t run" "$TMP/output" \
-  && grep -qF "Shut it down with ./Scripts/simulators.sh shutdown once no check here is using it, then run ./Scripts/test.sh --ui --watch." "$TMP/output"'
-touch "$TMP/list-fails-after-test"
-run test.sh --ui
-rm "$TMP/list-fails-after-test" "$TMP/list-fails"
-expect "So with a listing after the run that fails, which can't say the test simulator is shut down" \
-  '[ "$status" -eq 1 ] && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] \
-  && ! grep -q "^xcrun simctl boot" "$TMP/calls.log" \
-  && grep -qF "simctl couldn'"'"'t say whether Lantern Tests is shut down, so the Watch'"'"'s UI tests didn'"'"'t run: check it with xcrun simctl list devices, then run ./Scripts/test.sh --ui --watch." "$TMP/output"'
+expect "With the test simulator booted before the run, the Watch's UI tests run too, and it stays booted" \
+  '[ "$status" -eq 0 ] && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 2 ] \
+  && called "xcodebuild test .* -scheme LanternWatchUITests .*,id=$WATCH .*" \
+  && ! grep -q "^xcrun simctl shutdown $TESTS" "$TMP/calls.log" && grep -qF "($TESTS) (Booted)" "$TMP/devices" \
+  && grep -qF "The Watch'"'"'s UI tests passed" "$TMP/output"'
 sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
 touch "$TMP/shutdown-fails"
 run test.sh --ui
 rm "$TMP/shutdown-fails"
-expect "So with a shutdown that fails" '[ "$status" -eq 1 ] && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 1 ] \
-  && ! grep -q "^xcrun simctl boot $WATCH" "$TMP/calls.log" \
-  && grep -qF "Couldn'"'"'t shut down the simulator this run booted" "$TMP/output" \
-  && grep -qF "Lantern Tests is still booted, so the Watch'"'"'s UI tests didn'"'"'t run" "$TMP/output"'
-sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
+expect "So with a shutdown that fails, which it warns of" '[ "$status" -eq 0 ] \
+  && [ "$(grep -c "^xcodebuild test " "$TMP/calls.log")" = 2 ] && called "xcrun simctl boot $WATCH" \
+  && grep -qF "Couldn'"'"'t shut down the simulator this run booted" "$TMP/output"'
+sed -i '' -e "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" -e "s/($WATCH) (Booted)/($WATCH) (Shutdown)/" "$TMP/devices"
 rm -rf "$TMP/ui"
 configure ''
 schemes Lantern

@@ -162,12 +162,8 @@ public enum TestCommand {
     for run in runs {
       try Xcode.requireScheme(run.scheme, ctx)
     }
-    var previous: String?
     for run in runs {
-      if let udid = previous {
-        try requireShutDown(udid, ctx)
-      }
-      previous = try test(run, options, target, ctx)
+      try test(run, options, target, ctx)
     }
   }
 
@@ -196,8 +192,8 @@ public enum TestCommand {
     which it keeps beside the build gate's folder, so Xcode's Reports don't list it, and fails when it
     can't. With project.watchUITestScheme, --ui then runs that scheme on the checkout's test Watch
     simulator, "<test simulator> Watch", created unpaired on first use as simulators.sh watch picks its
-    type, once the first run's simulator is shut down: it stops when that one is still booted. --only,
-    --simulator, --device and --mac run the first scheme alone, and --watch the Watch's alone.
+    type. --only, --simulator, --device and --mac run the first scheme alone, and --watch the Watch's
+    alone.
 
     Options:
       -h, --help               Show this help message
@@ -269,9 +265,9 @@ public enum TestCommand {
     return elsewhere || options.onlyTesting.isEmpty == false ? [first] : [first] + (watch.map { [$0] } ?? [])
   }
 
-  /// One scheme's run, and the UDID of the simulator it ran on. One run at a time on a simulator, by its name, from
-  /// before it's found, or made on first use, until it's shut down again
-  static func test(_ run: Run, _ options: TestOptions, _ target: Simulators.Target, _ ctx: Context) throws -> String? {
+  /// One scheme's run. One run at a time on a simulator, by its name, from before it's found, or made on first use,
+  /// until it's shut down again
+  static func test(_ run: Run, _ options: TestOptions, _ target: Simulators.Target, _ ctx: Context) throws {
     var target = target
     let onSimulator = target.useDevice == false && target.useMac == false
     let own = run.watch ? Simulators.testWatchName(ctx) : TestOptions.simulator(ctx)
@@ -355,29 +351,6 @@ public enum TestCommand {
     if kitList != nil {
       Log.warning("Only those Kits' tests ran. Run every test with ./Scripts/test.sh before pushing.")
     }
-    return udid
-  }
-
-  /// Passes only once simctl lists the iPhone's test simulator shut down, so the Watch's run boots its simulator with
-  /// no other of the checkout's tests booted. One booted before the run stays booted, as a run leaves a simulator it
-  /// didn't boot, and so does one whose shutdown failed. A listing that fails, or doesn't list it, says neither
-  static func requireShutDown(_ udid: String, _ ctx: Context) throws {
-    let line = (try? Simulators.available(ctx))?.first { $0.contains("(\(udid)) (") }
-    if line?.contains("(\(udid)) (Shutdown)") == true {
-      return
-    }
-    let simulator = TestOptions.simulator(ctx)
-    let remedy = "then run ./Scripts/test.sh --ui --watch."
-    guard let line else {
-      throw Failure(
-        "simctl couldn't say whether \(simulator) is shut down, so the Watch's UI tests didn't run: check it with xcrun simctl list devices, \(remedy)"
-      )
-    }
-
-    Log.debug(line)
-    throw Failure(
-      "\(simulator) is still booted, so the Watch's UI tests didn't run: this checkout's test runs keep one simulator booted at a time. Shut it down with ./Scripts/simulators.sh shutdown once no check here is using it, \(remedy)"
-    )
   }
 
   /// Names each test that passed only on its retry, and notes it on the checkout's task when one is started, as

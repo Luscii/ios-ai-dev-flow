@@ -1,6 +1,6 @@
 # Development History
 
-The dated decisions behind the rules of `Docs/development-process.md`, newest first, kept apart so the rules read as rules. Only dev-flow's own checkout has them: `dev install` links the rules into a project, and not this file. A decision not yet released waits in its PR's file in `Changes/`, which `./Scripts/changes.sh release` gathers here. Those before 2026-11-03 were made in the app the flow grew in, and are told without its names, PRs, Kits or screens.
+The dated decisions behind the rules of `Docs/development-process.md`, newest first, kept apart so the rules read as rules. Only dev-flow-work's own checkout has them: `dev install` links the rules into a project, and not this file. A decision not yet released waits in its PR's file in `Changes/`, which `./Scripts/changes.sh release` gathers here. Those before 2026-11-03 were made in the app the flow grew in, and are told without its names, PRs, Kits or screens.
 
 - **2026-11-17**: The limit on booted simulators is removed, with its waits, its lock and `simulators.sh wait`: the developer found it problematic, and accepted that nothing caps booted simulators. `DEV_FLOW_CHECK` stays, as a marker of its own that a project's scripts may read.
 - **2026-11-17**: A task the developer drops is abandoned with `task.sh abandon`, on their words. It refuses a PR that's open and a branch on `origin` rather than remove them, and leaves the ticket ready rather than dropped, since only that attempt goes.

@@ -47,7 +47,7 @@ struct SimulatorCheckTests {
   @Test func `a simulator listed early in a long list exists, and reads as booted`() throws {
     let (_, ctx) = Self.context()
     #expect(try Simulators.check("Summit", ctx))
-    #expect(Simulators.waitForBoot("Summit", maxWait: 1, ctx))
+    #expect(try Simulators.running("Summit", ctx) == "5C3A1F0E-0000-4000-8000-000000000001")
     #expect(try Simulators.udid(of: "Summit", ctx) == "5C3A1F0E-0000-4000-8000-000000000001")
   }
 

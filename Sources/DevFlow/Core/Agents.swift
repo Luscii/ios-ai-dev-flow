@@ -7,8 +7,8 @@ import TaskEngine
 /// the family's CLI sets in the session's shell, and the command that reviews as one of its models. Claude Code
 /// and Codex are built in for the claude and gpt families, and Claude Code also gives the session's effort in its
 /// shell. A computer that runs a family through another CLI sets DEV_FLOW_SHELL_<FAMILY>=<variable> and
-/// DEV_FLOW_REVIEW_<FAMILY>=<command> in the main checkout's .dev/.env, read on each call and never saved in a
-/// task. Each built-in CLI gives its session's id in its shell, which the start matches with the agents' hook's
+/// DEV_FLOW_REVIEW_<FAMILY>=<command> in the main checkout's .dev/.env: the variable is read on each call, and the
+/// command the task saves at its start and at a switch. Each built-in CLI gives its session's id in its shell, which the start matches with the agents' hook's
 /// stamp. See "Reviews" in Docs/development-process.md. Tests: AgentsTests
 enum Agents {
   /// The review commands review.sh runs itself, through claude -p and codex exec; any other is a project's script

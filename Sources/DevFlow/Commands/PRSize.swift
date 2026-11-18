@@ -75,7 +75,7 @@ public enum CountedFiles {
 /// and size.limit in .dev/config.json: tickets are estimated at the target at most, and a PR can land bigger, up to
 /// the limit. Past it, the check fails unless the developer approved the count, in a size check run with
 /// PR_SIZE_OVERRIDE through approved.sh, which the worktree's task records for its later checks and pushes, up to the
-/// count the developer gave with --up-to, or the count measured.
+/// count the developer gave with --up-to.
 public enum PRSizeCommand {
   // MARK: Public
 
@@ -200,16 +200,20 @@ public enum PRSizeCommand {
       -h, --help       Show this help message
 
     Environment:
-      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of a count past the limit, in their words, through approved.sh
+      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of the --up-to count, in their words, through approved.sh
       DEBUG=1                      List the count per file
     """
 
   /// The check, with the count the developer approves when PR_SIZE_OVERRIDE gives their approval: the ceiling they
-  /// named, which the local review's fixes can reach without asking them again, or else the count measured. One past
-  /// the limit is recorded whatever the size is now, and one within it records nothing. A ceiling below the count
-  /// measured approves nothing, and fails the check wherever the size is
+  /// named, which the local review's fixes can reach without asking them again, and without which the approval is
+  /// refused before anything is counted or recorded. One past the limit is recorded whatever the size is now, and
+  /// one within it records nothing. A ceiling below the count measured approves nothing, and fails the check wherever
+  /// the size is
   @discardableResult
   static func check(_ ctx: Context, commit: String, ceiling: Int?) throws -> Int {
+    if ctx.environment["PR_SIZE_OVERRIDE"]?.isEmpty == false, ceiling == nil {
+      throw Failure("PR_SIZE_OVERRIDE approves a count, with room for the local review's fixes: \(approvalStep(ctx))")
+    }
     let total = try count(ctx, commit: commit)
     let project = try sizeProject(ctx)
     let target = project.sizeTarget
@@ -226,9 +230,9 @@ public enum PRSizeCommand {
     defer { note.map { Log.info($0) } }
     let reason = ctx.environment["PR_SIZE_OVERRIDE"].flatMap { $0.isEmpty ? nil : $0 }
     // The count the developer approves in this run, which fails the check below the size, within the limit too
-    let approving = reason == nil ? nil : ceiling ?? total
+    let approving = reason == nil ? nil : ceiling
     let short = approving.map { total > $0 } == true
-    // Recorded once, so the pre-push hook inside the developer's own publish doesn't record it again
+    // Recorded once, so the same approval run again doesn't record it again
     if let reason, let approving, short == false, approving > limit, let task, let approval,
       approving > approved || approval["reason"].string != reason
     {
@@ -266,16 +270,18 @@ public enum PRSizeCommand {
       Log.info(
         "Split the work into more PRs, or ask the developer to approve a count, with room for the local review's fixes. On their yes, run the size check with their words and that count, which the worktree's task records for its later checks and pushes:"
       )
-      // By the bootstrap where a private layer's team keeps its own pr-size.sh
-      let call = Setup.keepsOwn("pr-size", ctx) ? "./Scripts/dev pr-size" : "./Scripts/pr-size.sh"
-      Log.info(
-        #"  ./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" "#
-          + "\(call) --up-to <count>"
-      )
+      Log.info("  \(approvalStep(ctx))")
       Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
       throw Exit(1)
     }
     return total
+  }
+
+  /// The developer's approval of a count, by the bootstrap where a private layer's team keeps its own pr-size.sh
+  static func approvalStep(_ ctx: Context) -> String {
+    let call = Setup.keepsOwn("pr-size", ctx) ? "./Scripts/dev pr-size" : "./Scripts/pr-size.sh"
+    return #"./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" "#
+      + "\(call) --up-to <count>"
   }
 
   /// Each file's added lines since the merge base given, as git's diff without renames counts them, so a moved file
