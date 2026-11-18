@@ -94,7 +94,9 @@ public enum PreToolUseCommand {
 
   /// What the rules guard, which a command beside grammar the reader doesn't read mustn't name: the variables
   /// anywhere, since env -S runs a name into its option, and the tools as words of their own
-  static let guarded = (variables: ["PR_SIZE_OVERRIDE", PrePushCommand.marker], tools: ["gh", "git", "sqlite3"])
+  static let guarded = (
+    variables: ["PR_SIZE_OVERRIDE", PrePushCommand.marker, ApprovedCommand.marker], tools: ["gh", "git", "sqlite3"],
+  )
 
   /// Claude Code's tools that write a file, each given its path
   static let fileTools: Set = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
@@ -512,6 +514,10 @@ public enum PreToolUseCommand {
       return
         "\(PrePushCommand.marker) is publish.sh's own, for its push: open or update the PR with ./Scripts/publish.sh."
     }
+    if names.contains(ApprovedCommand.marker) {
+      return
+        "\(ApprovedCommand.marker) is approved.sh's own, for the step it runs on the developer's yes: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- <step>."
+    }
     for (index, word) in words.enumerated() {
       switch word.split(separator: "/").last.map(String.init) ?? word {
       case "gh":
@@ -550,7 +556,7 @@ public enum PreToolUseCommand {
         }
         if words[pr] == "api", Self.movesThroughAPI(Array(words[(pr + 1)...])) {
           return
-            "Through gh api too, only the developer merges, approves or queues a PR, only publish.sh opens one, and no agent writes a branch, main or master included, or a tag: stop at S9 and tell the developer it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>. A comment or a reply passes whatever it names, and so does a review's body= text."
+            "Through gh api too, only the developer merges, approves or queues a PR, only publish.sh opens one, and no agent writes a branch, main or master included, or a tag, marks a PR ready, updates its branch or requests changes on it: stop at S9 and tell the developer it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>. A comment or a reply passes whatever it names, and so does a review's body= text."
         }
         // A release creates its tag or removes it, as the developer decided on 2026-11-13
         if words[pr] == "release", let action, ["create", "new", "delete"].contains(words[action]) {
@@ -584,10 +590,26 @@ public enum PreToolUseCommand {
           return
             "A PR's title and body change through ./Scripts/publish.sh --title <title> --body <file>, which checks them as it checks a new PR's and keeps its report."
 
-        case "review"
-        where options.contains { $0 == "--approve" || $0.hasPrefix("--approve=") && $0 != "--approve=false" }
-          || clustered("a", in: options, valued: "bFR"):
+        case "review" where set("--approve", "a", in: options, valued: "bFR"):
           return "Only the developer approves a PR. Post findings as review comments instead."
+
+        case "review" where set("--request-changes", "r", in: options, valued: "bFR"):
+          return
+            "A review of a PR posts its findings as one review with the COMMENT event: gh pr review <number> --comment --body-file <file>."
+
+        // A returned PR stays a draft, so it can't merge at what the task went back from, and its branch stays the
+        // candidate the review passed, until publish.sh pushes and marks ready the next, from inside the tool
+        case "ready":
+          return
+            "Only the flow and the developer mark a PR ready or a draft: a return (task.sh back) makes it a draft, and publish.sh marks it ready with the next candidate the final local gate (S8) passed. Run ./Scripts/flow.sh, which names the next step."
+
+        case "update-branch":
+          return
+            "gh pr update-branch moves the PR's branch past the candidate its review passed: merge origin/main into the worktree's branch, take it through S4–S8 (task.sh back S4 --reason <why>), and publish.sh pushes it."
+
+        case "close" where set("--delete-branch", "d", in: options, valued: "cR"):
+          return
+            "A PR's branch is the developer's to remove: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> --delete <branch>."
 
         default:
           continue
@@ -834,8 +856,9 @@ public enum PreToolUseCommand {
     Array(words.drop { leading.contains($0) }.drop { name($0) != nil })
   }
 
-  /// Whether a gh api call naming a merge, an approval, a merge queued, a PR opened (repos/<owner>/<repo>/pulls,
-  /// createPullRequest), or a branch or a tag written (refs/heads/, refs/tags/, git/refs, branches/, contents/,
+  /// Whether a gh api call naming a merge, an approval or a request for changes, a merge queued, a PR marked ready or
+  /// its branch updated, a PR opened (repos/<owner>/<repo>/pulls, createPullRequest), or a branch or a tag written
+  /// (refs/heads/, refs/tags/, git/refs, branches/, contents/,
   /// releases, createCommitOnBranch, a ref's mutation), outside a body field's text, may make it: any but a plain read, which
   /// has no method, field or input option in any spelling, separate, attached, after = or clustered, and isn't
   /// GraphQL, whose reads and writes share one form. Each word is read as it is and by its path, so a query, a
@@ -848,7 +871,7 @@ public enum PreToolUseCommand {
     let lowered = arguments.map { $0.lowercased() }
     // A ref's or a release's write names its ref only in its payload, which may be a file
     let moves =
-      /merge|approve|enqueue|createpullrequest|createcommitonbranch|(create|update|delete)ref|refs\/(heads|tags)\/|\/git\/refs|branches\/|\/contents\/|(^|\/)repos\/[^\/]+\/[^\/]+\/(pulls\/?$|releases(\/|$))/
+      /merge|approve|enqueue|request_changes|markpullrequestreadyforreview|update(pullrequest|-)branch|createpullrequest|createcommitonbranch|(create|update|delete)ref|refs\/(heads|tags)\/|\/git\/refs|branches\/|\/contents\/|(^|\/)repos\/[^\/]+\/[^\/]+\/(pulls\/?$|releases(\/|$))/
     // A review's call reads only its event=, which decides an approval, so its body and its comments' paths and text
     // pass, as gh's endpoint gives it
     let called = api(arguments)?.endpoint.map { endpoint($0.lowercased()) }
@@ -997,6 +1020,13 @@ public enum PreToolUseCommand {
     }
 
     return checkouts.contains { FileManager.default.fileExists(atPath: $0) } ? reason : "\(reason) \(unplaced)"
+  }
+
+  /// Whether a boolean option is set among the words: its long spelling, alone or given any value but false, or its
+  /// short one, clustered too
+  private static func set(_ long: String, _ short: Character, in options: [String], valued: String) -> Bool {
+    options.contains { $0 == long || $0.hasPrefix(long + "=") && $0 != long + "=false" }
+      || clustered(short, in: options, valued: valued)
   }
 
   /// Whether a short option is among the words, alone or run together with others as getopt reads them: up to

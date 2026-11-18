@@ -28,6 +28,9 @@ struct ApprovedTests {
     "git -C . push origin --delete refs/heads/feat/old",
     // A branch named like a tag, which runs as refs/heads/<name>, so the tag stays
     "git push origin --delete v9",
+    // A deploy, by the checkout's bootstrap
+    "./Scripts/dev deploy",
+    "Scripts/dev deploy",
   ])
   func `a step a yes allows runs`(step: String) {
     #expect(refusal(step) == nil)
@@ -67,6 +70,9 @@ struct ApprovedTests {
     "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh HEAD --up-to 750",
     "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750 --up-to 900",
     "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750 HEAD extra",
+    // A deploy: the checkout's own bootstrap, and nothing after deploy
+    "./Scripts/deploy.sh", "./Scripts/dev deploy now", "./Scripts/dev deploy --help", "./Scripts/dev publish",
+    "./dev deploy", "/tmp/Scripts/dev deploy", "DEV_FLOW_APPROVED=1 ./Scripts/dev deploy",
     // A word that names a task's records, alone or joined
     "gh release create v9 --verify-tag -F .dev/tasks/feat-test.json",
     "gh release create v9 --verify-tag --notes-file=.dev/tasks/feat-test.json",
@@ -86,6 +92,8 @@ struct ApprovedTests {
     #expect(refusal("gh release create v9 --verify-tag=false")?.contains("--verify-tag takes no value") == true)
     #expect(refusal("gh release create v9 -t --verify-tag")?.contains("takes --verify-tag") == true)
     #expect(refusal("gh api -X PATCH repos/o/r --input f")?.contains("can't read") == true)
+    #expect(refusal("./dev deploy")?.hasPrefix("./dev isn't a checkout's Scripts/dev") == true)
+    #expect(refusal("./Scripts/dev deploy now")?.contains("and a deploy (./Scripts/dev deploy)") == true)
     #expect(
       refusal("gh release create v9 --verify-tag -F .dev/tasks/feat-test.json")?.contains("a task's records") == true
     )

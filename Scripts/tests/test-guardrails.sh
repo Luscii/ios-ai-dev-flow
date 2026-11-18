@@ -420,10 +420,20 @@ head -4 "$ROLLOUT" > "$TMP/earlier.jsonl"
 check "and so is one whose rollout's last turn isn't the call's" 2 "its last turn isn't this call's, t1" \
   codex "$decide \"Yes, delete the branch\"" "$REPO" "$TMP/earlier.jsonl"
 
+# Every project's hook keeps a returned PR a draft, and its branch the candidate the review passed, until publish.sh
+# marks the next ready, and a review only comments
+check "Marking a PR ready is denied, as the flow's and the developer's" 2 "Only the flow and the developer mark a PR ready" \
+  claude "gh pr ready 13"
+check "and so is updating its branch, through gh api too" 2 "Through gh api too" \
+  codex "gh api -X PUT repos/o/r/pulls/13/update-branch"
+check "closing it with its branch" 2 "A PR's branch is the developer's to remove" codex "gh pr close 13 --delete-branch"
+check "and requesting changes" 2 "A review of a PR posts its findings as one review with the COMMENT event" \
+  claude "gh pr review 13 --request-changes -b 'Fix F1'"
+
 # A project's pr.noTrace: the hook also denies marking a PR ready, commenting, reviewing, and gh api but a plain
-# read, for both families. Without it, each passes
+# read, for both families. Without it, a comment and a review pass
 trace="This project's agents leave no trace on GitHub (pr.noTrace)"
-check "Without pr.noTrace, marking a PR ready passes" 0 - claude "gh pr ready 13"
+check "Without pr.noTrace, a review that comments passes" 0 - claude "gh pr review 13 --comment -b ok"
 check "and so does a comment" 0 - codex "gh pr comment 13 --body ok"
 jq '.pr.noTrace = true' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
 check "With pr.noTrace, Claude's gh pr ready is denied" 2 "$trace" claude "gh pr ready 13"
@@ -459,7 +469,7 @@ check "or turns it off" 2 "$trace" from_worktree "gh pr review 13 --comment -b o
 jq '.pr.noTrace = true' "$SCRIPTS/tests/config.json" > "$TMP/worktree/.dev/config.json"
 cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
 check "A worktree's own pr.noTrace doesn't turn it on either: the main checkout's is the project's" 0 - \
-  from_worktree "gh pr ready 13"
+  from_worktree "gh pr comment 13 -b ok"
 
 check "No case logs a denial on a task of the checkout running the suite" 0 - test "$(logs)" = "$LOGS"
 

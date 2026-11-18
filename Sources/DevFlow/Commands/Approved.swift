@@ -45,10 +45,11 @@ public enum ApprovedCommand {
 
     // The step, with the terminal's input and output, from the folder it was given in, a gh step on origin's
     // repository as every gh call the flow makes. Neither publish's marker nor a size approval reaches it but the one
-    // its words set
+    // its words set, and the record's id does, as this script's marker
     var environment = step.first == "gh" ? ctx.githubEnvironment : ctx.environment
     environment[PrePushCommand.marker] = nil
     environment["PR_SIZE_OVERRIDE"] = nil
+    environment[Self.marker] = id
     let status = Shell.stream(["/usr/bin/env"] + step, in: ctx.callerDirectory, environment: environment)
     do {
       if let task {
@@ -116,15 +117,19 @@ public enum ApprovedCommand {
       git [-C <folder>] push <remote> --delete <branch>...                                A branch's removal, not main's
       git [-C <folder>] push <remote> v<version>                                          A project's release tag, of a main commit
       gh release create <tag> --verify-tag [<flags>] | gh release delete <tag>            A release of a tag that exists
+      ./Scripts/dev deploy                                                                A deploy, by the project's deploy step
 
     Options:
       --reason "<the developer's words>"  What the developer said yes with
       -h, --help                          Show this help message
     """
 
+  /// What approved.sh sets, to its record's id, for the step it runs, which dev deploy requires
+  static let marker = "DEV_FLOW_APPROVED"
+
   /// What approved.sh runs, for a refusal of anything else
   static let steps =
-    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh --up-to <count>), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), a project's release tag (git push <remote> v<version>), and a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>). Run any other command yourself, as the hook lets it through, or ask the developer."
+    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh --up-to <count>), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), a project's release tag (git push <remote> v<version>), a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>), and a deploy (./Scripts/dev deploy). Run any other command yourself, as the hook lets it through, or ask the developer."
 
   /// The words approved.sh runs for the step, or why it won't: as given, but a branch's removal names each branch as
   /// refs/heads/<name>, so a tag of the same name on the remote, which this clone may not hold, is never what goes,
@@ -175,6 +180,8 @@ public enum ApprovedCommand {
         gh(Array(words.dropFirst()))
       case "git":
         git(Array(words.dropFirst()), from: folder, ctx: ctx)
+      case let first where (first as NSString).lastPathComponent == "dev" && Array(words.dropFirst()) == ["deploy"]:
+        deploy(first, from: folder, ctx: ctx)
       default:
         steps
       }
@@ -315,6 +322,19 @@ public enum ApprovedCommand {
     if let word = rest.first, rest.count > 1 || word.hasPrefix("-") {
       return "pr-size.sh takes --up-to <count> and then a commit, not \(rest.joined(separator: " "))."
     }
+    return nil
+  }
+
+  /// <checkout>/Scripts/dev deploy: the project's deploy step, by the bootstrap of the checkout it ships from
+  private static func deploy(_ dev: String, from folder: String, ctx: Context) -> String? {
+    let scripts = (PreToolUseCommand.resolve(dev, from: folder, home: ctx.home) as NSString).deletingLastPathComponent
+    let checkout = (scripts as NSString).deletingLastPathComponent
+    guard (scripts as NSString).lastPathComponent == "Scripts",
+      FileManager.default.fileExists(atPath: "\(checkout)/\(Project.configFile)")
+    else {
+      return "\(dev) isn't a checkout's Scripts/dev: a deploy runs the deploy step of the checkout it ships from."
+    }
+
     return nil
   }
 

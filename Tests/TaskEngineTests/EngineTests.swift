@@ -2575,6 +2575,55 @@ struct ReturnTests {
     }
   }
 
+  @Test func `the developer's return is refused after the session's own since the PR's last publish`() throws {
+    var state = try GateTests.atS7()
+    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
+    state.record(event: ["event": "published", "pr": 151, "candidate": 1, "complete": true])
+    try state.back(to: "S4", reason: "A fix of the session's own", fixes: [], by: "")
+    for (stage, status) in [("S4", "completed"), ("S5", "active")] {
+      try OrderTests.set(&state, stage, status)
+    }
+    #expect(
+      throws: TaskError(
+        "The session's own return to S4 since the PR's last publish (A fix of the session's own) puts its change in the next candidate too, which gets the independent review: task.sh back S4 --reason <why>"
+      )
+    ) {
+      try state.back(to: "S4", reason: "Rename the screen", fixes: [], by: "developer")
+    }
+    // A publish of the candidate the reviewer read leaves the developer's next change theirs alone, and a second one
+    // with no return of the session's own between them too
+    state.record(event: ["event": "published", "pr": 151, "candidate": 2, "complete": true])
+    for reason in ["Rename the screen", "Shorten the title"] {
+      try state.back(to: "S4", reason: reason, fixes: [], by: "developer")
+      #expect(state.json["directed"]["reason"] == .string(reason))
+      for (stage, status) in [("S4", "completed"), ("S5", "active")] {
+        try OrderTests.set(&state, stage, status)
+      }
+    }
+  }
+
+  @Test func `the session's return to s 7 takes the developer's pass from the candidate it keeps`() throws {
+    var state = try GateTests.atS6()
+    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
+    state.json["directed"] = ["reason": "Rename the screen", "at": "2026-11-13T10:00:00Z"]
+    try state.recordCandidate(
+      id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
+      noUI: true, reason: "Only the store changed",
+    )
+    state.recordTicketScope("s1", change: nil)
+    try OrderTests.set(&state, "S7", "active")
+    #expect(try TicketChangeTests.next(state)["step"] == "complete")
+    for (stage, status) in [("S7", "completed"), ("S8", "active")] {
+      try OrderTests.set(&state, stage, status)
+    }
+    try state.back(to: "S7", reason: "Have the reviewer read it", fixes: [], by: "")
+    #expect(state.json["candidates"][0]["directed"] == .null)
+    #expect(try TicketChangeTests.next(state)["step"] == "review")
+    #expect(throws: TaskError("No review covers the candidate. Have it reviewed: review.sh code")) {
+      try OrderTests.set(&state, "S7", "completed")
+    }
+  }
+
   @Test func `a directed candidate's refusals after a later commit name the developer's return`() throws {
     var state = try GateTests.atS6()
     state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]

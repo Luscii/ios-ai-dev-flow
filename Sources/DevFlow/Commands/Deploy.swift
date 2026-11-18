@@ -1,9 +1,9 @@
 import Foundation
 import TaskEngine
 
-/// dev deploy: the project's deploy step (S12), run only when the developer asks. Neither flow nor task runs it, and
-/// install writes no shim for it: Scripts/deploy.sh is the project's own implementation, by convention.
-/// Tests: Scripts/tests/test-task.sh.
+/// dev deploy: the project's deploy step (S12), run only as approved.sh's step, on the developer's recorded yes.
+/// Neither flow nor task runs it, and install writes no shim for it: Scripts/deploy.sh is the project's own
+/// implementation, by convention. Tests: Scripts/tests/test-task.sh and Scripts/tests/test-approved.sh.
 public enum DeployCommand {
   // MARK: Public
 
@@ -13,6 +13,11 @@ public enum DeployCommand {
     }
     if let extra = arguments.first {
       throw Failure("Unknown option: \(extra)")
+    }
+    guard ctx.environment[ApprovedCommand.marker]?.isEmpty == false else {
+      throw Failure(
+        "A deploy is the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- ./Scripts/dev deploy, which records their words before it deploys."
+      )
     }
 
     let config: JSON
@@ -40,6 +45,7 @@ public enum DeployCommand {
   static let usage = """
     Usage: dev deploy
 
-    Runs the project's deploy step (steps.deploy, or Scripts/deploy.sh), only when the developer asks for a deploy.
+    Runs the project's deploy step (steps.deploy, or Scripts/deploy.sh), only as approved.sh's step, on the
+    developer's yes: approved.sh --reason "<the developer's words>" -- ./Scripts/dev deploy
     """
 }

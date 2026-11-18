@@ -504,9 +504,17 @@ extension TaskState {
     }
     // The change the developer asked for on the PR, exactly as asked, marks the next candidate to pass S7 without a
     // review, since the developer reviews it again at S9. flow.sh's own return after a late commit keeps it, and the
-    // wait the session opened, and any other return clears it: the change is the session's too.
+    // wait the session opened, and any other return clears it: the change is the session's too. A return past S6
+    // keeps the candidate, whose mark goes with it, so the reviewer reads it
+    let own = json["events"].elements.reversed().prefix { $0["event"] != "published" }.first {
+      $0["event"] == "back" && $0["by"] == .null
+    }
+    let last = json["candidates"].elements.count - 1
     if by.isEmpty {
       json["directed"] = .null
+      if last >= 0, try i > position("S6") {
+        json["candidates"][last]["directed"] = .null
+      }
     } else if by == "flow" {
       // Kept as the developer directed it
     } else if isTicket == false {
@@ -522,6 +530,10 @@ extension TaskState {
     } else if needsAction.isEmpty == false {
       throw TaskError(
         "\(Self.ids(needsAction)) still need action, so the next candidate gets the independent review: task.sh back \(id) --reason <why>"
+      )
+    } else if let own {
+      throw TaskError(
+        "The session's own return to \(own["stage"].string ?? "") since the PR's last publish (\(own["reason"].string ?? "")) puts its change in the next candidate too, which gets the independent review: task.sh back \(id) --reason <why>"
       )
     } else {
       json["directed"] = ["reason": .string(reason), "at": stamp]

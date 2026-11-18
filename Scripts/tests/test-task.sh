@@ -1667,13 +1667,10 @@ expect "and its return marks the PR a draft, as any return from a published cand
 task stage S4 completed > /dev/null
 task stage S5 completed > /dev/null
 task stage S6 active > /dev/null
-output="$(task back S4 --reason "A change of the session's own")"
+output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
 status=$?
-expect "A return without the developer clears it" test "$status" -eq 0 -a "$(state '.directed')" = "null"
-task stage S4 completed > /dev/null
-task stage S5 completed > /dev/null
-task stage S6 active > /dev/null
-task back S4 --by developer --reason "The developer: sort the splits by station" > /dev/null
+expect "A second change the developer asks for, with no return of the session's own between them, is theirs too" \
+  test "$status" -eq 0 -a "$(state '.directed.reason')" = "The developer: sort the splits by station"
 expect "A task already back, whose PR is a draft, asks GitHub for nothing more" \
   test "$(wc -l < "$TMP/pr-ready.log" | tr -d ' ')" = "1"
 next_candidate
@@ -1698,10 +1695,29 @@ for change in "S9 completed" "S10 completed" "S10 active"; do
     -a -n "$(grep -F "which only merged.sh records" <<< "$output")"
 done
 
-# dev deploy runs the project's deploy step, and only when asked: a skip or none is refused, and so is an argument
+# A return of the session's own clears the developer's direction, and until the next publish, a change the developer
+# asks for goes in a candidate the reviewer reads with it
+output="$(task back S4 --reason "A change of the session's own")"
+status=$?
+expect "A return without the developer clears it" test "$status" -eq 0 -a "$(state '.directed')" = "null"
+task stage S4 completed > /dev/null
+task stage S5 completed > /dev/null
+task stage S6 active > /dev/null
+output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
+status=$?
+expect "and the developer's return after it is refused, naming the session's, so the next candidate gets the reviewer" \
+  test "$status" -eq 1 -a "$(state '.directed')" = "null" -a "$(state '.stages[5].status')" = "active" \
+  -a -n "$(grep -F "The session's own return to S4 since the PR's last publish (A change of the session's own) puts its change in the next candidate too, which gets the independent review: task.sh back S4 --reason <why>" <<< "$output")"
+
+# dev deploy runs the project's deploy step, only as approved.sh's step on the developer's yes, which sets its marker:
+# any other call is refused, naming approved.sh's, and so is a skip, none, or an argument
 deploy() {
-  (cd "$REPO" && DEV_FLOW_SCRIPTS="$REPO/Scripts" "$DEV_FLOW_TOOL" deploy "$@" 2>&1)
+  (cd "$REPO" && DEV_FLOW_SCRIPTS="$REPO/Scripts" DEV_FLOW_APPROVED="${APPROVED-A1}" "$DEV_FLOW_TOOL" deploy "$@" 2>&1)
 }
+output="$(APPROVED='' deploy)"
+status=$?
+expect "A deploy approved.sh doesn't run is refused, naming its call" test "$status" -eq 1 \
+  -a -n "$(grep -F 'A deploy is the developer'"'"'s: ask them, and on their yes run ./Scripts/approved.sh --reason "<their words>" -- ./Scripts/dev deploy' <<< "$output")"
 output="$(deploy now)"
 status=$?
 expect "A deploy given an argument it doesn't take is refused" test "$status" -eq 1 \

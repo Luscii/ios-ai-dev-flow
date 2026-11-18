@@ -430,6 +430,25 @@ output="$(cat "$LOG")"
 expect "two logged runs that overlap each pair their exit with their own run" \
   test "$(jq -rs '[.[] | select(.event == "exit")] as $exits | [.[] | select(.event == "run" and (.command[3] == "slow" or .command[3] == "quick")) | . as $run | "\(.command[3]) \($exits[] | select(.id == $run.id) | .status)"] | sort | join(",")' "$LOG")" = "quick 12,slow 11"
 
+# A deploy, the project's step, runs only as approved.sh's: a call of its own is refused, naming approved.sh's, and
+# on the developer's yes it runs with its record's id, which the log keeps
+printf '#!/bin/bash\necho "deployed from $(pwd) on $DEV_FLOW_APPROVED"\n' > "$MAIN/Scripts/deploy.sh"
+chmod +x "$MAIN/Scripts/deploy.sh"
+output="$(cd "$MAIN" && ./Scripts/dev deploy 2>&1)"
+status=$?
+expect "a deploy approved.sh doesn't run is refused, naming its call, and deploys nothing" \
+  test "$status" -eq 1 -a -z "$(grep -F "deployed from" <<< "$output")" \
+  -a -n "$(grep -F 'run ./Scripts/approved.sh --reason "<their words>" -- ./Scripts/dev deploy' <<< "$output")"
+output="$(approved "$MAIN" --reason "Yes, ship it" -- ./Scripts/dev deploy)"
+status=$?
+id="$(jq -rs 'map(select(.event == "run")) | .[-1].id' "$LOG")"
+expect "on the developer's yes, approved.sh runs the deploy step with its record's id, and logs it" \
+  test "$status" -eq 0 -a -n "$(grep -F "deployed from $MAIN on $id" <<< "$output")" \
+  -a "$(jq -rs 'map(select(.event == "run")) | .[-1] | "\(.reason) \(.command | join(" "))"' "$LOG")" = "Yes, ship it ./Scripts/dev deploy"
+check="$(hook "" "DEV_FLOW_APPROVED=$id ./Scripts/dev deploy")"
+expect "the agents' hook denies the marker to a call of the agent's own" \
+  grep -qF "DEV_FLOW_APPROVED is approved.sh's own" <<< "$check"
+
 # The private layer, whose team keeps its own Scripts/pr-size.sh, tracked, where the shim goes: the size check
 # runs by the bootstrap, which its message names, and approved.sh runs it so, refusing the team's script
 jq '.install.private = true' "$MAIN/.dev/config.json" > "$TMP/private.json" && mv "$TMP/private.json" "$MAIN/.dev/config.json"
