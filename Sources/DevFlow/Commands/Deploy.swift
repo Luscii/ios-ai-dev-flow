@@ -14,18 +14,23 @@ public enum DeployCommand {
       throw Usage.show(usage)
     }
     guard arguments.count == 2, arguments[0] == "--release" else {
-      throw Failure("Give the release whose task validated what ships, and nothing else: dev deploy --release <version>")
+      throw Failure(
+        "Give the release whose task validated what ships, and nothing else: dev deploy --release <version>"
+      )
     }
     guard ctx.environment[ApprovedCommand.marker]?.isEmpty == false else {
       throw Failure(
         "A deploy is the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- ./Scripts/dev deploy --release <version>, which records their words before it deploys."
       )
     }
+
     if let problem = StartGates.releaseProblem(ctx) {
       throw Failure(problem)
     }
     if ctx.isDirty {
-      throw Failure("The main checkout has changes no commit holds, which a deploy would ship with the release: remove them")
+      throw Failure(
+        "The main checkout has changes no commit holds, which a deploy would ship with the release: remove them"
+      )
     }
 
     let config: JSON

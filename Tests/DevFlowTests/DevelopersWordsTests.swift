@@ -290,7 +290,10 @@ struct DevelopersWordsTests {
     ("./Scripts/task.sh stage S7 skipped --reason \"Skip it\"", "task.sh stage", ["Skip it"]),
     ("./Scripts/task.sh stage --reason \"Skip it\" S7 skipped", "task.sh stage", ["Skip it"]),
     // The developer's approval of a risk, and a release's S12 completed, which is the developer's stage
-    ("./Scripts/task.sh approve schema --reason \"Yes, the model's right\"", "task.sh approve", ["Yes, the model's right"]),
+    (
+      "./Scripts/task.sh approve schema --reason \"Yes, the model's right\"", "task.sh approve",
+      ["Yes, the model's right"],
+    ),
     ("./Scripts/task.sh stage S12 completed --release 2.4.0 --reason \"It's out\"", "task.sh stage", ["It's out"]),
     ("env DEBUG=1 bash ./Scripts/task.sh answer 1 --reason \"Use B\"", "task.sh answer", ["Use B"]),
     // Each --reason is checked, and a call without one is the command's to refuse

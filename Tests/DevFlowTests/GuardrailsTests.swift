@@ -687,7 +687,9 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: command, cwd: "/r", home: "/h") == nil)
   }
 
-  @Test func `each program the deploy step runs is denied, in any checkout, with the step's words, past its setup`() throws {
+  @Test func `each program the deploy step runs is denied, in any checkout, with the step's words, past its setup`()
+    throws
+  {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
     defer { try? FileManager.default.removeItem(atPath: root) }
     for checkout in [root, "\(root)/.worktrees/w"] {

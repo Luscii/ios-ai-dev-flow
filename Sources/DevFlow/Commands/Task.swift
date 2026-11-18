@@ -1059,7 +1059,9 @@ public enum TaskCommand {
     case "approve":
       var state = try task.load()
       guard let risk = positional.first, reason.isEmpty == false else {
-        throw Failure("Give the risk and the developer's words: task.sh approve <risk> --reason <the developer's words>")
+        throw Failure(
+          "Give the risk and the developer's words: task.sh approve <risk> --reason <the developer's words>"
+        )
       }
 
       try state.approve(risk: risk, reason: reason, designSha: task.designSha(state))

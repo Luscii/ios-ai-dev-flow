@@ -97,7 +97,9 @@ struct ApprovedTests {
     #expect(refusal("gh release create v9 -t --verify-tag")?.contains("takes --verify-tag") == true)
     #expect(refusal("gh api -X PATCH repos/o/r --input f")?.contains("can't read") == true)
     #expect(refusal("./dev deploy --release 2.4.0")?.hasPrefix("./dev isn't a checkout's Scripts/dev") == true)
-    #expect(refusal("./Scripts/dev deploy")?.contains("and a deploy (./Scripts/dev deploy --release <version>)") == true)
+    #expect(
+      refusal("./Scripts/dev deploy")?.contains("and a deploy (./Scripts/dev deploy --release <version>)") == true
+    )
     #expect(
       refusal("gh release create v9 --verify-tag -F .dev/tasks/feat-test.json")?.contains("a task's records") == true
     )

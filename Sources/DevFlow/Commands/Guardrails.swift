@@ -79,15 +79,19 @@ public enum PreToolUseCommand {
     // edited, can't loosen
     let main = (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root
     let config = (try? JSON.read(file: URL(fileURLWithPath: "\(main)/\(Project.configFile)"))) ?? .null
-    let deploy: String? = if case .command(let step) = Steps.entry("deploy", in: config) { step } else { nil }
+    let deploy: String? =
+      if case .command(let step) = Steps.entry("deploy", in: config) {
+        step
+      } else {
+        nil
+      }
     // Codex's input, which names its turn, gives its session's folder, not the workdir its shell call may run in.
     // A reason that records the developer's words is checked against the session's transcript (DevelopersWords)
     let turn = call?["turn_id"].string
     if let reason = denial(
       of: command, cwd: cwd, home: ctx.home, elsewhere: turn != nil, noTrace: Project(json: config).prNoTrace,
       deploy: deploy,
-    ) ?? DevelopersWords.denial(of: commands, transcript: call?["transcript_path"].string, turn: turn)
-    {
+    ) ?? DevelopersWords.denial(of: commands, transcript: call?["transcript_path"].string, turn: turn) {
       throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
     }
     for start in starts(in: command, cwd: cwd, home: ctx.home) {
@@ -552,7 +556,8 @@ public enum PreToolUseCommand {
   ) -> String? {
     let names = assigned(in: words)
     let runs = executed(words)
-    if runs < words.count, deploys.contains(where: { invokes(Array(words[runs...]), $0, folders: folders, home: home) })
+    if runs < words.count,
+      deploys.contains(where: { invokes(Array(words[runs...]), $0, folders: folders, home: home) })
     {
       return
         "The project's deploy step ships a release, which is the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- ./Scripts/dev deploy --release <version>, which runs it in the main checkout at the commit the release's S11 validated."

@@ -126,14 +126,17 @@ enum DevelopersWords {
           "approve",
           "decide":
           true
+
         case "back":
           by.contains { $0 == "developer" || held($0) }
+
         case "stage":
           // A skip, and a release's S12 completed, the developer's stage
           positional.dropFirst().first.map { status in
             status == "skipped" || held(status)
               || status == "completed" && positional.first.map { $0 == "S12" || held($0) } == true
           } == true
+
         default:
           held(command)
         }
