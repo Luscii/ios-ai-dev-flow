@@ -83,6 +83,9 @@
     "after-merge": "./Scripts/clean-derived.sh",
     "validate-release": {
       "skip": "A stand-in ships no release"
+    },
+    "deploy": {
+      "skip": "A stand-in deploys nothing"
     }
   },
   "ui": {

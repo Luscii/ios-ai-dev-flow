@@ -796,17 +796,16 @@ expect "A release returns to S11, and says so in one line, naming no flow.sh, wh
   test "$status" -eq 0 -a "$(jq -r '[.stages[].status] | join(" ")' "$MAIN/.dev/tasks/release-1.23.0.json")" = "active pending" \
   -a "$output" = "Back at S11: its results and every later stage's are invalidated."
 
-# S11 completes only after the project's validate-release step: none is refused, a failure leaves S11 active,
-# a pass completes it, and the skip above was recorded with its reason
+# S11 completes only after the project's validate-release step: a release doesn't start without one, a failure leaves
+# S11 active, a pass completes it, and the skip above was recorded with its reason
 expect "A skipped validate-release is recorded when S11 completes" \
   test "$(jq -r '.steps[0] | "\(.name) \(.stage) \(.status) \(.reason)"' "$MAIN/.dev/tasks/release-1.23.0.json")" = "validate-release S11 skipped A stand-in has no release"
 configure 'del(.steps["validate-release"])' "$MAIN/.dev/config.json"
-task start --release 1.24.0 --model claude-opus-5-5 --effort high > /dev/null
-output="$(task stage S11 completed --release 1.24.0)"
+output="$(task start --release 1.24.0 --model claude-opus-5-5 --effort high)"
 status=$?
-expect "S11 is refused without a validate-release step" test "$status" -eq 1 \
-  -a "$(jq -r '.stages[0].status' "$MAIN/.dev/tasks/release-1.24.0.json")" = "active" \
-  -a -n "$(grep -F "This task's config has no validate-release step" <<< "$output")"
+expect "A release doesn't start without a validate-release step, naming it, the developer's to fix" test "$status" -eq 2 \
+  -a ! -e "$MAIN/.dev/tasks/release-1.24.0.json" \
+  -a -n "$(grep -F '.dev/config.json needs steps.validate-release: its command, or {"skip": "<why>"}' <<< "$output")"
 configure '.steps["validate-release"] = "false"' "$MAIN/.dev/config.json"
 task start --release 1.25.0 --model claude-opus-5-5 --effort high > /dev/null
 output="$(task stage S11 completed --release 1.25.0)"
@@ -1786,17 +1785,20 @@ output="$(deploy)"
 status=$?
 expect "A skipped deploy is refused with its reason" test "$status" -eq 1 \
   -a -n "$(grep -F "This project skips deploy: Nothing ships from here" <<< "$output")"
+# A Scripts/deploy.sh the config doesn't name is no step: the flow finds no script by convention
 configure 'del(.steps.deploy)'
-output="$(deploy)"
-status=$?
-expect "A project with no deploy step is refused the deploy" test "$status" -eq 1 \
-  -a -n "$(grep -F "This project has no deploy step" <<< "$output")"
 printf '#!/bin/bash\necho "shipped from $(pwd)"\n' > "$REPO/Scripts/deploy.sh"
 chmod +x "$REPO/Scripts/deploy.sh"
 output="$(deploy)"
 status=$?
-expect "Scripts/deploy.sh deploys by convention, from the worktree's root" test "$status" -eq 0 \
-  -a -n "$(grep -F "deploy: ./Scripts/deploy.sh (convention)" <<< "$output")" -a -n "$(grep -F "shipped from $REPO" <<< "$output")"
+expect "A project with no deploy step is refused the deploy, with a Scripts/deploy.sh there too" test "$status" -eq 1 \
+  -a -n "$(grep -F 'This project has no deploy step. Give steps.deploy in .dev/config.json, its command or {"skip": "<why>"}' <<< "$output")" \
+  -a -z "$(grep -F "shipped from" <<< "$output")"
+configure '.steps.deploy = "./Scripts/deploy.sh"'
+output="$(deploy)"
+status=$?
+expect "The config's deploy step deploys, from the worktree's root" test "$status" -eq 0 \
+  -a -n "$(grep -F "deploy: ./Scripts/deploy.sh, from $REPO" <<< "$output")" -a -n "$(grep -F "shipped from $REPO" <<< "$output")"
 rm "$REPO/Scripts/deploy.sh"
 
 # A fix returns by its finding's route: a design finding to S1 or S2, and a fix beyond the ticket only once

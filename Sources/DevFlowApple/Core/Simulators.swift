@@ -95,9 +95,7 @@ public enum Simulators {
       return ctx.project.name
     }
 
-    // The worktree's own folder, the top of its repository, even where the project is a subfolder of it
-    let top = ctx.git(["rev-parse", "--show-toplevel"]) ?? ctx.root
-    return "\(ctx.project.name) \((top as NSString).lastPathComponent)"
+    return "\(ctx.project.name) \((ctx.root as NSString).lastPathComponent)"
   }
 
   /// The simulator this checkout's tests run on: "<name> Tests" in the main checkout, and in a worktree one of its

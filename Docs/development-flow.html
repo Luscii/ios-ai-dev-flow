@@ -365,8 +365,8 @@
           <div class="top"><span class="num">S9</span><span class="chip o-developer">developer</span><h3>The developer's review</h3></div>
           <p>You read the PR: the code, the report and, for a visual change, its screenshots. Nothing merges without you.</p>
           <p>A change you ask for, done exactly as asked, goes back to S4 and skips the reviewer, since you'll look at it again on the same PR, unless the agent went back on its own since the PR's last update: its change goes in the same candidate, and the reviewer reads both. A fix that goes further than you asked gets a recheck from the reviewer, as does a fix of what a PR review you asked for found, since the agent chose how to fix it. Every later push goes through <code>publish.sh</code> again, which keeps your edits to the PR's description and writes the new size in it.</p>
-          <p>While the task is back, the PR is a draft: the return marks it one on GitHub, which won't merge a draft, so the PR can't merge at what the task went back from. <code>publish.sh</code> marks it ready again with the next candidate, as it does for any PR it updates, and no agent marks it ready or moves its branch in between.</p>
-          <div class="gate"><b>The gate refuses</b><span>A return when GitHub doesn't mark the PR a draft, with the task left where it was. For a PR that already merged, it names <code>merged.sh</code>.</span></div>
+          <p>While the task is back, the PR is a draft: the return marks it one on GitHub, which won't merge a draft, so the PR can't merge at what the task went back from. <code>publish.sh</code> marks it ready again with the next candidate, as it does for any PR it updates, and no agent marks it ready or moves its branch in between. A repository whose GitHub plan has no draft PRs, such as a private one of a personal account, keeps the PR ready: the return goes on and warns that it can still merge until the next publish, so you don't merge it before then.</p>
+          <div class="gate"><b>The gate refuses</b><span>A return when GitHub can't be reached, or the PR is closed, with the task left where it was. For a PR that already merged, it names <code>merged.sh</code>.</span></div>
           <div class="gate"><b>The guard refuses</b><span>An agent approving or merging the PR, marking it ready, updating its branch, removing the branch as it closes the PR, or requesting changes: the agents' hook denies each before the command runs.</span></div>
           <div class="run"><b>Run, for a change you asked for</b><pre><code>./Scripts/task.sh back S4 --by developer --reason "Rename the button as asked"</code></pre></div>
         </article>
@@ -491,7 +491,7 @@
         </tbody>
       </table>
     </div>
-    <p>Each step goes under <code>steps</code> in the project's <code>.dev/config.json</code>, or lives at <code>Scripts/&lt;step&gt;.sh</code>, where the flow finds it by convention. A step the project doesn't need is skipped with its reason. A stage that needs a step the project neither supplies nor skips refuses, and names the fix.</p>
+    <p>Each step goes under <code>steps</code> in the project's <code>.dev/config.json</code>, and nowhere else: the flow finds no script by convention. A step the project doesn't need is skipped with its reason. A task doesn't start on a config that gives <code>after-merge</code>, <code>validate-release</code> or <code>deploy</code> neither as a command nor as a skip, so no stage finds one missing after the merge; <code>idle</code> is optional.</p>
     <pre><code>"steps": {
   "check": [
     {"name": "check", "command": "./Scripts/check.sh"},
@@ -500,7 +500,8 @@
   ],
   "idle":             "./Scripts/simulators.sh shutdown",
   "after-merge":      "./Scripts/clean-derived.sh",
-  "validate-release": "./Scripts/validate-release.sh"
+  "validate-release": "./Scripts/validate-release.sh",
+  "deploy":           {"skip": "Nothing ships from here yet"}
 }</code></pre>
     <p>Beside the steps, the config holds the rest of what's the project's own: the reviewer for each model family, the risks that make a ticket need a design (each with a pattern or a detector that finds it in the changes, such as lines across several Kits or a change inside a public protocol), the size rules, the files a new worktree needs copied in, and the skill sets it installs. Everything else belongs to the flow, and a project gets each new version of it by bumping one pinned tag.</p>
   </section>

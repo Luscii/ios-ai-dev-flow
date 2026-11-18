@@ -126,4 +126,19 @@ struct AgentsTests {
     )
     #expect(Agents.program(of: "codex", home: "/Users/someone") == "codex")
   }
+
+  /// One reading for the review commands and doctor's check of the steps
+  @Test func `the program is past leading assignments, quoted values included, and up to an operator`() {
+    let home = "/Users/someone"
+    #expect(
+      Agents.program(of: #"DEV_MODE=1 NAME="a b" ./Scripts/clean.sh --flag"#, home: home) == "./Scripts/clean.sh"
+    )
+    #expect(Agents.program(of: "A='x y' B=2 codex exec", home: home) == "codex")
+    #expect(Agents.program(of: "export X=1; ./Scripts/test.sh", home: home) == "export")
+    #expect(Agents.program(of: "./Scripts/test.sh;echo done", home: home) == "./Scripts/test.sh")
+    #expect(Agents.program(of: "swift test|tee log", home: home) == "swift")
+    #expect(Agents.program(of: #""a;b" x"#, home: home) == "a;b")
+    #expect(Agents.program(of: "( cd x && ./Scripts/test.sh )", home: home) == "")
+    #expect(Agents.program(of: "X=1", home: home) == "")
+  }
 }

@@ -2,10 +2,10 @@ import Foundation
 
 /// The steps the flow calls at a stage, which a project supplies under `steps` in .dev/config.json: `check`, a
 /// list run at S5, whose results S8 reads, and `after-merge` (S10), `validate-release` (S11) and `deploy` (S12),
-/// each a command or a reasoned skip, or `Scripts/<name>.sh` by convention. `idle` is the one step no stage
-/// needs: it runs, when the project has it, as a task stops using what it holds. What reads only the config is
-/// here, so the gates, the commands and doctor share one validation; what reads the filesystem or runs a
-/// command is DevFlow's extension of this type.
+/// each a command or a reasoned skip, never a script found by convention (the developer, 2026-11-18). `idle` is the
+/// one step no stage needs: it runs, when the project has it, as a task stops using what it holds. What reads only
+/// the config is here, so the gates, the commands and doctor share one validation; what runs a command is DevFlow's
+/// extension of this type.
 public enum Steps {
   /// A step's entry in the config, as written
   public enum Entry: Equatable {

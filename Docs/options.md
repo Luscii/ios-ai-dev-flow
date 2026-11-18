@@ -56,6 +56,8 @@ The suites shorten the flow's limits with these variables, read from the environ
 
 `publish.sh`, `pr-size.sh`, the `pre-push` hook and `merged.sh` read these from the config a task started with, as every gate does, so an edit applies from the next task. The agents' hook reads `pr.noTrace` from the main checkout's config on every call.
 
+A value of another type than these tables give, such as `"noTrace": "true"`, and a key under `pr`, `install`, `worktree` or `size` that they don't list are refused, naming the key, where they'd read as left out: by the start, S4, S5, install and `dev doctor`, in a worktree's config and in its main checkout's. A key set to `null` is left out.
+
 | Key | Value | Left out |
 |---|---|---|
 | `size.command` | A shell command that prints the size's count | The built-in count |

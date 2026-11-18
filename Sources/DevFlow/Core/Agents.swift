@@ -79,37 +79,51 @@ enum Agents {
     return ctx.which(path) == nil ? "\(program) isn't installed or can't run here" : nil
   }
 
-  /// The program a command runs, its first word as bash reads it: quotes and escapes removed, and a leading ~/
-  /// from HOME. The rest isn't read, so a substitution in an argument can't stand in for it
+  /// The program a command runs, its first word as bash reads it: past any leading NAME=value, up to a blank or an
+  /// operator, quotes and escapes removed, and a leading ~/ from HOME. Empty for a command that starts with an
+  /// operator, such as ( cd x && … ). The rest isn't read, so a substitution in an argument can't stand in for it.
+  /// The steps' check in doctor and the review commands' read it alike
   static func program(of command: String, home: String) -> String {
-    let characters = Array(command.drop { $0 == " " || $0 == "\t" })
-    var word = ""
-    var quote: Character?
+    let characters = Array(command)
     var index = 0
-    while index < characters.count {
-      let character = characters[index]
-      index += 1
-      if character == "\\", quote != "'", index < characters.count {
-        // In double quotes, a backslash escapes only what they'd otherwise read
-        if quote == "\"", "$`\"\\".contains(characters[index]) == false {
-          word.append(character)
-        }
-        word.append(characters[index])
+    while true {
+      while index < characters.count, characters[index] == " " || characters[index] == "\t" {
         index += 1
-      } else if let open = quote {
-        if character == open {
-          quote = nil
+      }
+      let start = index
+      var word = ""
+      var quote: Character?
+      while index < characters.count {
+        let character = characters[index]
+        if quote == nil, " \t\n;&|()<>".contains(character) {
+          break
+        }
+        index += 1
+        if character == "\\", quote != "'", index < characters.count {
+          // In double quotes, a backslash escapes only what they'd otherwise read
+          if quote == "\"", "$`\"\\".contains(characters[index]) == false {
+            word.append(character)
+          }
+          word.append(characters[index])
+          index += 1
+        } else if let open = quote {
+          if character == open {
+            quote = nil
+          } else {
+            word.append(character)
+          }
+        } else if character == "'" || character == "\"" {
+          quote = character
         } else {
           word.append(character)
         }
-      } else if character == "'" || character == "\"" {
-        quote = character
-      } else if character == " " || character == "\t" {
-        break
-      } else {
-        word.append(character)
       }
+      // An assignment bash makes for the command, whose value may be quoted, with blanks inside the quotes
+      if String(characters[start..<index]).prefixMatch(of: /[A-Za-z_][A-Za-z0-9_]*=/) != nil {
+        continue
+      }
+
+      return word.hasPrefix("~/") ? home + word.dropFirst() : word
     }
-    return word.hasPrefix("~/") ? home + word.dropFirst() : word
   }
 }

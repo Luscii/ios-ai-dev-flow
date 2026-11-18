@@ -495,7 +495,6 @@ public enum AnalyzeCommand {
       return nil
     }
 
-    // From the project's own folder, which can be a subfolder of its repository
     let paths = changes.changedPaths()
     if paths.contains(where: { ["mise.toml", ".swiftlint.yml"].contains($0) }) {
       Log.info("mise.toml or .swiftlint.yml changed, so this is a full pass")
@@ -504,9 +503,8 @@ public enum AnalyzeCommand {
 
     // The folder as git resolves it, since the build log's paths have no symlink left in them to match
     let top = ctx.git(["rev-parse", "--show-toplevel"]) ?? ctx.root
-    let prefix = ctx.git(["rev-parse", "--show-prefix"]) ?? ""
     return paths.filter { $0.hasSuffix(".swift") && ctx.fileExists("\(ctx.root)/\($0)") }
-      .map { "\(top)/\(prefix)\($0)" }
+      .map { "\(top)/\($0)" }
   }
 
   /// SwiftLint on files it's given by name, whether it passed. SwiftLint finds a file's compiler arguments by its

@@ -206,7 +206,8 @@ struct Setup {
 
       return content
     }
-    // No shim for deploy, which is the project's own step by convention, or for the hooks' commands, nor in a
+    // No shim for deploy, whose Scripts/deploy.sh a project keeps as the step its config names, or for the hooks'
+    // commands, nor in a
     // project for changes, since only the framework's own checkout keeps changelog files
     let unshimmed = ["deploy", "pre-commit", "pre-push", "pre-tool-use"] + (isFramework ? [] : ["changes"])
     let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
@@ -660,7 +661,10 @@ struct Setup {
   }
 
   /// Why .dev/config.json can't be read as the project's: a missing file, one that doesn't parse, or one whose
-  /// project.skills isn't a list reads as the defaults, with no skill sets, and install would remove every skill link
+  /// project.skills isn't a list reads as the defaults, with no skill sets, and install would remove every skill link.
+  /// An option of the wrong type or a key no reader knows reads as left out, as install.private, which would have
+  /// install write a team's tracked files: in a worktree, the main checkout's config is checked too, which gives
+  /// install.private and the agents' hook pr.noTrace
   static func unreadableConfig(_ ctx: Context) -> String? {
     let path = "\(ctx.root)/\(Project.configFile)"
     guard FileManager.default.fileExists(atPath: path) else {
@@ -674,9 +678,29 @@ struct Setup {
     } catch {
       return "\(Project.configFile) can't be read: \(error). Fix it: nothing was changed"
     }
-    return json["project"]["skills"].array?.allSatisfy { $0.string != nil } == true
-      ? nil
-      : "\(Project.configFile)'s project.skills isn't a list of skill sets, such as [\"process\"]. Fix it: nothing was changed"
+    guard json["project"]["skills"].array?.allSatisfy({ $0.string != nil }) == true else {
+      return
+        "\(Project.configFile)'s project.skills isn't a list of skill sets, such as [\"process\"]. Fix it: nothing was changed"
+    }
+
+    do {
+      try TaskState.validateOptions(json)
+    } catch {
+      return "\(error). Fix it: nothing was changed"
+    }
+    guard ctx.isLinkedWorktree, let main = try? WorktreeCommand.mainCheckout(ctx),
+      let config = try? JSON.read(file: URL(fileURLWithPath: "\(main)/\(Project.configFile)"))
+    else {
+      return nil
+    }
+
+    do {
+      try TaskState.validateOptions(config)
+      return nil
+    } catch {
+      return
+        "In the main checkout, \(main): \(error), and this worktree's install and the agents' hook read its options. Fix it there: nothing was changed"
+    }
   }
 
   /// What a ticket's or a release's start would refuse in a config, by the start's own validation, and a session's of
@@ -1283,8 +1307,8 @@ public enum DoctorCommand {
     let problems =
       fixable + refused + configProblems(ctx) + schemeProblems(ctx) + ignoreProblems(ctx) + templateProblems(ctx)
     computerWarnings(ctx).forEach { Log.warning($0) }
-    if let merges = mergeSettings(ctx) {
-      Log.warning(merges)
+    if let repository = repository(ctx) {
+      [mergeSettings(repository, ctx), draftsProblem(repository, ctx)].compactMap(\.self).forEach { Log.warning($0) }
     }
     // dev-flow-work's own vault is optional: without it, a run's review logs dev-flow-work's findings in the project's backlog
     if let vault = ctx.frameworkVault, ctx.directoryExists(vault) == false {
@@ -1296,11 +1320,11 @@ public enum DoctorCommand {
     }
     if let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)")) {
       Log.info(
-        "Steps: \(Steps.names.lazy.map { Steps.describe($0, config: config, ctx: ctx) }.joined(separator: "; "))"
+        "Steps: \(Steps.names.lazy.map { Steps.describe($0, config: config) }.joined(separator: "; "))"
       )
       // An app's simulators stay booted after a task's check, holding the Mac's memory, unless its idle step
       // shuts them down. The step is optional, so this warns
-      if ctx.project.skills.contains("apple"), Steps.resolve("idle", config: config, ctx: ctx) == .missing {
+      if ctx.project.skills.contains("apple"), Steps.entry("idle", in: config) == .absent {
         Log.warning(
           "No idle step, so a task's simulators stay booted once its check ends: give steps.idle in \(Project.configFile), \"./Scripts/simulators.sh shutdown\" or {\"skip\": \"<why>\"}"
         )
@@ -1440,16 +1464,17 @@ public enum DoctorCommand {
     }
   }
 
+  /// The repository as GitHub gives it, or nil when gh can't read it, as without a GitHub remote
+  static func repository(_ ctx: Context) -> JSON? {
+    let read = ctx.capture(["gh", "api", "repos/{owner}/{repo}"], in: ctx.root, errorOutput: .discard)
+    return read.succeeded ? try? JSONDecoder().decode(JSON.self, from: Data(read.stdout.utf8)) : nil
+  }
+
   /// How the project's GitHub repository merges otherwise than the flow, which squashes a PR into one commit of its
   /// title and description and deletes its branch. Nil when it matches, in a private layer, whose repository is
   /// its team's, or when gh can't read it, which the gh warning names
-  static func mergeSettings(_ ctx: Context) -> String? {
+  static func mergeSettings(_ repo: JSON, _ ctx: Context) -> String? {
     guard Setup.isPrivate(ctx) == false else {
-      return nil
-    }
-
-    let read = ctx.capture(["gh", "api", "repos/{owner}/{repo}"], in: ctx.root, errorOutput: .discard)
-    guard read.succeeded, let repo = try? JSONDecoder().decode(JSON.self, from: Data(read.stdout.utf8)) else {
       return nil
     }
 
@@ -1475,6 +1500,26 @@ public enum DoctorCommand {
     let fields = flow.map { "-F \($0.0)=\($0.1)" }
     return
       "GitHub allows \(off.map(\.2).joined(separator: ", ")) in this repository, where the flow squashes each PR into one commit of its title and description, and deletes its branch. They're the developer's to decide: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- gh api \(host ?? "")-X PATCH repos/\(repo["full_name"].string ?? "{owner}/{repo}") \(fields.joined(separator: " "))"
+  }
+
+  /// That GitHub takes no draft PR in the repository, when doctor can tell: a private one on github.com, of a personal
+  /// account or of an organization on the Free plan, which only its owners can read. A return after the PR opens
+  /// then leaves the PR ready, in a private layer too
+  static func draftsProblem(_ repo: JSON, _ ctx: Context) -> String? {
+    guard repo["private"].bool == true, repo["html_url"].string?.hasPrefix("https://github.com/") == true,
+      let owner = repo["owner"]["login"].string
+    else {
+      return nil
+    }
+
+    let plan =
+      repo["owner"]["type"] == "User"
+      ? "of a personal account"
+      : ctx.capture(["gh", "api", "orgs/\(owner)", "--jq", ".plan.name"], in: ctx.root, errorOutput: .discard).text
+        == "free" ? "of an organization on the Free plan" : nil
+    return plan.map {
+      "GitHub takes no draft PRs in \(repo["full_name"].string ?? owner), a private repository \($0): a return after the PR opens leaves it ready, so it can merge at what the task went back from until the next publish.sh"
+    }
   }
 
   /// What .dev/config.json lacks for the flow to run
@@ -1517,18 +1562,17 @@ public enum DoctorCommand {
       }
 
       let reviewer = "\(Project.configFile)'s \(name) reviewer \(model)"
-      guard let reviewers = families.first(where: { model.hasPrefix($0.value["modelPrefix"].string ?? "\u{0}") })
-      else {
+      guard let owner = TaskState.family(of: model, in: json), let reviewers = families[owner] else {
         problems.append("\(reviewer) is of no family: no modelPrefix starts it")
         continue
       }
 
-      if reviewers.key == name, (family["reviewer"]["reason"].string ?? "").isEmpty {
+      if owner == name, (family["reviewer"]["reason"].string ?? "").isEmpty {
         problems.append("\(reviewer) is of its own family: give its reason, or a reviewer of another family")
       }
-      let efforts = reviewers.value["efforts"].array?.compactMap(\.string) ?? []
+      let efforts = reviewers["efforts"].array?.compactMap(\.string) ?? []
       if efforts.contains(effort) == false {
-        problems.append("\(reviewer) at \(effort): \(reviewers.key) models have no \(effort) effort")
+        problems.append("\(reviewer) at \(effort): \(owner) models have no \(effort) effort")
       }
     }
     // The other steps, as the stages resolve them: a command that can run, or a skip with its reason
@@ -1538,20 +1582,18 @@ public enum DoctorCommand {
       }
     }
     for name in Steps.names where name != "check" {
-      switch Steps.resolve(name, config: json, ctx: ctx) {
+      switch Steps.entry(name, in: json) {
       case .malformed(let what):
         problems.append("\(Project.configFile)'s steps.\(name) is \(what)")
 
-      case .command(let command, let source) where source == "config":
+      case .command(let command):
         if let problem = commandProblem(command, ctx) {
           problems.append("\(Project.configFile)'s steps.\(name) runs \(problem)")
         }
 
-      // Found by its stage only once the merge it follows can't be undone
-      case .missing where ["after-merge", "validate-release"].contains(name):
-        problems.append(Steps.fix(name, .missing))
-
-      default:
+      // A step left out is the start's refusal, below
+      case .absent,
+        .skipped:
         break
       }
     }
@@ -1593,12 +1635,15 @@ public enum DoctorCommand {
     }
   }
 
-  /// What keeps a step's command from running: its program, a path under the root or one on PATH
+  /// What keeps a step's command from running: its program, as the review commands read it, a path under the root or
+  /// one bash finds. A builtin, such as export, and a keyword, such as {, are bash's own, and a command that starts
+  /// with an operator, such as ( cd x && … ), isn't checked
   static func commandProblem(_ command: String, _ ctx: Context) -> String? {
-    guard let program = program(of: command) else {
+    guard command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
       return "nothing"
     }
 
+    let program = Agents.program(of: command, home: ctx.home)
     if program.hasPrefix("./") || program.hasPrefix("/") {
       let path = program.hasPrefix("/") ? program : "\(ctx.root)/\(program.dropFirst(2))"
       guard FileManager.default.fileExists(atPath: path) else {
@@ -1610,18 +1655,12 @@ public enum DoctorCommand {
 
       return nil
     }
-    return ctx.capture(["which", program], errorOutput: .discard).succeeded ? nil : "\(program), which isn't on PATH"
-  }
-
-  /// The program a command runs, as bash reads it: the first word past any leading NAME=value, quotes removed
-  static func program(of command: String) -> String? {
-    // An assignment's value may be quoted, with spaces inside the quotes
-    let rest = command.replacing(/^(\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)*/, with: "")
-    guard let match = rest.firstMatch(of: /^\s*(?:"([^"]*)"|'([^']*)'|(\S+))/) else {
+    guard program.isEmpty == false else {
       return nil
     }
 
-    return (match.1 ?? match.2 ?? match.3).map(String.init)
+    let found = ctx.capture(["bash", "-c", #"type -t -- "$1""#, "bash", program], in: ctx.root, errorOutput: .discard)
+    return found.succeeded ? nil : "\(program), which isn't on PATH"
   }
 }
 

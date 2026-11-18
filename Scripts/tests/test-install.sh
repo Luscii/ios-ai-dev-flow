@@ -703,23 +703,28 @@ output="$(dev doctor)"
 status=$?
 expect "doctor reads a command as bash does, past leading assignments, quoted values included, and quotes" '[ "$status" -eq 0 ]'
 git -C "$PROJECT" checkout --quiet .
-# after-merge and validate-release, which their stages would find missing only after the merge, fail doctor when
-# neither the config nor a convention script gives them, naming the fix; deploy, run only on the developer's yes, doesn't
-jq 'del(.steps["after-merge"], .steps["validate-release"], .steps.deploy)' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+# What bash runs itself, a builtin or a command that starts with an operator, is bash's: doctor checks only a program
+# it can find, as the start and S5 take the rest
+jq '.steps["after-merge"] = "export X=1; ./Scripts/clean-derived.sh" | .steps["validate-release"] = "( cd Scripts && ./clean-derived.sh )"
+  | .steps.deploy = "{ ./Scripts/clean-derived.sh; }"' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
   && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev doctor)"
 status=$?
-expect "doctor fails a project with no after-merge or validate-release step, naming the fix" '[ "$status" -eq 1 ] \
-  && grep -qF "This project has no after-merge step. Give steps.after-merge in .dev/config.json, its command or {\"skip\": \"<why>\"}, or an executable Scripts/after-merge.sh" <<< "$output" \
-  && grep -qF "This project has no validate-release step." <<< "$output" && ! grep -qF "no deploy step" <<< "$output" \
-  && grep -q "2 problem(s)" <<< "$output"'
-for step in after-merge validate-release; do
-  printf '#!/bin/bash\n' > "$PROJECT/Scripts/$step.sh" && chmod +x "$PROJECT/Scripts/$step.sh"
-done
+expect "doctor takes a builtin, a keyword and an operator first, as bash runs them" '[ "$status" -eq 0 ] \
+  && ! grep -q "isn.t on PATH" <<< "$output"'
+git -C "$PROJECT" checkout --quiet .
+# A step a stage needs that the config leaves out is the start's refusal, which doctor names, and a script of its
+# name stands for none
+jq 'del(.steps["after-merge"])' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+  && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+printf '#!/bin/bash\n' > "$PROJECT/Scripts/after-merge.sh" && chmod +x "$PROJECT/Scripts/after-merge.sh"
 output="$(dev doctor)"
 status=$?
-expect "A convention script stands for each" '[ "$status" -eq 0 ]'
-rm "$PROJECT/Scripts/after-merge.sh" "$PROJECT/Scripts/validate-release.sh"
+expect "doctor fails a project with no after-merge step, by the start's refusal, whatever Scripts/after-merge.sh there is" \
+  '[ "$status" -eq 1 ] \
+  && grep -qF "A start refuses it: .dev/config.json needs steps.after-merge: its command, or {\"skip\": \"<why>\"}" <<< "$output" \
+  && grep -q "after-merge: none" <<< "$output" && ! grep -qF "Scripts/after-merge.sh" <<< "$output"'
+rm "$PROJECT/Scripts/after-merge.sh"
 git -C "$PROJECT" checkout --quiet .
 # verify-ui is no step of the flow's: a config that still names it, with a skip doctor would have refused, passes,
 # and doctor's list of the steps names neither it nor a Scripts/verify-ui.sh
@@ -737,12 +742,12 @@ output="$(dev doctor)"
 status=$?
 expect "doctor warns an app with no idle step, with the line to give, and still passes" '[ "$status" -eq 0 ] \
   && grep -q "No idle step, so a task.s simulators stay booted once its check ends: give steps.idle in .dev/config.json, \"./Scripts/simulators.sh shutdown\"" <<< "$output" \
-  && grep -q "idle: none; Scripts/idle.sh by convention when it exists" <<< "$output"'
+  && grep -q "idle: none" <<< "$output"'
 jq '.steps.idle = "./Scripts/simulators.sh shutdown"' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev doctor)"
 status=$?
 expect "With the step, doctor checks its command and warns of nothing" '[ "$status" -eq 0 ] \
-  && ! grep -q "No idle step" <<< "$output" && grep -q "idle: ./Scripts/simulators.sh shutdown (config)" <<< "$output"'
+  && ! grep -q "No idle step" <<< "$output" && grep -q "idle: ./Scripts/simulators.sh shutdown;" <<< "$output"'
 jq '.steps.idle = {skip: "This app holds no simulator"}' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev doctor)"
 status=$?
@@ -995,6 +1000,19 @@ expect "install refuses a config whose project.skills isn't a list" '[ "$status"
 output="$(dev_pinned doctor)"
 status=$?
 expect "and so does doctor" '[ "$status" -eq 1 ] && grep -qF "project.skills isn'"'"'t a list" <<< "$output"'
+# An option its reader would take for left out, as install.private, which would have install write a team's tracked
+# files, and a key no option has: install and doctor refuse each, naming it, and every skill link stays
+jq '.install = {private: "true"}' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+output="$(dev install)"
+status=$?
+expect "install refuses an option of the wrong type, naming it, and keeps every skill link" '[ "$status" -eq 1 ] \
+  && grep -qF "install.private in .dev/config.json is \"true\": give true or false. Fix it: nothing was changed" <<< "$output" \
+  && [ -L "$PROJECT/.agents/skills/opening-pr" ]'
+jq '.pr = {drafts: true}' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+output="$(dev_pinned doctor)"
+status=$?
+expect "and doctor a key no option has" '[ "$status" -eq 1 ] \
+  && grep -qF "pr.drafts in .dev/config.json is no option the flow has: pr takes attribution, draft, noTrace, report, title, viewed" <<< "$output"'
 # A config a ticket's or a release's start would refuse, by the start's own validation, which install doesn't fix
 jq 'del(.risks, .checklists.release)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
 output="$(dev_pinned doctor)"
@@ -1031,6 +1049,19 @@ printf '{"allow_merge_commit": false, "allow_rebase_merge": false, "allow_squash
 output="$(dev_pinned doctor)"
 status=$?
 expect "and nothing once they're the flow's" '[ "$status" -eq 0 ] && ! grep -q "GitHub allows" <<< "$output"'
+# A private repository of a personal account takes no draft PRs, so a return after the PR opens leaves it ready:
+# doctor warns of it, and of nothing for a public one
+printf '{"full_name": "someone/app", "html_url": "https://github.com/someone/app", "private": true, "owner": {"login": "someone", "type": "User"}}\n' \
+  > "$TMP/cli/gh.api"
+output="$(dev_pinned doctor)"
+status=$?
+expect "doctor warns that a private repository of a personal account takes no draft PRs, and passes" '[ "$status" -eq 0 ] \
+  && grep -qF "GitHub takes no draft PRs in someone/app, a private repository of a personal account: a return after the PR opens leaves it ready" <<< "$output"'
+printf '{"full_name": "someone/app", "html_url": "https://github.com/someone/app", "private": false, "owner": {"login": "someone", "type": "User"}}\n' \
+  > "$TMP/cli/gh.api"
+output="$(dev_pinned doctor)"
+status=$?
+expect "and of nothing for a public one" '[ "$status" -eq 0 ] && ! grep -q "no draft PRs" <<< "$output"'
 rm "$TMP/cli/gh.api"
 
 # An AGENTS.md whose block lost its closing marker, as an edit or a conflict can leave it: install refuses, naming
