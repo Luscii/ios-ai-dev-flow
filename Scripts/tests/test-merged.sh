@@ -242,18 +242,18 @@ ready() {
   git -C "$WT" add -A
   git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Splits of $1"
   t stage S4 active
-  t stage S4 completed
+  # In the framework's own checkout, S4 needs the branch's changelog entry, or why it needs none: the slugs used
+  # again here would find an earlier case's entry waiting under their name
+  if [ -e "$WT/Sources/DevFlow/Tool.swift" ]; then
+    t stage S4 completed --no-changelog-reason "The suite's stand-in change"
+  else
+    t stage S4 completed
+  fi
   t stage S5 active
   t check
   t stage S5 completed
   t stage S6 active
-  # In the framework's own checkout, the candidate needs the branch's changelog entry, or why it needs none: the
-  # slugs used again here would find an earlier case's entry waiting under their name
-  if [ -e "$WT/Sources/DevFlow/Tool.swift" ]; then
-    t candidate --no-ui --reason "Only the model changed" --no-changelog-reason "The suite's stand-in change"
-  else
-    t candidate --no-ui --reason "Only the model changed"
-  fi
+  t candidate --no-ui --reason "Only the model changed"
   t stage S7 active
   run review.sh code --context "$context"
   t stage S7 completed
@@ -968,9 +968,10 @@ expect "A release's PR, with no ticket, ticks its version's Release: line with i
   && says "as 1.10.0 and pushed it" && says "Ticked the backlog'"'"'s Release: 1.10.0 line" \
   && grep -qxF -- "- [x] Release: 1.10.0, the splits, as PR #168, released as 1.10.0 (tagged 2026-11-04 as \`${MERGE:0:7}\`, PR #168) 🔼 🆔 r-1100 ✅ 2026-11-04" "$BACKLOG" \
   && ! says "No ticket to mark done" && gone'
-under="$(grep -A2 -F -- "- [x] Release: 1.10.0" "$BACKLOG" | tail -n 2)"
+under="$(grep -A3 -F -- "- [x] Release: 1.10.0" "$BACKLOG" | tail -n 3)"
 expect "and its run's review in bullets under that line, since it has no ticket's note to keep it" \
   '[ "$(head -n 1 <<< "$under")" = "    - The run'"'"'s review: not reviewed. Its notes and anomalies:" ] \
+    && sed -n 2p <<< "$under" | grep -qE "^        - [0-9T:-]+Z · Started with --no-ticket, as a chore with no ticket.s gates" \
     && tail -n 1 <<< "$under" | grep -qE "^        - [0-9T:-]+Z · Candidate 1 passed with --no-changelog-reason"'
 
 # A release's merge whose worktree git won't remove stops with its line ticked, and the run after it writes the run's
@@ -1403,6 +1404,41 @@ status=$?
 expect "A merged PR's task isn't abandoned, naming merged.sh" '[ "$status" -eq 1 ] && [ -d "$WT" ] \
   && says "PR #182 is merged, so its task isn'"'"'t abandoned: ./Scripts/merged.sh records it"'
 
+# A ticket's note that can't be written, as one moved in the vault, refuses the abandon before its step runs, naming
+# task.sh ticket --path, and so does another runner holding the worktree's lock, as a background flow.sh does
+clean
+ready race-held race-splits-01-screen 185
+answer CLOSED "" "$(git -C "$WT" rev-parse HEAD)"
+git -C "$MAIN" push --quiet origin --delete feat/race-held
+NOTE="$TMP/vault/summit/issues/race-splits-01-screen.md"
+mv "$NOTE" "$TMP/moved.md"
+output="$(abandon "Drop it")"
+status=$?
+mv "$TMP/moved.md" "$NOTE"
+expect "An abandon whose ticket's note can't be written is refused before its step runs, naming task.sh ticket --path" \
+  '[ "$status" -eq 1 ] && says "Nothing was removed:" \
+    && says "The ticket'"'"'s note can'"'"'t be written: $NOTE. A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note> --reason <why>" \
+    && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ]'
+# The note is replaced whole in its folder, so a folder that can't be written refuses it too
+chmod a-w "$(dirname "$NOTE")"
+output="$(abandon "Drop it")"
+status=$?
+chmod u+w "$(dirname "$NOTE")"
+expect "and so is one whose note's folder can't be written, though the note can" \
+  '[ "$status" -eq 1 ] && says "The ticket'"'"'s note can'"'"'t be written: $NOTE" && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ]'
+python3 -I -c 'import fcntl, sys, time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); f.truncate(0); f.write("flow.sh (process 4242)\n")
+f.flush(); print("held", flush=True); time.sleep(20)' "$WT/.dev/tasks/flow.lock" > "$TMP/held" &
+holder=$!
+until grep -q held "$TMP/held" 2> /dev/null; do sleep 0.1; done
+output="$(abandon "Drop it")"
+status=$?
+kill "$holder" 2> /dev/null
+wait "$holder" 2> /dev/null
+expect "and so is one while another runner holds the worktree's lock, naming it" \
+  '[ "$status" -eq 1 ] && says "flow.sh (process 4242) is already advancing this worktree'"'"'s task. One runs at a time." \
+    && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ]'
+
 # A task with no ticket leaves the words in the main checkout's log of approved steps. A removal git refuses, as of a
 # locked worktree, stops the abandon after its step, which a rerun at the same stage doesn't run again, while a merge
 # after it, the developer having changed their mind, runs it at S10
@@ -1442,8 +1478,9 @@ status=$?
 expect "The main checkout has no worktree to abandon" '[ "$status" -eq 1 ] && says "This is the main checkout, so there'"'"'s no worktree to remove"'
 
 # A worktree whose start was refused, here as no agents' hook saw it, saved no task, and leaves its records in
-# .dev/tasks/, which the hook keeps an agent from removing: it's abandoned after the same refusals, with no step to
-# run, and the words in the main checkout's approved log
+# .dev/tasks/, which the hook keeps an agent from removing: it's abandoned after the same refusals, running the
+# after-merge step of the config HEAD commits, unrecorded, with the words in the main checkout's approved log
+clean
 SLUG=race-unstarted
 WT="$MAIN/.worktrees/$SLUG"
 git -C "$MAIN" worktree add --quiet -b "feat/$SLUG" "$WT" origin/main
@@ -1456,14 +1493,65 @@ mkdir -p "$WT/.dev" && cp "$TMP/config.json" "$WT/.dev/config.json"
 git -C "$MAIN" push --quiet origin "feat/$SLUG"
 output="$(abandon "Drop it, it never started")"
 status=$?
-expect "A worktree with no saved task is refused while its branch is on origin" '[ "$status" -eq 1 ] && [ -d "$WT" ] \
+expect "A worktree with no saved task is refused while its branch is on origin, with no step run" \
+  '[ "$status" -eq 1 ] && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ] \
   && says "The branch feat/race-unstarted is on origin: its removal is the developer'"'"'s"'
 git -C "$MAIN" push --quiet origin --delete "feat/$SLUG"
+# The stand-in's .dev/ is one git ignores, so HEAD commits no config to read the step from: nothing runs or goes
 output="$(abandon "Drop it, it never started")"
 status=$?
-expect "and abandoned once it's gone, with no step run and the words in the main checkout's approved log" \
-  '[ "$status" -eq 0 ] && gone && [ ! -e "$TMP/after/calls.log" ] \
+expect "and while HEAD commits no config to read its after-merge step from, with nothing run" \
+  '[ "$status" -eq 1 ] && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ] \
+    && says "HEAD commits no .dev/config.json that parses, so the after-merge step a worktree with no task runs from it can'"'"'t run"'
+git -C "$WT" add -f .dev/config.json
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The config"
+# A step that fails keeps what it did, here its logged call, and stops the abandon with nothing removed or recorded
+touch "$TMP/fake/fail-after-merge"
+output="$(abandon "Drop it, it never started")"
+status=$?
+rm "$TMP/fake/fail-after-merge"
+expect "Its after-merge step runs, and one that fails keeps the worktree, its branch and the step's log, recording nothing" \
+  '[ "$status" -eq 1 ] && says "after-merge at the abandon exited with 1" \
+    && says "Nothing was removed, and what the step did stays: task.sh abandon runs it again" \
+    && [ -d "$WT" ] && git -C "$MAIN" rev-parse --verify --quiet "feat/$SLUG" > /dev/null \
+    && [ "$(wc -l < "$TMP/after/calls.log")" -eq 1 ] && ls "$WT"/.dev/tasks/*/steps/*-after-merge.log > /dev/null 2>&1 \
+    && ! grep -qs "feat/race-unstarted" "$MAIN/.dev/approved.log"'
+output="$(abandon "Drop it, it never started")"
+status=$?
+expect "and a rerun runs it again, then abandons it, with the words in the main checkout's approved log" \
+  '[ "$status" -eq 0 ] && gone && [ "$(wc -l < "$TMP/after/calls.log")" -eq 2 ] \
+    && [ "$(tail -n 1 "$TMP/after/calls.log")" = "after-merge in $WT" ] \
     && [ "$(tail -n 1 "$MAIN/.dev/approved.log" | jq -r "[.event, .branch, (.stage | tostring), .reason] | join(\" / \")")" = "abandon / feat/race-unstarted / null / Drop it, it never started" ]'
+# A branch whose config HEAD commits malformed refuses it with nothing run, though the working copy's parses, and one
+# that commits a config that parses runs its step, whatever the working copy holds
+clean
+SLUG=race-committed
+WT="$MAIN/.worktrees/$SLUG"
+git -C "$MAIN" worktree add --quiet -b "feat/$SLUG" "$WT" origin/main
+mkdir -p "$WT/.dev" && echo "{" > "$WT/.dev/config.json"
+git -C "$WT" add -f .dev/config.json
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "A broken config"
+cp "$TMP/config.json" "$WT/.dev/config.json"
+output="$(abandon "Drop it, its config broke")"
+status=$?
+expect "A worktree with no saved task whose HEAD commits a malformed config is refused, with nothing run" \
+  '[ "$status" -eq 1 ] && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ] \
+    && says "HEAD commits no .dev/config.json that parses"'
+git -C "$WT" add -f .dev/config.json
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The config"
+for broken in "{" ""; do
+  if [ -n "$broken" ]; then echo "$broken" > "$WT/.dev/config.json"; else rm "$WT/.dev/config.json"; fi
+  touch "$TMP/fake/fail-after-merge"
+  output="$(abandon "Drop it, its config broke")"
+  status=$?
+  rm "$TMP/fake/fail-after-merge"
+  expect "A worktree with no saved task runs the step its committed config names, with the working copy's ${broken:+malformed}${broken:-deleted}" \
+    '[ "$status" -eq 1 ] && says "after-merge at the abandon exited with 1" && [ -d "$WT" ] \
+      && [ "$(tail -n 1 "$TMP/after/calls.log")" = "after-merge in $WT" ]'
+done
+output="$(abandon "Drop it, its config broke")"
+status=$?
+expect "and is abandoned once it passes" '[ "$status" -eq 0 ] && gone'
 
 echo
 if [ "$failures" -eq 0 ]; then

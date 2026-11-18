@@ -993,6 +993,16 @@ expect "A session with other settings than the task saved waits on the developer
   -a "$(state '.session.model')" = "claude-opus-5-5" -a "$(state '[.events[] | select(.event == "switch")] | length')" = "0"
 expect "The stop records the wait on the developer, with its message as the reason" \
   test "$(state '.waiting.reason')" = "This session works as claude-sonnet-5-5, but the task saved claude-opus-5-5. Only the developer changes the model. Ask them, then: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>"
+# The wait holds every run that doesn't give the saved value of the setting it stopped on, so nothing goes on on
+# settings the developer didn't confirm
+for given in "" "--effort high"; do
+  output="$(flow_from claude $given)"
+  status=$?
+  expect "A run${given:+ that gives only $given} stops on the model's wait again, with exit 2 and nothing more recorded" \
+    test "$status" -eq 2 -a "$(state '[.events[] | select(.event == "wait")] | length')" = "1" \
+    -a "$(state '.stages[] | select(.status == "active") | .id')" = "S1" \
+    -a -n "$(grep -F "This session works as claude-sonnet-5-5, but the task saved claude-opus-5-5" <<< "$output")"
+done
 output="$(flow_from claude --model claude-opus-5-5 --effort high)"
 status=$?
 expect "The saved settings run as usual, and end the wait their stop opened, as after a mistyped --model" \
@@ -1379,6 +1389,10 @@ output="$(flow_from claude --effort xhigh)"
 status=$?
 expect "With none open, it records the wait, with its message as the reason, as flow.sh's other stops for the developer do" \
   test "$status" -eq 2 -a "$(state '.waiting.reason')" = "This session works at xhigh, but the task saved high. Only the developer changes the effort. Ask them, then: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
+output="$(flow_from claude --model claude-opus-5-5)"
+status=$?
+expect "and a run that gives only the saved model stops on the effort's wait again" test "$status" -eq 2 \
+  -a -n "$(grep -F "This session works at xhigh, but the task saved high" <<< "$output")"
 env -u CODEX_THREAD_ID CLAUDECODE=1 PATH="$TMP/bin:$PATH" "$REPO/Scripts/task.sh" switch --model claude-opus-5-5 --effort xhigh --reason "The developer asked for xhigh" > /dev/null
 expect "task.sh switch, which records their answer, ends the wait" test "$(state '.waiting')" = "null" \
   -a "$(state '.session.effort')" = "xhigh"

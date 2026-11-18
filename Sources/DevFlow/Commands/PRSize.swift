@@ -214,6 +214,15 @@ public enum PRSizeCommand {
     if ctx.environment["PR_SIZE_OVERRIDE"]?.isEmpty == false, ceiling == nil {
       throw Failure("PR_SIZE_OVERRIDE approves a count, with room for the local review's fixes: \(approvalStep(ctx))")
     }
+    // The worktree's task, which keeps the developer's approval: one that can't be read has none, which fails closed
+    let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
+    let approval = task.flatMap { try? $0.load() }.map(\.sizeApproval)
+    // A yes that no task records would pass this check alone, and no later one
+    if ctx.environment["PR_SIZE_OVERRIDE"]?.isEmpty == false, approval == nil {
+      throw Failure(
+        "PR_SIZE_OVERRIDE approves a count the worktree's task records, and \(ctx.root) has no task to record it, so nothing would keep the developer's yes: run it in the task's worktree, \(approvalStep(ctx))"
+      )
+    }
     let total = try count(ctx, commit: commit)
     let project = try sizeProject(ctx)
     let target = project.sizeTarget
@@ -221,9 +230,6 @@ public enum PRSizeCommand {
     let counts =
       project.sizeCommand == nil ? "added lines of logic and infrastructure" : "lines counted by size.command"
     let summary = "\(total) / \(target) \(counts)"
-    // The worktree's task, which keeps the developer's approval: one that can't be read has none, which fails closed
-    let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
-    let approval = task.flatMap { try? $0.load() }.map(\.sizeApproval)
     let approved = approval?["count"].int ?? 0
     // What the checkout's own rules count follows the result, and decides nothing
     let note = task == nil ? nil : checkoutNote(ctx, commit: commit, task: project)

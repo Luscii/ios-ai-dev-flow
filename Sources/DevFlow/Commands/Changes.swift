@@ -175,8 +175,8 @@ public enum ChangesCommand {
       )
     }
 
-    /// Refuses an entry with no `- Migration:` bullet or an empty one, and a major one's that says none, as a project
-    /// must migrate. The bullet runs on over its indented and blank lines, as the release reads it
+    /// Refuses an entry with no `- Migration:` bullet or an empty one, and a major one's that says none as the
+    /// release reads it, as a project must migrate. The bullet runs on over its indented and blank lines
     func requireMigration(named name: String) throws {
       let lines = entry.split(separator: "\n", omittingEmptySubsequences: false)
       let bullet = lines.firstIndex { $0.hasPrefix("- Migration:") }.map { start in
@@ -191,8 +191,7 @@ public enum ChangesCommand {
         )
       }
 
-      let first = bullet.drop { $0.isLetter == false }.prefix { $0.isLetter }
-      if kind == .major, first.lowercased() == "none" {
+      if kind == .major, ChangesCommand.migrations([entry]).migrations.isEmpty {
         throw Failure(
           "\(name) is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none"
         )
@@ -329,7 +328,9 @@ public enum ChangesCommand {
           ?? start + 1
         let bullet = Array(lines[start..<end])
         lines.removeSubrange(start..<end)
-        if bullet.count > 1 || bullet[0].wholeMatch(of: /- Migration: [Nn][Oo][Nn][Ee]\.?[ \t]*/) == nil {
+        // None alone, over the bullet's lines, says none, which S6 refuses a major's: any other text is listed
+        let text = bullet.joined(separator: " ").dropFirst("- Migration:".count).trimmingCharacters(in: .whitespaces)
+        if text.wholeMatch(of: /[Nn][Oo][Nn][Ee]\.?/) == nil {
           migrations += migration(bullet)
         }
       }
@@ -356,38 +357,37 @@ public enum ChangesCommand {
     return historied
   }
 
-  /// Refuses a candidate of the framework's own checkout whose branch doesn't add its file, or adds or edits one
-  /// the release couldn't read, unless the reason says why it needs none, and one that deletes a file its base
-  /// holds, a rename included, unless the reason says why it goes, as a revert of that file's PR does. A release's
-  /// branch needs none (requireGathered)
-  static func requireEntry(branch: String, base: String, reason: String, ctx: Context) throws {
-    if try requireGathered(ctx) {
+  /// Refuses S4's snapshot or a candidate of the framework's own checkout, the commit given, whose branch has no entry
+  /// of its own (entry(of:changed:)), or adds or edits one the release couldn't read, unless the reason says why it
+  /// needs none, and one that deletes a file its base holds, a rename included, unless the reason says why it goes,
+  /// as a revert of that file's PR does. A release's branch needs none (requireGathered)
+  static func requireEntry(branch: String, base: String, commit: String, reason: String, ctx: Context) throws {
+    if try requireGathered(ctx, commit: commit) {
       return
     }
-    let changed = changedEntries(base: base, commit: "HEAD", ctx: ctx)
+    let changed = changedEntries(base: base, commit: commit, ctx: ctx)
     let deleted = changed.filter { $0.status == "D" }.map(\.path)
     guard deleted.isEmpty || reason.isEmpty == false else {
       let what = deleted.count == 1 ? "another PR's entry" : "other PRs' entries"
       throw Failure(
-        "This branch deletes \(what) waiting for the release, \(deleted.joined(separator: ", ")): git checkout \(base) -- \(deleted.joined(separator: " ")) puts \(deleted.count == 1 ? "it" : "them") back. Or say why, as a revert of that PR does: task.sh candidate --no-changelog-reason <why>"
+        "This branch deletes \(what) waiting for the release, \(deleted.joined(separator: ", ")): git checkout \(base) -- \(deleted.joined(separator: " ")) puts \(deleted.count == 1 ? "it" : "them") back. Or say why, as a revert of that PR does: task.sh stage S4 completed --no-changelog-reason <why>"
       )
     }
 
     // The changelog is the release's to write, from the waiting files
-    if ctx.gitOutput(["diff", "--quiet", base, "HEAD", "--", "CHANGELOG.md"]).succeeded == false {
+    if ctx.gitOutput(["diff", "--quiet", base, commit, "--", "CHANGELOG.md"]).succeeded == false {
       throw Failure(
         "This branch changes CHANGELOG.md, which only a release's branch writes: git checkout \(base) -- CHANGELOG.md puts it back, and the change's entry goes in \(file(of: branch))"
       )
     }
     for (_, file) in changed.filter({ $0.status != "D" }) {
-      let text = (try? String(contentsOfFile: "\(ctx.root)/\(file)", encoding: .utf8)) ?? ""
-      try Change.read(text, named: file).requireMigration(named: file)
+      try Change.read(ctx.gitOutput(["show", "\(commit):./\(file)"]).stdout, named: file).requireMigration(named: file)
     }
     let file = file(of: branch)
-    if changed.contains(where: { $0.status == "A" && $0.path == file }) {
+    if let own = entry(of: branch, changed: changed) {
       guard reason.isEmpty || deleted.isEmpty == false else {
         throw Failure(
-          "--no-changelog-reason is for a branch that adds no changelog entry or deletes another PR's, and this one adds \(file)"
+          "--no-changelog-reason is for a branch that adds or edits no changelog entry, or deletes another PR's, and this one has \(own)"
         )
       }
 
@@ -401,9 +401,19 @@ public enum ChangesCommand {
     }
     guard reason.isEmpty == false else {
       throw Failure(
-        "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: task.sh candidate --no-changelog-reason <why>"
+        "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: task.sh stage S4 completed --no-changelog-reason <why>"
       )
     }
+  }
+
+  /// The branch's own entry among the entries it changes: the file it adds under its name, or a waiting entry of
+  /// another PR it edits, as a PR that replaces what that one says does. An edit of the file an earlier PR of this
+  /// branch's name left isn't one, since this PR's entry would go into that one's
+  static func entry(of branch: String, changed: [(status: String, path: String)]) -> String? {
+    changed.first {
+      ($0.status == "A" && $0.path == file(of: branch)) || ($0.status == "M" && $0.path != file(of: branch))
+    }?
+    .path
   }
 
   /// Each entry file the branch changes from base to commit, after its status, a rename as its old path's deletion
@@ -415,18 +425,18 @@ public enum ChangesCommand {
       .filter { entries([$0.path]).isEmpty == false }
   }
 
-  /// Whether HEAD is a release's: its CHANGELOG.md names another first version than its merge base with origin/main
-  /// does, as merged.sh tells a release's merge. A release is refused while its merge with origin/main holds a file
+  /// Whether the commit, HEAD unless S4 gives its snapshot's, is a release's: its CHANGELOG.md names another first
+  /// version than its merge base with origin/main does, as merged.sh tells a release's merge. A release is refused while its merge with origin/main holds a file
   /// waiting here, which a PR merged after the release gathered the others, with AGENTS.md's remedy
   @discardableResult
-  static func requireGathered(_ ctx: Context) throws -> Bool {
-    let base = ctx.git(["merge-base", "origin/main", "HEAD"]) ?? "origin/main"
+  static func requireGathered(_ ctx: Context, commit: String = "HEAD") throws -> Bool {
+    let base = ctx.git(["merge-base", "origin/main", commit]) ?? "origin/main"
     let version = { (commit: String) in Framework.version(in: ctx.git(["show", "\(commit):./CHANGELOG.md"]) ?? "") }
-    guard version("HEAD") != version(base) else {
+    guard version(commit) != version(base) else {
       return false
     }
 
-    let tree = ctx.gitOutput(["merge-tree", "--write-tree", "origin/main", "HEAD"]).lines.first ?? ""
+    let tree = ctx.gitOutput(["merge-tree", "--write-tree", "origin/main", commit]).lines.first ?? ""
     let waiting = entries(ctx.paths(["ls-tree", "-r", "-z", "--name-only", tree, "--", "\(folder)/"]))
     guard waiting.isEmpty else {
       throw Failure(
@@ -437,18 +447,17 @@ public enum ChangesCommand {
     return true
   }
 
-  /// Refuses a candidate of the framework's own checkout whose branch adds its changelog entry and changes neither
-  /// page that describes the flow, unless the reason says why neither describes what it changed
-  static func requirePages(branch: String, base: String, reason: String, ctx: Context) throws {
-    let added = ctx.paths([
-      "diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, "HEAD", "--", file(of: branch),
-    ])
-    let changed = ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--"] + pages)
+  /// Refuses S4's snapshot or a candidate of the framework's own checkout, the commit given, whose branch has its
+  /// changelog entry and changes neither page that describes the flow, unless the reason says why neither describes
+  /// what it changed
+  static func requirePages(branch: String, base: String, commit: String, reason: String, ctx: Context) throws {
+    let own = entry(of: branch, changed: changedEntries(base: base, commit: commit, ctx: ctx))
+    let changed = ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, commit, "--"] + pages)
     let names = pages.joined(separator: " nor ")
-    guard added.isEmpty == false, changed.isEmpty else {
+    guard own != nil, changed.isEmpty else {
       guard reason.isEmpty else {
         throw Failure(
-          "--no-pages-reason is for a branch that adds its changelog entry and changes neither \(names), and this one \(changed.isEmpty ? "adds no entry" : "changes \(changed.joined(separator: " and "))")"
+          "--no-pages-reason is for a branch that has its changelog entry and changes neither \(names), and this one \(changed.isEmpty ? "has no entry" : "changes \(changed.joined(separator: " and "))")"
         )
       }
 
@@ -456,7 +465,7 @@ public enum ChangesCommand {
     }
     guard reason.isEmpty == false else {
       throw Failure(
-        "This branch adds its changelog entry, a change every project sees, and changes neither \(names), which describe the flow. Update what they say of what it changed, or say why neither describes it: task.sh candidate --no-pages-reason <why>"
+        "This branch has its changelog entry, a change every project sees, and changes neither \(names), which describe the flow. Update what they say of what it changed, or say why neither describes it: task.sh stage S4 completed --no-pages-reason <why>"
       )
     }
   }

@@ -182,6 +182,10 @@ extension TaskState {
     if let none = json["hook"]["none"].string {
       add(json["created"], "Started with --no-hook: \(none)")
     }
+    if ticket == "" {
+      let context = json["context"].elements.compactMap(\.string).joined(separator: ", ")
+      add(json["created"], "Started with --no-ticket, as a chore with no ticket's gates: \(context)")
+    }
     for approval in json["sizeApprovals"].elements {
       add(
         approval["at"],

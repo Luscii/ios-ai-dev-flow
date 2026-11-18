@@ -203,12 +203,14 @@ extension TaskState {
   /// Sets a stage's status, one active at a time, through its gate. S4's completion takes the Swift files outside
   /// tests that changed with no test (`untested`), and the session's reason for no test (`noTests`), recorded on S4,
   /// and the paths changed (`changed`), with the session's reason for those a risk's own PR may not touch
-  /// (`sharedPR`). S7 skipped on the developer's decision ends the wait on them, as their answer's lift does.
+  /// (`sharedPR`), and in the framework's checkout its reasons for no changelog entry (`changelog`) and no page
+  /// changed (`pages`), which the candidate's gates read. S7 skipped on the developer's decision ends the wait on
+  /// them, as their answer's lift does.
   /// S4's completion records the worktree's tree (`tree`), which S5's completion and the candidate compare with theirs.
   public mutating func setStage(
     _ id: String, _ status: String, reason: String, designSha: String, detected: [String], head: String,
     material: [String], tree: String = "", untested: [String] = [], noTests: String = "", changed: [String] = [],
-    sharedPR: String = "",
+    sharedPR: String = "", changelog: String = "", pages: String = "",
   ) throws {
     let stamp = JSON.string(now)
     let i = try position(id)
@@ -268,6 +270,8 @@ extension TaskState {
         // Each completion decides its own escapes: an earlier one's reasons don't outlive it
         stage["tests"] = .null
         stage["sharedPR"] = .null
+        stage["changelog"] = changelog.isEmpty ? .null : ["reason": .string(changelog)]
+        stage["pages"] = pages.isEmpty ? .null : ["reason": .string(pages)]
       }
       if id == "S4", status == "completed", untested.isEmpty == false {
         stage["tests"] = ["none": .string(noTests), "sources": .array(untested.map { .string($0) })]
@@ -391,6 +395,13 @@ extension TaskState {
     let unknown = (risks + unchanged).filter { knownRisks.contains($0) == false }
     if unknown.isEmpty == false {
       throw TaskError("No risk \(unknown.joined(separator: ", ")). Use: \(knownRisks.joined(separator: ", "))")
+    }
+    // A kind in both would drop the gates its risk keeps, as its own PR's paths, with no --shared-pr
+    let both = risks.filter(unchanged.contains)
+    if both.isEmpty == false {
+      throw TaskError(
+        "\(both.joined(separator: ", ")) is given as both --risk and --logic-unchanged: a risk whose logic the changes change takes --risk, and one whose paths they touch with its logic kept takes --logic-unchanged"
+      )
     }
     if kind == "routine", risks.isEmpty == false {
       throw TaskError("A task with a risk needs a design: task.sh classify design")

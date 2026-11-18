@@ -5,7 +5,7 @@ import TaskEngine
 
 /// task.sh abandon: a started task the developer drops, whose PR will never merge, or a worktree whose start was
 /// refused, which saved no task. Its worktree and its local branch go, as merged.sh removes a merged PR's, after the
-/// task's after-merge step, and the developer's words stay on the ticket's note, which keeps the ticket ready to start
+/// after-merge step, the config HEAD commits' for a worktree with no task, and the developer's words stay on the ticket's note, which keeps the ticket ready to start
 /// again, or in the main checkout's log of approved steps for a task with no ticket. What the task pushed is never its
 /// to remove: an open PR and a branch on origin refuse it, each with the developer's step
 enum Abandon {
@@ -25,11 +25,30 @@ enum Abandon {
       )
     }
 
+    // No flow.sh, review or check runs in the worktree while its cleanup runs and it goes
+    try FlowCommand.lock(ctx, as: "task.sh abandon")
     let main = try WorktreeCommand.mainCheckout(ctx)
-    // As merged's: Xcode with the worktree's workspace open keeps its DerivedData in use, past the step's cleanup
+    // As merged's: Xcode with the worktree's workspace open keeps its DerivedData in use, past the step's cleanup.
+    // The ticket's note takes the developer's words, replaced whole in its folder, so a note or a folder that can't
+    // be written stops it before the step runs, and so does a worktree with no task whose HEAD commits no config to
+    // read its step from
+    let note = state?.ticket ?? ""
+    let writable = [note, (note as NSString).deletingLastPathComponent].allSatisfy {
+      FileManager.default.isWritableFile(atPath: $0)
+    }
     let problems =
       pushed(state?.json["pr"]["number"].int, branch: branch, ctx)
       + MergedCommand.xcodeProblems(ctx, rerun: "task.sh abandon")
+      + (note.isEmpty || writable
+        ? []
+        : [
+          "The ticket's note can't be written: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note> --reason <why>"
+        ])
+      + (state != nil || task.committedConfig() != nil
+        ? []
+        : [
+          "HEAD commits no \(Project.configFile) that parses, so the after-merge step a worktree with no task runs from it can't run: ask the developer"
+        ])
     guard problems.isEmpty else {
       throw Failure("Nothing was removed:\n" + problems.lazy.map { "- \($0)" }.joined(separator: "\n"))
     }
@@ -43,9 +62,14 @@ enum Abandon {
         "Nothing was removed: origin couldn't be fetched, so the commits that go with the worktree can't be counted against it. Run task.sh abandon again once origin answers"
       )
     }
-    // Before anything goes, once: a step that fails stops here, and a rerun at the same stage runs it again only then
-    if let state {
-      try task.afterMergeStep(at: state.currentStage)
+    // Before anything goes, once: a step that fails stops here, keeping what it did, and a rerun at the same stage
+    // runs it again only then. A worktree with no saved task runs the step of the config HEAD commits
+    do {
+      try task.afterMergeStep(at: state?.currentStage)
+    } catch let failure as Failure {
+      throw Failure(
+        "\(failure.message). Nothing was removed, and what the step did stays: task.sh abandon runs it again"
+      )
     }
     // Said before they go, since nothing brings them back
     let commits = ctx.gitOutput(["rev-list", "--count", "HEAD", "--not", "--remotes=origin"]).text
