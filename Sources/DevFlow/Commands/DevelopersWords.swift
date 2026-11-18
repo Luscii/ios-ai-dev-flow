@@ -49,23 +49,32 @@ enum DevelopersWords {
   }
 
   /// The checked call a simple command runs, or nil: approved.sh in the one shape it runs, and task.sh's abandon,
-  /// answer, decide, approve, back --by developer, stage <id> skipped and stage S12 completed, each by any path or as dev's command, past the wrappers the
-  /// guard reads. A word a variable or a substitution holds, where the hook reads whether the call is checked, reads
-  /// as checked, and anywhere in a checked call leaves its words unread. xargs leaves every call it runs unread, a
-  /// help call included, as the developer decided on 2026-11-16: it gives a call words the hook can't read
+  /// answer, decide, approve, back --by developer, stage <id> skipped and stage S12 completed, each by any path or as
+  /// dev's command, as the first word from the program it runs on that names one, so no wrapper hides it, though a
+  /// reader's words and a builtin's, such as echo's, are only names. A word a variable or a substitution holds, where
+  /// the hook reads whether the call is checked, reads as checked, and anywhere in a checked call leaves its words
+  /// unread. xargs leaves every call it runs unread, a help call included, as the developer decided on 2026-11-16: it
+  /// gives a call words the hook can't read
   static func call(_ words: [String]) -> Call? {
     let runs = PreToolUseCommand.executed(words)
-    guard runs < words.count else {
+    let program = runs < words.count ? (words[runs] as NSString).lastPathComponent : ""
+    guard PreToolUseCommand.readers.contains(program) == false, PreToolUseCommand.builtins.contains(program) == false,
+      let script = words.indices.dropFirst(runs).first(where: { index in
+        let name = (words[index] as NSString).lastPathComponent
+        // dev as a word of another call's names it only with a command after it
+        return ["approved.sh", "task.sh"].contains(name) || name == "dev" && (index == runs || index + 1 < words.count)
+      })
+    else {
       return nil
     }
 
-    var arguments = Array(words[(runs + 1)...])
-    var name = (words[runs] as NSString).lastPathComponent
+    var arguments = Array(words[(script + 1)...])
+    var name = (words[script] as NSString).lastPathComponent
     let held = { (word: String) in word.contains("$") || word.contains("`") }
     // xargs gives the program it runs words the hook can't read, its command, its reason or a --help among them, so
     // none of the three runs behind it
     if ["approved.sh", "dev", "task.sh"].contains(name),
-      words[..<runs].contains(where: { ($0 as NSString).lastPathComponent == "xargs" })
+      words[..<script].contains(where: { ($0 as NSString).lastPathComponent == "xargs" })
     {
       return Call(name: name, words: nil)
     }

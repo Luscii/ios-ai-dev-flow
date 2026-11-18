@@ -162,6 +162,18 @@ codex "cd $REPO && ./Scripts/flow.sh start --model gpt-6.1-sol" "$TMP/elsewhere"
 check "and one after a cd, from Codex, with its session" 0 true \
   jq -e '. == {call: ["flow", "start", "--model", "gpt-6.1-sol"], session: "s2"}' "$STAMP"
 rm -f "$STAMP"
+# Codex gives its session's folder, not the call's, so a start by a relative path is denied, naming the absolute one
+check "a Codex start by a relative path is denied, naming the absolute path" 2 "its absolute path in Codex" \
+  codex "./Scripts/flow.sh start --model gpt-6.1-sol" "$REPO"
+check "and leaves no stamp" 0 - find "$REPO/.dev" -name hook-stamp.json
+codex "$REPO/Scripts/flow.sh start --model gpt-6.1-sol" "$TMP/elsewhere" > /dev/null
+check "one by its absolute path is stamped in its worktree" 0 true \
+  jq -e '. == {call: ["flow", "start", "--model", "gpt-6.1-sol"], session: "s2"}' "$STAMP"
+rm -f "$STAMP"
+claude "./Scripts/dev flow start --model claude-opus-5-5" > /dev/null
+check "dev flow start is stamped as flow.sh start is" 0 true \
+  jq -e '.call == ["flow", "start", "--model", "claude-opus-5-5"]' "$STAMP"
+rm -f "$STAMP"
 check "a start in a denied command" 2 "Only the developer merges a PR" \
   claude "./Scripts/flow.sh start --model claude-opus-5-5 && gh pr merge 13"
 claude "./Scripts/flow.sh start --model claude-opus-5-5" "$TMP/elsewhere" > /dev/null
@@ -367,6 +379,9 @@ check "and of a change they asked for, in the words they typed, whatever their c
 check "a paraphrase of their answer is denied, naming the words and what to do" 2 \
   "task.sh decide records the developer's words, and \"The developer accepts the risk\" is in none of their messages or answers of this turn. Ask the developer, or quote their words exactly" \
   claude "$decide \"The developer accepts the risk\"" "$REPO" "$SAID"
+check "and so is one behind a wrapper the hook doesn't read past" 2 \
+  "task.sh decide records the developer's words, and \"The developer accepts the risk\" is in none" \
+  claude "stdbuf -oL $decide \"The developer accepts the risk\"" "$REPO" "$SAID"
 check "their words of an earlier message are denied" 2 "approved.sh records the developer's words, and \"Yes, delete the branch\" is in none" \
   claude "./Scripts/approved.sh --reason \"Yes, delete the branch\" -- git push origin --delete feat/old" "$REPO" "$SAID"
 check "the question's own text is denied" 2 "task.sh answer records the developer's words" \
@@ -426,18 +441,22 @@ check "Marking a PR ready is denied, as the flow's and the developer's" 2 "Only 
   claude "gh pr ready 13"
 check "and so is updating its branch, through gh api too" 2 "Through gh api too" \
   codex "gh api -X PUT repos/o/r/pulls/13/update-branch"
-check "closing it with its branch" 2 "A PR's branch is the developer's to remove" codex "gh pr close 13 --delete-branch"
+check "closing it, with its branch" 2 "Closing a PR is the developer's, on GitHub" codex "gh pr close 13 --delete-branch"
+check "or without" 2 "Closing a PR is the developer's, on GitHub" claude "gh pr close 13 -c Superseded"
 check "and requesting changes" 2 "A review of a PR posts its findings as one review with the COMMENT event" \
   claude "gh pr review 13 --request-changes -b 'Fix F1'"
 
-# A project's pr.noTrace: the hook also denies marking a PR ready, commenting, reviewing, and gh api but a plain
-# read, for both families. Without it, a comment and a review pass
+# A project's pr.noTrace: the hook also denies commenting, a close's comment included, reviewing, opening an issue,
+# and a gh api write, for both families. Without it, a comment, a review and an issue pass
 trace="This project's agents leave no trace on GitHub (pr.noTrace)"
 check "Without pr.noTrace, a review that comments passes" 0 - claude "gh pr review 13 --comment -b ok"
 check "and so does a comment" 0 - codex "gh pr comment 13 --body ok"
+check "and an issue opened" 0 - claude "gh issue create --title x --body ok"
 jq '.pr.noTrace = true' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
-check "With pr.noTrace, Claude's gh pr ready is denied" 2 "$trace" claude "gh pr ready 13"
-check "and Codex's" 2 "$trace" codex "gh pr ready 13"
+check "With pr.noTrace, Claude's issue opened is denied" 2 "$trace" claude "gh issue create --title x --body ok"
+check "and Codex's" 2 "$trace" codex "gh issue create -t x -b ok"
+check "So is a close's comment" 2 "$trace" codex "gh issue close 13 --comment Done"
+check "while a close without one passes" 0 - claude "gh issue close 13 -r completed"
 check "A comment on a PR is denied" 2 "$trace" codex "gh pr comment 13 --body ok"
 check "as an issue's too, which a PR takes" 2 "$trace" claude "gh issue comment 13 --body ok"
 check "A review is denied, whatever its kind" 2 "$trace" claude "gh pr review 13 --comment -b ok"
@@ -461,7 +480,8 @@ from_worktree() {
     '{session_id: "s1", cwd: $cwd, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}}' \
     | (cd "$TMP/worktree" && ./Scripts/dev pre-tool-use)
 }
-check "A worktree with no config of its own follows the main checkout's pr.noTrace" 2 "$trace" from_worktree "gh pr ready 13"
+check "A worktree with no config of its own follows the main checkout's pr.noTrace" 2 "$trace" \
+  from_worktree "gh issue comment 13 -b ok"
 cp "$SCRIPTS/tests/config.json" "$TMP/worktree/.dev/config.json"
 check "and so does one whose config leaves it out" 2 "$trace" from_worktree "gh pr comment 13 -b ok"
 jq '.pr.noTrace = false' "$SCRIPTS/tests/config.json" > "$TMP/worktree/.dev/config.json"

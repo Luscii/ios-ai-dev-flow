@@ -296,6 +296,14 @@ struct DevelopersWordsTests {
     ),
     ("./Scripts/task.sh stage S12 completed --release 2.4.0 --reason \"It's out\"", "task.sh stage", ["It's out"]),
     ("env DEBUG=1 bash ./Scripts/task.sh answer 1 --reason \"Use B\"", "task.sh answer", ["Use B"]),
+    // A wrapper the hook doesn't read past hides none: the call is its first word that names one
+    (
+      "arch -arm64 ./Scripts/task.sh decide F1 accept --reason \"Accept the risk\"", "task.sh decide",
+      ["Accept the risk"],
+    ),
+    ("stdbuf -oL ./Scripts/approved.sh --reason Yes -- gh release delete v1", "approved.sh", ["Yes"]),
+    ("/usr/bin/time ./Scripts/dev task abandon --reason \"Drop it\"", "task.sh abandon", ["Drop it"]),
+    ("script -q /dev/null ./Scripts/task.sh answer 1 --reason \"Use B\"", "task.sh answer", ["Use B"]),
     // Each --reason is checked, and a call without one is the command's to refuse
     ("./Scripts/task.sh decide F1 accept --reason A --reason B", "task.sh decide", ["A", "B"]),
     ("./Scripts/task.sh decide F1 accept", "task.sh decide", []),
@@ -392,9 +400,13 @@ struct DevelopersWordsTests {
     // Before --, --help asks for the usage, whatever follows
     "./Scripts/task.sh decide --help -- F1 accept --reason x",
     "./Scripts/task.sh wait start --reason \"Which size?\"",
-    // A checked command only mentioned, and another script
+    // A checked command only mentioned, to a builtin or a reader or in another call's words, and another script
     "echo ./Scripts/task.sh decide F1 accept --reason x",
     "grep -n decide Scripts/task.sh",
+    "grep -rn task.sh \"$ROOT\"",
+    "./Scripts/task.sh note ./Scripts/task.sh decide F1 accept --reason x",
+    "git checkout dev",
+    "npm run dev -- --port \"$PORT\"",
     "./Scripts/tests/test-task.sh decide F1 accept --reason x",
     // A call approved.sh refuses, which records nothing
     "./Scripts/approved.sh -- git push origin --delete feat/old",
