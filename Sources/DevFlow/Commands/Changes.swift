@@ -410,8 +410,10 @@ public enum ChangesCommand {
   /// another PR it edits, as a PR that replaces what that one says does. An edit of the file an earlier PR of this
   /// branch's name left isn't one, since this PR's entry would go into that one's
   static func entry(of branch: String, changed: [(status: String, path: String)]) -> String? {
-    changed.first { ($0.status == "A" && $0.path == file(of: branch)) || ($0.status == "M" && $0.path != file(of: branch)) }?
-      .path
+    changed.first {
+      ($0.status == "A" && $0.path == file(of: branch)) || ($0.status == "M" && $0.path != file(of: branch))
+    }?
+    .path
   }
 
   /// Each entry file the branch changes from base to commit, after its status, a rename as its old path's deletion

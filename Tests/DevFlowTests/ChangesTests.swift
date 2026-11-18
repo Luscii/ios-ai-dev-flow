@@ -94,7 +94,8 @@ struct ChangesTests {
   @Test func `a major entry's migration that says none as the release reads it is refused, and more than none passes`()
     throws
   {
-    let refusal = "a.md is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none"
+    let refusal =
+      "a.md is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none"
     for bullet in ["- Migration: None.", "- Migration:\n  none."] {
       let change = try ChangesCommand.Change.read("Kind: major\n\n- Drops a key\n\(bullet)\n", named: "a.md")
       do {

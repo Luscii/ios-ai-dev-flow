@@ -265,19 +265,6 @@ public struct Task {
     }
   }
 
-  /// The changelog's and the pages' gates on S4's tree, read as the commit it would be, so a release that changes.sh
-  /// gathered before its commit is told as one. The commit is a snapshot no ref names, with HEAD as its parent
-  func requireChanges(tree: String, changelog: String, pages: String) throws {
-    let identity = ["-c", "user.name=dev-flow", "-c", "user.email=dev-flow@localhost"]
-    let commit = ctx.isDirty ? ctx.git(identity + ["commit-tree", tree, "-p", "HEAD", "-m", "S4's snapshot"]) : "HEAD"
-    guard let commit, let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
-      throw Failure("S4's snapshot can't be read against origin/main, so its changelog gates can't run: see git status")
-    }
-
-    try ChangesCommand.requireEntry(branch: branch ?? "", base: base, commit: commit, reason: changelog, ctx: ctx)
-    try ChangesCommand.requirePages(branch: branch ?? "", base: base, commit: commit, reason: pages, ctx: ctx)
-  }
-
   /// Runs the checks named, or every configured one, on the commit the worktree holds, recording each result
   /// with that commit and its log, for S5. Fails on the first check that doesn't pass, and in a project before
   /// any runs on a commit install would change.
@@ -346,52 +333,6 @@ public struct Task {
     try step(name, at: stage, state: load())
   }
 
-  /// step(_:at:), or for a worktree with no saved task, as a refused start leaves, the step of the config HEAD
-  /// commits, whatever the working copy holds, or of the working copy's where HEAD commits none, recorded nowhere
-  func step(_ name: String, at stage: String, state: TaskState?) throws {
-    let entry = try Steps.entry(name, in: state?.config ?? committedConfig() ?? loadConfig())
-    if case .malformed = entry {
-      throw Failure(Steps.fix(name, entry))
-    }
-    guard case .command(let command) = entry else {
-      let reason =
-        if case .skipped(let reason) = entry {
-          reason
-        } else {
-          "this task's config, from before every step had to be given, has none"
-        }
-      try state.map { _ in
-        try update {
-          $0.recordStep(
-            name: name, stage: stage, source: "skip", command: nil, reason: reason, status: "skipped", exit: nil,
-            log: nil, started: nil,
-          )
-        }
-      }
-      Log.info("\(name) skipped: \(reason)")
-      return
-    }
-
-    let log = "\(directory)/steps/\((state?.json["steps"].elements.count ?? 0) + 1)-\(name).log"
-    Log.step("\(name) at \(stage): \(command). The log is in \(ctx.relative(log)).")
-    let started = Shell.now()
-    let code = Steps.run(command, environment: ctx.environment, log: log, ctx: ctx)
-    try state.map { _ in
-      try update {
-        $0.recordStep(
-          name: name, stage: stage, source: "config", command: command, reason: nil,
-          status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
-        )
-      }
-    }
-    guard code == 0 else {
-      Log.write(Steps.tail(log))
-      throw Failure("\(name) at \(stage) exited with \(code). Its log: \(ctx.relative(log))")
-    }
-
-    Log.success("\(name) passed")
-  }
-
   /// Runs the project's idle step, when it has one, as the task stops using what it holds: its candidate recorded,
   /// or a stop of flow.sh for the developer. Not a wait recorded in the chat, wait start, while a check the session
   /// or a subagent runs may still be using what the step frees, such as simulators, which it can't tell from idle
@@ -444,6 +385,65 @@ public struct Task {
   /// a copy of the state it loaded earlier writes over it: the notes, the hook's denials and the review's outcome
   var runLogPath: String {
     "\(directory)/run.jsonl"
+  }
+
+  /// The changelog's and the pages' gates on S4's tree, read as the commit it would be, so a release that changes.sh
+  /// gathered before its commit is told as one. The commit is a snapshot no ref names, with HEAD as its parent
+  func requireChanges(tree: String, changelog: String, pages: String) throws {
+    let identity = ["-c", "user.name=dev-flow", "-c", "user.email=dev-flow@localhost"]
+    let commit = ctx.isDirty ? ctx.git(identity + ["commit-tree", tree, "-p", "HEAD", "-m", "S4's snapshot"]) : "HEAD"
+    guard let commit, let base = ctx.git(["merge-base", "origin/main", "HEAD"]) else {
+      throw Failure("S4's snapshot can't be read against origin/main, so its changelog gates can't run: see git status")
+    }
+
+    try ChangesCommand.requireEntry(branch: branch ?? "", base: base, commit: commit, reason: changelog, ctx: ctx)
+    try ChangesCommand.requirePages(branch: branch ?? "", base: base, commit: commit, reason: pages, ctx: ctx)
+  }
+
+  /// step(_:at:), or for a worktree with no saved task, as a refused start leaves, the step of the config HEAD
+  /// commits, whatever the working copy holds, or of the working copy's where HEAD commits none, recorded nowhere
+  func step(_ name: String, at stage: String, state: TaskState?) throws {
+    let entry = try Steps.entry(name, in: state?.config ?? committedConfig() ?? loadConfig())
+    if case .malformed = entry {
+      throw Failure(Steps.fix(name, entry))
+    }
+    guard case .command(let command) = entry else {
+      let reason =
+        if case .skipped(let reason) = entry {
+          reason
+        } else {
+          "this task's config, from before every step had to be given, has none"
+        }
+      try state.map { _ in
+        try update {
+          $0.recordStep(
+            name: name, stage: stage, source: "skip", command: nil, reason: reason, status: "skipped", exit: nil,
+            log: nil, started: nil,
+          )
+        }
+      }
+      Log.info("\(name) skipped: \(reason)")
+      return
+    }
+
+    let log = "\(directory)/steps/\((state?.json["steps"].elements.count ?? 0) + 1)-\(name).log"
+    Log.step("\(name) at \(stage): \(command). The log is in \(ctx.relative(log)).")
+    let started = Shell.now()
+    let code = Steps.run(command, environment: ctx.environment, log: log, ctx: ctx)
+    try state.map { _ in
+      try update {
+        $0.recordStep(
+          name: name, stage: stage, source: "config", command: command, reason: nil,
+          status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
+        )
+      }
+    }
+    guard code == 0 else {
+      Log.write(Steps.tail(log))
+      throw Failure("\(name) at \(stage) exited with \(code). Its log: \(ctx.relative(log))")
+    }
+
+    Log.success("\(name) passed")
   }
 
   /// Marks the task's PR a draft before a return invalidates what it shows, so GitHub refuses its merge until
@@ -756,6 +756,7 @@ public struct Task {
     guard let stage else {
       return try step("after-merge", at: "the abandon", state: nil)
     }
+
     if try load().json["steps"].elements.contains(where: {
       $0["name"] == "after-merge" && $0["stage"] == .string(stage) && $0["status"] != "failed"
     }) {
@@ -946,7 +947,9 @@ public enum TaskCommand {
     for (flag, given) in [("--no-changelog-reason", noChangelogReason), ("--no-pages-reason", noPagesReason)]
     where given.isEmpty == false {
       guard command == "stage", positional.starts(with: ["S4", "completed"]) else {
-        throw Failure("\(flag) completes S4, which records it for the candidate: task.sh stage S4 completed \(flag) <why>")
+        throw Failure(
+          "\(flag) completes S4, which records it for the candidate: task.sh stage S4 completed \(flag) <why>"
+        )
       }
       guard ctx.isFramework else {
         throw Failure("\(flag) is for a branch of dev-flow-work's own checkout, which keeps changelog files and pages")
@@ -1237,7 +1240,9 @@ public enum TaskCommand {
       let noPagesReason = s4["pages"]["reason"].string ?? ""
       if ctx.isFramework {
         let branch = task.branch ?? ""
-        try ChangesCommand.requireEntry(branch: branch, base: base, commit: "HEAD", reason: noChangelogReason, ctx: ctx)
+        try ChangesCommand.requireEntry(
+          branch: branch, base: base, commit: "HEAD", reason: noChangelogReason, ctx: ctx,
+        )
         try ChangesCommand.requirePages(branch: branch, base: base, commit: "HEAD", reason: noPagesReason, ctx: ctx)
       }
 

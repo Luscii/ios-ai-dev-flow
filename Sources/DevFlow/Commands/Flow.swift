@@ -198,6 +198,7 @@ public enum FlowCommand {
         task.idle()
         throw Failure(open, code: 2)
       }
+
       try task.update { try $0.wait("end", reason: "") }
     }
 

@@ -57,7 +57,9 @@ enum Abandon {
     do {
       try task.afterMergeStep(at: state?.currentStage)
     } catch let failure as Failure {
-      throw Failure("\(failure.message). Nothing was removed, and what the step did stays: task.sh abandon runs it again")
+      throw Failure(
+        "\(failure.message). Nothing was removed, and what the step did stays: task.sh abandon runs it again"
+      )
     }
     // Said before they go, since nothing brings them back
     let commits = ctx.gitOutput(["rev-list", "--count", "HEAD", "--not", "--remotes=origin"]).text

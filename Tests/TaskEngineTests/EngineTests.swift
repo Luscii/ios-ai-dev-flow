@@ -698,14 +698,18 @@ struct TreeTests {
   {
     var state = try started()
     try state.classify(as: "routine", risks: [], reason: "Routine", detected: [])
-    try state.setStage("S4", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [])
+    try state.setStage(
+      "S4", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
     try state.setStage(
       "S4", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
       tree: "tree", changelog: "Only a suite changed", pages: "Nothing they describe",
     )
     #expect(try state.stage("S4")["changelog"] == ["reason": "Only a suite changed"])
     #expect(try state.stage("S4")["pages"] == ["reason": "Nothing they describe"])
-    try state.setStage("S5", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [])
+    try state.setStage(
+      "S5", "active", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [],
+    )
     try state.back(to: "S4", reason: "A fix", fixes: [], by: "")
     try state.setStage(
       "S4", "completed", reason: "", designSha: "missing", detected: [], head: "abc1234def", material: [], tree: "tree",
