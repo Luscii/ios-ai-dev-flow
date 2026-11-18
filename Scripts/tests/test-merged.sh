@@ -408,18 +408,28 @@ git -C "$MAIN" checkout --quiet -B main origin/main
 merge
 cp "$TMP/fake/pr-151.json" "$TMP/merged-answer.json"
 
+pr_head="$(git -C "$WT" rev-parse HEAD)"
 echo "// One more" >> "$WT/Summit/race-splits-$CHANGES.swift"
 git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -am "After the PR"
+# With a change no commit holds beside it, in a file the commit didn't touch, which neither command may lose
+unsaved="SummitTests/race-splits-${CHANGES}Tests.swift"
+echo "// Unsaved" >> "$WT/$unsaved"
 output="$(merged)"
 status=$?
-expect "A commit after the PR's head is in no PR, so the branch is kept" \
-  '[ "$status" -eq 1 ] && says "doesn'"'"'t hold: they'"'"'re in no PR" && says "Ask the developer what becomes of them" && unchanged'
+expect "A commit after the PR's head is in no PR, so the branch is kept, naming the commands that keep it and drop it" \
+  '[ "$status" -eq 1 ] && says "doesn'"'"'t hold: they'"'"'re in no PR" \
+    && says "Ask the developer whether to keep them on a branch of their own, git -C $WT branch <type>/<kebab-slug> && git -C $WT reset --keep $pr_head, or to drop them, git -C $WT reset --keep $pr_head, and run merged.sh again. Either keeps the changes no commit holds" \
+    && unchanged'
+drop="$(sed -n 's/.*or to drop them, \(.*\), and run merged.sh again.*/\1/p' <<< "$output")"
 git -C "$TMP/origin.git" update-ref -d refs/pull/151/head
 output="$(merged)"
 status=$?
 expect "A head that can't be fetched to compare is refused" \
   '[ "$status" -eq 1 ] && says "couldn'"'"'t be fetched to compare them (pull/151/head)" && unchanged'
-git -C "$WT" checkout --quiet -B feat/race-splits HEAD~1
+eval "$drop"
+expect "The drop command, run as printed, takes the branch back to the PR's head and keeps the change no commit holds" \
+  '[ "$(git -C "$WT" rev-parse HEAD)" = "$pr_head" ] && grep -qxF "// Unsaved" "$WT/$unsaved"'
+git -C "$WT" checkout --quiet -- "$unsaved"
 git -C "$MAIN" push --quiet origin "$(git -C "$WT" rev-parse HEAD):refs/pull/151/head"
 
 echo "// A draft" > "$WT/Summit/Draft.swift"
@@ -992,17 +1002,39 @@ expect "The run after it writes the run's review under the line again, with one 
     && [ "$(head -n 1 <<< "$under")" = "    - The run'"'"'s review: nothing to log, having looked at the release'"'"'s record." ] \
     && ! grep -qE "not reviewed|^        - " <<< "$under"'
 
-# With no Release: line of its version, it says so, and the merge is recorded all the same
+# With no Release: line of its version, it's refused among the first checks, before its tag, and recorded once the line
+# is there
 clean
-snapshot
 ready race-release-none "" 169
 release 1.11.0
 merge
+snapshot
 output="$(merged)"
 status=$?
-expect "A release's PR with no Release: line of its version says so, leaves the backlog, and is recorded" \
-  '[ "$status" -eq 0 ] && says "as 1.11.0 and pushed it" && says "is Release: 1.11.0, so the release isn'"'"'t written on the backlog" \
-    && untouched && gone'
+expect "A release's PR with no Release: line of its version is refused before anything changes, naming the line" \
+  '[ "$status" -eq 1 ] && says "No task line in $BACKLOG is Release: 1.11.0, the version the merge releases" \
+    && [ -z "$(git -C "$TMP/origin.git" tag -l 1.11.0)" ] && unchanged'
+echo "- [ ] Release: 1.11.0, the export 🔼 🆔 r-1110" >> "$BACKLOG"
+output="$(merged)"
+status=$?
+expect "and recorded once the line is there" \
+  '[ "$status" -eq 0 ] && says "as 1.11.0 and pushed it" && says "Ticked the backlog'"'"'s Release: 1.11.0 line" && gone'
+
+# A clone that names no vault has no backlog to check: the release is recorded, its run's review in the main checkout's
+# approved log, which keeps a task's without a ticket
+clean
+ready race-release-unnamed "" 170
+release 1.11.1
+merge
+mv "$MAIN/.dev/.env" "$TMP/env.saved"
+output="$(merged)"
+status=$?
+mv "$TMP/env.saved" "$MAIN/.dev/.env"
+entry="$(tail -n 1 "$MAIN/.dev/approved.log")"
+expect "A release in a clone that names no vault is recorded, with its run's review in the approved log" \
+  '[ "$status" -eq 0 ] && says "as 1.11.1 and pushed it" && gone \
+    && [ "$(jq -r "[.event, .branch, (.pr | tostring)] | join(\" / \")" <<< "$entry")" = "merged / feat/race-release-unnamed / 170" ] \
+    && jq -r .review <<< "$entry" | head -n 1 | grep -q "^The run.s review: not reviewed\. Its notes and anomalies:$"'
 
 # GitHub's "Update with rebase" replayed the PR's commits onto a newer main: its head holds the branch's commits as
 # copies of the same patches, so the merge is recorded
@@ -1302,18 +1334,22 @@ abandon() {
   (cd "$WT" && ./Scripts/task.sh abandon --reason "$1" 2>&1)
 }
 
-# A task the developer drops, whose PR will never merge: task.sh abandon removes its worktree and local branch on
-# their words, once what it pushed is gone. A PR that's open and the branch on origin each refuse it, nothing removed
+# A task the developer drops, whose PR will never merge: task.sh abandon runs its after-merge step, then removes its
+# worktree and local branch on their words, once what it pushed is gone. A PR that's open, the branch on origin and
+# Xcode with the worktree's workspace open each refuse it, with nothing run or removed
 clean
 ready race-dropped race-splits-01-screen 181
 NOTE="$TMP/vault/summit/issues/race-splits-01-screen.md"
+xcode "$WT/Summit.xcworkspace"
 output="$(abandon "Drop it")"
 status=$?
-expect "An abandon is refused while the PR is open and the branch is on origin, naming each as the developer's" \
+rm "$WT/.mcp.json" "$TMP/fake/status.json"
+expect "An abandon is refused while the PR is open, the branch is on origin and Xcode has the workspace open, naming each" \
   '[ "$status" -eq 1 ] && says "Nothing was removed:" && says "PR #181 is open: closing it is the developer'"'"'s" \
     && says "The branch feat/race-dropped is on origin: its removal is the developer'"'"'s" \
     && says "./Scripts/approved.sh --reason \"<their words>\" -- git push origin --delete feat/race-dropped" \
-    && [ -d "$WT" ] && ! grep -q "Task abandoned" "$NOTE"'
+    && says "Xcode has $WT/Summit.xcworkspace open, the worktree'"'"'s workspace, and keeps its DerivedData in use: close it with XcodeCloseWorkspace, then run task.sh abandon again" \
+    && [ -d "$WT" ] && ! grep -q "Task abandoned" "$NOTE" && [ ! -e "$TMP/after/calls.log" ]'
 answer CLOSED "" "$(git -C "$WT" rev-parse HEAD)"
 output="$(abandon "Drop it")"
 status=$?
@@ -1334,10 +1370,19 @@ git -C "$TMP/origin.git" update-ref -d refs/heads/feat/race-dropped
   exit 1
 }
 echo "// Not committed" > "$WT/Summit/Draft.swift"
+# An after-merge step that fails stops it, before anything is recorded or removed
+touch "$TMP/fake/fail-after-merge"
 output="$(abandon "Drop it, we start over")"
 status=$?
-expect "Once both are gone, it says what goes, removes the worktree and the branch, and leaves the words on the ticket, still ready" \
-  '[ "$status" -eq 0 ] && says "With the worktree go 1 commit(s) that aren'"'"'t on origin, and the changes no commit holds: ?? Summit/Draft.swift" \
+rm "$TMP/fake/fail-after-merge"
+expect "An after-merge step that fails stops the abandon, with nothing recorded or removed" \
+  '[ "$status" -eq 1 ] && says "after-merge at S9 exited with 1" && [ -d "$WT" ] && ! grep -q "Task abandoned" "$NOTE" \
+    && [ "$(wc -l < "$TMP/after/calls.log")" -eq 1 ]'
+output="$(abandon "Drop it, we start over")"
+status=$?
+expect "Once both are gone, it runs the step again, says what goes, removes the worktree and the branch, and leaves the words on the ticket, still ready" \
+  '[ "$status" -eq 0 ] && grep -qxF "after-merge in $WT" "$TMP/after/calls.log" && [ "$(wc -l < "$TMP/after/calls.log")" -eq 2 ] \
+    && says "With the worktree go 1 commit(s) that aren'"'"'t on origin, and the changes no commit holds: ?? Summit/Draft.swift" \
     && says "The task is abandoned, and its worktree and branch are removed" && gone \
     && grep -qxF "> Drop it, we start over" "$NOTE" && grep -q "^### .* — Task abandoned on feat/race-dropped$" "$NOTE" \
     && grep -qxF "status: ready-for-agent" "$NOTE" && grep -qF -- "- [ ] Feature: Race splits [[race-splits-01-screen]]" "$BACKLOG"'
@@ -1362,32 +1407,67 @@ status=$?
 expect "A merged PR's task isn't abandoned, naming merged.sh" '[ "$status" -eq 1 ] && [ -d "$WT" ] \
   && says "PR #182 is merged, so its task isn'"'"'t abandoned: ./Scripts/merged.sh records it"'
 
-# A task with no ticket leaves the words in the main checkout's log of approved steps
+# A task with no ticket leaves the words in the main checkout's log of approved steps. A removal git refuses, as of a
+# locked worktree, stops the abandon after its step, which a rerun at the same stage doesn't run again, while a merge
+# after it, the developer having changed their mind, runs it at S10
 clean
 ready race-chore "" 183
 answer CLOSED "" "$(git -C "$WT" rev-parse HEAD)"
 git -C "$MAIN" push --quiet origin --delete feat/race-chore
+git -C "$MAIN" worktree lock "$WT"
 output="$(abandon "Drop the chore")"
 status=$?
-expect "A task with no ticket is abandoned with the developer's words in the main checkout's approved log" \
-  '[ "$status" -eq 0 ] && gone \
-    && [ "$(tail -n 1 "$MAIN/.dev/approved.log" | jq -r "[.event, .branch, .reason] | join(\" / \")")" = "abandon / feat/race-chore / Drop the chore" ]'
+expect "A task with no ticket leaves the developer's words in the main checkout's approved log, and a removal git refuses keeps the worktree" \
+  '[ "$status" -eq 1 ] && says "Couldn'"'"'t remove the worktree" && [ -d "$WT" ] && [ "$(wc -l < "$TMP/after/calls.log")" -eq 1 ] \
+    && [ "$(tail -n 1 "$MAIN/.dev/approved.log" | jq -r "[.event, .branch, .stage, .reason] | join(\" / \")")" = "abandon / feat/race-chore / S9 / Drop the chore" ]'
+output="$(abandon "Drop the chore")"
+status=$?
+expect "A rerun at the same stage doesn't run the step again" \
+  '[ "$status" -eq 1 ] && says "Couldn'"'"'t remove the worktree" && [ "$(wc -l < "$TMP/after/calls.log")" -eq 1 ]'
+git -C "$MAIN" worktree unlock "$WT"
+merge squash
+output="$(merged)"
+status=$?
+entry="$(tail -n 1 "$MAIN/.dev/approved.log")"
+expect "A merge after it runs the step at S10, and keeps the run's review of a task with no ticket in the approved log" \
+  '[ "$status" -eq 0 ] && gone && [ "$(wc -l < "$TMP/after/calls.log")" -eq 2 ] \
+    && [ "$(jq -r "[.event, .branch, (.pr | tostring)] | join(\" / \")" <<< "$entry")" = "merged / feat/race-chore / 183" ] \
+    && jq -r .review <<< "$entry" | head -n 1 | grep -q "^The run.s review: not reviewed\."'
 
-# Nothing to abandon without a reason, in a worktree with no started task, or in the main checkout
+# Nothing to abandon without a reason, or in the main checkout
 clean
 ready race-kept race-splits-01-screen 184
 output="$(cd "$WT" && ./Scripts/task.sh abandon 2>&1)"
 status=$?
 expect "An abandon with no reason is refused, asking for the developer's words" '[ "$status" -eq 1 ] && [ -d "$WT" ] \
   && says "Record what the developer said: task.sh abandon --reason <the developer'"'"'s words>"'
-git -C "$MAIN" worktree add --quiet -b feat/race-unstarted "$MAIN/.worktrees/race-unstarted" origin/main
-output="$(cd "$MAIN/.worktrees/race-unstarted" && ./Scripts/task.sh abandon --reason "Drop it" 2>&1)"
-status=$?
-expect "A worktree with no started task has none to abandon, and stays" '[ "$status" -eq 1 ] \
-  && [ -d "$MAIN/.worktrees/race-unstarted" ] && says "No task is saved for feat-race-unstarted"'
 output="$(cd "$MAIN" && ./Scripts/task.sh abandon --reason "Drop it" 2>&1)"
 status=$?
-expect "The main checkout has no task to abandon" '[ "$status" -eq 1 ] && says "No task is saved for main"'
+expect "The main checkout has no worktree to abandon" '[ "$status" -eq 1 ] && says "This is the main checkout, so there'"'"'s no worktree to remove"'
+
+# A worktree whose start was refused, here as no agents' hook saw it, saved no task, and leaves its records in
+# .dev/tasks/, which the hook keeps an agent from removing: it's abandoned after the same refusals, with no step to
+# run, and the words in the main checkout's approved log
+SLUG=race-unstarted
+WT="$MAIN/.worktrees/$SLUG"
+git -C "$MAIN" worktree add --quiet -b "feat/$SLUG" "$WT" origin/main
+mkdir -p "$WT/.dev" && cp "$TMP/config.json" "$WT/.dev/config.json"
+(cd "$WT" && ./Scripts/flow.sh start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/chore.md" > /dev/null 2>&1)
+[ ! -e "$(state_file)" ] && [ -n "$(ls -A "$WT/.dev/tasks")" ] || {
+  echo "Setup failed: the refused start saved a task, or left no records"
+  exit 1
+}
+git -C "$MAIN" push --quiet origin "feat/$SLUG"
+output="$(abandon "Drop it, it never started")"
+status=$?
+expect "A worktree with no saved task is refused while its branch is on origin" '[ "$status" -eq 1 ] && [ -d "$WT" ] \
+  && says "The branch feat/race-unstarted is on origin: its removal is the developer'"'"'s"'
+git -C "$MAIN" push --quiet origin --delete "feat/$SLUG"
+output="$(abandon "Drop it, it never started")"
+status=$?
+expect "and abandoned once it's gone, with no step run and the words in the main checkout's approved log" \
+  '[ "$status" -eq 0 ] && gone && [ ! -e "$TMP/after/calls.log" ] \
+    && [ "$(tail -n 1 "$MAIN/.dev/approved.log" | jq -r "[.event, .branch, (.stage | tostring), .reason] | join(\" / \")")" = "abandon / feat/race-unstarted / null / Drop it, it never started" ]'
 
 echo
 if [ "$failures" -eq 0 ]; then

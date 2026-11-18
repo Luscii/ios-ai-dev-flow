@@ -682,11 +682,19 @@ public struct Task {
     if ctx.isFramework {
       try Framework.tagMerge(self, merge: merge, before: before, ctx)
     }
-    // Once: a rerun of merged.sh runs it again only when it failed
-    if try load().json["steps"].elements.contains(where: { $0["name"] == "after-merge" && $0["status"] != "failed" }) {
+    try afterMergeStep(at: "S10")
+  }
+
+  /// The project's after-merge step, the cleanup before the worktree goes, by a merge at S10 or an abandon at the
+  /// task's stage: once at that stage, so a rerun runs it again only when it failed, and a merge after an abandon that
+  /// stopped short of the removal still cleans up what the task built since
+  func afterMergeStep(at stage: String) throws {
+    if try load().json["steps"].elements.contains(where: {
+      $0["name"] == "after-merge" && $0["stage"] == .string(stage) && $0["status"] != "failed"
+    }) {
       return
     }
-    try step("after-merge", at: "S10")
+    try step("after-merge", at: stage)
   }
 
   /// The changes since origin/main as a pattern of the configuration reads them: the paths changed, untracked ones
@@ -871,9 +879,10 @@ public enum TaskCommand {
       )
     }
     let task = try Task.current(release: release, ctx)
-    // A command holds the task's lock from its load to its save. The checks, the candidate and a release's S11 take
-    // it for each of their writes, since a step of theirs runs for minutes
-    let long = command == "check" || command == "candidate" || command == "stage" && positional.first == "S11"
+    // A command holds the task's lock from its load to its save. The checks, the candidate, a release's S11 and an
+    // abandon take it for each of their writes, since a step of theirs runs for minutes
+    let long =
+      ["check", "candidate", "abandon"].contains(command) || command == "stage" && positional.first == "S11"
     if long == false {
       try task.lock()
     }
@@ -1359,7 +1368,7 @@ public enum TaskCommand {
       decide extend --reason <the developer's words>  Record the developer's word on a fix beyond the ticket that no finding names
       decide round --reason <the developer's words>  Record the developer granting a round of fixes past the two allowed
       answer <review id> --reason <the developer's words>  Record the developer's answer to a review's questions
-      abandon --reason <the developer's words>  Drop the task on the developer's word: its worktree and local branch go, and their words stay on its ticket
+      abandon --reason <the developer's words>  Drop the task on the developer's word: its after-merge step runs, its worktree and local branch go, and their words stay on its ticket
       wait start --reason <what's asked>        Record asking the developer in the chat
       wait end                                  Record that they answered
       switch --model <id> [--effort <level>] --reason <why>  Record at once a change of the session's model or effort: the developer's, or after a usage limit

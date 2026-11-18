@@ -3,10 +3,11 @@ import TaskEngine
 
 // MARK: - Abandon
 
-/// task.sh abandon: a started task the developer drops, whose PR will never merge. Its worktree and its local branch
-/// go, as merged.sh removes a merged PR's, and the developer's words stay on the ticket's note, which keeps the
-/// ticket ready to start again, or in the main checkout's log of approved steps for a task with no ticket. What the
-/// task pushed is never its to remove: an open PR and a branch on origin refuse it, each with the developer's step
+/// task.sh abandon: a started task the developer drops, whose PR will never merge, or a worktree whose start was
+/// refused, which saved no task. Its worktree and its local branch go, as merged.sh removes a merged PR's, after the
+/// task's after-merge step, and the developer's words stay on the ticket's note, which keeps the ticket ready to start
+/// again, or in the main checkout's log of approved steps for a task with no ticket. What the task pushed is never its
+/// to remove: an open PR and a branch on origin refuse it, each with the developer's step
 enum Abandon {
   // MARK: Internal
 
@@ -15,7 +16,9 @@ enum Abandon {
       throw Failure("Record what the developer said: task.sh abandon --reason <the developer's words>")
     }
 
-    let state = try task.load()
+    // A refused start saves no task, and leaves the hook's stamp and the locks in .dev/tasks/, which the worktree's
+    // removal takes with it
+    let state = task.exists ? try task.load() : nil
     guard ctx.isLinkedWorktree, let branch = task.branch else {
       throw Failure(
         "This is the main checkout, so there's no worktree to remove: a ticket's task runs in the worktree ./Scripts/wt.sh new makes"
@@ -23,7 +26,10 @@ enum Abandon {
     }
 
     let main = try WorktreeCommand.mainCheckout(ctx)
-    let problems = pushed(state, branch: branch, ctx)
+    // As merged's: Xcode with the worktree's workspace open keeps its DerivedData in use, past the step's cleanup
+    let problems =
+      pushed(state?.json["pr"]["number"].int, branch: branch, ctx)
+      + MergedCommand.xcodeProblems(ctx, rerun: "task.sh abandon")
     guard problems.isEmpty else {
       throw Failure("Nothing was removed:\n" + problems.lazy.map { "- \($0)" }.joined(separator: "\n"))
     }
@@ -36,6 +42,10 @@ enum Abandon {
       throw Failure(
         "Nothing was removed: origin couldn't be fetched, so the commits that go with the worktree can't be counted against it. Run task.sh abandon again once origin answers"
       )
+    }
+    // Before anything goes, once: a step that fails stops here, and a rerun at the same stage runs it again only then
+    if let state {
+      try task.afterMergeStep(at: state.currentStage)
     }
     // Said before they go, since nothing brings them back
     let commits = ctx.gitOutput(["rev-list", "--count", "HEAD", "--not", "--remotes=origin"]).text
@@ -72,10 +82,11 @@ enum Abandon {
   // MARK: Private
 
   /// Why what the task pushed stops the abandon: a PR that's open, or merged, which merged.sh records, and the
-  /// branch on origin. Each is the developer's to remove, and one that can't be read stops it too
-  private static func pushed(_ state: TaskState, branch: String, _ ctx: Context) -> [String] {
+  /// branch on origin, which a worktree with no saved task, and so no PR recorded, is refused on alone, since GitHub
+  /// closes a PR whose branch goes. Each is the developer's to remove, and one that can't be read stops it too
+  private static func pushed(_ number: Int?, branch: String, _ ctx: Context) -> [String] {
     var problems: [String] = []
-    if let number = state.json["pr"]["number"].int {
+    if let number {
       let view = ctx.capture(["gh", "pr", "view", "\(number)", "--json", "state"], errorOutput: .merge)
       let pr = (try? JSONDecoder().decode(JSON.self, from: Data(view.stdout.utf8))) ?? .null
       switch pr["state"].string {
@@ -114,16 +125,20 @@ enum Abandon {
     return problems
   }
 
-  /// The developer's words on the ticket's note, or in the main checkout's log for a task that has none
-  private static func record(_ state: TaskState, branch: String, reason: String, _ ctx: Context) throws {
-    let stage = state.currentStage
-    guard let note = state.ticket, note.isEmpty == false else {
+  /// The developer's words on the ticket's note, or in the main checkout's log for a task that has none, or a worktree
+  /// with no saved task, whose stage is null
+  private static func record(_ state: TaskState?, branch: String, reason: String, _ ctx: Context) throws {
+    guard let state, let note = state.ticket, note.isEmpty == false else {
       try ApprovedCommand.log(
-        ["event": "abandon", "branch": .string(branch), "stage": .string(stage), "reason": .string(reason)], ctx,
+        [
+          "event": "abandon", "branch": .string(branch), "stage": state.map { .string($0.currentStage) } ?? .null,
+          "reason": .string(reason),
+        ], ctx,
       )
       return
     }
 
+    let stage = state.currentStage
     let now = Shell.now()
     do {
       let text = try String(contentsOfFile: note, encoding: .utf8)
