@@ -121,7 +121,40 @@ struct ChangesTests {
       "- First\n- Migration:\n  - before the bump:\n    - run `a`;\n\n  - After it:\n    - delete `b`.\n- Last"
     ])
     #expect(gathered.entries == ["- First\n- Last"])
-    #expect(gathered.migrations == ["- Before the bump:\n  - run `a`;\n\n- After it:\n  - delete `b`."])
+    #expect(gathered.migrations == ["- Before the bump:\n  - run `a`;", "- After it:\n  - delete `b`."])
+  }
+
+  @Test func `the migrations that start before the bump go first, then the others, each in merge order`() {
+    // 7.0.0's, shortened, in the order their PRs merged
+    let gathered = ChangesCommand.migrations([
+      "- Deploy\n- Migration: a developer who deploys from their own terminal runs `dev deploy` through `approved.sh`.",
+      "- Abandon\n- Migration: a project whose after-merge step does more than clean up moves the rest out of it.",
+      "- Doctor\n- Migration: a project whose `dev doctor` now fails on a step gives it in `.dev/config.json`.",
+      "- Removals\n- Migration: before the bump, a config with `project.vault` moves it to `.dev/.env`.",
+      "- Report\n- Migration: rename a PR template's `## Screenshots` heading where `pr.report` is `\"local\"`.",
+    ])
+    #expect(
+      gathered.migrations == [
+        "- Before the bump, a config with `project.vault` moves it to `.dev/.env`.",
+        "- A developer who deploys from their own terminal runs `dev deploy` through `approved.sh`.",
+        "- A project whose after-merge step does more than clean up moves the rest out of it.",
+        "- A project whose `dev doctor` now fails on a step gives it in `.dev/config.json`.",
+        "- Rename a PR template's `## Screenshots` heading where `pr.report` is `\"local\"`.",
+      ]
+    )
+  }
+
+  @Test func `a bullet under a migration that starts before the bump goes first, and its siblings keep their place`() {
+    let gathered = ChangesCommand.migrations([
+      "- First\n- Migration: run `a`.",
+      "- Second\n- Migration:\n  - after the bump, run `b`;\n  - before the bump, run `c`.",
+      "- Third\n- Migration: Before the bump, run `d`.",
+    ])
+    #expect(
+      gathered.migrations == [
+        "- Before the bump, run `c`.", "- Before the bump, run `d`.", "- Run `a`.", "- After the bump, run `b`;",
+      ]
+    )
   }
 
   @Test func `a migration with no text on its line takes the prose under it as its text`() {

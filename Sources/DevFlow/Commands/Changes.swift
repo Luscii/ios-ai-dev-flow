@@ -5,7 +5,7 @@ import Foundation
 /// or "Kind: major", by the changelog's rule. Its entry for the changelog follows, and under "## History", its
 /// dated entries for the History, Docs/development-history.md. release gathers them: it names the version from the
 /// largest kind, writes the entries under it in CHANGELOG.md in the order their PRs merged into origin/main, with
-/// their migrations after them under the version's "### Migration", puts the History
+/// their migrations after them under the version's "### Migration", those before the bump first, puts the History
 /// entries at the top of the History's, newest first, and deletes the files. Only the framework's own checkout keeps
 /// them, and task.sh candidate requires a branch's there. See "Releases" in Docs/development-process.md.
 /// Tests: ChangesTests, Scripts/tests/test-changes.sh and test-task.sh
@@ -280,7 +280,7 @@ public enum ChangesCommand {
   }
 
   /// A migration bullet as the version's list takes it: without its "Migration: ", and with a capital first. One with
-  /// no text on its line takes it from the lines under it: bullets go one level up, each a bullet of the list with a
+  /// no text on its line takes it from the lines under it: bullets go one level up, each an item of the list with a
   /// capital of its own, and prose is the bullet's text. With nothing under it, it's left out, as a bare none is
   static func migration(_ bullet: [String]) -> [String] {
     let capital = { (text: Substring) in "- " + text.prefix(1).uppercased() + text.dropFirst() }
@@ -295,19 +295,25 @@ public enum ChangesCommand {
       let indent = first.prefix { $0 == " " }.count
       text = first.dropFirst(indent)
       if text.hasPrefix("- ") {
-        let lines = under.map { line in
+        var bullets: [[String]] = []
+        for line in under {
           let line = line.dropFirst(min(indent, line.prefix { $0 == " " }.count))
-          return line.hasPrefix("- ") ? capital(line.dropFirst(2)) : String(line)
+          if line.hasPrefix("- ") {
+            bullets.append([capital(line.dropFirst(2))])
+          } else {
+            bullets[bullets.count - 1].append(String(line))
+          }
         }
-        return [lines.joined(separator: "\n")]
+        return bullets.map { $0.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines) }
       }
       under = under.dropFirst()
     }
     return [([capital(text)] + under).joined(separator: "\n")]
   }
 
-  /// The entries without their migration bullets, and the bullets that say more than none, in the same order, each
-  /// without its "Migration: ", which the heading says. A migration bullet is a line "- Migration: …" at column 0,
+  /// The entries without their migration bullets, and the bullets that say more than none, in the same order but those
+  /// that start "Before the bump" first, as a project works down the list, each without its "Migration: ", which the
+  /// heading says. A migration bullet is a line "- Migration: …" at column 0,
   /// with the indented lines after it and the blank lines between them, up to the next line at column 0. An entry
   /// that held only its migration is left out
   static func migrations(_ entries: [String]) -> (entries: [String], migrations: [String]) {
@@ -332,7 +338,8 @@ public enum ChangesCommand {
         kept.append(text)
       }
     }
-    return (kept, migrations)
+    let before = { (migration: String) in migration.hasPrefix("- Before the bump") }
+    return (kept, migrations.filter(before) + migrations.filter { before($0) == false })
   }
 
   /// The History with the entries first, before its newest: newest first, a later merge first on the same date,
