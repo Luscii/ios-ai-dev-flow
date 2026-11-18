@@ -439,6 +439,8 @@ expect "two logged runs that overlap each pair their exit with their own run" \
 # on the developer's yes it runs with its record's id, which the log keeps
 printf '#!/bin/bash\necho "deployed from $(pwd) on $DEV_FLOW_APPROVED"\n' > "$MAIN/Scripts/deploy.sh"
 chmod +x "$MAIN/Scripts/deploy.sh"
+jq '.steps.deploy = "./Scripts/deploy.sh"' "$MAIN/.dev/config.json" > "$TMP/deploy.json" \
+  && mv "$TMP/deploy.json" "$MAIN/.dev/config.json"
 output="$(cd "$MAIN" && ./Scripts/dev deploy 2>&1)"
 status=$?
 expect "a deploy approved.sh doesn't run is refused, naming its call, and deploys nothing" \

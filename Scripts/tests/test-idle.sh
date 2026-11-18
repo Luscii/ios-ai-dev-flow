@@ -198,8 +198,8 @@ printf '#!/bin/bash\necho convention >> "%s"\n' "$TMP/idle.log" > "$LINKED/Scrip
 chmod +x "$LINKED/Scripts/idle.sh"
 begin 'del(.steps.idle)'
 stop
-expect "Without an entry, Scripts/idle.sh runs by convention" test "$status" -eq 2 \
-  -a "$(cat "$TMP/idle.log")" = "convention" -a "$(state '.steps[-1].source')" = "convention"
+expect "Without an entry, a Scripts/idle.sh runs no more than any other script" test "$status" -eq 2 \
+  -a ! -s "$TMP/idle.log" -a "$(state '.steps | length')" = "0"
 rm "$LINKED/Scripts/idle.sh"
 
 # A step that fails, or hangs, is in nobody's way

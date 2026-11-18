@@ -18,12 +18,10 @@ extension Context {
     }
     // Whatever the developer's git config says, the output keeps the shape every reader below parses: no colors,
     // color.diff's included, which color.ui doesn't override, a patch's a/ and b/ prefixes, and no signature's check
-    // in a log. A diff's or a log's paths are from the folder git runs in, as ls-files' and the config's patterns
-    // are, leaving out what's outside it: the project's own, where the project is a subfolder of its repository,
-    // and the same at its top
+    // in a log
     let shape = [
       "-c", "color.ui=never", "-c", "color.diff=never", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
-      "-c", "diff.relative=true", "-c", "log.showSignature=false",
+      "-c", "log.showSignature=false",
     ]
     return Shell.capture(
       ["git"] + shape + arguments, in: directory ?? root, environment: environment, errorOutput: errorOutput,
@@ -104,7 +102,7 @@ extension Context {
 
   /// Whether the root is a linked worktree: only the main checkout's git directory is the one its worktrees share
   public var isLinkedWorktree: Bool {
-    // Both absolute: in a project kept in a subfolder of its repository, git prints one absolute and one relative
+    // Both absolute, so the two compare whatever form git would print each in
     let directories = git(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])?.split(
       separator: "\n"
     )

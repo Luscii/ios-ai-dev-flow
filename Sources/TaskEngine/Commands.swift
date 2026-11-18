@@ -35,6 +35,7 @@ extension TaskState {
   /// thing that refuses the start. Doctor, S4 and S5 check a config with it too, so none that refuses every later
   /// start merges
   public static func validate(config: JSON, kind: String) throws -> JSON {
+    try validateOptions(config)
     let checklist = config["checklists"][kind]
     guard checklist != .null else {
       throw TaskError(".dev/config.json has no \(kind) checklist")
@@ -46,11 +47,17 @@ extension TaskState {
       throw TaskError("Every stage in .dev/config.json is owned by the session, the reviewer, or the developer")
     }
     // The gates read the checks, each step's entry, and the stages by the ids they name, from the config the task
-    // keeps: one they can't read refuses the start, rather than the stage that reads it later
+    // keeps: one they can't read refuses the start, rather than the stage that reads it later. Each step a stage
+    // needs is the config's, a command or a skip, so none is found missing once the merge it follows can't be undone
     _ = try Steps.checks(config)
     for name in Steps.names where name != "check" {
-      if case .malformed(let what) = Steps.entry(name, in: config) {
+      switch Steps.entry(name, in: config) {
+      case .malformed(let what):
         throw TaskError("steps.\(name) in .dev/config.json is \(what). Give its command, or {\"skip\": \"<why>\"}")
+      case .absent where name != "idle":
+        throw TaskError(".dev/config.json needs steps.\(name): its command, or {\"skip\": \"<why>\"}")
+      default:
+        break
       }
     }
     let ids = checklist.elements.map { $0["id"].string ?? "" }
@@ -75,7 +82,8 @@ extension TaskState {
         )
       }
     }
-    // Nor would an entry of size.uncounted that's neither a path prefix nor such a pattern, as {"pattern": …}
+    // Nor would an entry of size.uncounted that's neither a path prefix nor such a pattern, as {"pattern": …}, in a
+    // list, which validateOptions checks
     for (index, entry) in config["size"]["uncounted"].elements.enumerated() where entry.string == nil {
       let pattern = Array(entry.fields.keys) == ["pattern"] ? entry["pattern"].string : nil
       if pattern.flatMap({ try? NSRegularExpression(pattern: $0) }) == nil {
@@ -140,6 +148,54 @@ extension TaskState {
       }
     }
     return checklist
+  }
+
+  /// Refuses an option under pr, install, worktree or size that its reader would take for left out: a value of
+  /// another type, such as "noTrace": "true", which turned the hook's denials off without a word, or a key no reader
+  /// knows. A null is left out. Install, doctor, S4 and S5 run it too, on every config a checkout reads its options from
+  public static func validateOptions(_ config: JSON) throws {
+    let flag = ("true or false", { (value: JSON) in value.bool != nil })
+    let text = ("a string", { (value: JSON) in value.string != nil })
+    let pattern = { (value: JSON, options: NSRegularExpression.Options) in
+      value.string.flatMap { try? NSRegularExpression(pattern: $0, options: options) } != nil
+    }
+    // The size patterns and uncounted's entries are checked by validate, each with what it's for
+    let options: [String: [String: (takes: String, valid: (JSON) -> Bool)]] = [
+      "pr": [
+        "draft": flag, "viewed": flag, "noTrace": flag, "report": ("\"local\"", { $0 == "local" }),
+        "title": ("a regular expression", { pattern($0, []) }),
+        "attribution": (
+          "a list of regular expressions", { $0.array?.allSatisfy { pattern($0, .caseInsensitive) } == true },
+        ),
+      ],
+      "install": [
+        "private": flag, "hooks": text,
+        "skipSkills": ("a list of skill names", { $0.array?.allSatisfy { $0.string != nil } == true }),
+      ],
+      "worktree": ["generate": text],
+      "size": [
+        "target": ("a whole number", { $0.int != nil }), "limit": ("a whole number", { $0.int != nil }),
+        "command": text, "uncounted": ("a list", { $0.array != nil }), "tests": text, "counted": text,
+        "snapshots": text,
+      ],
+    ]
+    for (section, keys) in options.sorted(by: { $0.key < $1.key }) where config[section] != .null {
+      guard let values = config[section].object else {
+        throw TaskError("\(section) in .dev/config.json isn't an object of its options")
+      }
+
+      for (key, value) in values.sorted(by: { $0.key < $1.key }) where value != .null {
+        guard let option = keys[key] else {
+          throw TaskError(
+            "\(section).\(key) in .dev/config.json is no option the flow has: \(section) takes \(keys.keys.sorted().joined(separator: ", "))"
+          )
+        }
+        guard option.valid(value) else {
+          let written = (try? value.text())?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+          throw TaskError("\(section).\(key) in .dev/config.json is \(written): give \(option.takes)")
+        }
+      }
+    }
   }
 
   // MARK: stage

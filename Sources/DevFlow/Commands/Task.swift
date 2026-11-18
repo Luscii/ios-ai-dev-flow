@@ -312,13 +312,23 @@ public struct Task {
     return state
   }
 
-  /// Runs the step a stage needs, as the project supplies it, and records it on the state as it is once the step ran:
-  /// a command's outcome and log, or a skip and its reason. A step the project lacks is a refusal naming the fix.
+  /// Runs the step a stage needs, as the task's config gives it, and records it on the state as it is once the step
+  /// ran: a command's outcome and log, or a skip and its reason. A config with no such step, which a start refuses,
+  /// is one a task started on before every step had to be given: it runs nothing, recorded as a skip, so the merge
+  /// it follows still finishes (the developer, 2026-11-18)
   public func step(_ name: String, at stage: String) throws {
     let state = try load()
-    let resolution = Steps.resolve(name, config: state.config, ctx: ctx)
-    switch resolution {
-    case .skipped(let reason):
+    let entry = Steps.entry(name, in: state.config)
+    if case .malformed = entry {
+      throw Failure(Steps.fix(name, entry))
+    }
+    guard case .command(let command) = entry else {
+      let reason =
+        if case .skipped(let reason) = entry {
+          reason
+        } else {
+          "this task's config, from before every step had to be given, has none"
+        }
       try update {
         $0.recordStep(
           name: name, stage: stage, source: "skip", command: nil, reason: reason, status: "skipped", exit: nil,
@@ -326,29 +336,25 @@ public struct Task {
         )
       }
       Log.info("\(name) skipped: \(reason)")
-
-    case .command(let command, let source):
-      let log = "\(directory)/steps/\(state.json["steps"].elements.count + 1)-\(name).log"
-      Log.step("\(name) at \(stage): \(command) (\(source)). The log is in \(ctx.relative(log)).")
-      let started = Shell.now()
-      let code = Steps.run(command, environment: ctx.environment, log: log, ctx: ctx)
-      try update {
-        $0.recordStep(
-          name: name, stage: stage, source: source, command: command, reason: nil,
-          status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
-        )
-      }
-      guard code == 0 else {
-        Log.write(Steps.tail(log))
-        throw Failure("\(name) at \(stage) exited with \(code). Its log: \(ctx.relative(log))")
-      }
-
-      Log.success("\(name) passed")
-
-    case .malformed,
-      .missing:
-      throw Failure(Steps.fix(name, resolution, saved: true))
+      return
     }
+
+    let log = "\(directory)/steps/\(state.json["steps"].elements.count + 1)-\(name).log"
+    Log.step("\(name) at \(stage): \(command). The log is in \(ctx.relative(log)).")
+    let started = Shell.now()
+    let code = Steps.run(command, environment: ctx.environment, log: log, ctx: ctx)
+    try update {
+      $0.recordStep(
+        name: name, stage: stage, source: "config", command: command, reason: nil,
+        status: code == 0 ? "passed" : "failed", exit: code, log: log, started: started,
+      )
+    }
+    guard code == 0 else {
+      Log.write(Steps.tail(log))
+      throw Failure("\(name) at \(stage) exited with \(code). Its log: \(ctx.relative(log))")
+    }
+
+    Log.success("\(name) passed")
   }
 
   /// Runs the project's idle step, when it has one, as the task stops using what it holds: its candidate recorded,
@@ -363,11 +369,11 @@ public struct Task {
       return
     }
 
-    let resolution = Steps.resolve("idle", config: state.config, ctx: ctx)
-    switch resolution {
-    case .command(let command, let source):
+    let entry = Steps.entry("idle", in: state.config)
+    switch entry {
+    case .command(let command):
       let log = "\(directory)/steps/\(state.json["steps"].elements.count + 1)-idle.log"
-      Log.step("idle: \(command) (\(source)). The log is in \(ctx.relative(log)).")
+      Log.step("idle: \(command). The log is in \(ctx.relative(log)).")
       let started = Shell.now()
       let limit = Double(ctx.environment["DEV_FLOW_IDLE_TIMEOUT"] ?? "") ?? 120
       let (code, timedOut) = Steps.run(command, environment: ctx.environment, log: log, limit: limit, ctx: ctx)
@@ -376,7 +382,7 @@ public struct Task {
       let why = timedOut ? "ran past its limit of \(Int(limit)) seconds" : "exited with \(code)"
       try? update {
         $0.recordStep(
-          name: "idle", stage: $0.currentStage, source: source, command: command, reason: failed ? why : nil,
+          name: "idle", stage: $0.currentStage, source: "config", command: command, reason: failed ? why : nil,
           status: failed ? "failed" : "passed", exit: code, log: log, started: started,
         )
       }
@@ -386,9 +392,9 @@ public struct Task {
       }
 
     case .malformed:
-      Log.warning(Steps.fix("idle", resolution, saved: true))
+      Log.warning(Steps.fix("idle", entry))
 
-    case .missing,
+    case .absent,
       .skipped:
       break
     }
@@ -411,8 +417,10 @@ public struct Task {
   /// a return since then left the PR a draft. So nothing is called for a task already back, whose last of the two is
   /// a return, or with no PR recorded. The stage's status doesn't tell them apart: a return to the PR stage leaves it
   /// active too. Called after the engine took the return and before its state is saved, under the task's lock, which
-  /// publish.sh holds too while it marks a PR ready. Throws when GitHub doesn't mark the draft, so the return is
-  /// refused
+  /// publish.sh holds too while it marks a PR ready. Throws when GitHub can't be reached, or the PR is merged or
+  /// closed, so the return is refused. An open PR GitHub answers for and doesn't mark, as on a plan without draft
+  /// PRs, stays ready: the return goes on, and warns that it can merge until the next publish (the developer,
+  /// 2026-11-18)
   func holdPR(_ before: TaskState) throws {
     let last = before.json["events"].elements.last {
       $0["event"] == "back" || ($0["event"] == "stage" && $0["stage"] == "PR" && $0["status"] == "active")
@@ -427,11 +435,28 @@ public struct Task {
       let state = ctx.capture(
         ["gh", "pr", "view", "\(number)", "--json", "state", "--jq", ".state"], errorOutput: .discard,
       )
-      throw Failure(
-        state.text == "MERGED"
-          ? "PR #\(number) is merged, so the task has nothing to go back to: review the run, then record the merge with ./Scripts/merged.sh"
-          : "GitHub didn't mark PR #\(number) a draft, so it still shows ready at the candidate this return would invalidate, and the task stays where it is: \(held.text). Run this again once GitHub takes it."
-      )
+      switch state.succeeded ? state.text : "" {
+      case "OPEN":
+        Log.warning(
+          "GitHub didn't mark PR #\(number) a draft: \(held.text). It takes none here, so the PR stays ready, and can merge at what the task went back from until the next publish.sh: tell the developer not to merge it before then"
+        )
+        return
+
+      case "MERGED":
+        throw Failure(
+          "PR #\(number) is merged, so the task has nothing to go back to: review the run, then record the merge with ./Scripts/merged.sh"
+        )
+
+      case "CLOSED":
+        throw Failure(
+          "PR #\(number) is closed, so publish.sh has no PR to show the next candidate on, and the task stays where it is: ask the developer whether to reopen it, then run this again"
+        )
+
+      default:
+        throw Failure(
+          "GitHub couldn't be reached to mark PR #\(number) a draft, so it still shows ready at the candidate this return would invalidate, and the task stays where it is: \(held.text). Run this again once GitHub answers."
+        )
+      }
     }
 
     Log.info("PR #\(number) is a draft until the next publish.sh, so it can't merge at what the task went back from")
@@ -572,6 +597,10 @@ public struct Task {
       gates.problems.append(
         "\(error). It's HEAD's \(Project.configFile), which every start reads, so no task can start to fix it: ask the developer to fix it on a branch they push themselves, since the pre-push hook passes only publish's pushes, and to merge its PR. Then start again"
       )
+      gates.developer = true
+    }
+    if let refusal = Setup.mainOptionsProblem(ctx) {
+      gates.problems.append("\(refusal), then start again")
       gates.developer = true
     }
     // Nothing shows the session's CLI runs the guardrails unless its hook stamped this start, so it's the developer's

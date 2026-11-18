@@ -2,8 +2,8 @@ import Foundation
 import TaskEngine
 
 /// dev deploy: the project's deploy step (S12), run only as approved.sh's step, on the developer's recorded yes.
-/// Neither flow nor task runs it, and install writes no shim for it: Scripts/deploy.sh is the project's own
-/// implementation, by convention. Tests: Scripts/tests/test-task.sh and Scripts/tests/test-approved.sh.
+/// Neither flow nor task runs it, and install writes no shim for it, so a project keeps its own Scripts/deploy.sh as
+/// the step its config names. Tests: Scripts/tests/test-task.sh and Scripts/tests/test-approved.sh.
 public enum DeployCommand {
   // MARK: Public
 
@@ -26,15 +26,15 @@ public enum DeployCommand {
     } catch {
       throw Failure("\(Project.configFile) can't be read: \(error)")
     }
-    let resolution = Steps.resolve("deploy", config: config, ctx: ctx)
-    guard case .command(let command, let source) = resolution else {
-      if case .skipped(let reason) = resolution {
+    let entry = Steps.entry("deploy", in: config)
+    guard case .command(let command) = entry else {
+      if case .skipped(let reason) = entry {
         throw Failure("This project skips deploy: \(reason)")
       }
-      throw Failure(Steps.fix("deploy", resolution))
+      throw Failure(Steps.fix("deploy", entry))
     }
 
-    Log.step("deploy: \(command) (\(source)), from \(ctx.root)")
+    Log.step("deploy: \(command), from \(ctx.root)")
     // The step owns the terminal, as a deploy asks for a login or shows its progress
     let code = Shell.exec(["bash", "-c", "cd \"$0\" && \(command)", ctx.root], environment: ctx.environment)
     throw Failure("deploy couldn't start (\(code))")
@@ -45,7 +45,7 @@ public enum DeployCommand {
   static let usage = """
     Usage: dev deploy
 
-    Runs the project's deploy step (steps.deploy, or Scripts/deploy.sh), only as approved.sh's step, on the
+    Runs the project's deploy step, steps.deploy in .dev/config.json, only as approved.sh's step, on the
     developer's yes: approved.sh --reason "<the developer's words>" -- ./Scripts/dev deploy
     """
 }

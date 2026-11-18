@@ -609,16 +609,18 @@ output="$(merged)"
 status=$?
 expect "The run after it finishes" '[ "$status" -eq 0 ] && ticked race-splits-01-screen && gone'
 
-# A merge with no after-merge step is recorded, and stops there, before the vault, naming the convention script
+# A task started before every step had to be given keeps a config with no after-merge, which a start now refuses: its
+# merge runs nothing for the step, recorded as a skip, and finishes
 clean
-jq 'del(.steps["after-merge"])' "$TMP/config.json" > "$TMP/no-after-merge.json"
-CONFIG_FILE="$TMP/no-after-merge.json" ready race-splits
+ready race-splits
+jq 'del(.config.steps["after-merge"])' "$(state_file)" > "$TMP/state.json" && mv "$TMP/state.json" "$(state_file)"
 merge
-snapshot
+ran="$(grep -c "after-merge in" "$TMP/after/calls.log")"
 output="$(merged)"
 status=$?
-expect "A merge with no after-merge step is refused the step, and still recorded" '[ "$status" -eq 1 ] \
-  && says "This task'"'"'s config has no after-merge step" && [ "$(stage S10)" = "completed" ] && untouched && [ -d "$WT" ]'
+expect "A merge on a config with no after-merge skips it, saying why, and finishes" '[ "$status" -eq 0 ] \
+  && says "after-merge skipped: this task'"'"'s config, from before every step had to be given, has none" \
+  && [ "$(grep -c "after-merge in" "$TMP/after/calls.log")" = "$ran" ] && ticked race-splits-01-screen && gone'
 
 clean
 ready race-splits

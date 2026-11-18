@@ -97,7 +97,11 @@ case "\$*" in
     while [ "\$#" -gt 1 ] && [ "\$1" != "--jq" ]; do shift; done
     jq -r "\$2" <<< "\$prs"
     ;;
-  "pr view"*"--json state"*) cat "$TMP/fake/pr-state" 2> /dev/null || echo OPEN ;;
+  # With view-fails, GitHub can't be reached
+  "pr view"*"--json state"*)
+    if [ -e "$TMP/fake/view-fails" ]; then echo "error connecting to api.github.com" >&2; exit 1; fi
+    cat "$TMP/fake/pr-state" 2> /dev/null || echo OPEN
+    ;;
   "pr view"*) cat "$TMP/fake/body.md" ;;
   "api graphql"*)
     for arg in "\$@"; do case "\$arg" in number=*) echo "\${arg#number=}" >> "$TMP/viewed.log" ;; esac; done
@@ -506,25 +510,40 @@ output="$(task back S4 --reason "A return after the failed save")"
 status=$?
 expect "and a return then marks the PR a draft, by the publish's start and the number an earlier publish recorded" \
   test "$status" -eq 0 -a "$(tail -n 1 "$TMP/calls.log")" = "pr ready 151 --undo"
-# GitHub doesn't mark the draft: the return is refused, with the task where it was. A merged PR's refusal names
-# merged.sh, since gh says closed of a merged PR too
+# GitHub doesn't mark the draft. Unreachable, the return is refused, with the task where it was, and so is one on a
+# closed PR, naming the developer's reopen, and on a merged one, naming merged.sh, since gh says closed of a merged PR
+# too. On an open PR GitHub answers for, as on a plan without drafts, the return goes on, warning that it can merge
 to_s8 "[]" "[]" --no-ui
 publish --body "$TMP/template.md" > /dev/null
 task stage S9 active > /dev/null
 before="$(cat "$REPO/.dev/tasks/chore-race-screen.json")"
-touch "$TMP/fake/ready-fails"
+touch "$TMP/fake/ready-fails" "$TMP/fake/view-fails"
 output="$(task back S4 --reason "A gap")"
 status=$?
-expect "A return whose draft GitHub refuses is refused, with gh's answer, and changes nothing of the task" \
+rm "$TMP/fake/view-fails"
+expect "A return GitHub can't be reached for is refused, with gh's answer, and changes nothing of the task" \
   test "$status" -eq 1 -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" \
-  -a -n "$(grep -F "GitHub didn't mark PR #151 a draft, so it still shows ready at the candidate this return would invalidate, and the task stays where it is: GraphQL: Could not mark the pull request. Run this again once GitHub takes it." <<< "$output")"
+  -a -n "$(grep -F "GitHub couldn't be reached to mark PR #151 a draft, so it still shows ready at the candidate this return would invalidate, and the task stays where it is: GraphQL: Could not mark the pull request. Run this again once GitHub answers." <<< "$output")"
+echo CLOSED > "$TMP/fake/pr-state"
+output="$(task back S4 --reason "A gap")"
+status=$?
+expect "A return on a closed PR is refused, asking the developer about its reopening" test "$status" -eq 1 \
+  -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" \
+  -a -n "$(grep -F "PR #151 is closed, so publish.sh has no PR to show the next candidate on, and the task stays where it is: ask the developer whether to reopen it, then run this again" <<< "$output")"
 echo MERGED > "$TMP/fake/pr-state"
 output="$(task back S4 --reason "A gap")"
 status=$?
-rm "$TMP/fake/ready-fails" "$TMP/fake/pr-state"
+rm "$TMP/fake/pr-state"
 expect "A return on a merged PR is refused, naming merged.sh" test "$status" -eq 1 \
   -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" \
   -a -n "$(grep -F "PR #151 is merged, so the task has nothing to go back to: review the run, then record the merge with ./Scripts/merged.sh" <<< "$output")"
+output="$(task back S4 --reason "A gap")"
+status=$?
+rm "$TMP/fake/ready-fails"
+expect "A return on an open PR GitHub doesn't mark goes on, warning that the PR stays ready until the next publish" \
+  test "$status" -eq 0 -a "$(stage_of S4)" = "active" \
+  -a -n "$(grep -F "GitHub didn't mark PR #151 a draft: GraphQL: Could not mark the pull request. It takes none here, so the PR stays ready, and can merge at what the task went back from until the next publish.sh: tell the developer not to merge it before then" <<< "$output")" \
+  -a -z "$(grep -F "Run this again" <<< "$output")"
 # A task that recorded no PR returns without GitHub, a first publish that opened none included
 reset
 to_s8 "[]" "[]" --no-ui

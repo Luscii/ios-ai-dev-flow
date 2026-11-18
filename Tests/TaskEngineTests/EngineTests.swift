@@ -17,7 +17,9 @@ private let config: JSON = [
   "steps": [
     "check": [
       ["name": "check", "command": "true"], ["name": "build", "command": "true"], ["name": "test", "command": "true"],
-    ]
+    ],
+    "after-merge": ["skip": "Nothing to clean"], "validate-release": ["skip": "Nothing to validate"],
+    "deploy": ["skip": "Nothing ships"],
   ],
   "risks": [
     "schema": [
@@ -1440,6 +1442,68 @@ struct DetectConfigTests {
     ) {
       try Self.start(reordered)
     }
+  }
+
+  @Test(arguments: ["after-merge", "validate-release", "deploy"])
+  func `a config without a step a stage needs refuses the start, naming its key`(step: String) {
+    var missing = config
+    missing["steps"][step] = .null
+    #expect(throws: TaskError(".dev/config.json needs steps.\(step): its command, or {\"skip\": \"<why>\"}")) {
+      try Self.start(missing)
+    }
+  }
+
+  /// Each would read as left out, and turn its option off without a word
+  @Test(arguments: [
+    ("pr", "noTrace", "\"true\"", "true or false"), ("install", "private", "\"true\"", "true or false"),
+    ("pr", "report", "\"Local\"", "\"local\""), ("pr", "title", "\"(feat\"", "a regular expression"),
+    ("pr", "attribution", "[\"generated with\", \"[\"]", "a list of regular expressions"),
+    ("pr", "draft", "1", "true or false"), ("install", "skipSkills", "\"roadmap\"", "a list of skill names"),
+    ("worktree", "generate", "true", "a string"), ("size", "target", "\"300\"", "a whole number"),
+    ("size", "uncounted", "\"Fixtures/\"", "a list"), ("size", "uncounted", "{\"pattern\": \"x\"}", "a list"),
+    ("size", "uncounted", "false", "a list"), ("size", "command", "[\"./count.sh\"]", "a string"),
+  ])
+  func `an option of the wrong type refuses the start, naming it`(
+    section: String, key: String, value: String, takes: String,
+  ) throws {
+    var invalid = config
+    invalid[section][key] = try JSONDecoder().decode(JSON.self, from: Data(value.utf8))
+    let written = try invalid[section][key].text().trimmingCharacters(in: .whitespacesAndNewlines)
+    #expect(throws: TaskError("\(section).\(key) in .dev/config.json is \(written): give \(takes)")) {
+      try Self.start(invalid)
+    }
+  }
+
+  @Test func `a key no option has, and a section that isn't an object, refuse the start`() {
+    var unknown = config
+    unknown["pr"] = ["drafts": true]
+    #expect(
+      throws: TaskError(
+        "pr.drafts in .dev/config.json is no option the flow has: pr takes attribution, draft, noTrace, report, title, viewed"
+      )
+    ) {
+      try Self.start(unknown)
+    }
+    var section = config
+    section["worktree"] = "./Scripts/generate.sh"
+    #expect(throws: TaskError("worktree in .dev/config.json isn't an object of its options")) {
+      try Self.start(section)
+    }
+  }
+
+  @Test func `every option of its type starts, and a null is left out`() throws {
+    var valid = config
+    valid["pr"] = [
+      "draft": true, "title": "^(feat|fix)\\(.+\\): .+$", "viewed": false, "report": "local",
+      "attribution": ["co-authored-by:", "generated with"], "noTrace": true,
+    ]
+    valid["install"] = ["private": false, "hooks": "hooks", "skipSkills": ["roadmap"]]
+    valid["worktree"] = ["generate": "./Scripts/generate.sh"]
+    valid["size"] = [
+      "target": 300, "limit": 500, "command": "./count.sh", "uncounted": ["Fixtures/", ["pattern": "^Mocks/"]],
+      "tests": "^TestSupport/", "counted": .null, "snapshots": .null,
+    ]
+    try Self.start(valid)
   }
 
   @Test func `each detect the flow knows starts`() throws {

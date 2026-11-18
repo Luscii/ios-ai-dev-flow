@@ -940,20 +940,6 @@ struct AuditSimulatorTests {
     #expect(Xcode.derivedDataDirectory(Self.context(fixture, at: "\(fixture.root)/link"), quiet: true) == folder)
   }
 
-  @Test func `a project in a subfolder of its repository tells its main checkout from a worktree`() {
-    let fixture = Fixture()
-    fixture.write("ios/.dev/config.json", #"{"project": {"name": "Summit"}}"#)
-    fixture.repository()
-    let main = Self.context(fixture, at: "\(fixture.root)/ios")
-    #expect(main.isLinkedWorktree == false)
-    #expect(Simulators.checkoutName(main) == "Summit")
-
-    fixture.git(["worktree", "add", "-q", "\(fixture.root)/.worktrees/race", "-b", "feat/race"])
-    let worktree = Self.context(fixture, at: "\(fixture.root)/.worktrees/race/ios")
-    #expect(worktree.isLinkedWorktree)
-    #expect(Simulators.checkoutName(worktree) == "Summit race")
-  }
-
   @Test func `a worktree's tests run on a simulator of its own, and the main checkout's on the project's`() {
     let fixture = Fixture()
     fixture.write(".dev/config.json", #"{"project": {"name": "Summit"}}"#)

@@ -1,60 +1,30 @@
 import Foundation
 import TaskEngine
 
-/// A step as a stage runs it: the config's entry, or the convention `Scripts/<name>.sh` when the config has none,
-/// run from the worktree's root. The engine validates the config; this resolves against the checkout and runs.
+/// A step as a stage runs it, the config's entry, from the worktree's root. The engine validates the config; this
+/// runs it.
 extension Steps {
-  /// What a stage runs for a step: a command and where it came from, a skip and its reason, or nothing
-  public enum Resolution: Equatable {
-    case command(String, source: String)
-    case skipped(String)
-    case missing
-    case malformed(String)
-  }
-
-  public static func resolve(_ name: String, config: JSON, ctx: Context) -> Resolution {
-    switch entry(name, in: config) {
-    case .command(let command):
-      return .command(command, source: "config")
-    case .skipped(let reason):
-      return .skipped(reason)
-    case .malformed(let what):
-      return .malformed(what)
-    case .absent:
-      guard FileManager.default.isExecutableFile(atPath: "\(ctx.root)/Scripts/\(name).sh") else {
-        return .missing
-      }
-
-      return .command("./Scripts/\(name).sh", source: "convention")
-    }
-  }
-
-  /// The refusal when a stage needs a step that resolves to nothing. A started task's step (`saved`) comes from the
-  /// config it keeps, which an edit doesn't reach, so its fix is the convention script
-  public static func fix(_ name: String, _ resolution: Resolution, saved: Bool = false) -> String {
-    if case .malformed(let what) = resolution {
+  /// The refusal when a stage needs a step its config gives neither as a command nor as a skip
+  public static func fix(_ name: String, _ entry: Entry) -> String {
+    if case .malformed(let what) = entry {
       return "steps.\(name) in \(Project.configFile) is \(what). Give its command, or {\"skip\": \"<why>\"}"
     }
-    if saved {
-      return
-        "This task's config has no \(name) step, and a task keeps the config it started with, which an edit to \(Project.configFile) doesn't reach: give it an executable Scripts/\(name).sh, which it runs by convention"
-    }
     return
-      "This project has no \(name) step. Give steps.\(name) in \(Project.configFile), its command or {\"skip\": \"<why>\"}, or an executable Scripts/\(name).sh"
+      "This project has no \(name) step. Give steps.\(name) in \(Project.configFile), its command or {\"skip\": \"<why>\"}"
   }
 
-  /// A step as it resolves in this checkout, for doctor and the reviewer's handoff
-  public static func describe(_ name: String, config: JSON, ctx: Context) -> String {
+  /// A step as the config gives it, for doctor
+  public static func describe(_ name: String, config: JSON) -> String {
     if name == "check" {
       return "check: \(((try? checks(config)) ?? []).compactMap { $0["name"].string }.joined(separator: ", "))"
     }
-    switch resolve(name, config: config, ctx: ctx) {
-    case .command(let command, let source):
-      return "\(name): \(command) (\(source))"
+    switch entry(name, in: config) {
+    case .command(let command):
+      return "\(name): \(command)"
     case .skipped(let reason):
       return "\(name): skipped, \(reason)"
-    case .missing:
-      return "\(name): none; Scripts/\(name).sh by convention when it exists"
+    case .absent:
+      return "\(name): none"
     case .malformed(let what):
       return "\(name): \(what)"
     }

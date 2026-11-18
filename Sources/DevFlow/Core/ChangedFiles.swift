@@ -22,7 +22,7 @@ public struct ChangedFiles {
   public let base: String
 
   /// Every path changed since the base: committed, staged, unstaged, and untracked, deletions included, each from
-  /// the project's folder git runs in, which can be a subfolder of its repository, and none outside it
+  /// the repository's top, where the project is
   public func changedPaths() -> [String] {
     // NUL-separated, as git writes every path: without -z it quotes one with a quote, a backslash or a tab
     let changed = ctx.paths(["diff", "--name-only", "--no-renames", "-z", base])
