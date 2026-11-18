@@ -117,6 +117,10 @@ public enum EvidenceCommand {
       }
       Log.write("Captures for \(subject), in \(directory):")
       let manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
+      // The task's last candidate, when it's of this source, has the captures kept before it was recorded: one kept
+      // since reaches the reviewer, and the PR, only on a new candidate
+      let last = (try? Task.current(ctx).load())?.lastCandidate ?? .null
+      let recorded = last["tree"].string == wanted ? last["ui"]["captures"].elements.map { $0["id"] } : nil
       var current = 0
       for capture in manifest.elements {
         // A capture the session dropped is in no candidate recorded since, whatever source it shows
@@ -135,6 +139,10 @@ public enum EvidenceCommand {
         }
         if dropped {
           line += "  (dropped, since \(capture["dropped"]["reason"].string ?? ""))"
+        }
+        if isCurrent, let recorded, recorded.contains(capture["id"]) == false {
+          line +=
+            "  (kept after candidate \(last["id"].int ?? 0) was recorded, so not on it: task.sh back S6 --reason <why> records the candidate again with it)"
         }
         Log.write(line)
       }

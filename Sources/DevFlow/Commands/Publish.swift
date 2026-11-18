@@ -110,19 +110,31 @@ public enum PublishCommand {
     let keeps =
       pr.isEmpty == false && screenshots.isEmpty && candidate["ui"]["applies"].bool == true
       && shown?["candidate"] == candidate["id"] && shown?["complete"].bool == true
+    let captures = candidate["ui"]["captures"].elements.map { "\($0["id"].int ?? 0) \($0["caption"].string ?? "")" }
+    let listed = captures.isEmpty ? "none" : captures.joined(separator: "; ")
     if candidate["ui"]["applies"].bool == true, screenshots.isEmpty, keeps == false {
-      let captures = candidate["ui"]["captures"].elements.map { "\($0["id"].int ?? 0) \($0["caption"].string ?? "")" }
       throw Failure(
-        "Candidate \(candidateID) changes what a screen shows. Choose its screenshots: publish.sh --screenshot <capture id>. Its captures: \(captures.joined(separator: "; "))"
+        "Candidate \(candidateID) changes what a screen shows. Choose its screenshots: publish.sh --screenshot <capture id>. Its captures: \(listed)"
       )
     }
     for screenshot in screenshots {
       let id =
         screenshot.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
       guard let capture = candidate["ui"]["captures"].elements.first(where: { id == "\($0["id"].int ?? -1)" }) else {
-        throw Failure(
-          "Capture \(id) doesn't show candidate \(candidateID). See: evidence.sh list --candidate \(commit)"
-        )
+        // One kept since the candidate was recorded, of the source it shows, reaches the PR only on a new candidate,
+        // which the reviewer reads, as the PR shows only captures the reviewer judged
+        let manifest = try EvidenceCommand.paths(ctx).2
+        let kept = (try? JSON.read(file: URL(fileURLWithPath: manifest)))?.elements.first {
+          id == "\($0["id"].int ?? -1)"
+        }
+        if let kept, kept["dropped"] == .null,
+          EvidenceCommand.shows(kept, tree: candidate["tree"].string ?? "", ctx: ctx)
+        {
+          throw Failure(
+            "Capture \(id) shows candidate \(candidateID)'s source, but was kept after the candidate was recorded, so the reviewer hasn't judged it. A new candidate of the commit has it, for the reviewer to read, with no check run again: task.sh back S6 --reason <why>. Candidate \(candidateID)'s captures: \(listed)"
+          )
+        }
+        throw Failure("Capture \(id) isn't one of candidate \(candidateID)'s captures: \(listed)")
       }
 
       var alt = capture["caption"].string ?? ""
