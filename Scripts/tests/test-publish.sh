@@ -735,8 +735,9 @@ expect "A UI candidate without screenshots is refused" test "$status" -eq 1 -a !
   -a -n "$(grep -F "Choose its screenshots: publish.sh --screenshot <capture id>" <<< "$output")"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot 7)"
 status=$?
-expect "A capture that isn't of the candidate is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
-  -a -n "$(grep -F "Capture 7 doesn't show candidate 1" <<< "$output")"
+expect "A capture that isn't of the candidate is refused, listing the candidate's own" test "$status" -eq 1 \
+  -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "Capture 7 isn't one of candidate 1's captures: 1 The race screen [after], in dark mode" <<< "$output")"
 touch "$TMP/fake/no-attach"
 CAPTURE="$(state '.candidates[0].ui.captures[0].id')"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE")"
@@ -800,6 +801,35 @@ output="$(publish)"
 status=$?
 expect "A candidate that changes no screen leaves no captures' page" test "$status" -eq 0 \
   -a ! -e "$PAGE" -a ! -e "$REPO/.dev/review/151/captures"
+
+# A capture of the candidate's source kept after the candidate was recorded isn't one of its screenshots, since the
+# reviewer hasn't judged it: the refusal and evidence.sh list name the return to S6, whose new candidate has it
+reset
+to_s8 "[]"
+(cd "$REPO" && ./Scripts/evidence.sh add simulator "$TMP/after.png" --caption "The race screen, in light mode") > /dev/null
+LATER="$(jq -r '.[-1].id' "$REPO/.dev/tasks/chore-race-screen/evidence/evidence.json")"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$LATER")"
+status=$?
+expect "A capture kept after its candidate was recorded is refused, naming the return to S6" test "$status" -eq 1 \
+  -a ! -e "$TMP/calls.log" -a "$LATER" = "2" \
+  -a -n "$(grep -F "Capture 2 shows candidate 1's source, but was kept after the candidate was recorded" <<< "$output")" \
+  -a -n "$(grep -F "task.sh back S6 --reason <why>. Candidate 1's captures: 1 The race screen [after], in dark mode" <<< "$output")"
+output="$(cd "$REPO" && ./Scripts/evidence.sh list --candidate HEAD 2>&1)"
+expect "evidence.sh list marks it as kept after the candidate, and the candidate's own capture as before" \
+  test -n "$(grep -F "The race screen, in light mode  (kept after candidate 1 was recorded, so not on it: task.sh back S6 --reason <why>" <<< "$output")" \
+  -a -n "$(grep -E "^current +simulator +1-after.png +The race screen \[after\], in dark mode$" <<< "$output")"
+task back S6 --reason "The light mode capture, for the PR" > /dev/null
+task candidate > /dev/null
+task stage S7 active > /dev/null
+review "[]"
+task stage S7 completed > /dev/null
+task stage S8 active > /dev/null
+task stage S8 completed > /dev/null
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$LATER")"
+status=$?
+expect "The new candidate of the same commit has it, and publish takes it" test "$status" -eq 0 \
+  -a "$(state '.candidates[-1].ui.captures | map(.id) | join(" ")')" = "1 2" \
+  -a "$(cat "$TMP/attached.log")" = "screenshot-2.png#The race screen, in light mode"
 
 # An upload that fails still saves the PR, without completing its stage, and the next run updates it
 reset "$TMP/race-screen-01.md"
