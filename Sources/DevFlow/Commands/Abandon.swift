@@ -29,15 +29,25 @@ enum Abandon {
     try FlowCommand.lock(ctx, as: "task.sh abandon")
     let main = try WorktreeCommand.mainCheckout(ctx)
     // As merged's: Xcode with the worktree's workspace open keeps its DerivedData in use, past the step's cleanup.
-    // The ticket's note takes the developer's words, so one that can't be written stops it before the step runs
+    // The ticket's note takes the developer's words, replaced whole in its folder, so a note or a folder that can't
+    // be written stops it before the step runs, and so does a worktree with no task whose HEAD commits no config to
+    // read its step from
     let note = state?.ticket ?? ""
+    let writable = [note, (note as NSString).deletingLastPathComponent].allSatisfy {
+      FileManager.default.isWritableFile(atPath: $0)
+    }
     let problems =
       pushed(state?.json["pr"]["number"].int, branch: branch, ctx)
       + MergedCommand.xcodeProblems(ctx, rerun: "task.sh abandon")
-      + (note.isEmpty || FileManager.default.isWritableFile(atPath: note)
+      + (note.isEmpty || writable
         ? []
         : [
           "The ticket's note can't be written: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note> --reason <why>"
+        ])
+      + (state != nil || task.committedConfig() != nil
+        ? []
+        : [
+          "HEAD commits no \(Project.configFile) that parses, so the after-merge step a worktree with no task runs from it can't run: ask the developer"
         ])
     guard problems.isEmpty else {
       throw Failure("Nothing was removed:\n" + problems.lazy.map { "- \($0)" }.joined(separator: "\n"))
@@ -53,7 +63,7 @@ enum Abandon {
       )
     }
     // Before anything goes, once: a step that fails stops here, keeping what it did, and a rerun at the same stage
-    // runs it again only then. A worktree with no saved task runs the step of the config HEAD commits, or the working copy where it commits none
+    // runs it again only then. A worktree with no saved task runs the step of the config HEAD commits
     do {
       try task.afterMergeStep(at: state?.currentStage)
     } catch let failure as Failure {

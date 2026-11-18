@@ -1419,6 +1419,13 @@ expect "An abandon whose ticket's note can't be written is refused before its st
   '[ "$status" -eq 1 ] && says "Nothing was removed:" \
     && says "The ticket'"'"'s note can'"'"'t be written: $NOTE. A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note> --reason <why>" \
     && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ]'
+# The note is replaced whole in its folder, so a folder that can't be written refuses it too
+chmod a-w "$(dirname "$NOTE")"
+output="$(abandon "Drop it")"
+status=$?
+chmod u+w "$(dirname "$NOTE")"
+expect "and so is one whose note's folder can't be written, though the note can" \
+  '[ "$status" -eq 1 ] && says "The ticket'"'"'s note can'"'"'t be written: $NOTE" && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ]'
 python3 -I -c 'import fcntl, sys, time
 f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); f.truncate(0); f.write("flow.sh (process 4242)\n")
 f.flush(); print("held", flush=True); time.sleep(20)' "$WT/.dev/tasks/flow.lock" > "$TMP/held" &
@@ -1472,8 +1479,7 @@ expect "The main checkout has no worktree to abandon" '[ "$status" -eq 1 ] && sa
 
 # A worktree whose start was refused, here as no agents' hook saw it, saved no task, and leaves its records in
 # .dev/tasks/, which the hook keeps an agent from removing: it's abandoned after the same refusals, running the
-# after-merge step of the config HEAD commits, or of the working copy where HEAD commits none, as here, unrecorded,
-# with the words in the main checkout's approved log
+# after-merge step of the config HEAD commits, unrecorded, with the words in the main checkout's approved log
 clean
 SLUG=race-unstarted
 WT="$MAIN/.worktrees/$SLUG"
@@ -1491,6 +1497,14 @@ expect "A worktree with no saved task is refused while its branch is on origin, 
   '[ "$status" -eq 1 ] && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ] \
   && says "The branch feat/race-unstarted is on origin: its removal is the developer'"'"'s"'
 git -C "$MAIN" push --quiet origin --delete "feat/$SLUG"
+# The stand-in's .dev/ is one git ignores, so HEAD commits no config to read the step from: nothing runs or goes
+output="$(abandon "Drop it, it never started")"
+status=$?
+expect "and while HEAD commits no config to read its after-merge step from, with nothing run" \
+  '[ "$status" -eq 1 ] && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ] \
+    && says "HEAD commits no .dev/config.json that parses, so the after-merge step a worktree with no task runs from it can'"'"'t run"'
+git -C "$WT" add -f .dev/config.json
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The config"
 # A step that fails keeps what it did, here its logged call, and stops the abandon with nothing removed or recorded
 touch "$TMP/fake/fail-after-merge"
 output="$(abandon "Drop it, it never started")"
@@ -1508,12 +1522,21 @@ expect "and a rerun runs it again, then abandons it, with the words in the main 
   '[ "$status" -eq 0 ] && gone && [ "$(wc -l < "$TMP/after/calls.log")" -eq 2 ] \
     && [ "$(tail -n 1 "$TMP/after/calls.log")" = "after-merge in $WT" ] \
     && [ "$(tail -n 1 "$MAIN/.dev/approved.log" | jq -r "[.event, .branch, (.stage | tostring), .reason] | join(\" / \")")" = "abandon / feat/race-unstarted / null / Drop it, it never started" ]'
-# A branch that commits its config runs that config's step, whatever the working copy holds
+# A branch whose config HEAD commits malformed refuses it with nothing run, though the working copy's parses, and one
+# that commits a config that parses runs its step, whatever the working copy holds
 clean
 SLUG=race-committed
 WT="$MAIN/.worktrees/$SLUG"
 git -C "$MAIN" worktree add --quiet -b "feat/$SLUG" "$WT" origin/main
-mkdir -p "$WT/.dev" && cp "$TMP/config.json" "$WT/.dev/config.json"
+mkdir -p "$WT/.dev" && echo "{" > "$WT/.dev/config.json"
+git -C "$WT" add -f .dev/config.json
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "A broken config"
+cp "$TMP/config.json" "$WT/.dev/config.json"
+output="$(abandon "Drop it, its config broke")"
+status=$?
+expect "A worktree with no saved task whose HEAD commits a malformed config is refused, with nothing run" \
+  '[ "$status" -eq 1 ] && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ] \
+    && says "HEAD commits no .dev/config.json that parses"'
 git -C "$WT" add -f .dev/config.json
 git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The config"
 for broken in "{" ""; do

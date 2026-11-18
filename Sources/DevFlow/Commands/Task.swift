@@ -401,9 +401,13 @@ public struct Task {
   }
 
   /// step(_:at:), or for a worktree with no saved task, as a refused start leaves, the step of the config HEAD
-  /// commits, whatever the working copy holds, or of the working copy's where HEAD commits none, recorded nowhere
+  /// commits, whatever the working copy holds, recorded nowhere
   func step(_ name: String, at stage: String, state: TaskState?) throws {
-    let entry = try Steps.entry(name, in: state?.config ?? committedConfig() ?? loadConfig())
+    guard let config = state?.config ?? committedConfig() else {
+      throw Failure("HEAD commits no \(Project.configFile) that parses, so its \(name) step can't run")
+    }
+
+    let entry = Steps.entry(name, in: config)
     if case .malformed = entry {
       throw Failure(Steps.fix(name, entry))
     }
@@ -750,8 +754,7 @@ public struct Task {
   /// The project's after-merge step, the cleanup before the worktree goes, by a merge at S10 or an abandon at the
   /// task's stage: once at that stage, so a rerun runs it again only when it failed, and a merge after an abandon that
   /// stopped short of the removal still cleans up what the task built since. With no stage, for a worktree with no
-  /// saved task, it runs from HEAD's config, or the working copy's where HEAD commits none, every time, as nothing
-  /// records it. A step that fails keeps what it did
+  /// saved task, it runs from HEAD's config every time, as nothing records it. A step that fails keeps what it did
   func afterMergeStep(at stage: String?) throws {
     guard let stage else {
       return try step("after-merge", at: "the abandon", state: nil)
