@@ -47,7 +47,9 @@ public struct RunLog: Equatable {
       .filter { $0.isEmpty == false }
       .joined(separator: " ")
     guard line.isEmpty == false else {
-      throw TaskError("Say what broke or needed a workaround, or what a skill should have told you: task.sh note \"<what happened>\"")
+      throw TaskError(
+        "Say what broke or needed a workaround, or what a skill should have told you: task.sh note \"<what happened>\""
+      )
     }
 
     return ["kind": "note", "text": .string(line), "stage": .string(stage), "at": .string(at)]
