@@ -1324,6 +1324,22 @@ status=$?
 expect "A major one whose Migration bullet says none is refused" \
   test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
   -a -n "$(grep -F "Changes/chore-race-screen.md is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none" <<< "$output")"
+for migration in '- Migration:\n' '- Migration:\n\n- The race screen drops its splits key\n'; do
+  reset
+  entry "Kind: minor\n\n- The race screen shows the splits\n$migration"
+  at_s6
+  output="$(task candidate --no-ui --reason "Only the store changed")"
+  status=$?
+  expect "An empty Migration bullet is refused: $migration" test "$status" -eq 1 \
+    -a -n "$(grep -F "Changes/chore-race-screen.md has no - Migration: bullet, or an empty one" <<< "$output")"
+done
+reset
+entry 'Kind: major\n\n- The race screen drops its splits key\n- Migration:\n  none.\n'
+at_s6
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A major one whose Migration bullet says none on its next line is refused" test "$status" -eq 1 \
+  -a -n "$(grep -F "is Kind: major, a change a project must migrate" <<< "$output")"
 reset
 entry 'Kind: minor\n\n- The race screen shows the splits\n- Migration: none.\n'
 at_s6
@@ -2330,17 +2346,18 @@ git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -
 # start can't loosen S4. Its branch has no other test, as the gates' branch has by now
 git -C "$REPO" checkout --quiet -b chore/size-tests origin/main
 SIZE_TESTS="$REPO/.dev/tasks/chore-size-tests.json"
-configure '.size.tests = "^Fixtures/"'
+configure '.size.tests = "^Fixtures/|^SyncKit/Sources/SyncKit/Fakes/"'
 task start --model claude-opus-5-5 --effort high > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
 task stage S4 active > /dev/null
 change Sources/X.swift "struct X {}"
 change Fixtures/Helper.swift "@Model final class FakeRace {}"
+change SyncKit/Sources/SyncKit/Fakes/FakeSync.swift "struct FakeSync {}"
 output="$(task stage S4 completed)"
 status=$?
-expect "A change in a path size.tests matches is a test for S4, whose lines no risk's pattern reads" test "$status" -eq 0 \
-  -a "$(jq -r '.stages[3].status' "$SIZE_TESTS")" = "completed"
-rm -rf "$SIZE_TESTS" "$REPO/Sources" "$REPO/Fixtures"
+expect "A change in a path size.tests matches is a test for S4, whose path and lines no risk's pattern reads" \
+  test "$status" -eq 0 -a "$(jq -r '.stages[3].status' "$SIZE_TESTS")" = "completed"
+rm -rf "$SIZE_TESTS" "$REPO/Sources" "$REPO/Fixtures" "$REPO/SyncKit/Sources/SyncKit/Fakes"
 cp "$TMP/workflow.json" "$CONFIG"
 task start --model claude-opus-5-5 --effort high > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
@@ -2746,6 +2763,16 @@ expect "An edit of the config HEAD doesn't commit is warned of, and the task sta
   -a -n "$(grep -F ".dev/config.json has an edit HEAD doesn't commit, which a task doesn't take, so this one starts on HEAD's" <<< "$output")"
 rm -rf "$START" "$REPO/.dev/tasks/chore-start-gates"
 git -C "$REPO" checkout HEAD -- .dev/config.json
+# and its ticket's estimate is read against that config's size target, which an uncommitted edit doesn't raise
+configure '.size.target = 500'
+printf -- '---\nstatus: ready-for-agent\nestimate: 380\n---\n\n# Race results\n' > "$TMP/race-results-01.md"
+output="$(env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 "$REPO/Scripts/flow.sh" start --model claude-opus-5-5 \
+  --effort high --ticket "$TMP/race-results-01.md" 2>&1)"
+status=$?
+git -C "$REPO" checkout HEAD -- .dev/config.json
+expect "A ticket's estimate is read against the size target HEAD's config gives, not an uncommitted edit's" \
+  test "$status" -eq 1 -a ! -e "$START" \
+  -a -n "$(grep -F "The ticket's estimate, 380 counted lines, is over the size target of 300" <<< "$output")"
 jq '.families.claude.reviewer = {model: "gpt-7", effort: "low"}' "$CONFIG" > "$TMP/other-config.json"
 output="$(DEV_FLOW_CONFIG="$TMP/other-config.json" start_from claude --model claude-opus-5-5 --effort high)"
 status=$?

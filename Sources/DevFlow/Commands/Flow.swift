@@ -124,7 +124,8 @@ public enum FlowCommand {
           )
         }
 
-        let target = ctx.project.sizeTarget
+        // The target of the config the task starts with, HEAD's, which an uncommitted edit doesn't change
+        let target = try Project(json: task.startConfig(warn: false)).sizeTarget
         guard estimate <= target else {
           throw Failure(
             "The ticket's estimate, \(estimate) counted lines, is over the size target of \(target), so it's more than one PR: propose its split to the developer as the writing-tickets skill's Size says, each part up to \(target), and start one part's note once they approve: \(ticket)"

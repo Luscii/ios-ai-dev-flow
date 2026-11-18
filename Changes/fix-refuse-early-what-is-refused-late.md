@@ -8,8 +8,8 @@ Kind: minor
 - `task.sh candidate --no-ui` refuses while a current capture of the commit's source is kept, naming `evidence.sh drop`.
 - `publish.sh` refuses a body that leaves a section of the PR template empty, naming it.
 - `dev doctor` fails a project whose `after-merge` or `validate-release` step is neither a command, a skip nor a convention script, which its stage would find only after the merge.
-- The Swift lines a risk's pattern and `ui.detect` read leave out the tests as S4's rule tells them, `size.tests` included, and the process doc says the public detectors read only a package's `Sources/`.
-- In dev-flow-work's own checkout, `wt.sh new` refuses a branch whose `Changes/<branch>.md` is on `origin/main`, and `task.sh candidate` refuses a changelog file with no `- Migration:` bullet, a `Kind: major` one whose bullet says none, and a branch other than a release's that changes `CHANGELOG.md`.
+- The paths and Swift lines a risk's pattern and `ui.detect` read leave out tests as S4's rule tells them, `size.tests` included, and the process doc says the public detectors read only a package's `Sources/`.
+- In dev-flow-work's own checkout, `wt.sh new` refuses a branch whose `Changes/<branch>.md` is on `origin/main`, and `task.sh candidate` refuses a changelog file with no `- Migration:` bullet or an empty one, a `Kind: major` one whose bullet says none, and a branch other than a release's that changes `CHANGELOG.md`.
 - Migration: a project whose `dev doctor` now fails on `steps.after-merge` or `steps.validate-release` gives the step in `.dev/config.json`, its command or `{"skip": "<why>"}`, or an executable `Scripts/<step>.sh`. A ticket estimated over the size target is split before its task starts.
 
 ## History

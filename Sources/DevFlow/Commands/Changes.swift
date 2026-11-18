@@ -175,15 +175,23 @@ public enum ChangesCommand {
       )
     }
 
-    /// Refuses an entry with no `- Migration:` bullet, and a major one's that says none, as a project must migrate
+    /// Refuses an entry with no `- Migration:` bullet or an empty one, and a major one's that says none, as a project
+    /// must migrate. The bullet runs on over its indented and blank lines, as the release reads it
     func requireMigration(named name: String) throws {
-      guard let bullet = entry.split(separator: "\n").first(where: { $0.hasPrefix("- Migration:") }) else {
+      let lines = entry.split(separator: "\n", omittingEmptySubsequences: false)
+      let bullet = lines.firstIndex { $0.hasPrefix("- Migration:") }.map { start in
+        ([lines[start].dropFirst("- Migration:".count)]
+          + lines[(start + 1)...].prefix { $0.isEmpty || $0.first == " " || $0.first == "\t" })
+          .joined(separator: " ")
+          .trimmingCharacters(in: .whitespaces)
+      }
+      guard let bullet, bullet.isEmpty == false else {
         throw Failure(
-          "\(name) has no - Migration: bullet: say what a project does on the version that ships it, or - Migration: none. when it has nothing to do"
+          "\(name) has no - Migration: bullet, or an empty one: say what a project does on the version that ships it, or - Migration: none. when it has nothing to do"
         )
       }
 
-      let first = bullet.dropFirst("- Migration:".count).drop { $0.isLetter == false }.prefix { $0.isLetter }
+      let first = bullet.drop { $0.isLetter == false }.prefix { $0.isLetter }
       if kind == .major, first.lowercased() == "none" {
         throw Failure(
           "\(name) is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none"

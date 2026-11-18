@@ -624,14 +624,18 @@ public struct Task {
   }
 
   /// The config a task starts with, which it keeps: the one HEAD commits, when it commits one, so no edit a PR hasn't
-  /// reviewed gates its own task. An uncommitted edit is warned of, and left in the worktree for the ticket's work
-  func startConfig() throws -> JSON {
+  /// reviewed gates its own task. An uncommitted edit is warned of, unless `warn` is false, and left in the worktree for
+  /// the ticket's work
+  func startConfig(warn: Bool = true) throws -> JSON {
     let config = try loadConfig()
     let committed = ctx.gitOutput(["show", "HEAD:./\(Project.configFile)"])
     guard committed.succeeded, let head = try? JSONDecoder().decode(JSON.self, from: Data(committed.stdout.utf8)),
       head != config
     else {
       return config
+    }
+    guard warn else {
+      return head
     }
 
     Log.warning(
@@ -697,8 +701,8 @@ public struct Task {
     try step("after-merge", at: stage)
   }
 
-  /// The changes since origin/main as a pattern of the configuration reads them: the paths changed, untracked ones
-  /// included, and the lines changed in Swift sources outside tests, as S4's rule tells them by the task's config,
+  /// The changes since origin/main as a pattern of the configuration reads them, outside tests as S4's rule tells
+  /// them by the task's config: the paths changed, untracked ones included, and the lines changed in Swift sources,
   /// each with its + or -, all outside the folders given, each a path from the root that ends in /. A moved or
   /// renamed file is its old path's deletion and its new one's addition, every line included
   func changes(_ state: TaskState, outside folders: [String] = []) throws -> String {
@@ -708,13 +712,13 @@ public struct Task {
 
     // Pathspecs that only exclude leave out their folders from everything, as no pathspec would list it
     let excluded = folders.map { ":(exclude)\($0)" }
-    let changed = ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, "--"] + excluded)
-    let untracked = ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + excluded)
-    var changes = changed.joined(separator: "\n") + "\n" + untracked.joined(separator: "\n") + "\n"
     let project = Project(json: state.config)
-    let isSource = { (path: String) in path.hasSuffix(".swift") && CountedFiles.isTest(path, project: project) == false
-    }
-    let sources = changed.filter(isSource).map { ":(literal)\($0)" }
+    let changed = ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, "--"] + excluded)
+      .filter { CountedFiles.isTest($0, project: project) == false }
+    let untracked = ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + excluded)
+      .filter { CountedFiles.isTest($0, project: project) == false }
+    var changes = changed.joined(separator: "\n") + "\n" + untracked.joined(separator: "\n") + "\n"
+    let sources = changed.filter { $0.hasSuffix(".swift") }.map { ":(literal)\($0)" }
     let diff = sources.isEmpty ? "" : ctx.git(["diff", "--no-ext-diff", "--no-renames", base, "--"] + sources) ?? ""
     // The changed lines, without the headers that name each file's two sides, quoted for a path git quotes
     let headers = ["+++ b/", "--- a/", "+++ \"b/", "--- \"a/", "+++ /dev/null", "--- /dev/null"]
@@ -724,7 +728,7 @@ public struct Task {
         (line.hasPrefix("+") || line.hasPrefix("-")) && headers.contains { line.hasPrefix($0) } == false
       }
       .joined(separator: "\n") + "\n"
-    for untracked in untracked where isSource(untracked) {
+    for untracked in untracked where untracked.hasSuffix(".swift") {
       if let content = try? String(contentsOfFile: "\(ctx.root)/\(untracked)", encoding: .utf8) {
         changes +=
           content.split(separator: "\n", omittingEmptySubsequences: false).lazy.map { "+" + $0 }.joined(separator: "\n")
