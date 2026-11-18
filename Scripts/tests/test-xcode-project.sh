@@ -871,7 +871,7 @@ ln -s /bin/sleep "$TMP/test-sleep"
 interrupted() {
   : > "$TMP/calls.log"
   touch "$TMP/test-waits"
-  (cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SHUTDOWN_TIMEOUT=2 \
+  (cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" DEV_FLOW_SIMCTL_TIMEOUT=2 \
     ./Scripts/test.sh > "$TMP/output" 2>&1) &
   local runner=$!
   for _ in $(seq 300); do
@@ -891,7 +891,7 @@ for signal in INT TERM; do
     && ! /usr/bin/pgrep -f "$TMP/test-sleep" > /dev/null && [ "$((SECONDS - started))" -lt 40 ]'
   run test.sh
   expect "After SIG$signal the next run takes the simulator's lock without waiting" '[ "$status" -eq 0 ] \
-    && ! grep -qF "Waiting for another test run" "$TMP/output"'
+    && ! grep -qF "Waiting for another script on the Lantern Tests simulator" "$TMP/output"'
 done
 touch "$TMP/shutdown-hangs"
 started=$SECONDS
@@ -901,7 +901,7 @@ expect "A shutdown that never returns doesn't keep an interrupted run from exiti
 rm "$TMP/shutdown-hangs"
 sed -i '' "s/($TESTS) (Booted)/($TESTS) (Shutdown)/" "$TMP/devices"
 run test.sh
-expect "Nor does it hold the lock" '[ "$status" -eq 0 ] && ! grep -qF "Waiting for another test run" "$TMP/output"'
+expect "Nor does it hold the lock" '[ "$status" -eq 0 ] && ! grep -qF "Waiting for another script on the Lantern Tests simulator" "$TMP/output"'
 touch "$TMP/test-waits"
 (cd "$REPO" && exec env PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" ./Scripts/test.sh > /dev/null 2>&1) &
 FIRST=$!
@@ -915,7 +915,7 @@ done
 status=$?
 wait "$FIRST"
 expect "A second run on the simulator waits for the first, naming it, then runs and shuts it down" '[ "$status" -eq 0 ] \
-  && grep -qE "Waiting for another test run on this simulator to finish, held by process [0-9]+, test\.sh, in .*, since " "$TMP/output" \
+  && grep -qE "Waiting for another script on the Lantern Tests simulator to finish, held by process [0-9]+, test\.sh, in .*, since " "$TMP/output" \
   && called "xcrun simctl shutdown $TESTS" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
 
 # A run interrupted while it shuts its simulator down, after xcodebuild, still shuts it down
@@ -1022,7 +1022,7 @@ while [ ! -e "$TMP/boot-held" ]; do sleep 0.1; done
   > "$TMP/output" 2>&1) &
 RUN=$!
 for _ in $(seq 300); do
-  grep -qF "Waiting for another script" "$TMP/output" && break
+  grep -qF "Waiting for another script's boot" "$TMP/output" && break
   sleep 0.1
 done
 mark "$LANTERN" Booted

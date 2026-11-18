@@ -204,7 +204,7 @@ struct DeviceTypeTests {
     return fixture
   }
 
-  @Test func `without Summit the first iPhone of the newest iOS runtime is chosen`() throws {
+  @Test func `without Summit the main checkout makes it like the first iPhone of the newest iOS runtime`() throws {
     let fixture = Self.fixture([
       (Self.iOS26, "iPhone 16", "iPhone-16"),
       (Self.iOS27, "iPad Pro", "iPad-Pro-13-inch-M4-8GB"),
@@ -212,10 +212,13 @@ struct DeviceTypeTests {
       (Self.iOS27, "iPhone 17 Pro Max", "iPhone-17-Pro-Max"),
       (Self.watchOS, "Apple Watch Series 12", "Apple-Watch-Series-12-46mm"),
     ])
-    #expect(try Simulators.resolveDefault(fixture.context) == "iPhone 17 Pro")
+    #expect(try Simulators.resolveDefault(fixture.context) == "Summit")
+    #expect(fixture.calls == ["simctl create Summit com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro \(Self.iOS27)"])
   }
 
-  @Test func `with only iPhones named after projects, the newest runtime's is found by its device type`() throws {
+  @Test func `with only iPhones named after projects, Summit is made like the newest runtime's, by its device type`()
+    throws
+  {
     // After an iPad of the same runtime, and before the foldable's, whose runtime has the same version
     let fixture = Self.fixture([
       (Self.iOS27, "Harbor", "iPhone-17-Pro"),
@@ -224,8 +227,10 @@ struct DeviceTypeTests {
       (Self.foldable, "Fold", "iPhone-Duo"),
       (Self.watchOS, "Quill Watch", "Apple-Watch-Series-12-46mm"),
     ])
-    #expect(try Simulators.resolveDefault(fixture.context) == "Quill")
-    #expect(fixture.calls.isEmpty)
+    #expect(try Simulators.resolveDefault(fixture.context) == "Summit")
+    #expect(
+      fixture.calls == ["simctl create Summit com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro \(Self.iOS272)"]
+    )
   }
 
   @Test func `with no iPhone on the Mac, Summit is created from the newest runtime's newest iPhone type`() throws {

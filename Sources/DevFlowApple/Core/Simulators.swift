@@ -148,45 +148,33 @@ public enum Simulators {
       return nil
     }
 
-    Log.step("Creating the \(name) simulator, with the device type and runtime of \(base)...", to: .stderr)
-    let created = ctx.capture(["xcrun", "simctl", "create", name, found.type, found.runtime], errorOutput: .terminal)
-    return created.succeeded ? created.text : nil
+    return try create(name, type: found.type, runtime: found.runtime, ctx)
   }
 
-  /// This checkout's own simulator when it exists, created on first use in a worktree like the main checkout's.
-  /// Otherwise the first iPhone of the newest iOS runtime that has one, by its device type, since a Mac's iPhones may
-  /// all be named after projects, so the pipeline never depends on a booted simulator from an older runtime. With no
-  /// iPhone on the Mac, the checkout's own, created as the newest runtime's newest iPhone
+  /// This checkout's own simulator, found, or made on first use, under its lock: like "<name>" in a worktree, and
+  /// otherwise like the first iPhone of the newest iOS runtime that has one, by its device type, since a Mac's
+  /// iPhones may all be named after projects, so the pipeline never depends on a booted simulator from an older
+  /// runtime. With no iPhone on the Mac, as the newest runtime's newest iPhone
   public static func resolveDefault(_ ctx: Context) throws -> String? {
     let name = checkoutName(ctx)
-    if try exists(name, ctx) {
-      Log.debug("Using preferred simulator: \(name)", to: .stderr)
-      return name
-    }
-    if name != ctx.project.name, try exists(ctx.project.name, ctx) {
-      guard try createLike(name, ctx.project.name, ctx) != nil else {
-        return nil
+    return try locked(name, ctx) {
+      if try exists(name, ctx) {
+        Log.debug("Using preferred simulator: \(name)", to: .stderr)
+        return name
       }
-
-      return name
-    }
-    guard let chosen = try newestIPhone(ctx) else {
+      // In the main checkout, "<name>" is the one just looked for
+      if let base = try exists(ctx.project.name, ctx) ? ctx.project.name : newestIPhone(ctx) {
+        return try createLike(name, base, ctx) != nil ? name : nil
+      }
       guard let (type, runtime) = try newestType("iPhone", ctx) else {
         Log.error("No iPhone simulator, and no iOS runtime to create one from")
         Log.info("Install one in Xcode → Settings → Components")
         return nil
       }
 
-      return create(name, type: type, runtime: runtime, ctx) != nil ? name : nil
+      try create(name, type: type, runtime: runtime, ctx)
+      return name
     }
-
-    // A worktree gets one of its own, like it, so parallel tickets never install over each other
-    if name != ctx.project.name {
-      return try createLike(name, chosen, ctx) != nil ? name : nil
-    }
-
-    Log.debug("Using available simulator: \(chosen)", to: .stderr)
-    return chosen
   }
 
   /// The simulator's UDID. simctl lists runtimes oldest to newest, so the last match is the newest runtime's
@@ -285,6 +273,13 @@ public enum Simulators {
   /// A simulator by its name and its UDID
   typealias Simulator = (name: String, udid: String)
 
+  /// Runs the body under the simulator's lock, by its name, as a script finds the simulator or makes it
+  static func locked<T>(_ name: String, _ ctx: Context, _ body: () throws -> T) throws -> T {
+    let lock = try Xcode.holdSimulatorLock(name, ctx)
+    defer { lock.release() }
+    return try body()
+  }
+
   /// Boots each simulator, unless a listing shows it booted or booting, opens the Simulator app when Xcode has
   /// one, and waits until simctl bootstatus says it finished booting, and a margin more after a boot it made, under
   /// the simulator's own lock, which another script on it waits for. Those it booted, by UDID. The simulator's
@@ -328,10 +323,10 @@ public enum Simulators {
     return booted
   }
 
-  /// How long a shutdown may take, in seconds: two minutes, or 20 seconds from an interruption's cleanup, which
-  /// DEV_FLOW_SHUTDOWN_TIMEOUT gives for the suites
-  static func shutdownLimit(_ ctx: Context, interrupted: Bool = false) -> TimeInterval {
-    Double(ctx.environment["DEV_FLOW_SHUTDOWN_TIMEOUT"] ?? "") ?? (interrupted ? 20 : 120)
+  /// How long a shutdown may take, in seconds: 20, so the idle step's two minutes try each of a checkout's
+  /// simulators when one is stuck, or DEV_FLOW_SIMCTL_TIMEOUT's for the suites
+  static func shutdownLimit(_ ctx: Context) -> TimeInterval {
+    simctlLimit(20, ctx)
   }
 
   /// Boots each of those simulators that no listing shows booted or booting, and returns the ones it booted, by
@@ -347,11 +342,7 @@ public enum Simulators {
 
     starting()
     for udid in missing {
-      let boot = Shell.stream(
-        ["xcrun", "simctl", "boot", udid], environment: ctx.environment, errorOutput: FileHandle.nullDevice,
-        timeout: 120,
-      )
-      guard boot.status == 0, boot.timedOut == false else {
+      guard try simctl(["boot", udid], ctx, errorOutput: FileHandle.nullDevice, limit: 120) == 0 else {
         throw Failure("Couldn't boot the simulator \(udid)")
       }
     }
@@ -383,9 +374,10 @@ public enum Simulators {
     return call.output.succeeded || (try? isRunning(udid: udid, ctx)) == false
   }
 
-  /// A simctl query, as `xcrun simctl list devices available`, read whole, within 30 seconds, which
-  /// DEV_FLOW_SIMCTL_TIMEOUT gives for the suites. One that fails or doesn't answer fails the script, naming it: it's
-  /// never read as an empty listing, which would make a second simulator of a name, or say none is booted
+  /// A simctl call whose output is read whole, a query as `xcrun simctl list devices available`, or a create or a
+  /// pair, within 30 seconds, which DEV_FLOW_SIMCTL_TIMEOUT gives for the suites. One that fails or doesn't answer
+  /// fails the script, naming it: a listing is never read as an empty one, which would make a second simulator of a
+  /// name, or say none is booted
   static func listing(_ arguments: [String], _ ctx: Context) throws -> Output {
     let command = ["xcrun", "simctl"] + arguments
     let limit = simctlLimit(30, ctx)
@@ -402,13 +394,15 @@ public enum Simulators {
   }
 
   /// Runs a simctl call that changes a simulator, as `xcrun simctl install`, with its output on the terminal unless
-  /// given, never read through a pipe a helper could hold open, and its exit. One that doesn't answer in 5 minutes,
-  /// or DEV_FLOW_SIMCTL_TIMEOUT's seconds in the suites, is stopped, and fails the script, naming it
+  /// given, never read through a pipe a helper could hold open, and its exit. One that doesn't answer in its limit,
+  /// 5 minutes unless given, or DEV_FLOW_SIMCTL_TIMEOUT's seconds in the suites, is stopped, and fails the script,
+  /// naming it
   static func simctl(
     _ arguments: [String], _ ctx: Context, output: FileHandle? = nil, errorOutput: FileHandle? = nil,
+    limit seconds: TimeInterval = 300,
   ) throws -> Int32 {
     let command = ["xcrun", "simctl"] + arguments
-    let limit = simctlLimit(300, ctx)
+    let limit = simctlLimit(seconds, ctx)
     let call = Shell.stream(
       command, environment: ctx.environment, output: output, errorOutput: errorOutput, timeout: limit,
     )
@@ -537,10 +531,10 @@ public enum Simulators {
   }
 
   /// Creates the simulator with that device type and runtime, saying which model it is, and returns its UDID
-  static func create(_ name: String, type: String, runtime: String, _ ctx: Context) -> String? {
+  @discardableResult
+  static func create(_ name: String, type: String, runtime: String, _ ctx: Context) throws -> String {
     let model = type.components(separatedBy: "SimDeviceType.").last?.replacing("-", with: " ") ?? type
     Log.step("Creating the \(name) simulator, an \(model)...", to: .stderr)
-    let created = ctx.capture(["xcrun", "simctl", "create", name, type, runtime], errorOutput: .terminal)
-    return created.succeeded ? created.text : nil
+    return try listing(["create", name, type, runtime], ctx).text
   }
 }

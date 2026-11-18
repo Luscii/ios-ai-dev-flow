@@ -101,7 +101,8 @@ struct TestOptionsTests {
   static func context() -> (Fixture, Context) {
     let fixture = Fixture()
     fixture.write("Project.swift", project)
-    // simctl lists devices.txt and devices.json, and every call is logged
+    // simctl lists devices.txt and devices.json, and every call is logged. Summit's create lists made.txt and
+    // made.json from then on, when they exist
     fixture.fakeTool(
       "xcrun",
       """
@@ -109,6 +110,10 @@ struct TestOptionsTests {
       case "$*" in
         "simctl list devices available") cat "\(fixture.root)/devices.txt" ;;
         "simctl list devices"*"--json") cat "\(fixture.root)/devices.json" ;;
+        "simctl create Summit "*)
+          [ ! -e "\(fixture.root)/made.txt" ] || mv "\(fixture.root)/made.txt" "\(fixture.root)/devices.txt"
+          [ ! -e "\(fixture.root)/made.json" ] || mv "\(fixture.root)/made.json" "\(fixture.root)/devices.json"
+          ;;
       esac
       """,
     )
@@ -218,18 +223,22 @@ struct TestOptionsTests {
     )
   }
 
-  @Test func `without Summit it's created like the newest iPhone`() throws {
+  @Test func `without Summit it's made first, like the newest iPhone, and the test simulator like it`() throws {
     let (fixture, ctx) = Self.context()
-    Self.devices(
-      fixture,
-      "-- iOS 26.0 --\n    iPhone 16 (\(Self.olderPhone)) (Shutdown)\n-- iOS 27.0 --\n    iPhone 17 Pro (\(Self.newerPhone)) (Shutdown)",
-    )
+    let phones =
+      "-- iOS 26.0 --\n    iPhone 16 (\(Self.olderPhone)) (Shutdown)\n-- iOS 27.0 --\n    iPhone 17 Pro (\(Self.newerPhone)) (Shutdown)"
+    // The listings once Summit is made
+    Self.devices(fixture, phones + "\n    Summit (\(Self.summit)) (Shutdown)")
+    try FileManager.default.moveItem(atPath: "\(fixture.root)/devices.txt", toPath: "\(fixture.root)/made.txt")
+    try FileManager.default.moveItem(atPath: "\(fixture.root)/devices.json", toPath: "\(fixture.root)/made.json")
+    Self.devices(fixture, phones)
     #expect(try TestOptions.resolveTestSimulator(ctx) == "Summit Tests")
+    let creates = fixture.calls.filter { $0.contains("simctl create") }
     #expect(
-      fixture.calls.contains(
-        "xcrun simctl create Summit Tests com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0"
-      )
+      creates.first
+        == "xcrun simctl create Summit com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0"
     )
+    #expect(creates.count == 2 && creates[1].hasPrefix("xcrun simctl create Summit Tests "))
   }
 
   @Test func `a simulator missing from the JSON listing is reported, not guessed`() throws {
