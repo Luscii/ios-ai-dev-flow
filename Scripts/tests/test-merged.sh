@@ -411,18 +411,25 @@ cp "$TMP/fake/pr-151.json" "$TMP/merged-answer.json"
 pr_head="$(git -C "$WT" rev-parse HEAD)"
 echo "// One more" >> "$WT/Summit/race-splits-$CHANGES.swift"
 git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -am "After the PR"
+# With a change no commit holds beside it, in a file the commit didn't touch, which neither command may lose
+unsaved="SummitTests/race-splits-${CHANGES}Tests.swift"
+echo "// Unsaved" >> "$WT/$unsaved"
 output="$(merged)"
 status=$?
 expect "A commit after the PR's head is in no PR, so the branch is kept, naming the commands that keep it and drop it" \
   '[ "$status" -eq 1 ] && says "doesn'"'"'t hold: they'"'"'re in no PR" \
-    && says "Ask the developer whether to keep them on a branch of their own, git -C $WT branch <type>/<kebab-slug> && git -C $WT reset --hard $pr_head, or to drop them, git -C $WT reset --hard $pr_head, and run merged.sh again" \
+    && says "Ask the developer whether to keep them on a branch of their own, git -C $WT branch <type>/<kebab-slug> && git -C $WT reset --keep $pr_head, or to drop them, git -C $WT reset --keep $pr_head, and run merged.sh again. Either keeps the changes no commit holds" \
     && unchanged'
+drop="$(sed -n 's/.*or to drop them, \(.*\), and run merged.sh again.*/\1/p' <<< "$output")"
 git -C "$TMP/origin.git" update-ref -d refs/pull/151/head
 output="$(merged)"
 status=$?
 expect "A head that can't be fetched to compare is refused" \
   '[ "$status" -eq 1 ] && says "couldn'"'"'t be fetched to compare them (pull/151/head)" && unchanged'
-git -C "$WT" checkout --quiet -B feat/race-splits HEAD~1
+eval "$drop"
+expect "The drop command, run as printed, takes the branch back to the PR's head and keeps the change no commit holds" \
+  '[ "$(git -C "$WT" rev-parse HEAD)" = "$pr_head" ] && grep -qxF "// Unsaved" "$WT/$unsaved"'
+git -C "$WT" checkout --quiet -- "$unsaved"
 git -C "$MAIN" push --quiet origin "$(git -C "$WT" rev-parse HEAD):refs/pull/151/head"
 
 echo "// A draft" > "$WT/Summit/Draft.swift"

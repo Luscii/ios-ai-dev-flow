@@ -60,8 +60,10 @@ public enum MergedCommand {
         // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of them
         holds(current, in: head, ctx) == false
       {
+        // reset --keep moves the branch keeping the changes no commit holds, and refuses one it would overwrite
+        let root = Shell.quoted(ctx.root)
         problems.append(
-          "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer whether to keep them on a branch of their own, git -C \(ctx.root) branch <type>/<kebab-slug> && git -C \(ctx.root) reset --hard \(head), or to drop them, git -C \(ctx.root) reset --hard \(head), and run merged.sh again"
+          "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer whether to keep them on a branch of their own, git -C \(root) branch <type>/<kebab-slug> && git -C \(root) reset --keep \(head), or to drop them, git -C \(root) reset --keep \(head), and run merged.sh again. Either keeps the changes no commit holds"
         )
       }
     }
