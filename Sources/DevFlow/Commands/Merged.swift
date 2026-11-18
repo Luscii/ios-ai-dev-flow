@@ -35,6 +35,7 @@ public enum MergedCommand {
     let date = pr["mergedAt"].string.flatMap { Merged.date($0) }
     let isMerged = pr["state"].string == "MERGED" && merge.isEmpty == false && head.isEmpty == false && date != nil
     var problems: [String] = []
+    var before: String?
     if isMerged == false {
       problems.append(
         "PR #\(number) isn't merged on GitHub (\(pr["state"].string ?? view.text)): run merged.sh once the developer merges it"
@@ -45,6 +46,8 @@ public enum MergedCommand {
       problems.append(
         "PR #\(number)'s merge \(merge.prefix(7)) isn't on origin/main as fetched now: run merged.sh again once it fetches"
       )
+    } else {
+      before = mainBefore(merge, head: head, pr: number, ctx)
     }
     // A branch behind the PR's head, as when the developer added commits on GitHub, holds nothing the PR lacks.
     // GitHub keeps every PR's head as pull/<n>/head, which a squash merge leaves off main
@@ -58,7 +61,7 @@ public enum MergedCommand {
         holds(current, in: head, ctx) == false
       {
         problems.append(
-          "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer what becomes of them"
+          "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer whether to keep them on a branch of their own, git -C \(ctx.root) branch <type>/<kebab-slug> && git -C \(ctx.root) reset --hard \(head), or to drop them, git -C \(ctx.root) reset --hard \(head), and run merged.sh again"
         )
       }
     }
@@ -75,16 +78,17 @@ public enum MergedCommand {
     let backlog = Merged.backlog(ctx.vault)
     if let note {
       problems += ticketProblems(note, backlog: backlog, unset: ctx.vaultUnset)
+    } else if let before, let backlog, let version = releases(merge, before: before, ctx) {
+      problems += releaseProblems(version, backlog: backlog)
     }
-    problems += xcodeProblems(ctx)
-    guard problems.isEmpty, let date else {
+    problems += xcodeProblems(ctx, rerun: "merged.sh")
+    guard problems.isEmpty, let date, let before else {
       throw Failure(
         "Nothing was recorded:\n" + problems.lazy.map { "- \($0)" }.joined(separator: "\n"), code: isMerged ? 1 : 2,
       )
     }
 
     // A rerun, after a step below failed, records S10 and runs the after-merge step once
-    let before = mainBefore(merge, head: head, pr: number, ctx)
     if state.stageStatus("S10") != "completed" {
       try task.stage("S10", "completed")
     }
@@ -105,12 +109,17 @@ public enum MergedCommand {
         note, backlog: backlog, pr: number, merge: merge, date: date, size: size, release: released?.note,
         review: review, report: report,
       )
-    } else if let released {
-      try markReleased(
-        released.version, note: released.note, backlog: backlog, date: date, review: review, unset: ctx.vaultUnset,
-      )
     } else {
-      Log.info("No ticket to mark done: the task started without one")
+      if let released, let backlog {
+        try markReleased(released.version, note: released.note, backlog: backlog, date: date, review: review)
+      } else {
+        Log.info("No ticket to mark done: the task started without one")
+      }
+      // No note keeps a task's review without a ticket, so the main checkout's log does, as it keeps an abandon's
+      // words: a rerun after a step below failed writes it again
+      try ApprovedCommand.log(
+        ["event": "merged", "branch": .string(branch), "pr": .int(number), "review": .string(review)], ctx,
+      )
     }
     guard ctx.gitOutput(["worktree", "remove", ctx.root], in: main, errorOutput: .terminal).succeeded else {
       throw Failure("Couldn't remove the worktree \(ctx.root): once fixed, run merged.sh again")
@@ -213,6 +222,25 @@ public enum MergedCommand {
     return before
   }
 
+  /// Xcode's open workspaces in the worktree, when the project's agents use Xcode's MCP server, each with the command
+  /// to run again once it's closed. A status that can't be read is a warning, as the developer decided on 2026-11-04:
+  /// refusing would stop every merge's cleanup whenever Xcode changes its output.
+  static func xcodeProblems(_ ctx: Context, rerun: String) -> [String] {
+    guard StartGates.usesXcode(ctx) else {
+      return []
+    }
+    guard let open = StartGates.xcodeStatus(ctx).flatMap(Merged.openWorkspaces) else {
+      Log.warning(
+        "Xcode's MCP server status couldn't be read, so whether it has the worktree's workspace open wasn't checked. Close it with XcodeCloseWorkspace if it does."
+      )
+      return []
+    }
+
+    return open.filter { StartGates.permits([ctx.root], $0) }.map {
+      "Xcode has \($0) open, the worktree's workspace, and keeps its DerivedData in use: close it with XcodeCloseWorkspace, then run \(rerun) again"
+    }
+  }
+
   // MARK: Private
 
   /// The repository's merged lock, in the git folder every worktree shares, held to the end of the run: a run in
@@ -270,25 +298,6 @@ public enum MergedCommand {
     return problems
   }
 
-  /// Xcode's open workspaces in the worktree, when the project's agents use Xcode's MCP server. A status that
-  /// can't be read is a warning, as the developer decided on 2026-11-04: refusing would stop every merge's cleanup
-  /// whenever Xcode changes its output.
-  private static func xcodeProblems(_ ctx: Context) -> [String] {
-    guard StartGates.usesXcode(ctx) else {
-      return []
-    }
-    guard let open = StartGates.xcodeStatus(ctx).flatMap(Merged.openWorkspaces) else {
-      Log.warning(
-        "Xcode's MCP server status couldn't be read, so whether it has the worktree's workspace open wasn't checked. Close it with XcodeCloseWorkspace if it does."
-      )
-      return []
-    }
-
-    return open.filter { StartGates.permits([ctx.root], $0) }.map {
-      "Xcode has \($0) open, the worktree's workspace, and keeps its DerivedData in use: close it with XcodeCloseWorkspace, then run merged.sh again"
-    }
-  }
-
   /// The ticket done: its task line ticked with the merge date, its note's status done, and the PR's counted size
   /// against its estimate in its Comments, with the run's review, each file written whole and only when it changes.
   /// A note saved with "\r\n" line endings reads as one saved with "\n", and keeps its own
@@ -311,6 +320,33 @@ public enum MergedCommand {
     try save(saved.contains("\r\n") ? done.replacing("\n", with: "\r\n") : done, over: saved, to: note)
   }
 
+  /// The version the framework's merge brings in, which its changelog names and main's before it didn't, as the
+  /// merge's tag reads it: nil in a project, or for a merge that releases nothing
+  private static func releases(_ merge: String, before: String, _ ctx: Context) -> String? {
+    guard ctx.isFramework, let version = try? Framework.version(of: merge, ctx),
+      (try? Framework.version(of: before, ctx)) != version
+    else {
+      return nil
+    }
+
+    return version
+  }
+
+  /// Why a release's merge can't be written on the backlog: no "Release: <version>" line, or a backlog that can't
+  /// be read, named before anything changes, as a ticket's missing task line is
+  private static func releaseProblems(_ version: String, backlog: String) -> [String] {
+    guard let tasks = try? String(contentsOfFile: backlog, encoding: .utf8) else {
+      return ["The vault's backlog can't be read: \(backlog)"]
+    }
+    guard Merged.tickRelease(tasks, version: version, date: "", release: "") == nil else {
+      return []
+    }
+
+    return [
+      "No task line in \(backlog) is Release: \(version), the version the merge releases, so the release can't be written on the backlog: add one, as the roadmap skill's release line"
+    ]
+  }
+
   /// The version a framework's merge releases, which its own changelog names and tags it, with its release note:
   /// released as X.Y.Z (tagged <date> as `<sha>`, PR #N). Nil when that version's tag is another commit's, as when
   /// the PR releases nothing
@@ -327,21 +363,13 @@ public enum MergedCommand {
   }
 
   /// A release's PR, which has no ticket, released: the backlog's "Release: <version>" line ticked with its note, and
-  /// the run's review under it, written whole and only when it changes. With no backlog or no such line, it says so
-  /// and changes nothing
-  private static func markReleased(
-    _ version: String, note: String, backlog: String?, date: String, review: String, unset: String,
-  ) throws {
-    guard let backlog else {
-      Log.info("No backlog to write the release on: \(unset)")
-      return
-    }
-
+  /// the run's review under it, written whole and only when it changes. The checks before anything changed found
+  /// the line
+  private static func markReleased(_ version: String, note: String, backlog: String, date: String, review: String)
+    throws
+  {
     let tasks = try contents(of: backlog)
     guard let ticked = Merged.tickRelease(tasks, version: version, date: date, release: note, review: review) else {
-      Log.info(
-        "No task line in \(backlog) is Release: \(version), so the release isn't written on the backlog: add one, as the roadmap skill's release line, and tick it by hand"
-      )
       return
     }
 
