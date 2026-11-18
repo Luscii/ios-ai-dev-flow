@@ -24,7 +24,7 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 - Address a worktree by absolute paths and `git -C`, never by a leading `cd` in a call that changes files. Commit a message of several lines from a file in the session's scratchpad, `git commit -F <file>`: the agents' hook can't read `$'…'` quotes.
 - Run a command that can take over about ten seconds as a background task where the CLI has one (Claude's `run_in_background`), and wait for its notification: `flow.sh`, an S5 check run alone, `install.sh`, `doctor.sh`, and an app's `merged.sh` and `task.sh abandon`.
 - Never route around a hook's denial or a script's refusal: do what it names, or ask the developer. A task's records in `.dev/tasks/` change only through `task.sh` and the flow's scripts.
-- When the flow breaks or needs a workaround, note it on the task at once: `./Scripts/task.sh note "<what happened>"`.
+- Note on the task at once, `./Scripts/task.sh note "<what happened>"`, when the flow breaks or needs a workaround, and when you learn what a skill should say: a skill that was wrong or silent, or the developer's correction of how the project does something. The run's review proposes the skill's change, so leave it out of the task's PR, unless the developer asks to have a rule written down, which goes in the repository at once.
 - Agents only run locally: no cloud sessions, no agents in GitHub Actions, and no `@codex` or `@claude` mentions.
 - One ticket is one PR, estimated at 150–{{target}} counted lines, and it can land up to {{limit}}, the hard limit. Over {{target}} before any code, or heading past {{limit}}, stop and propose a split. Only added lines of logic and infrastructure count (`./Scripts/pr-size.sh`), never tests, fixtures, generated files or other docs. Never squeeze code to fit a number. Past the limit, only the developer approves: ask them for a count with room for the review's fixes, and on their yes run `./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>` in the worktree.
 
@@ -39,7 +39,7 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 
 ### After the merge
 
-- When the developer says a PR merged, review the run first (`run-review` skill), then run `./Scripts/merged.sh` in the worktree, and end your reply by asking the developer to run `/compact`.
+- When the developer says a PR merged, review the run first, the flow's problems and the skills' lessons (`run-review` skill), then run `./Scripts/merged.sh` in the worktree, and end your reply by asking the developer to run `/compact`.
 - A release has its own S11–S12 checklist (`task.sh start --release <version>`), and its run is reviewed once S12 completes.
 
 ### This project's files

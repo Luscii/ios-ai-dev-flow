@@ -875,8 +875,8 @@ expect "A note is logged as one line with the stage, and leaves the state as it 
   -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" -a -n "$(grep -F "Noted at S1" <<< "$output")"
 output="$(task note " ")"
 status=$?
-expect "An empty note is refused, naming task.sh note" test "$status" -eq 1 \
-  -a -n "$(grep -F 'Say what broke or needed a workaround: task.sh note "<what happened>"' <<< "$output")"
+expect "An empty note is refused, naming a skill lesson as well as a flow break, and task.sh note" test "$status" -eq 1 \
+  -a -n "$(grep -F 'Say what broke or needed a workaround, or what a skill should have told you: task.sh note "<what happened>"' <<< "$output")"
 hook_sees "$REPO" git push --no-verify > /dev/null 2>&1
 from=$?
 hook_sees "$TMP" git -C "$REPO" commit --no-verify -m Splits > /dev/null 2>&1

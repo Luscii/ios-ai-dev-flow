@@ -1804,7 +1804,7 @@ struct RunReviewTests {
       ]
     )
     for empty in ["", " \n\t "] {
-      #expect(throws: TaskError("Say what broke or needed a workaround: task.sh note \"<what happened>\"")) {
+      #expect(throws: TaskError("Say what broke or needed a workaround, or what a skill should have told you: task.sh note \"<what happened>\"")) {
         try RunLog.note(empty, stage: "S1", at: "2026-10-26T10:00:00Z")
       }
     }

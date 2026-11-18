@@ -39,15 +39,15 @@ public struct RunLog: Equatable {
     entries.contains { $0["kind"] == "review" }
   }
 
-  /// A note's entry: what broke or needed a workaround, at the stage and time given, as one line of the run's record,
-  /// each of its lines trimmed and joined. An empty one is refused
+  /// A note's entry: what broke or needed a workaround, or a lesson a skill should carry, at the stage and time
+  /// given, as one line of the run's record, each of its lines trimmed and joined. An empty one is refused
   public static func note(_ text: String, stage: String, at: String) throws -> JSON {
     let line = text.split(whereSeparator: \.isNewline)
       .map { $0.trimmingCharacters(in: .whitespaces) }
       .filter { $0.isEmpty == false }
       .joined(separator: " ")
     guard line.isEmpty == false else {
-      throw TaskError("Say what broke or needed a workaround: task.sh note \"<what happened>\"")
+      throw TaskError("Say what broke or needed a workaround, or what a skill should have told you: task.sh note \"<what happened>\"")
     }
 
     return ["kind": "note", "text": .string(line), "stage": .string(stage), "at": .string(at)]

@@ -1373,7 +1373,7 @@ public enum TaskCommand {
       switch --model <id> [--effort <level>] --reason <why>  Record at once a change of the session's model or effort: the developer's, or after a usage limit
       timings                                   Show where the task's time went
         --summary                               In one line
-      note [--] "<what happened>"               Note at once what broke or needed a workaround, for the run's review
+      note [--] "<what happened>"               Note at once what broke or needed a workaround, or what a skill should have told you, for the run's review
       run-review                                List the run's notes and anomalies
         --logged <note>                         Record the run's review: each ticket it logged
         --nothing-to-log --reason <what it looked at>  Record the run's review: nothing to log

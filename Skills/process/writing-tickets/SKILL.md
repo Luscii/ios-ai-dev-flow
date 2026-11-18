@@ -96,7 +96,7 @@ To bring written tickets into step 1's range, propose the combined breakdown in 
 
 ## Triaging
 
-A run's review (`run-review` skill) writes each finding the developer chose as a `needs-triage` ticket: what happened and its evidence, with no criteria or estimate yet, and a `Triage:` task line at the end of `## Tasks`. No agent starts one, and `flow.sh start` refuses it. Only the developer triages it, and an agent edits it at their word:
+A run's review (`run-review` skill) writes each finding the developer chose as a `needs-triage` ticket: what happened and its evidence, and a skill finding's proposed change, with no criteria or estimate yet, and a `Triage:` task line at the end of `## Tasks`. No agent starts one, and `flow.sh start` refuses it. Only the developer triages it, and an agent edits it at their word:
 
 - **Ready**: `status: ready-for-agent`, with What to build, acceptance criteria and `estimate:` as step 2 writes them, keeping what happened and its evidence. It links the spec of the area its fix changes, in `spec:` and `Spec:`, or has neither when no spec covers that area. Its task line takes a prefix, priority, blockers and release group as step 3 writes them.
 - **Combined** with other tickets, as [Combining written tickets](#combining-written-tickets) says, when its fix measures below 150 lines.
