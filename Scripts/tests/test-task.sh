@@ -943,12 +943,12 @@ expect "--nothing-to-log needs what the review looked at" test "$status" -eq 1 \
 output="$(task status --logged "$TMP/ticket.md")"
 status=$?
 expect "--logged and --nothing-to-log belong to run-review" test "$status" -eq 1 \
-  -a -n "$(grep -F -- "--logged and --nothing-to-log record the run's review" <<< "$output")"
+  -a -n "$(grep -F -- "--logged and --nothing-to-log record the run's review: dev task run-review [--release <version>] --logged <note>, once for each note, or dev task run-review [--release <version>] --nothing-to-log --reason <what it looked at>" <<< "$output")"
 cp "$TMP/ticket.md" "$TMP/summit-06-sync.md"
 output="$(task run-review --logged "$TMP/ticket.md" "$TMP/summit-06-sync.md")"
 status=$?
 expect "run-review refuses a note given without its own --logged, recording no review" test "$status" -eq 1 \
-  -a -n "$(grep -F "Give each note its own --logged, which $TMP/summit-06-sync.md lacks" <<< "$output")" \
+  -a -n "$(grep -F "Give each note its own --logged, which $TMP/summit-06-sync.md lacks: dev task run-review [--release <version>] --logged <note> --logged <note>" <<< "$output")" \
   -a "$(jq -s '[.[] | select(.kind == "review")] | length' "$RUNLOG")" = "0"
 cp "$TMP/ticket.md" "$TMP/summit-07-sync.md"
 (task run-review --logged "$TMP/summit-07-sync.md" > "$TMP/first.out"; echo "$?" > "$TMP/first.status") &
