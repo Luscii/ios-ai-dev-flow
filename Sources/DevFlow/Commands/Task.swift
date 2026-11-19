@@ -843,7 +843,6 @@ public enum TaskCommand {
     var model = ""
     var effort = ""
     var reason = ""
-    var by = ""
     var noUIReason = ""
     var noChangelogReason = ""
     var noPagesReason = ""
@@ -893,10 +892,8 @@ public enum TaskCommand {
           noPagesReason = value
         case "--shared-pr":
           sharedPR = value
-        case "--path":
-          notePath = value
         default:
-          by = value
+          notePath = value
         }
 
       case "--no-ui":
@@ -1136,13 +1133,8 @@ public enum TaskCommand {
         throw Failure("Give the stage and why: task.sh back <id> --reason <why>")
       }
 
-      if by.isEmpty == false, by != "developer" || fixes.isEmpty == false {
-        throw Failure(
-          "Only the developer directs a change, and it fixes no finding, since the reviewer rechecks a fix: task.sh back <id> --by developer --reason <the developer's words>"
-        )
-      }
       let before = state
-      try state.back(to: id, reason: reason, fixes: fixes, by: by)
+      try state.back(to: id, reason: reason, fixes: fixes, by: "")
       // A return to classify or design the task again takes the ticket's note as it is now
       if ["S1", "S2"].contains(id) {
         _ = try task.takeTicketChange(&state, by: "back \(id)", reason: reason)
@@ -1429,7 +1421,7 @@ public enum TaskCommand {
 
   /// The options that take a value, which the agents' hook reads a call's words by too (DevelopersWords)
   static let valued: Set = [
-    "--by", "--effort", "--fix", "--logged", "--logic-unchanged", "--model", "--no-changelog-reason",
+    "--effort", "--fix", "--logged", "--logic-unchanged", "--model", "--no-changelog-reason",
     "--no-pages-reason", "--no-ui-reason", "--path", "--reason", "--release", "--risk", "--shared-pr",
   ]
 
@@ -1459,7 +1451,6 @@ public enum TaskCommand {
         --no-pages-reason <why>                 Complete S4 with neither README.md nor the flow page changed, in dev-flow-work's own checkout
       back <id> --reason <why>                  Return to an earlier stage, invalidating the later results
         --fix <id>                              Each Low finding the fix addresses too
-        --by developer --reason <the developer's words>  To S4, S5 or S6, for a change the developer asked for on the PR, exactly as asked
       ticket --reason <why the change keeps the task's scope>  Take a change of the ticket's note that flow.sh stopped on
       ticket --path <note> --reason <why>       Point the task at its note, moved or renamed in the vault
       check [<name>]...                         Run S5's checks on this commit, or the ones named

@@ -232,24 +232,9 @@ extension TaskState {
 
     case "S7":
       let record = try stage("S7")["review"]
-      // The coverage the last run of this candidate took, when it never answered, so a recheck that failed or stopped
-      // resumes without asking again: a run started since it was recorded, as one of an earlier candidate on its
-      // commit is that candidate's
-      let last = json["reviews"]
-        .elements
-        .filter { $0["type"].string == "code" }
-        .flatMap { $0["runs"].elements }
-        .last {
-          $0["candidate"] == candidate["commit"] && ($0["started"].string ?? "") >= (candidate["at"].string ?? "")
-        }
-      let saved = last?["status"].isIn("failed", "interrupted", "running") == true ? last?["coverage"] ?? .null : .null
       let reviewed = json["reviewed"].elements
       // A change of the ticket's note no review has had yet passes neither way below: the reviewer reads it first
       let ticket = json["ticketPending"]
-      // The change the developer asked for, exactly as asked, passes without the reviewer
-      if ticket == .null, candidate["directed"] != .null, record == .null || record["commit"] != candidate["commit"] {
-        return blocking.isEmpty ? step("S7", "complete") : fix("S7")
-      }
       // Past the rounds the developer allows, what this candidate's review left to act on waits on them before any
       // recheck, an answered question's included
       if fixCap != nil, record["commit"] == candidate["commit"] {
@@ -263,18 +248,28 @@ extension TaskState {
         return blocking.isEmpty && ticket == .null ? step("S7", "complete") : fix("S7")
       }
       var result = review("S7", "code")
-      // The coverage the session gave flow.sh, kept until a recheck's run takes it, then the one a run that never
-      // answered took, then the flow's own
-      if json["givenCoverage"] != .null {
-        result["coverage"] = json["givenCoverage"]
-      } else if saved != .null {
-        result["coverage"] = saved
-      } else if ticket != .null, reviewed.last == candidate["id"] {
+      // The flow alone chooses what a recheck covers
+      if ticket != .null, reviewed.last == candidate["id"] {
         result["coverage"] = [
           "scope": "targeted",
           "reason": .string(
             "The ticket's note changed after candidate \(candidate["id"].int ?? 0)'s review, taken at \(ticket["stage"].string ?? "") by \(ticket["by"].string ?? ""): \(ticket["reason"].string ?? "")"
           ),
+        ]
+      } else if reviewed.isEmpty == false, reviewed.last != candidate["id"], pr != .null {
+        // A change after the PR opened, the developer's as the session's, with the reasons of its returns since the
+        // PR's last publish
+        let returns = json["events"]
+          .elements
+          .reversed()
+          .prefix { $0["event"] != "published" }
+          .reversed()
+          .filter { $0["event"] == "back" && $0["by"] != "flow" }
+          .compactMap { $0["reason"].string }
+        let since =
+          returns.isEmpty ? "" : ", and the changes since its last publish: \(returns.joined(separator: "; "))"
+        result["coverage"] = [
+          "scope": "targeted", "reason": .string("PR #\(pr["number"].int ?? 0) is open\(since)"),
         ]
       } else if reviewed.isEmpty == false, reviewed.last != candidate["id"] {
         // What the size leaves out, such as a test a fix adds, never makes it full
@@ -306,7 +301,7 @@ extension TaskState {
     case "S9":
       return turn(
         "developer", "S9",
-        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""); only they merge. A change they ask for, exactly as asked: task.sh back S4 --by developer --reason <the developer's words>, whose candidate passes S7 without a review. One that goes further: task.sh back S4 --reason <why>. Either marks the PR a draft until publish.sh marks it ready with the next candidate, and is refused when GitHub doesn't take the draft",
+        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""); only they merge. A change they ask for goes back as any other: task.sh back S4 --reason <what they asked>, whose candidate the reviewer rechecks, targeted on the changes since the last candidate it reviewed. The return marks the PR a draft until publish.sh marks it ready with the next candidate, and is refused while GitHub can't be reached",
       )
 
     case let id:
@@ -314,7 +309,7 @@ extension TaskState {
     }
   }
 
-  /// What a recheck covers unless the session says, from the counted files changed since the last candidate reviewed:
+  /// What a recheck covers before the PR opens, from the counted files changed since the last candidate reviewed:
   /// targeted when none changed, or only files the open findings name, each file of a location that names several,
   /// which gets the earlier findings and the changes since that candidate, and full otherwise
   public func defaultCoverage(changed: [String]) -> JSON {

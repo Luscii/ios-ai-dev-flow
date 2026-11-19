@@ -2163,36 +2163,23 @@ struct TicketChangeTests {
     )
   }
 
-  @Test func `a change's recheck that failed keeps the coverage it took for its retry, and takes none an answer took`()
-    throws
-  {
+  @Test func `a change's recheck that failed takes the flow's coverage again for its retry`() throws {
     var state = try Self.reviewed()
     // The answered review's coverage is no retry's: the change's recheck is targeted on it
     state.json["reviews"][0]["runs"][0]["coverage"] = ["scope": "full", "reason": "The fix touched the whole screen"]
     Self.change(&state, "s2", "A typo")
+    let targeted = try Self.next(state)["coverage"]
     #expect(
-      try Self.next(state)["coverage"]["reason"]
+      targeted["reason"]
         == "The ticket's note changed after candidate 1's review, taken at S7 by task.sh ticket: A typo"
     )
-    // The session gave a full recheck, whose run failed: its retry takes that coverage again, not the change's
-    let full: JSON = ["scope": "full", "reason": "It reaches the store too (the session's, given to flow.sh at S7)"]
+    // A run of review.sh by hand took a coverage of its own and failed: the flow's retry takes its own choice
     state.startRun(
       reviewID: 1, run: 2, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-2.md",
-      log: "/tmp/run-2.log", coverage: full,
+      log: "/tmp/run-2.log", coverage: ["scope": "full", "reason": "It reaches the store too"],
     )
     state.finishRun(reviewID: 1, run: 2, status: "failed", reason: "It timed out", reached: false, session: "thread-1")
-    #expect(try Self.next(state)["coverage"] == full)
-  }
-
-  @Test func `a candidate the developer directed is reviewed after a change`() throws {
-    var state = try GateTests.atS7()
-    state.recordTicketScope("s1", change: nil)
-    var candidates = state.json["candidates"].elements
-    candidates[candidates.count - 1]["directed"] = ["reason": "As the developer asked", "at": "2026-11-12T00:00:00Z"]
-    state.json["candidates"] = .array(candidates)
-    #expect(try Self.next(state)["step"] == "complete")
-    Self.change(&state, "s2", "A typo")
-    #expect(try Self.next(state)["step"] == "review")
+    #expect(try Self.next(state)["coverage"] == targeted)
   }
 
   @Test func `s 7 doesn't complete from an earlier review while a change waits for its review`() throws {
@@ -2610,7 +2597,7 @@ struct RoundsTests {
   }
 
   @Test
-  func `one recorded again on a commit a full recheck covered is targeted, and a run of its own keeps its coverage`()
+  func `one recorded again on a commit a full recheck covered is targeted, and so is the retry of a run of its own`()
     throws
   {
     // Candidate 2, abc1234def, was the fix of candidate 1, rechecked in full
@@ -2643,20 +2630,23 @@ struct RoundsTests {
         "scope": "targeted", "reason": "No counted file changed since the last candidate reviewed",
       ]
     )
-    let own: JSON = ["scope": "full", "reason": "The session's choice"]
     state.startRun(
       reviewID: 1, run: 2, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-2.md",
-      log: "/tmp/run-2.log", coverage: own,
+      log: "/tmp/run-2.log", coverage: ["scope": "full", "reason": "The session's choice"],
     )
     state.finishRun(
       reviewID: 1, run: 2, status: "interrupted", reason: "It stopped before answering.", reached: false,
       session: "thread-1",
     )
-    #expect(try Self.next(state)["coverage"] == own)
+    #expect(
+      try Self.next(state)["coverage"] == [
+        "scope": "targeted", "reason": "No counted file changed since the last candidate reviewed",
+      ]
+    )
   }
 
-  @Test func `a coverage given before the recheck is kept for its first run, which takes it once`() throws {
-    // Candidate 2, abc1234def, is the fix of candidate 1, which review 1 covered
+  @Test func `a recheck once the pr is open is targeted, naming the returns since its last publish`() throws {
+    // Candidate 2, abc1234def, follows candidate 1, which review 1 covered
     var state = try GateTests.atS7()
     let first = state.lastCandidate
     state.json["candidates"] = .array(
@@ -2667,21 +2657,32 @@ struct RoundsTests {
       }
     )
     state.json["reviewed"] = [1]
-    state.giveCoverage("targeted", reason: "Only the sort changed")
-    let given: JSON = ["scope": "targeted", "reason": "Only the sort changed (the session's, given to flow.sh at S7)"]
-    #expect(try Self.next(state, changed: ["Other.swift"])["coverage"] == given)
-    state.startReview(id: 1, type: "code", reviewer: state.json["reviewer"], cli: "codex", session: "thread-1")
-    state.startRun(
-      reviewID: 1, run: 1, candidate: "abc1234def", design: .null, handoff: "/tmp/handoff.md", result: "/tmp/run-1.md",
-      log: "/tmp/run-1.log", coverage: given,
+    #expect(
+      try Self.next(state, changed: ["Other.swift"])["coverage"] == [
+        "scope": "full", "reason": "The fix changes files the findings do not name: Other.swift",
+      ]
     )
-    #expect(state.json["givenCoverage"] == .null)
-    state.finishRun(
-      reviewID: 1, run: 1, status: "interrupted", reason: "It stopped before answering.", reached: false,
-      session: "thread-1",
+    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
+    #expect(
+      try Self.next(state, changed: ["Other.swift"])["coverage"] == ["scope": "targeted", "reason": "PR #151 is open"]
     )
-    // The run resumed keeps what it took
-    #expect(try Self.next(state, changed: ["Other.swift"])["coverage"] == given)
+    // A return before the last publish, and the flow's own after it, aren't the change's
+    state.record(event: ["event": "back", "stage": "S4", "reason": "A fix before the publish"])
+    state.record(event: ["event": "published", "pr": 151, "candidate": 1, "complete": true])
+    let returns: [(String, JSON)] = [
+      ("The developer asked to rename the screen", .null), ("HEAD moved after the checks", "flow"),
+      ("A typo of the session's", .null),
+    ]
+    for (reason, by) in returns {
+      state.record(event: ["event": "back", "stage": "S4", "reason": .string(reason), "by": by])
+    }
+    #expect(
+      try Self.next(state, changed: ["Other.swift"])["coverage"] == [
+        "scope": "targeted",
+        "reason":
+          "PR #151 is open, and the changes since its last publish: The developer asked to rename the screen; A typo of the session's",
+      ]
+    )
   }
 
   @Test func `a candidate recorded again on the commit a finding was last seen on is no failed fix of it`() throws {
@@ -2771,86 +2772,27 @@ struct RoundsTests {
 // MARK: - ReturnTests
 
 /// Who returns to an earlier stage decides what the return keeps: flow.sh's own return after a late commit keeps the
-/// developer's direction and the wait the session opened, and a routine task has no design to return to
+/// wait the session opened, every refusal after a later commit names the session's return, and a routine task has no
+/// design to return to
 struct ReturnTests {
-  @Test func `the flow's own return keeps the developer's direction and the wait, and any other clears both`() throws {
+  @Test func `the flow's own return keeps the wait the session opened, and any other ends it`() throws {
     var state = try GateTests.atS7()
-    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
-    try state.back(to: "S4", reason: "Rename the screen", fixes: [], by: "developer")
+    try state.back(to: "S4", reason: "Rename the screen", fixes: [], by: "")
     try state.wait("start", reason: "Which name the screen takes")
     for by in ["flow", ""] {
       for (stage, status) in [("S4", "completed"), ("S5", "active")] {
         try OrderTests.set(&state, stage, status)
       }
       try state.back(to: "S4", reason: "HEAD moved after the checks", fixes: [], by: by)
-      #expect((state.json["directed"]["reason"] == "Rename the screen") == (by == "flow"))
       #expect((state.json["waiting"] != .null) == (by == "flow"))
     }
   }
 
-  @Test func `the developer's return is refused after the session's own since the PR's last publish`() throws {
-    var state = try GateTests.atS7()
-    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
-    state.record(event: ["event": "published", "pr": 151, "candidate": 1, "complete": true])
-    try state.back(to: "S4", reason: "A fix of the session's own", fixes: [], by: "")
-    for (stage, status) in [("S4", "completed"), ("S5", "active")] {
-      try OrderTests.set(&state, stage, status)
-    }
+  @Test func `s 7's and s 8's refusals after a later commit name the session's return`() throws {
+    var state = try TicketChangeTests.reviewed()
     #expect(
       throws: TaskError(
-        "The session's own return to S4 since the PR's last publish (A fix of the session's own) puts its change in the next candidate too, which gets the independent review: task.sh back S4 --reason <why>"
-      )
-    ) {
-      try state.back(to: "S4", reason: "Rename the screen", fixes: [], by: "developer")
-    }
-    // A publish of the candidate the reviewer read leaves the developer's next change theirs alone, and a second one
-    // with no return of the session's own between them too
-    state.record(event: ["event": "published", "pr": 151, "candidate": 2, "complete": true])
-    for reason in ["Rename the screen", "Shorten the title"] {
-      try state.back(to: "S4", reason: reason, fixes: [], by: "developer")
-      #expect(state.json["directed"]["reason"] == .string(reason))
-      for (stage, status) in [("S4", "completed"), ("S5", "active")] {
-        try OrderTests.set(&state, stage, status)
-      }
-    }
-  }
-
-  @Test func `the session's return to s 7 takes the developer's pass from the candidate it keeps`() throws {
-    var state = try GateTests.atS6()
-    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
-    state.json["directed"] = ["reason": "Rename the screen", "at": "2026-11-13T10:00:00Z"]
-    try state.recordCandidate(
-      id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
-      noUI: true, reason: "Only the store changed",
-    )
-    state.recordTicketScope("s1", change: nil)
-    try OrderTests.set(&state, "S7", "active")
-    #expect(try TicketChangeTests.next(state)["step"] == "complete")
-    for (stage, status) in [("S7", "completed"), ("S8", "active")] {
-      try OrderTests.set(&state, stage, status)
-    }
-    try state.back(to: "S7", reason: "Have the reviewer read it", fixes: [], by: "")
-    #expect(state.json["candidates"][0]["directed"] == .null)
-    #expect(try TicketChangeTests.next(state)["step"] == "review")
-    #expect(throws: TaskError("No review covers the candidate. Have it reviewed: review.sh code")) {
-      try OrderTests.set(&state, "S7", "completed")
-    }
-  }
-
-  @Test func `a directed candidate's refusals after a later commit name the developer's return`() throws {
-    var state = try GateTests.atS6()
-    state.json["pr"] = ["number": 151, "url": "https://github.com/example/summit-ios/pull/151"]
-    state.json["directed"] = ["reason": "Rename the screen", "at": "2026-11-13T10:00:00Z"]
-    try state.recordCandidate(
-      id: 1, commit: "abc1234def", base: "base", tree: "tree", diff: "/tmp/diff", diffSha: "d1", captures: [],
-      noUI: true, reason: "Only the store changed",
-    )
-    try OrderTests.set(&state, "S7", "active")
-    let developer =
-      ", or for a change the developer asked for, exactly as asked: task.sh back S5 --by developer --reason <the developer's words>"
-    #expect(
-      throws: TaskError(
-        "The worktree isn't candidate 1 anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>\(developer)"
+        "The worktree isn't candidate 1 anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>"
       )
     ) {
       try state.setStage(
@@ -2862,7 +2804,7 @@ struct ReturnTests {
     }
     #expect(
       throws: TaskError(
-        "The worktree changed after candidate 1, abc1234. Check the change from S5: task.sh back S5 --reason <why>\(developer)"
+        "The worktree changed after review 1 of abc1234. Check the change from S5: task.sh back S5 --reason <why>"
       )
     ) {
       try state.setStage(
@@ -2871,7 +2813,7 @@ struct ReturnTests {
     }
     #expect(
       throws: TaskError(
-        "Candidate 1's diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>\(developer.replacing("back S5", with: "back S6"))"
+        "Candidate 1's diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>"
       )
     ) {
       try state.setStage(

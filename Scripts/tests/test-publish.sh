@@ -641,13 +641,10 @@ expect "A note's own period isn't doubled" test -z "$(grep -F "on load.." "$TMP/
 expect "The rounds of fixes are reported" has "after 1 round of fixes" "$TMP/fake/body.md"
 expect "mark-viewed runs after every push" test "$(tr '\n' ' ' < "$TMP/viewed.log")" = "151 151 "
 
-# A change the developer asks for at S9, exactly as asked, updates the PR without a new review, and the report says so
+# A change the developer asks for at S9 goes back as any other, and its candidate's review is the one the report gives
 task stage S9 active > /dev/null
-task back S4 --by developer --reason "Rename the Splits section" > /dev/null
-to_s7 --no-ui
-task stage S7 completed > /dev/null
-task stage S8 active > /dev/null
-task stage S8 completed > /dev/null
+task back S4 --reason "The developer asked to rename the Splits section" > /dev/null
+to_s8 "[]" "[]" --no-ui
 LAST="$(git -C "$REPO" rev-parse HEAD)"
 sized
 # The developer edited the body on GitHub, whose editor saves it with "\r\n" line endings, and its attribution is
@@ -665,14 +662,14 @@ expect "Claude Code's whole attribution, the session's link included, stays the 
   test "$(tail -n 3 "$TMP/fake/body.md" | tr '\n' '|')" \
   = "🤖 Generated with [Claude Code](https://claude.com/claude-code)||https://claude.ai/code/session_x|" \
   -a "$(tail -n 5 "$TMP/fake/body.md" | head -n 1)" = "<!-- local-review:end -->"
-expect "The report says the candidate is the developer's change, not independently reviewed" \
-  has "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: Rename the Splits section." "$TMP/fake/body.md"
-expect "The report names the last independent review and its candidate" \
-  has "**Last independent review**, of candidate 2 (\`${NEXT:0:7}\`) by gpt-6.1-sol at high, review 1 run 2:" "$TMP/fake/body.md"
+expect "The report gives the change's own review, with its coverage" \
+  has "**Independent review** by gpt-6.1-sol at high, review 1 run 3, full: The suite rechecks the whole candidate:" "$TMP/fake/body.md"
+expect "and no section of a change the reviewer didn't read" \
+  test -z "$(grep -F -e "Change requested by the developer" -e "Last independent review" "$TMP/fake/body.md")"
 
 expect "Its outcomes are reported for that candidate" has "- Code: accepted. The splits are sound." "$TMP/fake/body.md"
-expect "No round of fixes is added" has "after 1 round of fixes" "$TMP/fake/body.md"
-expect "The reasons that passed the gates of the candidate the developer directed, which no reviewer read, are reported" \
+expect "The change counts as a round of fixes" has "after 2 rounds of fixes" "$TMP/fake/body.md"
+expect "The reasons that passed the candidate's gates are reported" \
   has "- S4 completed with --no-tests for RaceScreen.swift: A stand-in's change, with no behavior to test." "$TMP/fake/body.md"
 expect "and a task with no design finding lists none" test -z "$(grep -F "**Design findings**" "$TMP/fake/body.md")"
 
@@ -683,11 +680,8 @@ git -C "$REPO" push --quiet --no-verify origin "$MOVED:refs/heads/main"
 git -C "$REPO" fetch --quiet origin main
 git -C "$REPO" -c user.name=Test -c user.email=test@example.com rebase --quiet origin/main
 task stage S9 active > /dev/null
-task back S4 --by developer --reason "The developer: rebase on main" > /dev/null
-to_s7 --no-ui
-task stage S7 completed > /dev/null
-task stage S8 active > /dev/null
-task stage S8 completed > /dev/null
+task back S4 --reason "The developer: rebase on main" > /dev/null
+to_s8 "[]" "[]" --no-ui
 REBASED="$(git -C "$REPO" rev-parse HEAD)"
 sized
 output="$(publish)"
@@ -701,11 +695,8 @@ OTHER="$(git -C "$TMP/origin.git" -c user.name=Other -c user.email=other@example
 git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$OTHER"
 EDITS="$(grep -c "^pr edit" "$TMP/calls.log")"
 task stage S9 active > /dev/null
-task back S4 --by developer --reason "The developer: one more line" > /dev/null
-to_s7 --no-ui
-task stage S7 completed > /dev/null
-task stage S8 active > /dev/null
-task stage S8 completed > /dev/null
+task back S4 --reason "The developer: one more line" > /dev/null
+to_s8 "[]" "[]" --no-ui
 sized
 output="$(publish)"
 status=$?
@@ -723,11 +714,8 @@ DEVELOPERS="$(git -C "$TMP/origin.git" -c user.name=Developer -c user.email=deve
 git -C "$TMP/origin.git" update-ref refs/heads/chore/race-screen "$DEVELOPERS"
 git -C "$REPO" fetch --quiet origin
 EDITS="$(grep -c "^pr edit" "$TMP/calls.log")"
-task back S4 --by developer --reason "The developer: one more line" > /dev/null
-to_s7 --no-ui
-task stage S7 completed > /dev/null
-task stage S8 active > /dev/null
-task stage S8 completed > /dev/null
+task back S4 --reason "The developer: one more line" > /dev/null
+to_s8 "[]" "[]" --no-ui
 sized
 output="$(publish)"
 status=$?
@@ -979,11 +967,8 @@ refused "An update whose body is refused during the developer's review is refuse
 expect "and changes nothing in the task" \
   test "$(state '[.stages[] | select(.id == "PR" or .id == "S9") | .status] | join(" ")')" = "completed active" \
   -a "$(state '.stages[] | select(.id == "S9") | .history | length')" = "0"
-task back S4 --by developer --reason "The developer: one more line" > /dev/null
-to_s7 --no-ui
-task stage S7 completed > /dev/null
-task stage S8 active > /dev/null
-task stage S8 completed > /dev/null
+task back S4 --reason "The developer: one more line" > /dev/null
+to_s8 "[]" "[]" --no-ui
 output="$(publish)"
 expect "An update keeping a body whose Size is stale writes pr-size's count in it, and goes on" test $? -eq 0 \
   -a "$(grep -c "^pr edit 151" "$TMP/calls.log")" = "1" -a -n "$(grep -F "$(size) added lines" "$TMP/fake/body.md")"
@@ -1096,11 +1081,8 @@ expect "The agent's publish passes the size and its push the pre-push hook, and 
   -a -n "$(grep -F "counted lines, past the 500-line limit, which the developer approved up to $APPROVED lines on" "$TMP/fake/body.md")" \
   -a -n "$(task status | grep -F "Size: past the 500-line limit, approved by the developer up to $APPROVED counted lines")"
 task stage S9 active > /dev/null
-task back S4 --by developer --reason "The developer: one more line" > /dev/null
-to_s7 --no-ui
-task stage S7 completed > /dev/null
-task stage S8 active > /dev/null
-task stage S8 completed > /dev/null
+task back S4 --reason "The developer: one more line" > /dev/null
+to_s8 "[]" "[]" --no-ui
 sized
 refused "A count past the approval needs the developer's approval again" "past the $APPROVED lines the developer approved"
 

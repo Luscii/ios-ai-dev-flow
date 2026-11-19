@@ -430,16 +430,10 @@ public enum PublishCommand {
   static func report(_ state: TaskState, images: String, size: Int) throws -> [String] {
     let candidate = state.lastCandidate
     let s7 = try state.stage("S7")
-    // The review the report describes: the candidate's, or for a change the developer asked for, the last one before it
-    let review =
-      s7["review"] != .null
-      ? s7["review"] : (s7["history"].elements.compactMap { $0["review"] != .null ? $0["review"] : nil }.last ?? .null)
+    let review = s7["review"]
     let runs = state.review(review["id"].int ?? 0)["runs"].elements
     let resultPath = runs.first { $0["run"] == review["run"] }?["result"].string ?? ""
     let answer = (try? JSON.read(file: URL(fileURLWithPath: resultPath))) ?? .null
-    let directed =
-      s7["directed"] != .null && s7["directed"]["commit"] == candidate["commit"]
-        && (review == .null || review["commit"] != candidate["commit"]) ? s7["directed"] : .null
     let reviewedCandidate =
       review != .null
       ? (state.json["candidates"].elements.first { $0["id"] == review["candidate"] } ?? .null) : candidate
@@ -507,26 +501,13 @@ public enum PublishCommand {
       lines.append("**Started without the agents' hook**, which saw no start of the task: \(sentence(none))")
       lines.append("")
     }
-    // The reasons that passed the candidate's gates, as the run's record gives them, a directed candidate's too,
-    // which no reviewer reads
+    // The reasons that passed the candidate's gates, as the run's record gives them
     let escapes = state.lastEscapes
     if escapes.isEmpty == false {
       lines += ["**Escapes**, the reasons the candidate's gates passed on:", ""] + escapes.map { "- \(sentence($0))" }
       lines.append("")
     }
-    if directed != .null {
-      lines.append(
-        "**Change requested by the developer** at S9, not independently reviewed, since it is exactly what they asked: \(sentence(directed["reason"].string ?? ""))"
-      )
-      lines.append("")
-      if review != .null {
-        lines.append(
-          "**Last independent review**, of candidate \(review["candidate"].int ?? 0) (`\(short(review["commit"]))`) by \(reviewer), review \(review["id"].int ?? 0) run \(review["run"].int ?? 0):"
-        )
-      } else {
-        lines.append("**Independent review**: none on this task. The developer skipped it on the earlier candidates.")
-      }
-    } else if s7["status"].string == "skipped" {
+    if s7["status"].string == "skipped" {
       // The skip is the developer's decision, with its reason recorded, and S8 passed the candidate on it
       lines.append(
         "**Independent review**: skipped by the developer's decision. \(sentence(s7["reason"].string ?? ""))"
