@@ -1,9 +1,9 @@
 #!/bin/bash
 # Regression tests for the generic skills and the process doc: the two sets hold the skills they name, each
 # skill is named after its folder and reads the project's notes for it, its frontmatter is plain YAML with a short
-# description, none names RocketSim, carries a project's values or one app architecture's names, one outside its
-# set is named with what to do without it, and every link in them resolves from a project that dev install set up
-# on them
+# description, none names RocketSim, a flow command by its shim, a project's values or one app architecture's names,
+# one outside its set is named with what to do without it, and every link in them resolves from a project that dev
+# install set up on them
 #
 # Usage: ./Scripts/tests/test-skills.sh
 
@@ -118,6 +118,51 @@ expect "the frontmatter check refuses a quote left open, and a frontmatter left 
 output="$(grep -rn -i 'rocketsim' "$REPO/Skills")"
 expect "no skill names RocketSim" '[ -z "$output" ]'
 
+# shims <path>...: names each line of the files under the paths that names a flow command by its shim, <command>.sh,
+# bare or by a path, where a document names the bootstrap, ./Scripts/dev <command>: a private layer may leave a shim's
+# path as the team's own script. The commands are the shims install writes here, every command's, so a project's own
+# script, as Scripts/deploy.sh, and a suite aren't. The .DS_Store Finder writes in a folder it shows is no document.
+# Exits 1 when it names one, and when Python fails, with its error
+shims() {
+  python3 -I - "$SCRIPTS" "$@" <<'PY'
+import os, re, sys
+
+names = sorted((name[:-3] for name in os.listdir(sys.argv[1]) if name.endswith(".sh")), key=len, reverse=True)
+shim = re.compile(r"(?<![\w/.-])(?:\./)?(?:Scripts/)?(?:" + "|".join(map(re.escape, names)) + r")\.sh\b")
+found = []
+for top in sys.argv[2:]:
+    paths = [top] if os.path.isfile(top) else [os.path.join(folder, file) for folder, _, files in os.walk(top) for file in files]
+    for path in sorted(path for path in paths if os.path.basename(path) != ".DS_Store"):
+        for number, line in enumerate(open(path, encoding="utf-8"), 1):
+            if shim.search(line):
+                found.append(f"{path}:{number}: {line.strip()}")
+print("\n".join(found))
+sys.exit(1 if found else 0)
+PY
+}
+output="$(shims "$REPO/Skills" "$REPO/Templates" 2>&1)"
+status=$?
+expect "no skill or template names a flow command by its shim, only by the bootstrap" '[ "$status" -eq 0 ] && [ -z "$output" ]'
+
+# The check names a shim by its path, bare, or without ./, and passes the bootstrap, a suite and a project's own script
+mkdir -p "$TMP/docs"
+printf '%s\n' 'Run ./Scripts/flow.sh again.' 'Then `task.sh back S4`.' 'See Scripts/publish.sh.' 'Run ./Scripts/dev flow.' \
+  'bash Scripts/tests/test-names.sh' 'The step ./Scripts/deploy.sh' > "$TMP/docs/a.md"
+expected="$(printf '%s\n' "$TMP/docs/a.md:1: Run ./Scripts/flow.sh again." "$TMP/docs/a.md:2: Then \`task.sh back S4\`." \
+  "$TMP/docs/a.md:3: See Scripts/publish.sh.")"
+output="$(shims "$TMP/docs" 2>&1)"
+status=$?
+expect "the shims check names a shim by a path, bare and without ./, and passes the bootstrap, a suite and a project's script" \
+  '[ "$status" -eq 1 ] && [ "$output" = "$expected" ]'
+printf '\xff\n' > "$TMP/docs/.DS_Store"
+output="$(shims "$TMP/docs" 2>&1)"
+status=$?
+expect "and reads past a .DS_Store" '[ "$status" -eq 1 ] && [ "$output" = "$expected" ]'
+printf '\xff\n' > "$TMP/docs/b.md"
+output="$(shims "$TMP/docs" 2>&1)"
+status=$?
+expect "the shims check fails when Python does, with its error" '[ "$status" -ne 0 ] && grep -q "UnicodeDecodeError" <<< "$output"'
+
 # The text every project gets: the skills, the process doc, and the AGENTS.md block's templates
 # What every project gets: the skills, the doc, the block, and the Apple commands, whose help and messages it reads
 shared=("$REPO/Skills" "$REPO/Docs/development-process.md" "$REPO/Templates/AGENTS.md" "$REPO/Templates/AGENTS-apple.md"
@@ -217,7 +262,7 @@ expect "the cross-set check fails when Python does, with its error" \
 # The AGENTS.md block takes its size target and limit from the config, and the PR template names no app's commands
 # or checks
 output="$(grep -n -w -E '300|500' "$REPO/Templates/AGENTS.md" "$REPO/Templates/pull_request_template.md"
-  grep -n -E '\./Scripts/(run|check|build|test)\.sh|validate-ui' "$REPO/Templates/pull_request_template.md")"
+  grep -n -E '\./Scripts/dev (run|check|build|test)\b|validate-ui' "$REPO/Templates/pull_request_template.md")"
 expect "The AGENTS.md block and the PR template give no size or app command of their own" '[ -z "$output" ]'
 
 # Every part of the doc that dev-flow-work's code, its messages, the README, the templates and the skills cite, wherever

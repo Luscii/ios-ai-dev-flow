@@ -11,7 +11,7 @@ When `.dev/skills/writing-spec.md` exists, read it too: the project's own additi
 
 ## Where it goes
 
-- **Product folder**: the vault folder `./Scripts/config.sh vault` prints. Its last component is `<folder>` below, and `./Scripts/config.sh name` is `<name>`, the project's name.
+- **Product folder**: the vault folder `./Scripts/dev config vault` prints. Its last component is `<folder>` below, and `./Scripts/dev config name` is `<name>`, the project's name.
 - **Spec note**: `specs/YYYY-MM-DD-HHMM-<feature-slug>-spec.md`, stamped with the current local time.
 - **Hub note**: the folder's `YYYY-MM-DD-HHMM-<folder>.md`. Add `- [[<spec-note-name>]] — <one-line summary>` under "Key documents".
 

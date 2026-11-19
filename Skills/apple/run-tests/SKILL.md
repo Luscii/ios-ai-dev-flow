@@ -1,54 +1,54 @@
 ---
 name: run-tests
-description: Run the project's tests as its config's checks give them (an app's test.sh, a package's own), one Kit's or the UI tests, and get past a stale workspace, stale mocks or a failure. Use for "run the tests", "do the tests pass", "make sure nothing broke", or after a change that needs them.
+description: Run the project's tests as its config's checks give them (an app's dev test, a package's own), one Kit's or the UI tests, and get past a stale workspace, stale mocks or a failure. Use for "run the tests", "do the tests pass", "make sure nothing broke", or after a change that needs them.
 ---
 
 # Running the Tests
 
-The tests are among the checks `.dev/config.json` lists, which S5 runs on the candidate's commit: `./Scripts/config.sh checks` prints each one's `name` and `command`. Run the ones that test as their `command` says: in an app, `./Scripts/test.sh`; in a package without the Apple commands, its own, such as `swift test` and a script of bash suites. The rest of this skill is for an app's `test.sh`, and its last section for any Swift Testing suite.
+The tests are among the checks `.dev/config.json` lists, which S5 runs on the candidate's commit: `./Scripts/dev config checks` prints each one's `name` and `command`. Run the ones that test as their `command` says: in an app, `./Scripts/dev test`; in a package without the Apple commands, its own, such as `swift test` and a script of bash suites. The rest of this skill is for an app's `dev test`, and its last section for any Swift Testing suite.
 
 When `.dev/skills/run-tests.md` exists, read it too: the project's own additions to this skill, such as a suite that needs a step of its own.
 
 ## In an app
 
 ```bash
-./Scripts/test.sh                            # every test
-./Scripts/test.sh --kit <Kit>                # only that Kit's tests, under Tuist; repeat --kit for more Kits
-./Scripts/test.sh --mac                      # on the Mac, with no simulator, when the app ships there
-./Scripts/test.sh --simulator "<simulator>"  # on that simulator
-./Scripts/test.sh --device [<UDID>]          # on a connected device, or that one
+./Scripts/dev test                            # every test
+./Scripts/dev test --kit <Kit>                # only that Kit's tests, under Tuist; repeat --kit for more Kits
+./Scripts/dev test --mac                      # on the Mac, with no simulator, when the app ships there
+./Scripts/dev test --simulator "<simulator>"  # on that simulator
+./Scripts/dev test --device [<UDID>]          # on a connected device, or that one
 ```
 
-`test.sh` runs the test scheme, `./Scripts/config.sh testScheme`, on the checkout's own test simulator, "<name> Tests", or "<name> <worktree folder> Tests" in a worktree, created on first use with the "<name>" simulator's device type and runtime, `<name>` being `./Scripts/config.sh name`; a Mac-only app's run on the Mac. A run takes that one simulator, waits for another run on it to end, and shuts it down when it booted it, but never shuts down "<name>", so the app and its data stay ready for screenshots.
+`dev test` runs the test scheme, `./Scripts/dev config testScheme`, on the checkout's own test simulator, "<name> Tests", or "<name> <worktree folder> Tests" in a worktree, created on first use with the "<name>" simulator's device type and runtime, `<name>` being `./Scripts/dev config name`; a Mac-only app's run on the Mac. A run takes that one simulator, waits for another run on it to end, and shuts it down when it booted it, but never shuts down "<name>", so the app and its data stay ready for screenshots.
 
 `--kit` is for runs while iterating: it still builds every test target, and a change in one Kit can break another's tests, so run every test before every push.
 
 ### UI tests
 
-When the config names a UI-test scheme (`./Scripts/config.sh uiTestScheme`), `--ui` runs it on the same test simulator, the same way, and the project's checks say where it runs, such as a check of its own after the tests:
+When the config names a UI-test scheme (`./Scripts/dev config uiTestScheme`), `--ui` runs it on the same test simulator, the same way, and the project's checks say where it runs, such as a check of its own after the tests:
 
 ```bash
-./Scripts/test.sh --ui                                  # the UI tests, then the Watch's when the config names them
-./Scripts/test.sh --ui --only <target>/<class>/<test>   # only that test (repeatable), the first scheme alone
-./Scripts/test.sh --ui --skip <target>/<class>          # all but that (repeatable), given to both schemes
-./Scripts/test.sh --ui --watch                          # only the Watch's UI tests
-./Scripts/test.sh --ui --simulator "$(./Scripts/simulators.sh ipad)"   # the UI tests alone, on this checkout's iPad
+./Scripts/dev test --ui                                  # the UI tests, then the Watch's when the config names them
+./Scripts/dev test --ui --only <target>/<class>/<test>   # only that test (repeatable), the first scheme alone
+./Scripts/dev test --ui --skip <target>/<class>          # all but that (repeatable), given to both schemes
+./Scripts/dev test --ui --watch                          # only the Watch's UI tests
+./Scripts/dev test --ui --simulator "$(./Scripts/dev simulators ipad)"   # the UI tests alone, on this checkout's iPad
 ```
 
 - **A failed test runs once more.** One that passes on its retry passes the run, which prints "Passed only on its retry, so it may be flaky" with its name and notes it on the task for the run's review: leave the note. A test that fails twice fails the run, with each repetition's failure under "Why the tests failed".
-- **The Watch's UI tests**, `./Scripts/config.sh watchUITestScheme`, run after the app's on the checkout's test Watch simulator, "<test simulator> Watch". `./Scripts/test.sh --ui --watch` runs only them.
+- **The Watch's UI tests**, `./Scripts/dev config watchUITestScheme`, run after the app's on the checkout's test Watch simulator, "<test simulator> Watch". `./Scripts/dev test --ui --watch` runs only them.
 - **A run reads its own result bundle**, which the log names under "Test session results": a passing run that can't read it fails, so run it again.
 - **A pass's settings**: a variable `TEST_RUNNER_<NAME>` in the environment reaches the tests as `<NAME>`, such as a pass's language, appearance or text size from a project's script.
 
 ### When something fails
 
-- **Tests fail to launch**, under Tuist: run `./Scripts/generate.sh`, then `./Scripts/test.sh`.
-- **A mock is stale or missing**: run `./Scripts/sourcery.sh`, then `./Scripts/test.sh`.
+- **Tests fail to launch**, under Tuist: run `./Scripts/dev generate`, then `./Scripts/dev test`.
+- **A mock is stale or missing**: run `./Scripts/dev sourcery`, then `./Scripts/dev test`.
 - **A test fails**: the run ends with "Why the tests failed:", then each failed test with every failure's text, and for a test with arguments, `, with <argument>` after the test. Where each was recorded is in the bundle the log names under "Test session results": `xcrun xcresulttool get test-results tests --path <that .xcresult>`.
-- **xcbeautify hides a compiler diagnostic**: filter a rerun to errors, keeping the script's exit status, for diagnosis only, then rerun `./Scripts/test.sh` plainly for the final evidence:
+- **xcbeautify hides a compiler diagnostic**: filter a rerun to errors, keeping the script's exit status, for diagnosis only, then rerun `./Scripts/dev test` plainly for the final evidence:
   ```bash
   set -o pipefail
-  ./Scripts/test.sh 2>&1 | rg -C 3 '(\[x\]|error:|Testing failed|failures\)|Tests failed)'
+  ./Scripts/dev test 2>&1 | rg -C 3 '(\[x\]|error:|Testing failed|failures\)|Tests failed)'
   ```
 
 ### Clean-state verification
@@ -56,7 +56,7 @@ When the config names a UI-test scheme (`./Scripts/config.sh uiTestScheme`), `--
 An incremental pass can hide stale generated files. Before calling a broad test or refactor task done, run the clean gate, which deep-cleans this checkout only, after closing its workspace in Xcode (`XcodeCloseWorkspace`), since it deletes the checkout's DerivedData. It cleans, regenerates a Tuist workspace, checks, builds, runs every test and analyzes, with the pinned toolchain:
 
 ```bash
-./Scripts/local-pipeline.sh
+./Scripts/dev local-pipeline
 ```
 
 ## A Swift Testing macro reports an unhandled throw

@@ -4,7 +4,7 @@ command = "xcrun"
 args = ["mcpbridge"]
 
 # What a preview check and a simulator check call runs without asking, and the close of a worktree's workspace that
-# merged.sh and task.sh abandon need; every other Xcode tool still asks
+# `dev merged` and `dev task abandon` need; every other Xcode tool still asks
 [mcp_servers.xcode.tools.XcodeListWorkspaces]
 approval_mode = "approve"
 

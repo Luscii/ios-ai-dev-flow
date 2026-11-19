@@ -1671,7 +1671,7 @@ struct DetectConfigTests {
         .appendingPathComponent("Templates/config.json")
     )
     #expect(Steps.names.contains("idle"))
-    #expect(Steps.entry("idle", in: template) == .command("./Scripts/simulators.sh shutdown"))
+    #expect(Steps.entry("idle", in: template) == .command("./Scripts/dev simulators shutdown"))
     #expect(Steps.entry("idle", in: ["steps": [:]]) == .absent)
     // A config without it starts a task, where one that names it wrongly doesn't
     var config = template

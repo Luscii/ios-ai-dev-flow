@@ -3,7 +3,7 @@
 # keep its own keys above the block, since TOML reads a key below a table as that table's.
 
 # The flow's guardrails: before each shell command and patch, `dev pre-tool-use` denies the moves only the developer or
-# publish.sh makes. Codex runs it once you trust it with /hooks. See "Guardrails" in Docs/development-process.md
+# `dev publish` makes. Codex runs it once you trust it with /hooks. See "Guardrails" in Docs/development-process.md
 [[hooks.PreToolUse]]
 matcher = "^(Bash|apply_patch)$"
 

@@ -272,11 +272,9 @@ struct Setup {
     mcpServers = try JSONDecoder().decode(JSON.self, from: Data(servers.utf8))["mcpServers"].fields
     codexXcode = apple ? try read("Templates/codex-apple.toml") : ""
     codexHook = try read("Templates/codex-config.toml")
-    // A command whose shim was left as the team's script is named by the bootstrap, and each call is padded past the
-    // longest, so every # has a space before it
-    let calls = commands.map {
-      left.contains("Scripts/\($0.name).sh") ? "./Scripts/dev \($0.name)" : "./Scripts/\($0.name).sh"
-    }
+    // Each command by the bootstrap, the flow's own in every layout, as the skills and templates name it, and each call
+    // padded past the longest, so every # has a space before it
+    let calls = commands.map { "./Scripts/dev \($0.name)" }
     let width = calls.map(\.count).max() ?? 0
     let table = zip(calls, commands).map {
       $0.padding(toLength: width + 1, withPad: " ", startingAt: 0) + "# \($1.summary)"
@@ -288,16 +286,12 @@ struct Setup {
     let checks = ((try? Steps.checks(config)) ?? []).compactMap { check in
       check["command"].string.map { "\(check["name"].string ?? "") (`\($0)`)" }
     }
-    // The rules name a left shim's command by the bootstrap too, as approved.sh takes a size approval there, before
-    // the checks go in, which run what the config gives
-    let template = commands.map(\.name).filter { left.contains("Scripts/\($0).sh") }.reduce(
-      try read("Templates/AGENTS.md").replacing("{{apple}}\n", with: appleRules)
-    ) { $0.replacing("./Scripts/\($1).sh", with: "./Scripts/dev \($1)") }
+    let template = try read("Templates/AGENTS.md").replacing("{{apple}}\n", with: appleRules)
     // Who marks a returned PR ready, and where a PR review's findings go, follow the options (Docs/options.md)
     let ready =
       ctx.project.prDraft
-      ? "Only the developer marks it ready: with the config's `pr.draft`, `publish.sh` marks none ready."
-      : "`publish.sh` marks it ready with the next candidate, as it does every PR it updates."
+      ? "Only the developer marks it ready: with the config's `pr.draft`, `dev publish` marks none ready."
+      : "`dev publish` marks it ready with the next candidate, as it does every PR it updates."
     let findings =
       ctx.project.prNoTrace
       ? "give the developer your findings in the chat, since the config's `pr.noTrace` keeps them off the PR"

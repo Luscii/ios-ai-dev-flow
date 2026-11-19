@@ -38,4 +38,4 @@ Take patterns from the Apple apps closest to the screen's job, and name the sour
 - **Dark mode, Reduce Motion and VoiceOver labels** on interactive elements.
 - **Liquid Glass**: prominent actions use glass styles consistently, with no stray `.borderedProminent` or opaque custom chrome fighting the system look.
 
-Validate it visually with the `validate-ui` skill, screenshots in both modes and at a large text size, and read the specs in the vault folder's `specs/` (`./Scripts/config.sh vault`) for earlier design decisions before proposing to redesign something deliberate.
+Validate it visually with the `validate-ui` skill, screenshots in both modes and at a large text size, and read the specs in the vault folder's `specs/` (`./Scripts/dev config vault`) for earlier design decisions before proposing to redesign something deliberate.

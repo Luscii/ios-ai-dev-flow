@@ -5,7 +5,7 @@ description: Read and update the vault's product roadmap and the backlog's plain
 
 # Roadmap & Backlog
 
-The product docs are in the vault folder `./Scripts/config.sh vault` prints. Its last component is `<folder>` below, and the hub note is the folder's `YYYY-MM-DD-HHMM-<folder>.md`. Put each piece of information in the document whose job it is:
+The product docs are in the vault folder `./Scripts/dev config vault` prints. Its last component is `<folder>` below, and the hub note is the folder's `YYYY-MM-DD-HHMM-<folder>.md`. Put each piece of information in the document whose job it is:
 
 | File | Job | Touch it for |
 |---|---|---|
@@ -32,8 +32,8 @@ Append to the `## Tasks` section, the source of truth; the `## Open` block is a 
 - Prefixes: the ones the backlog already uses, such as `Feature:`, `UI:`, `Maintenance:`, `Localization:` and `Release:`. Add one only when none fits.
 - Priority: 🔺 highest, ⏫ high, 🔼 medium, 🔽 low, ⏬ lowest, one or none.
 - 📅 only for items that must surface in the cross-area dashboards, and always on a release: plain features stay undated, ordered by priority.
-- Put each task in its release group, above the matching `Release: X.Y.Z` line, in that form, which `merged.sh` ticks when a dev-flow-work release's PR merges.
-- Marking a task done, but a ticket's, whose line `merged.sh` ticks on its PR's merge: tick it and append `✅ YYYY-MM-DD`, since the Tasks plugin stamps only boxes ticked inside Obsidian. Never move done items to the archive: that's the developer's weekly review.
+- Put each task in its release group, above the matching `Release: X.Y.Z` line, in that form, which `dev merged` ticks when a dev-flow-work release's PR merges.
+- Marking a task done, but a ticket's, whose line `dev merged` ticks on its PR's merge: tick it and append `✅ YYYY-MM-DD`, since the Tasks plugin stamps only boxes ticked inside Obsidian. Never move done items to the archive: that's the developer's weekly review.
 
 ## Updating the roadmap
 
