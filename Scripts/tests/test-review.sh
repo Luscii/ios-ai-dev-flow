@@ -342,7 +342,7 @@ expect "It's told to ask the developer which remedy, when a finding's remedies d
   grep -qF "such as a product ambiguity, a scope decision, or the choice between a finding's remedies when they differ in what the product does." "$TMP/calls.log"
 expect "The answer comes back with how the run ended" grep -q "The struct is empty" <<< "$output"
 grep -qxF "Review 1 run 1: answered. Candidate 1: code accepted, UI/UX not applicable. Its answer: .dev/tasks/chore-race-screen/reviews/1/run-1.md" <<< "$output" \
-  && ! grep -qE "review.sh resume|Read its findings|back to S4" <<< "$output" \
+  && ! grep -qE "dev review resume|Read its findings|back to S4" <<< "$output" \
   && called "--output-schema" && called "$REPO/.dev/tasks/chore-race-screen/reviews/1/code-review.schema.json"
 expect "Codex answers in the code result's schema, with an outcome for the code and the UI/UX" test $? -eq 0 \
   -a "$(state '.stages[6].review | "\(.id) \(.candidate) \(.commit) \(.code.outcome) \(.code.low) \(.ui.outcome) \(.questions)"')" \
@@ -413,7 +413,7 @@ jq --arg gone "$TMP/never.md" '.context += [$gone]' "$REPO/.dev/tasks/chore-race
 output="$(review_from claude resume 1)"
 status=$?
 expect "One with no copy is refused, naming the command that points the task at a moved note" test "$status" -eq 1 \
-  -a -n "$(grep -F "The task's context $TMP/never.md is gone, so the reviewer wouldn't read it: restore it. A ticket's note moved or renamed in the vault is pointed at with task.sh ticket --path <note> --reason <why>" <<< "$output")"
+  -a -n "$(grep -F "The task's context $TMP/never.md is gone, so the reviewer wouldn't read it: restore it. A ticket's note moved or renamed in the vault is pointed at with dev task ticket --path <note> --reason <why>" <<< "$output")"
 jq --arg gone "$TMP/never.md" '.context -= [$gone]' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/next.json" \
   && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-race-screen.json"
 
@@ -486,7 +486,7 @@ fake exit 1
 output="$(review_from other architecture --context "$TMP/spec.md")"
 status=$?
 expect "A claude run that never reached the model keeps no session" test "$status" -eq 1 \
-  -a "$(state '.reviews[0].session')" = "null" -a "$(grep -c "review.sh resume" <<< "$output")" = "0"
+  -a "$(state '.reviews[0].session')" = "null" -a "$(grep -c "dev review resume" <<< "$output")" = "0"
 output="$(review_from other resume 1)"
 status=$?
 expect "So it can't be resumed, and the next run starts a new review" test "$status" -eq 1 \
@@ -529,7 +529,7 @@ expect "A blocking finding keeps S3 active" test "$status" -eq 0 \
 output="$(task stage S3 completed)"
 status=$?
 expect "S3 doesn't complete while the finding needs a revision" test "$status" -eq 1 \
-  -a -n "$(grep -F "Review 1 has findings that need a revision, F1. Revise the design (task.sh back S2 --reason <why>)" <<< "$output")"
+  -a -n "$(grep -F "Review 1 has findings that need a revision, F1. Revise the design (dev task back S2 --reason <why>)" <<< "$output")"
 task back S2 --reason "Add the migration stage F1 asks for" > /dev/null
 output="$(task stage S2 completed)"
 status=$?
@@ -891,12 +891,12 @@ output="$(task stage S7 skipped --reason "The developer skips the review")"
 status=$?
 expect "Nor does a skip of S7 lift its questions: refused, naming the answer that does" test "$status" -eq 1 \
   -a "$(state '.stages[6].status')" = "blocked" \
-  -a -n "$(grep -F "Record the developer's answer, which sets S7 active again: task.sh answer 1 --reason <the developer's words>" <<< "$output")"
+  -a -n "$(grep -F "Record the developer's answer, which sets S7 active again: dev task answer 1 --reason <the developer's words>" <<< "$output")"
 output="$(task answer 1 --reason "Yes, under each split")"
 status=$?
 expect "The developer's answer is recorded as theirs, and sets S7 active again" test "$status" -eq 0 \
   -a "$(state '.stages[6].status')" = "active" \
-  -a "$output" = "The developer's answer to review 1 is recorded, and S7 is active again. Then run flow.sh again." \
+  -a "$output" = "The developer's answer to review 1 is recorded, and S7 is active again. Then run dev flow again." \
   -a "$(state '.answers[0] | "\(.review) \(.stage) \(.by): \(.answer)"')" = "1 S7 developer: Yes, under each split"
 code_result '[]'
 review_from claude resume 1 > /dev/null
@@ -986,7 +986,7 @@ output="$(cat "$TMP/interrupted.out")"
 expect "An interrupted review is recorded as interrupted, with its session" test "$status" -eq 130 \
   -a "$(state '.reviews[0] | "\(.runs[0].status) \(.session)"')" = "interrupted thread-7" \
   -a -n "$(grep -F "Review 1 run 1: interrupted. It stopped before answering." <<< "$output")" \
-  -a -z "$(grep -F "review.sh resume" <<< "$output")"
+  -a -z "$(grep -F "dev review resume" <<< "$output")"
 : > "$TMP/fake/wait"
 output="$(review_from claude resume 1)"
 status=$?
@@ -1125,7 +1125,7 @@ task stage S7 active > /dev/null
 output="$(review_from other resume 1)"
 status=$?
 expect "A recheck of a fix says what it covers" test "$status" -eq 1 -a "$(state '.reviews[0].runs | length')" = "1" \
-  -a -n "$(grep -F "Say what the review covers, and why: review.sh … --coverage <targeted|full> --reason <why>" <<< "$output")"
+  -a -n "$(grep -F "Say what the review covers, and why: dev review … --coverage <targeted|full> --reason <why>" <<< "$output")"
 code_result '[]' '[]' '[]' '[{"id": "F1", "status": "fixed", "note": "The splits stack"},
   {"id": "F2", "status": "remains", "note": "The title still truncates"}]'
 output="$(review_from other resume 1 --coverage targeted --reason "Only the splits changed")"
@@ -1173,13 +1173,13 @@ expect "A third review that still has findings stops for the developer" test "$s
   -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
   -a -n "$(grep -F "Candidate 3: code changes required, UI/UX not applicable. F1 still need action after 2 rounds of fixes, the most without the developer, so the developer decides" <<< "$output")" \
   -a -n "$(grep -F "Review the whole candidate again" "$TMP/calls.log")"
-expect "Its stop names both of the developer's decisions, and that a fix takes the round" test -n "$(grep -F "so the developer decides: another round, which a fix takes, task.sh decide round --reason <the developer's words>, with task.sh decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>." <<< "$output")"
+expect "Its stop names both of the developer's decisions, and that a fix takes the round" test -n "$(grep -F "so the developer decides: another round, which a fix takes, dev task decide round --reason <the developer's words>, with dev task decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, dev task decide <id> <accept|reject> --reason <the developer's words>." <<< "$output")"
 expect "At the round cap S7 stays active, since the cap stops for the developer without blocking it" \
   test "$(state '.stages[6].status')" = "active"
 output="$(task back S4 --reason "Fix F1 again")"
 status=$?
 expect "back's refusal at the cap names the same decisions" test "$status" -eq 1 \
-  -a -n "$(grep -F "Ask the developer: another round, which a fix takes, task.sh decide round" <<< "$output")"
+  -a -n "$(grep -F "Ask the developer: another round, which a fix takes, dev task decide round" <<< "$output")"
 output="$(task decide round --reason "One more round")"
 status=$?
 s7="$(state '.stages[6].status')"
@@ -1226,13 +1226,13 @@ for version in 1 2 3; do
 done
 expect "A design still blocked after two revisions stops at S3 for the developer" test "$status" -eq 2 \
   -a "$(state '.stages[2].status')" = "active" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
-  -a -n "$(grep -F "Design v3 still needs a revision after 2 rounds, the most without the developer, so the developer decides: another round, task.sh decide round --reason <the developer's words>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>." <<< "$output")"
+  -a -n "$(grep -F "Design v3 still needs a revision after 2 rounds, the most without the developer, so the developer decides: another round, dev task decide round --reason <the developer's words>, or their decision on each finding, dev task decide <id> <accept|reject> --reason <the developer's words>." <<< "$output")"
 task back S2 --reason "Revise design v3" > /dev/null
 printf '# Design\nRevision 4.\n' > "$TMP/design.md"
 output="$(task design "$TMP/design.md")"
 status=$?
 expect "Its next version waits for the round they grant" test "$status" -eq 1 -a "$(state '.designs | length')" = "3" \
-  -a -n "$(grep -F "Ask the developer: another round, task.sh decide round --reason <the developer's words>, or their decision on each finding" <<< "$output")"
+  -a -n "$(grep -F "Ask the developer: another round, dev task decide round --reason <the developer's words>, or their decision on each finding" <<< "$output")"
 task decide round --reason "One more revision" > /dev/null
 output="$(task design "$TMP/design.md")"
 status=$?
@@ -1347,7 +1347,7 @@ output="$(review_from claude code)"
 status=$?
 expect "No saved task: refused, instead of guessing the session" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a "$(grep -c "No task is saved for chore-race-screen" <<< "$output")" = "1" \
-  -a -n "$(grep -F "Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>" <<< "$output")"
+  -a -n "$(grep -F "Start it with: dev flow start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>" <<< "$output")"
 reset claude-opus-5-5 high
 jq '.reviewer = .session' "$REPO/.dev/tasks/chore-race-screen.json" > "$TMP/state.json"
 mv "$TMP/state.json" "$REPO/.dev/tasks/chore-race-screen.json"
@@ -1403,7 +1403,7 @@ HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 grep -qxF -- "- S4 completed with no test added or changed, though the changes touch Swift outside tests (RaceSplits.swift). The session says why none is needed: Only a comment changed. Check that it holds, and report a finding for a test the change needs." "$HANDOFF" \
   && grep -qxF -- "- The changes match the project's ui.detect, which names what a screen shows: +  Text(\"Splits\"). The session said why they need no captures: The flow page names the new step" "$HANDOFF" \
   && ! grep -qE "keeps every screen the same|a screen did change|· no tests" "$HANDOFF" \
-  && grep -qxF -- "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: This CLI runs no hooks. Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes." "$HANDOFF" \
+  && grep -qxF -- "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: This CLI runs no hooks. Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or dev publish makes." "$HANDOFF" \
   && grep -qxF -- "- The task started with --no-ticket, a chore with no ticket, so no ticket's gate ran on it: a note ready for an agent, an estimate within the size target, one task per ticket. Its context files give its why and what done looks like. Report as a code finding a change that is a ticket's work rather than that chore." "$HANDOFF" \
   && grep -qxF -- "- The branch adds no changelog entry in Changes/. The session says why it needs none: Only a suite changed. Check that it holds, and report a finding for a change a project sees that needs one." "$HANDOFF"
 expect "The handoff shows the no-tests reason, the UI override as the session wrote it, the start without the hook or a ticket and no changelog entry, for the reviewer to check" \
@@ -1588,11 +1588,11 @@ expect "A same-family review runs, and its handoff gives the config's reason" te
 # Each review's kind answers -h and --help with the usage, as every command does
 output="$(review_from other code -h)"
 status=$?
-expect "review.sh code -h shows the usage" test "$status" -eq 0 -a -n "$(grep -F "Usage: review.sh" <<< "$output")"
+expect "review.sh code -h shows the usage" test "$status" -eq 0 -a -n "$(grep -F "Usage: dev review" <<< "$output")"
 output="$(review_from other architecture --help)"
 status=$?
 expect "review.sh architecture --help shows the usage" test "$status" -eq 0 \
-  -a -n "$(grep -F "Usage: review.sh" <<< "$output")"
+  -a -n "$(grep -F "Usage: dev review" <<< "$output")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

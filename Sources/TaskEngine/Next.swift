@@ -56,19 +56,19 @@ extension TaskState {
       if beyond.isEmpty == false {
         return turn(
           "developer", stage,
-          "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer, and record their answer: task.sh decide <id> <extend|accept|reject> --reason <the developer's words>",
+          "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer, and record their answer: dev task decide <id> <extend|accept|reject> --reason <the developer's words>",
         )
       }
       let designFindings = todo.filter { $0["route"].string == "design" }
       if designFindings.isEmpty == false {
         return turn(
           "session", stage,
-          "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): task.sh back \(designStage) --reason <why>",
+          "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): dev task back \(designStage) --reason <why>",
         )
       }
       return turn(
         "session", stage,
-        "Fix \(Self.ids(todo)): task.sh back S4 --reason <why>, then fix them, commit, and complete S4. A Medium one can go to the developer instead: task.sh decide <id> accept --reason <the developer's words>",
+        "Fix \(Self.ids(todo)): dev task back S4 --reason <why>, then fix them, commit, and complete S4. A Medium one can go to the developer instead: dev task decide <id> accept --reason <the developer's words>",
       )
     }
 
@@ -98,11 +98,11 @@ extension TaskState {
     }
     let pr = json["pr"]
     // The PR to open, while the task has none: at the PR stage's turn, or after a first publish that stopped
-    let open = "publish.sh --title <title> --body <the filled-in PR template> [--screenshot <capture id>]..."
+    let open = "dev publish --title <title> --body <the filled-in PR template> [--screenshot <capture id>]..."
     let opening = turn("session", "PR", "Open the PR: \(open)")
 
     guard isTicket else {
-      return turn("session", nil, "A release works its S11–S12 with task.sh --release <version>, not flow.sh")
+      return turn("session", nil, "A release works its S11–S12 with dev task --release <version>, not dev flow")
     }
 
     // A stage is blocked only on a review's questions, which the developer's recorded answer lifts
@@ -110,7 +110,7 @@ extension TaskState {
       let id = blocked["id"].string ?? ""
       return turn(
         "developer", id,
-        "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record their answer, which sets \(id) active again: task.sh answer \(review) --reason <the developer's words>. Then run flow.sh",
+        "\(id) is blocked: \(blocked["reason"].string ?? ""). Once the developer answers, record their answer, which sets \(id) active again: dev task answer \(review) --reason <the developer's words>. Then run dev flow",
       )
     }
     guard let active else {
@@ -122,7 +122,7 @@ extension TaskState {
       if id == "PR", pr != .null {
         return turn(
           "session", "PR",
-          "Update PR #\(pr["number"].int ?? 0) with the candidate, which marks it ready for review again: publish.sh [--screenshot <capture id>]...",
+          "Update PR #\(pr["number"].int ?? 0) with the candidate, which marks it ready for review again: dev publish [--screenshot <capture id>]...",
         )
       }
       if id == "PR" {
@@ -135,7 +135,7 @@ extension TaskState {
         let approvals = missing.compactMap { config["risks"][$0]["approval"].string }.joined(separator: "; ")
         return turn(
           "developer", "S4",
-          "\(approvals), for design v\(design["version"].int ?? 0). Ask the developer, then: task.sh approve \(missing[0]) --reason <the developer's words>",
+          "\(approvals), for design v\(design["version"].int ?? 0). Ask the developer, then: dev task approve \(missing[0]) --reason <the developer's words>",
         )
       }
       return step(id, "activate")
@@ -145,7 +145,7 @@ extension TaskState {
     case "S1":
       return turn(
         "session", "S1",
-        "Classify the task from its ticket: task.sh classify <routine|design> [--risk <kind>]... --reason <why>",
+        "Classify the task from its ticket: dev task classify <routine|design> [--risk <kind>]... --reason <why>",
       )
 
     case "S2":
@@ -160,7 +160,7 @@ extension TaskState {
       }
       return turn(
         "session", "S2",
-        "Write the technical design, answering the S2 checklist in Docs/development-process.md (isolation contracts, state lifetime, injected failures), and record it once it is ready for review: task.sh design <file>",
+        "Write the technical design, answering the S2 checklist in Docs/development-process.md (isolation contracts, state lifetime, injected failures), and record it once it is ready for review: dev task design <file>",
       )
 
     case "S3":
@@ -169,7 +169,7 @@ extension TaskState {
       if design["sha"].string != designSha {
         return turn(
           "session", "S3",
-          "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded. Record it again from S2: task.sh back S2 --reason <why>",
+          "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded. Record it again from S2: dev task back S2 --reason <why>",
         )
       }
       if record == .null || record["outcome"].string == "needs-input" {
@@ -183,7 +183,7 @@ extension TaskState {
         }
         return turn(
           "session", "S3",
-          "Review \(record["id"].int ?? 0) has findings that need a revision, \(Self.ids(designNeedsAction)). Revise the design: task.sh back S2 --reason <why>. The developer can decide them instead, rejecting one as wrong or accepting a Medium one's risk: task.sh decide <id> <accept|reject> --reason <the developer's words>",
+          "Review \(record["id"].int ?? 0) has findings that need a revision, \(Self.ids(designNeedsAction)). Revise the design: dev task back S2 --reason <why>. The developer can decide them instead, rejecting one as wrong or accepting a Medium one's risk: dev task decide <id> <accept|reject> --reason <the developer's words>",
         )
       }
       return step("S3", "complete")
@@ -191,7 +191,7 @@ extension TaskState {
     case "S4":
       return turn(
         "session", "S4",
-        "Implement the ticket with its tests, commit, and complete S4: task.sh stage S4 completed [--no-tests --reason <why the change needs none>]",
+        "Implement the ticket with its tests, commit, and complete S4: dev task stage S4 completed [--no-tests --reason <why the change needs none>]",
       )
 
     case "S5":
@@ -227,7 +227,7 @@ extension TaskState {
       }
       return turn(
         "session", "S6",
-        "Record the candidate: task.sh candidate, which takes the captures kept with evidence.sh add <preview|simulator> <image>... --caption <what it shows>. When nothing a screen shows changed: task.sh candidate --no-ui --reason <why>, plus --no-ui-reason <what keeps every screen the same> if the changes match ui.detect",
+        "Record the candidate: dev task candidate, which takes the captures kept with dev evidence add <preview|simulator> <image>... --caption <what it shows>. When nothing a screen shows changed: dev task candidate --no-ui --reason <why>, plus --no-ui-reason <what keeps every screen the same> if the changes match ui.detect",
       )
 
     case "S7":
@@ -287,7 +287,7 @@ extension TaskState {
       if pushed?["event"] == "push-refused", pushed?["candidate"] == candidate["id"] {
         return turn(
           "session", "PR",
-          "git refused publish.sh's push of candidate \(candidate["id"].int ?? 0), so nothing was published. A push refused as stale means origin's \(json["branch"].string ?? "branch") has commits this worktree doesn't, such as one the developer added on GitHub: ask the developer, then take them in, git pull --rebase origin \(json["branch"].string ?? "<branch>"), and go through the flow again. Otherwise, once git can push, \(pr == .null ? "open the PR: \(open)" : "run publish.sh again")",
+          "git refused dev publish's push of candidate \(candidate["id"].int ?? 0), so nothing was published. A push refused as stale means origin's \(json["branch"].string ?? "branch") has commits this worktree doesn't, such as one the developer added on GitHub: ask the developer, then take them in, git pull --rebase origin \(json["branch"].string ?? "<branch>"), and go through the flow again. Otherwise, once git can push, \(pr == .null ? "open the PR: \(open)" : "run dev publish again")",
         )
       }
       if pr == .null {
@@ -295,13 +295,13 @@ extension TaskState {
       }
       return turn(
         "session", "PR",
-        "PR #\(pr["number"].int ?? 0) is published, but not all of it. Run publish.sh again to update it",
+        "PR #\(pr["number"].int ?? 0) is published, but not all of it. Run dev publish again to update it",
       )
 
     case "S9":
       return turn(
         "developer", "S9",
-        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""); only they merge. A change they ask for goes back as any other: task.sh back S4 --reason <what they asked>, whose candidate the reviewer rechecks, targeted on the changes since the last candidate it reviewed. The return marks the PR a draft until publish.sh marks it ready with the next candidate, and is refused while GitHub can't be reached",
+        "The developer reviews PR #\(pr["number"].int ?? 0), \(pr["url"].string ?? ""); only they merge. A change they ask for goes back as any other: dev task back S4 --reason <what they asked>, whose candidate the reviewer rechecks, targeted on the changes since the last candidate it reviewed. The return marks the PR a draft until dev publish marks it ready with the next candidate, and is refused while GitHub can't be reached",
       )
 
     case let id:

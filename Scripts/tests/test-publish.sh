@@ -410,7 +410,7 @@ output="$(task back S4 --reason "The developer's PR review found a gap")"
 status=$?
 expect "A return from the developer's review marks the PR a draft, and says until when" test "$status" -eq 0 \
   -a "$(grep -c "^pr ready 151 --undo$" "$TMP/calls.log")" = "1" \
-  -a -n "$(grep -F "PR #151 is a draft until the next publish.sh, so it can't merge at what the task went back from" <<< "$output")"
+  -a -n "$(grep -F "PR #151 is a draft until the next dev publish, so it can't merge at what the task went back from" <<< "$output")"
 output="$(task back S1 --reason "The fix changes the task's scope")"
 status=$?
 expect "A second return calls GitHub for nothing: the PR is a draft already" test "$status" -eq 0 \
@@ -529,20 +529,20 @@ output="$(task back S4 --reason "A gap")"
 status=$?
 expect "A return on a closed PR is refused, asking the developer about its reopening" test "$status" -eq 1 \
   -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" \
-  -a -n "$(grep -F "PR #151 is closed, so publish.sh has no PR to show the next candidate on, and the task stays where it is: ask the developer whether to reopen it, then run this again" <<< "$output")"
+  -a -n "$(grep -F "PR #151 is closed, so dev publish has no PR to show the next candidate on, and the task stays where it is: ask the developer whether to reopen it, then run this again" <<< "$output")"
 echo MERGED > "$TMP/fake/pr-state"
 output="$(task back S4 --reason "A gap")"
 status=$?
 rm "$TMP/fake/pr-state"
 expect "A return on a merged PR is refused, naming merged.sh" test "$status" -eq 1 \
   -a "$before" = "$(cat "$REPO/.dev/tasks/chore-race-screen.json")" \
-  -a -n "$(grep -F "PR #151 is merged, so the task has nothing to go back to: review the run, then record the merge with ./Scripts/merged.sh" <<< "$output")"
+  -a -n "$(grep -F "PR #151 is merged, so the task has nothing to go back to: review the run, then record the merge with ./Scripts/dev merged" <<< "$output")"
 output="$(task back S4 --reason "A gap")"
 status=$?
 rm "$TMP/fake/ready-fails"
 expect "A return on an open PR GitHub doesn't mark goes on, warning that the PR stays ready until the next publish" \
   test "$status" -eq 0 -a "$(stage_of S4)" = "active" \
-  -a -n "$(grep -F "GitHub didn't mark PR #151 a draft: GraphQL: Could not mark the pull request. It takes none here, so the PR stays ready, and can merge at what the task went back from until the next publish.sh: tell the developer not to merge it before then" <<< "$output")" \
+  -a -n "$(grep -F "GitHub didn't mark PR #151 a draft: GraphQL: Could not mark the pull request. It takes none here, so the PR stays ready, and can merge at what the task went back from until the next dev publish: tell the developer not to merge it before then" <<< "$output")" \
   -a -z "$(grep -F "Run this again" <<< "$output")"
 # A task that recorded no PR returns without GitHub, a first publish that opened none included
 reset
@@ -726,7 +726,7 @@ expect "A commit the developer added on GitHub, fetched here, isn't overwritten"
 output="$(env -u CLAUDE_EFFORT "$REPO/Scripts/flow.sh" 2>&1)"
 status=$?
 expect "flow.sh's next stop says git refused the push, and names its remedy rather than another publish" \
-  test "$status" -eq 0 -a -n "$(grep -F "git refused publish.sh's push of candidate" <<< "$output")" \
+  test "$status" -eq 0 -a -n "$(grep -F "git refused dev publish's push of candidate" <<< "$output")" \
   -a -n "$(grep -F "git pull --rebase origin chore/race-screen" <<< "$output")" \
   -a -z "$(grep -F "published, but not all of it" <<< "$output")"
 # The branch, on origin and here, where this worktree last pushed it, for what follows
@@ -902,7 +902,7 @@ expect "The report names the reviewer that ran" has "by gpt-6.1-sol at high, rev
 reset
 output="$(task stage PR completed)"
 status=$?
-expect "The PR stage completes only by publishing" test "$status" -eq 1 -a -n "$(grep -F "publish.sh" <<< "$output")"
+expect "The PR stage completes only by publishing" test "$status" -eq 1 -a -n "$(grep -F "dev publish" <<< "$output")"
 
 # refused <name> [publish's arguments]...: publish refuses, says why, and pushes and opens nothing
 refused() {
@@ -1029,7 +1029,7 @@ expect "A note gone from its path is warned of before the push, naming task.sh t
   test "$status" -eq 0 -a ! -e "$REPO/.dev/review/151/ticket.md" \
   -a "$(grep -nF "The ticket's note isn't at $TMP/race-splits-01.md any more" <<< "$output" | cut -d: -f1)" \
     -lt "$(grep -nF "Pushing candidate" <<< "$output" | cut -d: -f1)" \
-  -a -n "$(grep -F "pointed at with task.sh ticket --path <note> --reason <why>" <<< "$output")"
+  -a -n "$(grep -F "pointed at with dev task ticket --path <note> --reason <why>" <<< "$output")"
 
 # The captures' page is the flow's, so no agent gives its own
 reset

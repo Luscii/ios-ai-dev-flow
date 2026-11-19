@@ -22,12 +22,12 @@ public enum ReviewCommand {
     if command == "resume" {
       guard let given = rest.popFirst(), given.isEmpty == false, given.allSatisfy(\.isNumber), let id = Int(given)
       else {
-        throw Failure("Give the review to resume: review.sh resume <review id>")
+        throw Failure("Give the review to resume: dev review resume <review id>")
       }
 
       reviewID = id
     } else if command != "architecture", command != "code" {
-      throw Failure("Unknown review: \(command). See: review.sh --help")
+      throw Failure("Unknown review: \(command). See: dev review --help")
     }
     var context: [String] = []
     var coverage = ""
@@ -68,7 +68,7 @@ public enum ReviewCommand {
       }
     }
     // A review run as its own command holds the worktree's lock, as flow.sh's does, so no two review one candidate
-    try FlowCommand.lock(ctx, as: "review.sh")
+    try FlowCommand.lock(ctx, as: "dev review")
     var review = try Review(
       ctx: ctx, command: command, reviewID: reviewID, context: context, coverage: coverage, why: why,
     )
@@ -82,10 +82,10 @@ public enum ReviewCommand {
   static let outputLines = 200
 
   static let usage = """
-    Usage: review.sh <architecture|code> [--context <file>]... [--coverage <targeted|full> --reason <why>]
-           review.sh resume <review id> [--context <file>]... [--coverage <targeted|full> --reason <why>]
+    Usage: dev review <architecture|code> [--context <file>]... [--coverage <targeted|full> --reason <why>]
+           dev review resume <review id> [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
-    Has the task's reviewer review its design or candidate, as flow.sh does at S3 and S7, and prints its answer.
+    Has the task's reviewer review its design or candidate, as dev flow does at S3 and S7, and prints its answer.
     Its rules are in Docs/development-process.md's Task progress.
 
     Commands:
@@ -119,7 +119,7 @@ struct Review {
     let owner = session["family"].string
     if let other = Agents.running(state.config, ctx: ctx).first(where: { $0.family != owner }) {
       throw Failure(
-        "\(other.variable) is set, so the \(other.family) family's CLI runs this session, but a \(session["model"].string ?? "") session owns this task. If the developer moved it, record that first: task.sh switch --model <id> --effort <level> --reason <why>"
+        "\(other.variable) is set, so the \(other.family) family's CLI runs this session, but a \(session["model"].string ?? "") session owns this task. If the developer moved it, record that first: dev task switch --model <id> --effort <level> --reason <why>"
       )
     }
     model = reviewer["model"].string ?? ""
@@ -154,7 +154,7 @@ struct Review {
       design = state.design
       guard design != .null, state.stageStatus("S3") == "active" else {
         throw Failure(
-          "An architecture review runs while S3 is active, on the design S2 recorded. See: task.sh design <file>"
+          "An architecture review runs while S3 is active, on the design S2 recorded. See: dev task design <file>"
         )
       }
     } else {
@@ -171,12 +171,12 @@ struct Review {
       guard candidate != .null, state.stageStatus("S7") == "active",
         (try? state.stage("S6"))?["candidate"] == candidate["commit"]
       else {
-        throw Failure("A code review runs while S7 is active, on the candidate S6 recorded. See: task.sh candidate")
+        throw Failure("A code review runs while S7 is active, on the candidate S6 recorded. See: dev task candidate")
       }
 
       if ctx.headCommit != candidate["commit"].string || ctx.isDirty {
         throw Failure(
-          "The worktree isn't candidate \(candidate["id"].int ?? 0) (\((candidate["commit"].string ?? "").prefix(7))) anymore, so the review wouldn't cover it. Check the change from S5 and record a new candidate: task.sh back S5 --reason <why>"
+          "The worktree isn't candidate \(candidate["id"].int ?? 0) (\((candidate["commit"].string ?? "").prefix(7))) anymore, so the review wouldn't cover it. Check the change from S5 and record a new candidate: dev task back S5 --reason <why>"
         )
       }
       // A fix is a new candidate, and the session decides how much of it the review covers
@@ -189,7 +189,7 @@ struct Review {
       reviewed = earlier ?? .null
       if reviewed != .null, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
         throw Failure(
-          "Candidate \(reviewed["id"].int ?? 0) was reviewed before this one. Say what the review covers, and why: review.sh … --coverage <targeted|full> --reason <why>, targeted for a limited fix, or full when its impact is broader"
+          "Candidate \(reviewed["id"].int ?? 0) was reviewed before this one. Say what the review covers, and why: dev review … --coverage <targeted|full> --reason <why>, targeted for a limited fix, or full when its impact is broader"
         )
       }
       if reviewed == .null {
@@ -217,7 +217,7 @@ struct Review {
     for gone in all where ctx.fileExists(gone) == false {
       guard ctx.fileExists(task.contextCopy(gone)) else {
         throw Failure(
-          "The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it. A ticket's note moved or renamed in the vault is pointed at with task.sh ticket --path <note> --reason <why>"
+          "The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it. A ticket's note moved or renamed in the vault is pointed at with dev task ticket --path <note> --reason <why>"
         )
       }
 
@@ -228,7 +228,7 @@ struct Review {
     self.context = all
     if given == nil, all.isEmpty {
       throw Failure(
-        "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: review.sh <architecture|code> --context <file>"
+        "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: dev review <architecture|code> --context <file>"
       )
     }
 
@@ -237,19 +237,19 @@ struct Review {
       reviewID = given
       guard record["reviewer"] == reviewer else {
         throw Failure(
-          "The task's reviewer changed since review \(given). Start a new review: review.sh \(record["type"].string ?? "")"
+          "The task's reviewer changed since review \(given). Start a new review: dev review \(record["type"].string ?? "")"
         )
       }
 
       // A session continues only in the command that started it
       guard record["cli"].string == cli else {
         throw Failure(
-          "The review command changed since review \(given), from \(record["cli"].string ?? "") to \(cli). Start a new review: review.sh \(type)"
+          "The review command changed since review \(given), from \(record["cli"].string ?? "") to \(cli). Start a new review: dev review \(type)"
         )
       }
       guard let ref = record["session"].string, ref.isEmpty == false else {
         throw Failure(
-          "Review \(given) never started a reviewer session to resume. Start a new review: review.sh \(type)"
+          "Review \(given) never started a reviewer session to resume. Start a new review: dev review \(type)"
         )
       }
 
@@ -373,7 +373,7 @@ struct Review {
       try FileManager.default.copyItem(atPath: design["copy"].string ?? "", toPath: designCopy)
       if Shell.sha256(of: designCopy) != design["sha"].string {
         throw Failure(
-          "The saved copy of design v\(design["version"].int ?? 0) isn't what was recorded. Record the design again from S2: task.sh back S2 --reason <why>, then task.sh design <file>."
+          "The saved copy of design v\(design["version"].int ?? 0) isn't what was recorded. Record the design again from S2: dev task back S2 --reason <why>, then dev task design <file>."
         )
       }
     }
@@ -437,12 +437,12 @@ struct Review {
         "\(candidateRecord["commit"].string ?? "") \(candidateRecord["commit"].string ?? "") \(candidateRecord["tree"].string ?? "")"
       if before != expected {
         throw Failure(
-          "The worktree changed from candidate \(candidateRecord["id"].int ?? 0) while the review was prepared. Check the change from S5: task.sh back S5 --reason <why>"
+          "The worktree changed from candidate \(candidateRecord["id"].int ?? 0) while the review was prepared. Check the change from S5: dev task back S5 --reason <why>"
         )
       }
       if material() != recorded {
         throw Failure(
-          "Candidate \(candidateRecord["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record the candidate again: task.sh back S6 --reason <why>"
+          "Candidate \(candidateRecord["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record the candidate again: dev task back S6 --reason <why>"
         )
       }
     }
@@ -495,7 +495,7 @@ struct Review {
     }
     if timedOut {
       return finish(
-        "failed", "It timed out after \(Self.limit(ctx)), and was stopped. The next flow.sh retries it.", 1,
+        "failed", "It timed out after \(Self.limit(ctx)), and was stopped. The next dev flow retries it.", 1,
         stopped: true,
       )
     }
@@ -694,7 +694,7 @@ struct Review {
     }
     if let none = state.json["hook"]["none"].string {
       lines.append(
-        "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: \(none). Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or publish.sh makes."
+        "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: \(none). Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or dev publish makes."
       )
     }
     // A chore's task, which passed no ticket's gate
@@ -706,7 +706,7 @@ struct Review {
     for event in state.json["events"].elements where event["event"] == "ticket" {
       let by = event["by"].string ?? ""
       lines.append(
-        "- The ticket's note changed at \(event["stage"].string ?? ""), taken by \(by == "task.sh ticket" ? "task.sh ticket as keeping the task's scope" : by): \(event["reason"].string ?? ""). Its diff: \(ctx.relative(event["diff"].string ?? "")). Check that it holds against the note, and report a finding when the change asks for more than the candidate does."
+        "- The ticket's note changed at \(event["stage"].string ?? ""), taken by \(by == "dev task ticket" ? "dev task ticket as keeping the task's scope" : by): \(event["reason"].string ?? ""). Its diff: \(ctx.relative(event["diff"].string ?? "")). Check that it holds against the note, and report a finding when the change asks for more than the candidate does."
       )
     }
     for event in state.json["events"].elements where event["event"] == "ticket-move" {
