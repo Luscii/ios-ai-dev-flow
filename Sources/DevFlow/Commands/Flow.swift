@@ -211,7 +211,9 @@ public enum FlowCommand {
         }
       }
       if ctx.capture(["gh", "pr", "create", "--help"], errorOutput: .merge).stdout.contains("--attach") == false {
-        Log.warning("This gh can't attach screenshots to a PR, which dev publish needs for a UI change: brew upgrade gh")
+        Log.warning(
+          "This gh can't attach screenshots to a PR, which dev publish needs for a UI change: brew upgrade gh"
+        )
       }
     }
 
