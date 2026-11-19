@@ -196,8 +196,8 @@ public enum FlowCommand {
     }
 
     // What the stages need from this Mac, where the project's agents use Xcode's MCP server, beyond the reviewer's
-    // command, which the start refused without. Previews or screenshots that can't be attached are reported, so the
-    // session says which check stood in.
+    // command, which the start refused without. Previews that can't render are reported, so the session says which
+    // check stood in, and a gh that can't attach screenshots, which no check stands in for, as the developer's
     if starting, StartGates.usesXcode(ctx) {
       if ctx.capture(["xcrun", "--find", "mcpbridge"], errorOutput: .discard).succeeded == false {
         Log.warning(
@@ -212,7 +212,7 @@ public enum FlowCommand {
       }
       if ctx.capture(["gh", "pr", "create", "--help"], errorOutput: .merge).stdout.contains("--attach") == false {
         Log.warning(
-          "This gh can't attach screenshots to a PR, which dev publish needs for a UI change: brew upgrade gh"
+          "This gh can't attach screenshots to a PR, which dev publish needs for a UI change. Upgrading it is this computer's setup, the developer's: ask them before a UI change's PR (brew upgrade gh)"
         )
       }
     }

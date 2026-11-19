@@ -245,7 +245,7 @@ public struct Task {
       }
       let completesS4 = state.isTicket && id == "S4" && status == "completed"
       if completesS4 {
-        try checkSetup()
+        try checkSetup("The worktree")
       }
       let detected = completesS4 ? try detectedRisks(state) : []
       let untested = completesS4 ? try untestedSources(state) : []
@@ -273,7 +273,7 @@ public struct Task {
     if headCommit() == "dirty" {
       throw Failure("Commit the changes first: checks run on a commit, so the candidate is exactly what they checked")
     }
-    try checkSetup()
+    try checkSetup("The commit")
     let commit = ctx.headCommit ?? ""
     let configured = try Steps.checks(state.config)
     let names = names.isEmpty ? configured.compactMap { $0["name"].string } : names
@@ -504,8 +504,9 @@ public struct Task {
   /// At S4's completion and S5: a config every reader takes for the defaults, or one a ticket's or a release's start
   /// refuses, which would refuse every later start, the one of its fix included, and a setup other than what install
   /// writes, from a project's config and framework or from the framework's own sources, or the next worktree's
-  /// install would put the difference in another ticket's PR
-  func checkSetup() throws {
+  /// install would put the difference in another ticket's PR. It reads the files the worktree holds, which S4 names
+  /// as the worktree, since they may hold changes no commit does, and S5 as the commit its checks run on
+  func checkSetup(_ checked: String) throws {
     if let refusal = Setup.unreadableConfig(ctx) {
       throw Failure(refusal)
     }
@@ -520,7 +521,7 @@ public struct Task {
     let drift = try Setup.drift(ctx)
     guard drift.isEmpty else {
       throw Failure(
-        "The commit doesn't hold what install writes from its config and framework:\n"
+        "\(checked) doesn't hold what install writes from its config and framework:\n"
           + drift.lazy.map { "- \($0)" }.joined(separator: "\n")
           + "\nRun ./Scripts/dev install, then commit what it changes"
       )
@@ -602,8 +603,10 @@ public struct Task {
     record.forEach { Log.write("- \($0)") }
     Log.info("The run's review: \(log.outcome)")
     if recordable, log.reviewed == false {
+      // A release's task is read by its version, which each command names
+      let command = kind == "release" ? "dev task run-review --release <version>" : "dev task run-review"
       Log.write(
-        "Record it once reviewed: dev task run-review --logged <ticket note>, once for each note, or dev task run-review --nothing-to-log --reason <what it looked at>"
+        "Record it once reviewed: \(command) --logged <ticket note>, once for each note, or \(command) --nothing-to-log --reason <what it looked at>"
       )
     }
   }
@@ -1053,7 +1056,9 @@ public enum TaskCommand {
     case "classify" where amend:
       var state = try task.load()
       guard positional.isEmpty, risks.isEmpty, unchanged.isEmpty, reason.isEmpty == false else {
-        throw Failure("Give the corrected reason alone: dev task classify --amend --reason <why>")
+        throw Failure(
+          "--amend corrects the classification's reason alone: dev task classify --amend --reason <why>. To change the classification or its risks, classify again: dev task back S1 --reason <why>"
+        )
       }
 
       try state.amendClassification(reason: reason)
@@ -1229,16 +1234,22 @@ public enum TaskCommand {
 
       // In the framework's own checkout, the branch has its changelog entry, which waits in Changes/ for the
       // release, and changes the pages that describe the flow, or S4 recorded why not, which the gates read again
-      // here, as origin/main may have moved
+      // here, as origin/main may have moved. Their fixes and escapes are S4's, so a refusal names the return first
       let s4 = try state.stage("S4")
       let noChangelogReason = s4["changelog"]["reason"].string ?? ""
       let noPagesReason = s4["pages"]["reason"].string ?? ""
       if ctx.isFramework {
         let branch = task.branch ?? ""
-        try ChangesCommand.requireEntry(
-          branch: branch, base: base, commit: "HEAD", reason: noChangelogReason, ctx: ctx,
-        )
-        try ChangesCommand.requirePages(branch: branch, base: base, commit: "HEAD", reason: noPagesReason, ctx: ctx)
+        do {
+          try ChangesCommand.requireEntry(
+            branch: branch, base: base, commit: "HEAD", reason: noChangelogReason, ctx: ctx,
+          )
+          try ChangesCommand.requirePages(branch: branch, base: base, commit: "HEAD", reason: noPagesReason, ctx: ctx)
+        } catch let failure as Failure {
+          throw Failure(
+            "S4's changelog gates, which the candidate runs again, refuse it. Return to S4 first, dev task back S4 --reason <why>, then: \(failure.message)"
+          )
+        }
       }
 
       let commit = ctx.headCommit ?? ""

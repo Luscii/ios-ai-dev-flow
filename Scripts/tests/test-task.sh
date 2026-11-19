@@ -928,8 +928,9 @@ lines="$(grep '^- ' <<< "$output")"
 expect "run-review lists the notes, the denials, the start with no ticket and a failed check, oldest first, with no review yet" \
   test "$status" -eq 0 -a "$(wc -l <<< "$lines" | tr -d ' ')" = "6" \
   -a -n "$(grep -F "Started with --no-ticket, as a chore with no ticket's gates: " <<< "$lines")" \
-  -a -n "$(head -n 1 <<< "$lines" | grep -F "Note at S1: The start refused the variable's path")" \
-  -a -n "$(tail -n 1 <<< "$lines" | grep -F "Check test on $checked: failed. It exited with 1")" \
+  -a -n "$(grep -F "Note at S1: The start refused the variable's path" <<< "$lines")" \
+  -a -n "$(grep -F "Check test on $checked: failed. It exited with 1" <<< "$lines")" \
+  -a "$(cut -d ' ' -f 2 <<< "$lines")" = "$(cut -d ' ' -f 2 <<< "$lines" | sort)" \
   -a -n "$(grep -F "The run's review: not reviewed" <<< "$output")" -a -n "$(grep -F "Record it once reviewed" <<< "$output")"
 output="$(task run-review --logged "$TMP/missing.md")"
 status=$?
@@ -1014,10 +1015,11 @@ expect "A release's S12, the developer's, completes only on their words" test "$
   -a -n "$(grep -F "S12 is the developer's: complete it with their words, dev task stage S12 completed --release <version> --reason <the developer's words>" <<< "$output")"
 output="$(task stage S12 completed --release 1.27.0 --reason "1.27.0 is out and fine")"
 status=$?
-expect "A release's S12 completion prints its notes, not reviewed yet, and how to record the review" \
+expect "A release's S12 completion prints its notes, not reviewed yet, and how to record the review, by its version" \
   test "$status" -eq 0 -a -n "$(grep -F "Note at S11: The archive's upload stalled" <<< "$output")" \
   -a -n "$(grep -F "Note at S11: -x was refused" <<< "$output")" \
-  -a -n "$(grep -F "The run's review: not reviewed" <<< "$output")" -a -n "$(grep -F "Record it once reviewed" <<< "$output")"
+  -a -n "$(grep -F "The run's review: not reviewed" <<< "$output")" \
+  -a -n "$(grep -F "Record it once reviewed: dev task run-review --release <version> --logged <ticket note>, once for each note, or dev task run-review --release <version> --nothing-to-log --reason <what it looked at>" <<< "$output")"
 output="$(task run-review --release 1.27.0 --nothing-to-log --reason "the release's record")"
 status=$?
 expect "A release's review is recorded after its S12, on its own log" test "$status" -eq 0 \
@@ -1206,7 +1208,8 @@ task stage S4 active > /dev/null
 git -C "$REPO" config --unset core.hooksPath
 output="$(task stage S4 completed)"
 status=$?
-expect "A checkout whose core.hooksPath isn't the flow's fails S4's setup check, naming it and install" test "$status" -eq 1 \
+expect "A checkout whose core.hooksPath isn't the flow's fails S4's setup check, which reads the worktree, naming it and install" \
+  test "$status" -eq 1 -a -n "$(grep -F "The worktree doesn't hold what install writes from its config and framework" <<< "$output")" \
   -a -n "$(grep -F "The git hooks aren't installed: core.hooksPath isn't Scripts/hooks" <<< "$output")" \
   -a -n "$(grep -F "Run ./Scripts/dev install, then commit what it changes" <<< "$output")"
 git -C "$REPO" config core.hooksPath Scripts/hooks
@@ -1229,8 +1232,9 @@ jq --arg dir "$TMP/checks" '.steps.check += [{name: "lint", command: "bash \($di
   && mv "$TMP/next.json" "$CONFIG"
 output="$(task check)"
 status=$?
-expect "A config that changes what install writes, as a check added without install, fails before any check runs, naming the file and install" \
+expect "A config that changes what install writes, as a check added without install, fails before any check runs, naming the commit, the file and install" \
   test "$status" -eq 1 -a "$(state '.checks | length')" = "3" \
+  -a -n "$(grep -F "The commit doesn't hold what install writes from its config and framework" <<< "$output")" \
   -a -n "$(grep -F "AGENTS.md's dev-flow-work block differs from version" <<< "$output")" \
   -a -n "$(grep -F "Run ./Scripts/dev install, then commit what it changes" <<< "$output")"
 install_setup
@@ -1375,6 +1379,18 @@ status=$?
 expect "The candidate's gates read S4's reason, and the candidate records it" \
   test "$status" -eq 0 -a "$(state '.candidates[0].changelog.reason')" = "Only a suite changed" \
   -a "$(state '.candidates[0].pages')" = "null"
+# S4's escapes are given at S4, so a refusal the candidate meets names the return there first. S4's reason taken out
+# stands for a branch S4 passed that the candidate's gates refuse
+reset
+at_s4
+from_s4 --no-changelog-reason "Only a suite changed"
+configure 'del(.stages[] | select(.id == "S4") | .changelog)' "$REPO/.dev/tasks/chore-race-screen.json"
+output="$(task candidate --no-ui --reason "Only the store changed")"
+status=$?
+expect "A candidate its changelog gate refuses names the return to S4 before S4's escape" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F -- "Return to S4 first, dev task back S4 --reason <why>, then: This branch adds no changelog entry" <<< "$output")" \
+  -a -n "$(grep -F -- "Or say why it needs none: dev task stage S4 completed --no-changelog-reason <why>" <<< "$output")"
 reset
 entry '- No kind\n'
 at_s4
@@ -1564,8 +1580,9 @@ git -C "$REPO" branch --quiet -D others
 remedy="This release's merge with origin/main holds Changes/fix-later.md, which a PR merged after the release gathered the others. Revert the release's commits, merge origin/main, run ./Scripts/dev changes release again, then write the version's intro and its pin in Templates/Tool/Package.swift again"
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
-expect "The candidate refuses a release whose merge with origin/main holds a file, naming the file and the remedy" \
-  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" -a -n "$(grep -F "$remedy" <<< "$output")"
+expect "The candidate refuses a release whose merge with origin/main holds a file, naming the return to S4, the file and the remedy" \
+  test "$status" -eq 1 -a "$(state '.candidates // [] | length')" = "0" \
+  -a -n "$(grep -F "Return to S4 first, dev task back S4 --reason <why>, then: $remedy" <<< "$output")"
 output="$(publish)"
 status=$?
 expect "and so does publish.sh, after its fetch" test "$status" -eq 1 -a -n "$(grep -F "$remedy" <<< "$output")"
@@ -2113,9 +2130,12 @@ status=$?
 expect "A classification is amended only while S4 is active" test "$status" -eq 1 \
   -a "$(state '.classification.reason')" = "Tiles, rows, and a toolbar button inset"
 task stage S4 active > /dev/null
-output="$(task classify --amend routine --reason "Tiles and rows")"
-status=$?
-expect "An amendment changes the reason alone" test "$status" -eq 1
+for change in routine "--risk schema"; do
+  output="$(task classify --amend $change --reason "Tiles and rows")"
+  status=$?
+  expect "An amendment changes the reason alone, naming the return to S1 for the rest: $change" test "$status" -eq 1 \
+    -a -n "$(grep -F "To change the classification or its risks, classify again: dev task back S1 --reason <why>" <<< "$output")"
+done
 output="$(task classify --amend --reason "Tiles and rows")"
 status=$?
 expect "An amendment keeps the reason it replaces, and the skipped stages give the new one" test "$status" -eq 0 \

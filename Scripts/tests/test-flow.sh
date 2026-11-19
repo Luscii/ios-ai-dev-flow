@@ -950,6 +950,26 @@ status=$?
   && ! says "Xcode has no MCP bridge" && ! says "attach screenshots"
 expect "Where the agents use Xcode's MCP server, the start warns of what this Mac and the configs lack for it" test $? -eq 0
 rm "$REPO/.mcp.json"
+# A gh that can't attach screenshots, which no check stands in for, is this computer's setup: the developer's to
+# upgrade, asked before a UI change's PR
+mv "$TMP/bin/gh" "$TMP/gh-attaches"
+cat > "$TMP/bin/gh" <<EOF
+#!/bin/bash
+case "\$*" in
+  *--help) echo "      --title string   Title for the pull request" ;;
+  *) exec "$TMP/gh-attaches" "\$@" ;;
+esac
+EOF
+chmod +x "$TMP/bin/gh"
+reset
+printf '{"mcpServers": {"xcode": {"type": "stdio", "command": "xcrun", "args": ["mcpbridge"]}}}\n' > "$REPO/.mcp.json"
+output="$(export PATH="$TMP/xcode:$PATH"; flow_from claude start --model claude-opus-5-5 --effort high --no-ticket --context "$TMP/ticket.md")"
+status=$?
+[ "$status" -eq 0 ] \
+  && says "This gh can't attach screenshots to a PR, which dev publish needs for a UI change. Upgrading it is this computer's setup, the developer's: ask them before a UI change's PR (brew upgrade gh)"
+expect "A gh that can't attach screenshots is warned of as the developer's to upgrade, before a UI change's PR" test $? -eq 0
+mv "$TMP/gh-attaches" "$TMP/bin/gh"
+rm "$REPO/.mcp.json"
 
 # A start waits for the runner holding the worktree's lock, so it can't overwrite the task that runner advances
 reset

@@ -491,7 +491,11 @@ struct Review {
     }
     let resultSize = (try? FileManager.default.attributesOfItem(atPath: resultPath))?[.size] as? Int ?? 0
     if fingerprint() != before {
-      return finish("failed", "It changed the worktree, which only the owning session may do. See git status.", 1)
+      return finish(
+        "failed",
+        "The worktree changed while the review ran, which neither the reviewer nor the session may do. See git status.",
+        1,
+      )
     }
     if timedOut {
       return finish(
