@@ -193,13 +193,6 @@ expect "The block has the Apple rules, since the project's skills list apple, an
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 expect "Each row of the block's commands table has a space before its #, the longest names' included" \
   '[ "$(grep -c "^\./Scripts/[a-z-]*\.sh  *# " "$PROJECT/AGENTS.md")" -gt 20 ] && ! grep -qE "^\./Scripts/[^ ]+#" "$PROJECT/AGENTS.md"'
-# shared <file>: the block's sections dev-flow-work's own AGENTS.md repeats, Starting a ticket, Working, and Review and the
-# PR, then the heading After the merge with its first rule
-shared() {
-  awk '/^### Starting a ticket$/ { on = 1 } /^### After the merge$/ { after = 1 } on { print } after && /^- / { exit }' "$1"
-}
-expect "dev-flow-work's own AGENTS.md repeats those sections word for word, as the block gives them at a target of 300 and a limit of 500" \
-  '[ "$(shared "$SCRIPTS/../AGENTS.md" | grep -c "^### ")" = 4 ] && [ "$(shared "$SCRIPTS/../AGENTS.md")" = "$(shared "$PROJECT/AGENTS.md")" ]'
 expect "The runtime state, the framework link and the clone's vault file are ignored" \
   '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env\napproved.log")" ] \
   && git -C "$PROJECT" check-ignore --quiet .dev/.env'
@@ -862,7 +855,7 @@ dev install > /dev/null
 output="$(cd "$PROJECT" && ./Scripts/dev doctor 2>&1)"
 status=$?
 expect "doctor names a framework link an earlier DEV_FLOW_PATH left once it's unset, with install" '[ "$status" -eq 1 ] \
-  && grep -qF ".dev/framework links to $FW, which an earlier DEV_FLOW_PATH left, and it'"'"'s unset: run ./Scripts/dev install" <<< "$output"'
+  && grep -qF ".dev/framework links to $FW, which DEV_FLOW_PATH named, not the pin'"'"'s checkout: run ./Scripts/dev install with DEV_FLOW_PATH unset" <<< "$output"'
 
 # With no override, install resolves the pinned framework into the thin package's checkout and links that
 output="$(dev_pinned install)"
@@ -1152,6 +1145,21 @@ expect "There, it writes back the shims, changes.sh's included, the process skil
 output="$(self doctor)"
 status=$?
 expect "doctor passes the framework's own checkout" '[ "$status" -eq 0 ]'
+# There, install writes the block into AGENTS.md as in a project, between this repository's own sections, and doctor
+# names a block that differs. DEV_FLOW_PATH is never read there, so install, doctor and the setup check read its own
+# templates and skills
+cp "$SELF/AGENTS.md" "$TMP/self-agents.md"
+sed -i '' '/^### Working$/,/^### Review and the PR$/{/^- /d;}' "$SELF/AGENTS.md"
+output="$(DEV_FLOW_PATH="$TMP/nowhere" self doctor)"
+status=$?
+expect "doctor there names a block that differs from the template's, whatever DEV_FLOW_PATH names" '[ "$status" -eq 1 ] \
+  && grep -qF "AGENTS.md'"'"'s dev-flow-work block differs from version" <<< "$output" && ! grep -qF "A path override is in use" <<< "$output"'
+output="$(DEV_FLOW_PATH="$TMP/nowhere" self install)"
+status=$?
+expect "and install writes it back as committed, between the repository's own sections" '[ "$status" -eq 0 ] \
+  && grep -qF "AGENTS.md (the dev-flow-work" <<< "$output" && cmp -s "$TMP/self-agents.md" "$SELF/AGENTS.md" \
+  && [ "$(grep -c "^<!-- dev-flow " "$SELF/AGENTS.md")" = 1 ] && grep -q "^## Vision$" "$SELF/AGENTS.md" \
+  && [ "$(sed -n "/^<!-- \/dev-flow -->$/,\$p" "$SELF/AGENTS.md" | grep -c "^## Here in dev-flow-work$")" = 1 ]'
 # There, the settings are the flow's, as in a project: doctor names merge commits when GitHub allows them, with the
 # command that turns them off
 printf '{"full_name": "summit/flow", "html_url": "https://github.com/summit/flow", "allow_merge_commit": true, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
@@ -1584,9 +1592,9 @@ for slug in miles split; do
   output="$(cd "$TEAM" && failing ./Scripts/wt.sh new "feat/$slug")"
   status=$?
   again="$(grep -o "Once fixed, run: .*" <<< "$output" | sed 's/^Once fixed, run: //')"
-  expect "A sync that fails in a private layer's worktree ($slug) leaves it with no config, naming the sync again with it as the root" \
+  expect "A sync that fails in a private layer's worktree ($slug) leaves it with no config, naming the sync again by the main checkout's bootstrap" \
     '[ "$status" -eq 1 ] && [ ! -e "$TEAM/.worktrees/$slug/.dev/config.json" ] \
-    && [[ "$again" == "DEV_FLOW_ROOT=$TEAM/.worktrees/$slug $TEAM/Scripts/dev sync-worktrees $TEAM/.worktrees/$slug && "* ]]'
+    && [[ "$again" == "$TEAM/Scripts/dev sync-worktrees $TEAM/.worktrees/$slug && "* ]]'
   output="$(cd "$TMP" && DEV_FLOW_PATH="$FW" bash -c "$again" 2>&1)"
   status=$?
   expect "and what it names, run from elsewhere, restores the config and the setup ($slug)" '[ "$status" -eq 0 ] \
@@ -1594,6 +1602,24 @@ for slug in miles split; do
     && [ -x "$TEAM/.worktrees/$slug/Scripts/flow.sh" ] && [ -z "$(git -C "$TEAM/.worktrees/$slug" status --porcelain)" ] \
     && grep -qx "generated in $TEAM/.worktrees/$slug" "$TMP/generate.log"'
 done
+# A private layer's worktree wt.sh new didn't make has none of the layer: the sync from the main checkout, by its shim,
+# brings it the config and the bootstrap, besides what the config lists, and the bootstrap installs it there
+git -C "$TEAM" worktree add --quiet -b feat/added "$TEAM/.worktrees/added" origin/main
+output="$(cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/sync-worktrees.sh added 2>&1)"
+status=$?
+expect "The sync from the main checkout brings a private layer's worktree it didn't make its config and bootstrap" \
+  '[ "$status" -eq 0 ] && cmp -s "$TEAM/.dev/config.json" "$TEAM/.worktrees/added/.dev/config.json" \
+  && cmp -s "$TEAM/Scripts/dev" "$TEAM/.worktrees/added/Scripts/dev" && [ -f "$TEAM/.worktrees/added/Scripts/Tool/Package.swift" ]'
+output="$(cd "$TEAM/.worktrees/added" && DEV_FLOW_PATH="$FW" ./Scripts/dev install 2>&1)"
+status=$?
+expect "and its bootstrap installs it there, out of git status" '[ "$status" -eq 0 ] \
+  && [ -x "$TEAM/.worktrees/added/Scripts/flow.sh" ] && [ -z "$(git -C "$TEAM/.worktrees/added" status --porcelain)" ]'
+jq '.project.name = "Edited"' "$TEAM/.dev/config.json" > "$TEAM/.worktrees/added/.dev/config.json"
+output="$(cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/sync-worktrees.sh added 2>&1)"
+status=$?
+expect "A worktree's own config, once it has one, stays as it is" \
+  '[ "$status" -eq 0 ] && [ "$(jq -r .project.name "$TEAM/.worktrees/added/.dev/config.json")" = "Edited" ]'
+git -C "$TEAM" worktree remove --force "$TEAM/.worktrees/added"
 # A compound generate runs whole in the worktree, and only once the steps before it pass
 jq --arg log "$TMP/fallback.log" '.worktree.generate = "false || echo \"fallback in $(pwd -P)\" >> \"\($log)\""' \
   "$TMP/team-config.json" > "$TEAM/.dev/config.json"

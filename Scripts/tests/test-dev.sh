@@ -37,6 +37,7 @@ cat > "$TMP/bin/swift" <<EOF
 while [ "\$#" -gt 0 ] && [ "\$1" != "--package-path" ]; do shift; done
 echo "\$2" >> "$TMP/builds.log"
 echo "\${DEV_FLOW_PATH:-none}" >> "$TMP/overrides.log"
+echo "\${HTTPS_PROXY:-none}|\${SSH_AUTH_SOCK:-none}|\${GIT_SSH_COMMAND:-none}|\${PLATFORM_NAME:-none}" >> "$TMP/environment.log"
 version="\$(cat "\$2/Sources/main.swift")"
 # A build during which the sources change, as an agent editing while flow.sh builds
 [ -e "$TMP/edit-during-build" ] && echo "edited" >> "\$2/Sources/main.swift"
@@ -193,6 +194,17 @@ dev "$MAIN" hello
 expect "while the pinned build stays" $? 0 10 "v1 hello"
 DEV_FLOW_PATH="$TMP/nowhere" dev "$MAIN" hello
 expect "an override that names no folder is refused" $? 1 10 "❌ DEV_FLOW_PATH names no folder: $TMP/nowhere."
+
+# The build runs in a fresh environment, with nothing of an Xcode build phase's, as its PLATFORM_NAME, but for a
+# proxy's and SSH's variables, which the pin's fetch may need, a command with spaces included
+set_version "$MAIN" v6
+HTTPS_PROXY="http://proxy:3128" SSH_AUTH_SOCK="$TMP/agent.sock" GIT_SSH_COMMAND="ssh -i $TMP/key" \
+  PLATFORM_NAME=iphoneos dev "$MAIN" hello
+expect "a build keeps a proxy's and SSH's variables" $? 0 11 "$BUILDING
+v6 hello"
+[ "$(tail -n 1 "$TMP/environment.log")" = "http://proxy:3128|$TMP/agent.sock|ssh -i $TMP/key|none" ] \
+  && pass "and drops the rest, as an Xcode build phase's PLATFORM_NAME" \
+  || fail "and drops the rest, as an Xcode build phase's PLATFORM_NAME" "built with: $(tail -n 1 "$TMP/environment.log")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

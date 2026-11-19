@@ -131,22 +131,28 @@ expect "From inside another worktree, it makes the worktree in the main checkout
   -a "$(cat "$FORM/.env.dev" 2> /dev/null)" = "SUMMIT_API=dev"
 
 # A sync entry's glob matches in any component of its path, leaving out the checkout's own .git, .worktrees and
-# .dev, and sync-worktrees.sh takes a worktree's path, inside .worktrees/ or not, as well as its folder's name. Anything
-# that isn't one of the repository's worktrees exits 1, syncing nothing
+# .dev, and sync-worktrees.sh takes a worktree's path, inside .worktrees/ or not, as well as its folder's name. Each
+# worktree syncs what its own config lists, not the main checkout's. Anything that isn't one of the repository's
+# worktrees exits 1, syncing nothing
 mkdir -p "$MAIN/Config/Dev" "$MAIN/Config/Prod"
 echo "dev" > "$MAIN/Config/Dev/Secrets.plist" && echo "prod" > "$MAIN/Config/Prod/Secrets.plist"
 cp "$MAIN/.dev/config.json" "$TMP/main-config.json"
-jq '.sync = ["Config/*/Secrets.plist", ".*"]' "$TMP/main-config.json" > "$MAIN/.dev/config.json"
+jq '.sync = ["Config/*/Secrets.plist", ".*"]' "$TMP/main-config.json" > "$TMP/sync-config.json"
+cp "$TMP/sync-config.json" "$FORM/.dev/config.json"
 output="$(cd "$MAIN" && DRY_RUN=1 ./Scripts/dev sync-worktrees race-form 2>&1)"
 status=$?
 expect "A glob matches in any component, but never the checkout's .git, .worktrees or .dev" test "$status" -eq 0 \
   -a -n "$(grep -F "Config/Dev/Secrets.plist" <<< "$output")" -a -n "$(grep -F "Config/Prod/Secrets.plist" <<< "$output")" \
   -a -n "$(grep -F ".gitignore" <<< "$output")" -a -z "$(grep -E "^\.(git|worktrees|dev)(/|$)" <<< "$output")"
 git -C "$MAIN" worktree add --quiet -b chore/outside "$TMP/outside" origin/main
-output="$(cd "$MAIN" && ./Scripts/dev sync-worktrees "$FORM" "$TMP/outside" 2>&1)"
+cp "$TMP/sync-config.json" "$TMP/outside/.dev/config.json"
+git -C "$MAIN" worktree add --quiet -b chore/main-list "$MAIN/.worktrees/main-list" origin/main
+output="$(cd "$MAIN" && ./Scripts/dev sync-worktrees "$FORM" "$TMP/outside" main-list 2>&1)"
 status=$?
-expect "sync-worktrees takes worktrees' paths, inside .worktrees/ or not" test "$status" -eq 0 \
-  -a "$(cat "$FORM/Config/Prod/Secrets.plist" 2> /dev/null)" = "prod" -a "$(cat "$TMP/outside/Config/Dev/Secrets.plist" 2> /dev/null)" = "dev"
+expect "sync-worktrees takes worktrees' paths, inside .worktrees/ or not, and syncs each by its own config's list" \
+  test "$status" -eq 0 -a "$(cat "$FORM/Config/Prod/Secrets.plist" 2> /dev/null)" = "prod" \
+  -a "$(cat "$TMP/outside/Config/Dev/Secrets.plist" 2> /dev/null)" = "dev" -a ! -e "$MAIN/.worktrees/main-list/Config"
+git -C "$MAIN" worktree remove --force "$MAIN/.worktrees/main-list"
 rm -rf "$TMP/outside/Config"
 output="$(cd "$MAIN" && ./Scripts/dev sync-worktrees "$TMP/outside" "$TMP" race-nowhere 2>&1)"
 status=$?
@@ -161,7 +167,7 @@ expect "With no arguments, it syncs the repository's worktrees under .worktrees/
   -a ! -e "$MAIN/.worktrees/stray/Config"
 rm -rf "$MAIN/.worktrees/stray"
 git -C "$MAIN" worktree remove --force "$TMP/outside"
-cp "$TMP/main-config.json" "$MAIN/.dev/config.json"
+git -C "$FORM" checkout --quiet -- .dev/config.json
 rm -rf "$MAIN/Config"
 
 # What fails after the worktree is added leaves it, with the steps left, each by the worktree's path, as one command
@@ -182,6 +188,13 @@ expect "An install that fails leaves the worktree, naming the fix, and generates
   -a -n "$(grep -F "its install failed. Once fixed, run: $MAIN/.worktrees/race-pace/Scripts/install.sh && $MAIN/.worktrees/race-pace/Scripts/generate.sh --auto" <<< "$output")" \
   -a -z "$(grep -F generate "$TMP/calls.log")"
 rm "$TMP/fake/fail-install"
+# A sync that fails names the sync again by the main checkout's bootstrap, which every layout has, then the rest
+mkdir -p "$TMP/failing" && printf '#!/bin/bash\nexit 23\n' > "$TMP/failing/rsync" && chmod +x "$TMP/failing/rsync"
+output="$(export PATH="$TMP/failing:$PATH"; wt new fix/race-sync)"
+status=$?
+expect "A sync that fails leaves the worktree, naming the sync again by the main checkout's bootstrap" test "$status" -eq 1 \
+  -a -d "$MAIN/.worktrees/race-sync" \
+  -a -n "$(grep -F "its files didn't sync. Once fixed, run: $MAIN/Scripts/dev sync-worktrees $MAIN/.worktrees/race-sync && $MAIN/.worktrees/race-sync/Scripts/install.sh" <<< "$output")"
 git -C "$MAIN" remote set-url origin "$TMP/missing.git"
 output="$(wt new fix/race-laps)"
 status=$?

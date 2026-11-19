@@ -39,9 +39,10 @@ The framework carries nothing of any one project: a project's values come from i
 `.dev/config.json`, and a skill that needs one reads it through the tool. The spec
 is in the `specs/` of the vault folder `./Scripts/config.sh vault` prints.
 
+<!-- dev-flow 7.0.1 -->
 ## Development Process
 
-Trunk-based: `main` is always releasable, and every tag is a version a project pins. The rules under the next three headings, and the first under After the merge, are the ones every project's block gives, as `Templates/AGENTS.md` writes them at a size target of 300 and a limit of 500: `test-install.sh` checks they match. `Docs/development-process.md` has each one's details and reasons, and `Docs/development-history.md` the dated decisions behind them.
+Trunk-based: `main` is always releasable. These are the hard rules; `Docs/development-process.md` has each one's details and reasons.
 
 ### Starting a ticket
 
@@ -81,8 +82,61 @@ Trunk-based: `main` is always releasable, and every tag is a version a project p
 ### After the merge
 
 - When the developer says a PR merged, review the run first, the flow's problems and the skills' lessons (`run-review` skill), then run `./Scripts/merged.sh` in the worktree, and end your reply by asking the developer to run `/compact`.
+- A release has its own S11–S12 checklist (`task.sh start --release <version>`): S12 completes on the developer's words (`task.sh stage S12 completed --release <version> --reason <their words>`), and the run is reviewed once it does.
 
-### Here in dev-flow-work
+### This project's files
+
+- The generic skills, `Docs/development-process.md` and this block are dev-flow-work's, which `dev install` links or writes: never edit them here, since a change to one is a dev-flow-work PR. The project's additions to a skill go in `.dev/skills/<skill>.md`, and what several skills share in `.dev/datasets.md` and `.dev/platforms.md`. A skill only this project has is a folder in `.agents/skills`, linked from `.claude/skills` (`../../.agents/skills/<skill>`).
+
+## Commands
+
+Use the project scripts, never ad hoc build, test or format commands: they run the pinned toolchain. Each runs a command of `Scripts/Tool`, the project's thin package on dev-flow-work. `./Scripts/dev --help` lists them, and `./Scripts/dev doctor` checks the setup.
+
+```bash
+./Scripts/flow.sh           # Advance this worktree's task through its stages, with its reviews
+./Scripts/task.sh           # A task's checklist, checks, candidate, findings and decisions (--release: S11–S12)
+./Scripts/review.sh         # Have the task's reviewer check its design or candidate
+./Scripts/evidence.sh       # Keep a task's preview and simulator captures with the source each shows
+./Scripts/publish.sh        # Open or update the PR once the final local gate passes
+./Scripts/merged.sh         # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed
+./Scripts/changes.sh        # The changelog's entries waiting for a release, one file per PR (dev-flow-work's own checkout)
+./Scripts/mark-viewed.sh    # Tick a PR's uncounted files as viewed on GitHub (publish runs it)
+./Scripts/pr-size.sh        # Added lines of logic and infrastructure vs the size target (fails above the limit)
+./Scripts/approved.sh       # Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release
+./Scripts/suites.sh         # Run the process scripts' bash suites and the tool's Swift tests
+./Scripts/wt.sh             # Make a ticket's worktree from origin/main (new), or pick one and start a session in it
+./Scripts/sync-worktrees.sh # Copy the files git doesn't track into the worktrees (sync-worktrees skill)
+./Scripts/install.sh        # Set a project up on the framework: shims, hooks, skills, doc, templates, AGENTS.md
+./Scripts/doctor.sh         # Check a project's setup against the framework version it runs on
+./Scripts/config.sh         # Print a value of .dev/config.json: config <key>
+./Scripts/generate.sh       # Generate the Tuist Xcode workspace
+./Scripts/build.sh          # Build the app
+./Scripts/test.sh           # Run all tests (the config's test scheme) on the checkout's test simulator
+./Scripts/run.sh            # Run the app on a simulator or device
+./Scripts/sourcery.sh       # Regenerate Sourcery mocks
+./Scripts/swiftgen.sh       # Run SwiftGen for each swiftgen.yml, at the root or in a top-level folder
+./Scripts/check.sh          # Quality gate: SwiftGen, Sourcery, format, lint, Kit dependencies, script tests, PR size
+./Scripts/kit-deps.sh       # Kit dependencies vs the layer rules the config names
+./Scripts/format.sh         # SwiftFormat + Apple swift-format
+./Scripts/lint.sh           # SwiftLint (strict)
+./Scripts/analyze.sh        # SwiftLint analyzer rules (unused code and imports) on a clean build
+./Scripts/clean.sh          # Deep clean local build artifacts
+./Scripts/clean-packages.sh # Remove .build folders from local Swift packages
+./Scripts/clean-derived.sh  # Delete this worktree's DerivedData and simulators, before removing the worktree
+./Scripts/simulators.sh     # This checkout's iPhone, Watch and iPad simulators: phone, watch, ipad (--udid for simctl), boot (--ipad, --watch), shutdown and delete
+./Scripts/local-pipeline.sh # Clean, generate, check, build, test, and analyze
+./Scripts/graph.sh          # Tuist dependency graph
+./Scripts/logs.sh           # Stream the app's console logs
+```
+
+- Prefix any script with `DEBUG=1` for verbose output.
+- The S5 checks, which `flow.sh` runs on the candidate's commit and whose results S8 reads: format (`./Scripts/format.sh`), names (`bash Scripts/tests/test-names.sh`), lint (`./Scripts/lint.sh`), size (`./Scripts/pr-size.sh`), build (`swift build`), test (`swift test`), suites (`./Scripts/suites.sh`). `./Scripts/task.sh check <name>` runs one again.
+- The flow runs the project's steps (`steps` in `.dev/config.json`) itself, but for a deploy, which is the developer's: on their yes, run `./Scripts/approved.sh --reason "<their words>" -- ./Scripts/dev deploy --release <version>` in the main checkout, which ships only the commit the release's S11 validated. The agents' hook denies the deploy step run any other way.
+<!-- /dev-flow -->
+
+## Here in dev-flow-work
+
+The block above is every project's, which install writes here as it does there, from `Templates/AGENTS.md` and this repository's config: edit the template, never the block. `main` is always releasable, and every tag is a version a project pins. `Docs/development-history.md` has the dated decisions behind the rules.
 
 - Counted lines here are Swift, scripts, tool config, `AGENTS.md`, `Docs/development-process.md`, the generic skills in `Skills/` and the templates in `Templates/`.
 - Nothing here is visual but the flow page, `Docs/development-flow.html`, so every candidate is `task.sh candidate --no-ui --reason <why>`, and the reviewer judges the code, the suites and the docs, the flow page's HTML included.
@@ -92,36 +146,15 @@ Trunk-based: `main` is always releasable, and every tag is a version a project p
   - Its bullets follow, one of them `- Migration: …`, naming what a project does beyond the bump's `./Scripts/dev install`, which every bump runs, or `- Migration: none.` when nothing remains, as for a change that reaches a project only through what install writes: the block, a skill, the hooks or the PR template. A major change's gives the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump, in a bullet that starts `Before the bump`, which the release lists first: a `- Migration:` with no text on its line gives each step as a bullet under it.
   - A dated decision goes under a `## History` line, as `- **YYYY-MM-DD**: <the decision>`, which the release moves to `Docs/development-history.md`.
   - `task.sh stage S4 completed` refuses a branch with no file of its own, the one it adds or a waiting one it edits, unless `--no-changelog-reason <why>`, and one with it that changes neither `README.md` nor the flow page, unless `--no-pages-reason <why>`: update what they say of the change. The candidate refuses them again, on S4's reasons.
-- A release starts as a chore, as 6.0.0's did: a worktree from `./Scripts/wt.sh new chore/release-<x-y-z>`, then `./Scripts/flow.sh start --no-ticket --context <file>`, the file outside the worktree giving the version. `task.sh start --release`, a project's release in its main checkout, isn't used here, though the config keeps its checklist. Its PR runs `./Scripts/changes.sh release` on its branch, then writes the version's intro under its heading in `CHANGELOG.md` and pins the version in `Templates/Tool/Package.swift`. Between the release's candidate and its merge, the developer merges no other PR. If one merges anyway, go back to S4: revert the release's commits, merge `origin/main`, run `changes.sh release` again, and write the intro and the pin again. A release runs no S11–S12: `merged.sh` tags its merge, and its run is reviewed at the merge, as a ticket's is.
 
-## Commands
+Here, where dev-flow-work is the project, three of the block's rules read otherwise:
 
-Use the scripts, never ad hoc commands. Each runs a command of the `dev` tool, which `Scripts/dev` builds from this package on first use; `./Scripts/dev --help` lists them. Prefix any script with `DEBUG=1` for verbose output.
+- **This project's files** are this repository's sources: edit the generic skills in `Skills/`, the process doc in `Docs/` and the block's template in `Templates/` here. Install links the skills from `Skills/`, and the doc is the file itself.
+- **The tool** is this repository's own package, which `Scripts/dev` builds from its sources on first use, with no thin package or pin, and no app for the table's Apple commands to build, test or run: `swift build` and `swift test`, S5's `build` and `test` checks, build and test it, so `suites.sh` runs only the bash suites.
+- **A release** starts as a chore, as 6.0.0's did: a worktree from `./Scripts/wt.sh new chore/release-<x-y-z>`, then `./Scripts/flow.sh start --no-ticket --context <file>`, the file outside the worktree giving the version. `task.sh start --release`, a project's release in its main checkout, isn't used here, though the config keeps its checklist. Its PR runs `./Scripts/changes.sh release` on its branch, then writes the version's intro under its heading in `CHANGELOG.md` and pins the version in `Templates/Tool/Package.swift`. Between the release's candidate and its merge, the developer merges no other PR. If one merges anyway, go back to S4: revert the release's commits, merge `origin/main`, run `changes.sh release` again, and write the intro and the pin again. A release runs no S11–S12: `merged.sh` tags its merge, and its run is reviewed at the merge, as a ticket's is.
 
-```bash
-swift build                  # Build the package; an S5 check
-swift test                   # Run the Swift suites; an S5 check
-./Scripts/suites.sh          # Run the bash suites in Scripts/tests/, four at a time, or the ones named; an S5 check, which leaves the Swift suites to swift test
-./Scripts/format.sh          # SwiftFormat + Apple swift-format; the first S5 check
-bash Scripts/tests/test-names.sh  # The names check; the S5 check right after format, so a name it refuses fails in seconds
-./Scripts/lint.sh            # SwiftLint on .swiftlint.yml; the S5 check after the names check
-./Scripts/pr-size.sh         # Counted lines vs the 300 target (fails above 500); the S5 check after lint
-./Scripts/approved.sh        # Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release, a deploy
-./Scripts/flow.sh            # Advance this worktree's task through its stages, with its reviews
-./Scripts/task.sh            # A task's checklist, checks, candidate, findings and decisions
-./Scripts/review.sh          # Have the task's reviewer check its design or candidate (flow.sh runs it)
-./Scripts/publish.sh         # Open or update the PR once the final local gate passes
-./Scripts/merged.sh          # Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed
-./Scripts/changes.sh         # Gather the PRs' changelog files into a release: changes.sh release
-./Scripts/mark-viewed.sh     # Tick a PR's uncounted files as viewed on GitHub (publish.sh runs it)
-./Scripts/wt.sh              # Make a ticket's worktree from origin/main (new), or pick one and start a session in it
-./Scripts/install.sh         # Write what derives from this repository: the shims, the process skills, the agents' hooks, .dev/.gitignore and the PR template
-./Scripts/doctor.sh          # Check the setup against the framework version it runs on
-./Scripts/config.sh          # Print a value of .dev/config.json: config <key>
-./Scripts/evidence.sh        # Keep a task's preview and simulator captures with the source each shows
-./Scripts/sync-worktrees.sh  # Copy the files git doesn't track into the worktrees (sync-worktrees skill)
-```
+### Commands here
 
 - `format.sh` exits 0 after it changes a file, and its S5 check fails on the change: commit what it changed. When Apple swift-format can't read what SwiftFormat wrote, it puts every file back as the run found it and names the files SwiftFormat had changed. `lint.sh` runs SwiftLint's default rules, less those `.swiftlint.yml` turns off, each with why.
-- Run `install.sh` after adding a command or a skill, and commit what it writes; S5, `doctor.sh` and `test-install.sh` check it. Here it writes only the shims, the `process` skills linked from `Skills/process/` into `.agents/skills` and `.claude/skills`, the agents' hooks, `.dev/.gitignore`, and `.github/pull_request_template.md`, a copy of the template's: the bootstrap, the git hooks, the doc, the other templates and this file are the sources themselves. The agents' hooks, and here the git hooks too, run the main checkout's tool, built from `main`, so a ticket's edits to the guard never guard its own session.
+- Run `install.sh` after adding a command or a skill, or editing `Templates/AGENTS.md`, and commit what it writes; S5, `doctor.sh` and `test-install.sh` check it. Here it writes only the shims, the `process` skills linked from `Skills/process/` into `.agents/skills` and `.claude/skills`, the block of this file, the agents' hooks, `.dev/.gitignore`, and `.github/pull_request_template.md`, a copy of the template's: the bootstrap, the git hooks, the doc and the other templates are the sources themselves. The agents' hooks and the git hooks run the main checkout's tool, built from `main`, as in every project, so a ticket's edits to the guard never guard its own session.
 - The bash suites in `Scripts/tests/` are the acceptance tests: each runs a stand-in checkout, with copies of the shims, against the tool `Scripts/dev engine` builds, on a sample app's config (`Scripts/tests/config.json`, an iPhone app with a Watch app and Kits). `test-xcode-project.sh` runs them on a project as Xcode makes it, with no Kits, workspace or lint config. A new command gets a suite, or cases in the one that covers its area.

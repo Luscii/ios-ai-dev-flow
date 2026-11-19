@@ -158,11 +158,11 @@ let devFlow: Package.Dependency =
   }
 ```
 
-The target's products name the same package: `.product(name: "DevFlow", package: "dev-flow-work")`. A pin that isn't an exact version, such as a commit, stops install before it writes any of the project's files, and `doctor.sh` and S5's comparison report it. They also check that the last resolve was of the manifest's version, and that the checkout is at it. A bump is an edit of the version, as its release's Migration says, then `./Scripts/dev install`.
+The target's products name the same package: `.product(name: "DevFlow", package: "dev-flow-work")`. A pin that isn't an exact version, such as a commit, stops install once the bootstrap's build has resolved it, before install writes any of the project's files, and `doctor.sh` and S5's comparison report it. They also check that the last resolve was of the manifest's version, and that the checkout is at it. A bump is an edit of the version, as its release's Migration says, then `./Scripts/dev install`.
 
 ### `install.private`
 
-Install writes and removes no file git tracks, and keeps what it writes out of `git status`. The option is the main checkout's: every worktree of the clone is private when its config says so, even one whose own copy of the config is edited. One whose copy is missing is refused, as any checkout with no config is, until `sync-worktrees.sh` brings it.
+Install writes and removes no file git tracks, and keeps what it writes out of `git status`. The option is the main checkout's: every worktree of the clone is private when its config says so, even one whose own copy of the config is edited. One whose copy is missing is refused, as any checkout with no config is, until `./Scripts/sync-worktrees.sh <worktree>` in the main checkout brings it.
 
 - **No PR template** is written. `publish.sh` checks the body against the team's, or the framework's when the team has none.
 - **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, even one that is a shim it tracked, and the command is `./Scripts/dev build`. The commands table in the flow's rules names it that way. A team's own `Scripts/pr-size.sh` makes the size check `./Scripts/dev pr-size` too: the check's message names it so, and `approved.sh` runs a size past the limit by that call, refusing the team's script, which records no approval.
@@ -197,7 +197,7 @@ Install doesn't link the named skills, so the project's own folder of that name 
 
 `wt.sh new` sets a worktree up although nothing of the layer is in it:
 
-- **The sync list** is the main checkout's when the worktree has no config of its own, with `.dev/config.json` itself copied first. `sync` lists the rest of the layer's own files, the thin package's among them: its `Package.swift`, `Package.resolved` and `Sources`, never its `.build`.
-- **Install**, in a private layer, runs by the main checkout's bootstrap, copied in as `Scripts/dev`: `./Scripts/dev install`. A worktree the sync gave no `Scripts/Tool/Package.swift` stops there, with the fix.
+- **The sync** brings a worktree with no config or bootstrap of its own the main checkout's `.dev/config.json` and `Scripts/dev` first, from any checkout, and syncs each worktree by its own config's `sync`, the main checkout's for one with none. `sync` lists the rest of the layer's own files, the thin package's among them: its `Package.swift`, `Package.resolved` and `Sources`, never its `.build`.
+- **Install**, in a private layer, runs by the bootstrap the sync brought: `./Scripts/dev install`. A worktree the sync gave no `Scripts/Tool/Package.swift` stops there, with the fix.
 - **Generate** is the command this key gives, run with `bash -c` in the worktree, in place of `Scripts/generate.sh --auto`.
 - **A branch with commits of its own**, which `flow.sh start` refuses, is told this same setup to run before its start: `./Scripts/dev install` in a private layer, and this command.

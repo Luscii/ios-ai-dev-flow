@@ -187,7 +187,7 @@ enum Framework {
 /// project's own in the agents' configs: the guardrails' hook in Claude's settings and in Codex's block of
 /// .codex/config.toml, which run the main checkout's tool, and for the Apple set Xcode's MCP server in .mcp.json and
 /// in that block. In the framework's own checkout, only what derives from its sources: the shims, the skills linked
-/// from its own Skills/, and the agents' hooks
+/// from its own Skills/, the block of AGENTS.md, and the agents' hooks
 struct Setup {
   // MARK: Lifecycle
 
@@ -352,8 +352,7 @@ struct Setup {
   let ctx: Context
   let framework: String
   let version: String
-  /// Whether the checkout is the framework's own, whose bootstrap, git hooks, doc, templates and AGENTS.md are its
-  /// sources
+  /// Whether the checkout is the framework's own, whose bootstrap, git hooks, doc and templates are its sources
   let isFramework: Bool
   /// install.private in the main checkout's config, which decides it for every worktree of the clone: install
   /// writes and removes no file git tracks, and keeps what it writes out of git status
@@ -602,7 +601,7 @@ struct Setup {
   /// pre-merge-commit hook, so the checkout is the problem to name, with install, before anything reads them
   static func current(_ ctx: Context, framework: String) throws -> Setup {
     // A link install writes again: one to a folder that's gone, as a removed .build or a moved project leaves it,
-    // and one an earlier DEV_FLOW_PATH left once it's unset, whose files aren't the pin's
+    // and one a DEV_FLOW_PATH left, whose files aren't the pin's, read with the override unset
     if ctx.directoryExists(framework) == false {
       throw Failure(
         "\(ctx.relative(ctx.frameworkLink)) links to \(framework), which doesn't exist: run ./Scripts/dev install"
@@ -610,7 +609,7 @@ struct Setup {
     }
     if ctx.frameworkOverride == nil, ctx.isFramework == false, same(framework, ctx.frameworkCheckout) == false {
       throw Failure(
-        "\(ctx.relative(ctx.frameworkLink)) links to \(framework), which an earlier DEV_FLOW_PATH left, and it's unset: run ./Scripts/dev install"
+        "\(ctx.relative(ctx.frameworkLink)) links to \(framework), which DEV_FLOW_PATH named, not the pin's checkout: run ./Scripts/dev install with DEV_FLOW_PATH unset"
       )
     }
     if same(framework, ctx.frameworkCheckout), let stale = Framework.staleCheckout(ctx) {
@@ -624,8 +623,15 @@ struct Setup {
   /// ticket's PR. In the framework's own checkout, what install writes from its sources, so a command's changed
   /// summary is refused with its shim in seconds, not in the suites. A thin package with no framework linked was
   /// never set up, so it's refused. None in a checkout with neither, as the suites' stand-ins, nor in one that's the
-  /// framework's by its Sources/DevFlow/Tool.swift alone, without the templates install reads, as theirs are
+  /// framework's by its Sources/DevFlow/Tool.swift alone, without the templates install reads, as theirs are. A
+  /// project's is refused under DEV_FLOW_PATH, whose tool is built from the override and gives its own commands to
+  /// the shims and the block, so no PR merges a setup the pin doesn't write, as the developer chose on 2026-11-19
   static func drift(_ ctx: Context) throws -> [String] {
+    if let override = ctx.frameworkOverride {
+      throw Failure(
+        "DEV_FLOW_PATH names \(override), so this tool is built from it, and only the pinned tool tells the setup the pin writes: unset DEV_FLOW_PATH, then run this again"
+      )
+    }
     let setup: Setup
     if ctx.isFramework {
       guard ctx.fileExists("\(ctx.root)/Templates/AGENTS.md") else {
@@ -1074,9 +1080,10 @@ struct Setup {
   }
 
   /// What's wrong with what install writes, as doctor and S5 check it: an item, a link to a skill no configured set
-  /// holds, a shim of a command the tool no longer has, the AGENTS.md block outside the framework's own checkout,
-  /// Claude's settings, and the flow's entries in .mcp.json and .codex/config.toml. Install fixes each, but those it
-  /// refuses, which name their own fix: a project's own file where the flow's goes, and a file it can't merge into
+  /// holds, a shim of a command the tool no longer has, the AGENTS.md block, Claude's settings, the flow's entries in
+  /// .mcp.json and .codex/config.toml, and core.hooksPath. Install fixes each, but those it refuses, which name their
+  /// own fix: a project's own file where the flow's goes, a file it can't merge into, and a core.hooksPath of the
+  /// project's own
   func problems() -> (fixable: [String], refused: [String]) {
     let owned = owned()
     let stale =
@@ -1096,7 +1103,7 @@ struct Setup {
       owned.map { "\($0) is the project's own, where the framework's link, shim or git hook goes: move it" }
       + tracked().map { "\($0) is tracked by git, and the private layer never writes or removes a tracked file" }
     let checks: [() throws -> [String]] = [
-      { try isFramework ? [] : [blockProblem()].compactMap(\.self) },
+      { try [blockProblem()].compactMap(\.self) },
       settingsProblems,
       {
         try mcp().changed
@@ -1116,6 +1123,13 @@ struct Setup {
       } catch {
         refused.append("\(error)")
       }
+    }
+    // The git hooks run only while core.hooksPath names the flow's folder, which install refuses to take from one of
+    // the project's own
+    if let hooksPath = Self.hooksPathProblem(ctx) {
+      refused.append(hooksPath)
+    } else if ctx.git(["config", "core.hooksPath"]) != Self.hooks {
+      fixable.append("The git hooks aren't installed: core.hooksPath isn't \(Self.hooks)")
     }
     return (fixable, refused)
   }
@@ -1162,8 +1176,7 @@ public enum InstallCommand {
     // leaves the project as it was
     let settings = try setup.settings()
     let merges = try [(Setup.mcpFile, setup.mcp()), (Setup.codexFile, setup.codexConfig())]
-    // The framework's own AGENTS.md is hand-written
-    let agents = setup.isFramework ? nil : try setup.merged(setup.agentsFile, setup.block)
+    let agents = try setup.merged(setup.agentsFile, setup.block)
     // A private layer's tracked path first, as a team's task.sh is: a shim's path with a script of the project's own
     // reads as its own too, but the layer's reason, that it never writes a tracked file, says more
     let tracked = setup.tracked()
@@ -1211,7 +1224,7 @@ public enum InstallCommand {
 
       written.append("core.hooksPath = \(Setup.hooks)")
     }
-    if let agents, agents.changed {
+    if agents.changed {
       try Setup.save(agents.text, to: "\(ctx.root)/\(setup.agentsFile)")
       written.append("\(setup.agentsFile) (the dev-flow-work \(setup.version) block)")
     }
@@ -1298,12 +1311,8 @@ public enum DoctorCommand {
       Log.warning("A path override is in use, DEV_FLOW_PATH=\(override), not the pinned version")
     }
     // What install fixes, then what it refuses, each naming its own fix, then what it doesn't touch
-    var (fixable, refused) = setup.problems()
-    if let hooksPath = Setup.hooksPathProblem(ctx) {
-      refused.append(hooksPath)
-    } else if ctx.git(["config", "core.hooksPath"]) != Setup.hooks {
-      fixable.append("The git hooks aren't installed: core.hooksPath isn't \(Setup.hooks)")
-    }
+    let (fixable, own) = setup.problems()
+    var refused = own
     // The settings Claude Code reads over the project's, which a worktree may have synced in
     let local = ".claude/settings.local.json"
     if (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(local)")))?["disableAllHooks"].bool == true {

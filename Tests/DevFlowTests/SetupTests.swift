@@ -40,6 +40,11 @@ struct SetupTests {
       written.contains { $0.hasPrefix("Scripts/") || $0.hasPrefix(".agents/") || $0.hasPrefix(".claude/skills/") }
         == false
     )
+    // The block of AGENTS.md is install's here too, read from these templates whatever DEV_FLOW_PATH names
+    #expect(written.contains("AGENTS.md has no dev-flow-work block (<!-- dev-flow 9.9.9 --> … <!-- /dev-flow -->)"))
+    let overridden = ctx.with(["DEV_FLOW_PATH": "/elsewhere"])
+    #expect(overridden.frameworkOverride == nil && overridden.framework == ctx.root)
+    #expect(try Setup.drift(overridden) == written)
 
     // A command's summary changed without install leaves its shim's comment behind
     let shim = try String(contentsOfFile: "\(ctx.root)/Scripts/flow.sh", encoding: .utf8)
