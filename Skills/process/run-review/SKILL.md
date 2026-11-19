@@ -1,15 +1,15 @@
 ---
 name: run-review
-description: Review how the flow went on a task's run and what its skills should have said, and log the findings the developer picks as needs-triage tickets where each fix belongs, a skill's with the change it proposes. Use when the developer says a PR merged (before merged.sh), when a release's S12 completes, or for "review the run". A problem or a skill lesson mid-run needs only task.sh note.
+description: Review how the flow went on a task's run and what its skills should have said, and log the findings the developer picks as needs-triage tickets where each fix belongs, a skill's with the change it proposes. Use when the developer says a PR merged (before dev merged), when a release's S12 completes, or for "review the run". A problem or a skill lesson mid-run needs only dev task note.
 ---
 
 # Reviewing a Run
 
 Review how the flow itself went on the run, what broke, needed a workaround or misled, and what the run taught that a skill should carry, so the next task starts from it, and log each finding the developer chooses where its fix lands. Its rules are in `Docs/development-process.md` ("The run's review").
 
-Run it while the task's record exists: when the developer says the PR merged, before `./Scripts/merged.sh` removes the worktree, and for a project's release once its S12 completes. It's never a gate: when the developer would rather skip it, run `merged.sh`, which records the run as "not reviewed".
+Run it while the task's record exists: when the developer says the PR merged, before `./Scripts/dev merged` removes the worktree, and for a project's release once its S12 completes. It's never a gate: when the developer would rather skip it, run `dev merged`, which records the run as "not reviewed".
 
-A project's release is its own task in the main checkout, reviewed for the same flow and skill findings: give each `task.sh` command below its `--release <version>`, the note and the outcome included. dev-flow-work's own release is a chore in a worktree, reviewed at its merge as a ticket's is.
+A project's release is its own task in the main checkout, reviewed for the same flow and skill findings: give each `dev task` command below its `--release <version>`, the note and the outcome included. dev-flow-work's own release is a chore in a worktree, reviewed at its merge as a ticket's is.
 
 When `.dev/skills/run-review.md` exists, read it too: the project's own additions to this skill, such as a part of its process whose findings go to another backlog.
 
@@ -18,8 +18,8 @@ When `.dev/skills/run-review.md` exists, read it too: the project's own addition
 The moment the flow breaks or needs a workaround, at any stage, note it, as AGENTS.md says, and so too a skill lesson: a skill that was wrong or stale, what you had to work out that a skill could have told you, or the developer's correction of how the project does something.
 
 ```bash
-./Scripts/task.sh note "<the command, what it printed or refused, and what you did instead>"
-./Scripts/task.sh note "<what the task needed or the developer corrected, in their words, and what the skill said or left out>"
+./Scripts/dev task note "<the command, what it printed or refused, and what you did instead>"
+./Scripts/dev task note "<what the task needed or the developer corrected, in their words, and what the skill said or left out>"
 ```
 
 A skill's change waits for this review, out of the task's PR. A rule the developer asks to have written down goes in the repository at once, as AGENTS.md says.
@@ -29,8 +29,8 @@ The task records its anomalies by itself: the checks, review runs and steps that
 ## 2. Read the run
 
 ```bash
-./Scripts/task.sh run-review                      # a ticket's, in its worktree
-./Scripts/task.sh run-review --release <version>  # a release's, once its S12 completes
+./Scripts/dev task run-review                      # a ticket's, in its worktree
+./Scripts/dev task run-review --release <version>  # a release's, once its S12 completes
 ```
 
 It lists the run's notes and anomalies, oldest first. Add what this session saw of the run and didn't note, then sort each one:
@@ -61,8 +61,8 @@ With no finding, ask nothing, and record what the review looked at (step 6). Wit
 
 Write each finding chosen as a ticket with `status: needs-triage`, which no agent starts, in the folder of the backlog that owns it:
 
-- **dev-flow-work's**: the folder `./Scripts/config.sh frameworkVault` prints. It reads `DEV_FLOW_FRAMEWORK_VAULT` in the main checkout's `.dev/.env` when that has the line, even an empty one, and `~/.config/dev-flow/settings` otherwise. When it exits 1 naming the settings file, neither names a folder: ask the developer for the folder of dev-flow-work's notes, write `DEV_FLOW_FRAMEWORK_VAULT=<that folder>` there yourself, and write the ticket there. When it names `.dev/.env`, whose line names no folder, or this computer has no folder of dev-flow-work's notes, write it in the project's backlog, marked as dev-flow-work's.
-- **The project's**: the folder `./Scripts/config.sh vault` prints.
+- **dev-flow-work's**: the folder `./Scripts/dev config frameworkVault` prints. It reads `DEV_FLOW_FRAMEWORK_VAULT` in the main checkout's `.dev/.env` when that has the line, even an empty one, and `~/.config/dev-flow/settings` otherwise. When it exits 1 naming the settings file, neither names a folder: ask the developer for the folder of dev-flow-work's notes, write `DEV_FLOW_FRAMEWORK_VAULT=<that folder>` there yourself, and write the ticket there. When it names `.dev/.env`, whose line names no folder, or this computer has no folder of dev-flow-work's notes, write it in the project's backlog, marked as dev-flow-work's.
+- **The project's**: the folder `./Scripts/dev config vault` prints.
 
 The note goes in that folder's `issues/`, named as its other tickets are, `<folder>-NN-<slug>.md` with the next number, `<folder>` being the folder's last component. A filename must be unique across the vault, since wikilinks resolve by name.
 
@@ -83,7 +83,7 @@ source-project: <folder>
 
 ## Evidence
 
-- <the note or anomaly, as task.sh run-review lists it>
+- <the note or anomaly, as dev task run-review lists it>
 - <the lines of the log or the output that show it, copied in, since the worktree's logs go with it>
 
 ## Comments
@@ -107,8 +107,8 @@ It has no acceptance criteria or `estimate:` yet: the developer's triage gives t
 ## 6. Record the outcome
 
 ```bash
-./Scripts/task.sh run-review --logged <note> [--logged <note>]...
-./Scripts/task.sh run-review --nothing-to-log --reason "<what it looked at, and why it logged none>"
+./Scripts/dev task run-review --logged <note> [--logged <note>]...
+./Scripts/dev task run-review --nothing-to-log --reason "<what it looked at, and why it logged none>"
 ```
 
-Give each note its own `--logged`, by its whole path: each ticket written, and each one whose Comments took the evidence. A run's review is recorded once. For a task in a worktree, run `./Scripts/merged.sh` next, which writes the outcome into the ticket's note, or for a chore into the main checkout's `.dev/approved.log`, and for dev-flow-work's release under its backlog's `Release:` line too; a project's release's record keeps its own.
+Give each note its own `--logged`, by its whole path: each ticket written, and each one whose Comments took the evidence. A run's review is recorded once. For a task in a worktree, run `./Scripts/dev merged` next, which writes the outcome into the ticket's note, or for a chore into the main checkout's `.dev/approved.log`, and for dev-flow-work's release under its backlog's `Release:` line too; a project's release's record keeps its own.

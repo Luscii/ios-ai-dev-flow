@@ -150,6 +150,20 @@ $output"
   fi
 }
 
+# shimmed <file>: the lines of the file's dev-flow block that name a flow command by its shim, <command>.sh bare or by
+# a path, where the block names the bootstrap, ./Scripts/dev <command>, the project's own checks it quotes left out
+shimmed() {
+  local names
+  names="$(cd "$SCRIPTS" && ls -- *.sh | sed 's/\.sh$//' | paste -sd '|' -)"
+  sed -n '/^<!-- dev-flow /,/^<!-- \/dev-flow -->$/p' "$1" | sed -E 's#`\./Scripts/(check|build|test)\.sh`##g' \
+    | grep -nE "(^|[^[:alnum:]_/.-])(\./)?(Scripts/)?($names)\.sh([^[:alnum:]_-]|$)"
+}
+printf '%s\n' '<!-- dev-flow 1.2.0 -->' 'Run `./Scripts/check.sh`, then ./Scripts/dev flow, `flow.sh`.' '<!-- /dev-flow -->' \
+  > "$TMP/shimmed.md"
+output="$(shimmed "$TMP/shimmed.md")"
+expect "The block's check of shim names finds a bare one, past a quoted check and the bootstrap" \
+  '[ "$output" = "2:Run , then ./Scripts/dev flow, \`flow.sh\`." ]'
+
 # Install into the empty project: the link to the framework, the bootstrap and the shims, the hook, the skills
 # of both sets as links, the doc, the templates, and the block of AGENTS.md after the project's own lines
 output="$(dev install)"
@@ -185,14 +199,16 @@ expect "AGENTS.md keeps the project's lines and gets the version's block with th
   '[ "$(head -3 "$PROJECT/AGENTS.md")" = "$(printf "# App\n\nKeep this line, the project'"'"'s own.")" ] \
   && [ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$PROJECT/AGENTS.md")" = 1 ] \
   && [ "$(grep -c "^<!-- /dev-flow -->$" "$PROJECT/AGENTS.md")" = 1 ] \
-  && grep -q "^./Scripts/publish.sh *# Open or update the PR" "$PROJECT/AGENTS.md" \
+  && grep -q "^\./Scripts/dev publish *# Open or update the PR" "$PROJECT/AGENTS.md" \
   && grep -q "^## Development Process$" "$PROJECT/AGENTS.md"'
 expect "The block has the Apple rules, since the project's skills list apple, and the project's own checks" \
   'grep -q "goes behind a development flag, a case of the enum the config" "$PROJECT/AGENTS.md" \
   && grep -qF "results S8 reads: check (\`./Scripts/check.sh\`), build (\`./Scripts/build.sh\`), test (\`./Scripts/test.sh\`)." "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
-expect "Each row of the block's commands table has a space before its #, the longest names' included" \
-  '[ "$(grep -c "^\./Scripts/[a-z-]*\.sh  *# " "$PROJECT/AGENTS.md")" -gt 20 ] && ! grep -qE "^\./Scripts/[^ ]+#" "$PROJECT/AGENTS.md"'
+expect "Each row of the block's commands table names its command by the bootstrap, with a space before its #, the longest names' included" \
+  '[ "$(grep -c "^\./Scripts/dev [a-z-]*  *# " "$PROJECT/AGENTS.md")" -gt 20 ] && ! grep -qE "^\./Scripts/(dev )?[^ ]+#" "$PROJECT/AGENTS.md"'
+expect "The block names no flow command by its shim, but in the project's own checks it quotes, and dev publish marks a PR ready" \
+  '[ -z "$(shimmed "$PROJECT/AGENTS.md")" ] && grep -qF "\`dev publish\` marks it ready with the next candidate" "$PROJECT/AGENTS.md"'
 expect "The runtime state, the framework link and the clone's vault file are ignored" \
   '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env\napproved.log")" ] \
   && git -C "$PROJECT" check-ignore --quiet .dev/.env'
@@ -219,10 +235,10 @@ jq '.pr = {draft: true, noTrace: true}' "$PROJECT/.dev/config.json" > "$TMP/conf
 output="$(dev install)"
 status=$?
 expect "With pr.draft and pr.noTrace, the block says only the developer marks a PR ready, and a PR review's findings go in the chat" \
-  '[ "$status" -eq 0 ] && grep -qF "Only the developer marks it ready: with the config'"'"'s \`pr.draft\`, \`publish.sh\` marks none ready." "$PROJECT/AGENTS.md" \
+  '[ "$status" -eq 0 ] && grep -qF "Only the developer marks it ready: with the config'"'"'s \`pr.draft\`, \`dev publish\` marks none ready." "$PROJECT/AGENTS.md" \
   && grep -qF "change and push nothing, and give the developer your findings in the chat, since the config'"'"'s \`pr.noTrace\` keeps them off the PR." "$PROJECT/AGENTS.md" \
   && ! grep -qF "marks it ready with the next candidate" "$PROJECT/AGENTS.md" && ! grep -qF "COMMENT" "$PROJECT/AGENTS.md" \
-  && ! grep -q "{{" "$PROJECT/AGENTS.md"'
+  && [ -z "$(shimmed "$PROJECT/AGENTS.md")" ] && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 git -C "$PROJECT" checkout --quiet .
 
 # The doctor on the set-up project: nothing wrong, the override reported, and the later tag named
@@ -1370,10 +1386,10 @@ status=$?
 expect "install on a private layer changes no tracked file and leaves git status clean" '[ "$status" -eq 0 ] \
   && [ -z "$(git -C "$TEAM" status --porcelain)" ] && [ "$("$TEAM/Scripts/build.sh")" = "The team builds" ] \
   && [ "$(cat "$TEAM/.github/PULL_REQUEST_TEMPLATE.md")" = "## Description" ] && [ -x "$TEAM/Scripts/task.sh" ]'
-expect "The flow's rules go in AGENTS.local.md, and name a left shim's command by the bootstrap" \
+expect "The flow's rules go in AGENTS.local.md, and name every command by the bootstrap, a left shim's as a written one's" \
   '[ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$TEAM/AGENTS.local.md")" = 1 ] && ! grep -q "dev-flow" "$TEAM/AGENTS.md" \
-  && grep -q "^\./Scripts/dev build " "$TEAM/AGENTS.local.md" && grep -q "^\./Scripts/task\.sh " "$TEAM/AGENTS.local.md" \
-  && ! grep -q "^\./Scripts/build\.sh" "$TEAM/AGENTS.local.md" \
+  && grep -q "^\./Scripts/dev build " "$TEAM/AGENTS.local.md" && grep -q "^\./Scripts/dev task " "$TEAM/AGENTS.local.md" \
+  && [ -z "$(shimmed "$TEAM/AGENTS.local.md")" ] \
   && grep -qF -- "-- PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/dev pr-size --up-to <count>\` in the worktree." "$TEAM/AGENTS.local.md" \
   && ! grep -qF "./Scripts/pr-size.sh" "$TEAM/AGENTS.local.md"'
 excluded() {

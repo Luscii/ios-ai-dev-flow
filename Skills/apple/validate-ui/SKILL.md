@@ -12,24 +12,24 @@ Check a UI change in its previews first, and in the simulator only what previews
 | A component, such as a row, card, form field, control or chart, and the states its preview defines | Whole screens with their toolbars and sheets, navigation and every interactive flow |
 | Light and dark, every Dynamic Type size, Increased Contrast, landscape, each shipped language, the Mac | Screens that read a dataset's rows or need services, the other platforms, and what one saves for another |
 
-`<name>` is `./Scripts/config.sh name`, which names the workspace (`<name>.xcworkspace`, or `<name>.xcodeproj` without one), the app's process and the simulators; `<scheme>` and `<devBundleID>` are `config.sh scheme` and `config.sh devBundleID`. When `.dev/skills/validate-ui.md` exists, read it too: the project's own additions to this skill, such as a permission prompt a check meets. Read `.dev/datasets.md` and `.dev/platforms.md` when a check needs them.
+`<name>` is `./Scripts/dev config name`, which names the workspace (`<name>.xcworkspace`, or `<name>.xcodeproj` without one), the app's process and the simulators; `<scheme>` and `<devBundleID>` are `dev config scheme` and `dev config devBundleID`. When `.dev/skills/validate-ui.md` exists, read it too: the project's own additions to this skill, such as a permission prompt a check meets. Read `.dev/datasets.md` and `.dev/platforms.md` when a check needs them.
 
 ## Previews first
 
 Connect to Xcode's MCP server as AGENTS.md says: right after the worktree is set up, for a ticket with something to preview, with the developer's `allow-folder` permission (`xcrun mcp-server status` lists the permitted folders).
 
-1. **Connect**: `XcodeOpenWorkspace` with this worktree's workspace, or its project, by absolute path; under Tuist, run `./Scripts/generate.sh --auto` first when it's missing. Pass the `workspaceIdentifier` it returns to every later call, or the previews render the main checkout's sources.
-2. **Scheme and destination**: `XcodeSwitchScheme` to `<scheme>` (a scheme of test targets alone can't run previews), then `XcodeSwitchRunDestination` to the destination of the platform the file builds for (`.dev/platforms.md`): `./Scripts/simulators.sh phone`, this checkout's simulator, for the iPhone, `simulators.sh watch` for a Watch app, and `My Mac` for a Mac-only app, which has no simulators, so `simulators.sh` refuses; never a device. `generate.sh` resets both, and any script that builds or tests can run it, so switch both again before the next render after `build.sh`, `test.sh` or a check.
+1. **Connect**: `XcodeOpenWorkspace` with this worktree's workspace, or its project, by absolute path; under Tuist, run `./Scripts/dev generate --auto` first when it's missing. Pass the `workspaceIdentifier` it returns to every later call, or the previews render the main checkout's sources.
+2. **Scheme and destination**: `XcodeSwitchScheme` to `<scheme>` (a scheme of test targets alone can't run previews), then `XcodeSwitchRunDestination` to the destination of the platform the file builds for (`.dev/platforms.md`): `./Scripts/dev simulators phone`, this checkout's simulator, for the iPhone, `dev simulators watch` for a Watch app, and `My Mac` for a Mac-only app, which has no simulators, so `dev simulators` refuses; never a device. `dev generate` resets both, and any script that builds or tests can run it, so switch both again before the next render after `dev build`, `dev test` or a check.
 3. **Render** each changed view's previews with `RenderPreview`:
    - `sourceFilePath`: the file's path in the Xcode project, from `XcodeGlob`, such as `**/SettingsView.swift`. A local package's file is under the project's folder (`<name>/Packages/<package>/Sources/…`); its path from the repository's root fails with `SourceFileNotFoundInProjectError`.
    - `previewDefinitionIndexInFile`: the file's `#Preview`, counting from 0.
-   - `preferredRenderDestination`, by the same platform: `{"identifier": "<UDID>"}` from `./Scripts/simulators.sh phone --udid` (`ipad --udid` for an iPad, `watch --udid` for a Watch app), on every simulator render, and `{"platformName": "macOS"}` for a Mac-only app. Take again a render whose `renderedDestination.identifier` is another simulator's.
+   - `preferredRenderDestination`, by the same platform: `{"identifier": "<UDID>"}` from `./Scripts/dev simulators phone --udid` (`ipad --udid` for an iPad, `watch --udid` for a Watch app), on every simulator render, and `{"platformName": "macOS"}` for a Mac-only app. Take again a render whose `renderedDestination.identifier` is another simulator's.
    - Variants the first answer lists: `previewVariantOverrides`, such as `{"Color Scheme": "Dark Appearance", "Dynamic Type": "AX 5"}`, and `previewLocalizationOverride`, such as `de`, for a shipped language.
    - The Mac, for an app that ships there: each `Color Scheme` with `platformName` `macOS`, when the first answer lists it in `renderDestinations`. It's the one check of the appearance the Mac isn't in.
 4. **Look** at each `previewSnapshotPath` image: a render without errors can still be wrong. Fix and render again.
 5. **Keep** the renders worth showing right after taking them, and the simulator's screenshots the same way, with `simulator`:
    ```bash
-   ./Scripts/evidence.sh add preview <image>... --caption "<what it shows>" --sources <path>...
+   ./Scripts/dev evidence add preview <image>... --caption "<what it shows>" --sources <path>...
    ```
    - The caption is required: it labels the capture on the captures' page and is its alt text on the PR. Images that show different things go in calls of their own.
    - `--sources`: from the worktree's root, the narrowest files that render the capture, the view's own and those of the views and styles it draws, never a folder. A later commit that touches none keeps it current; without `--sources` it counts only for its exact commit.
@@ -37,7 +37,7 @@ Connect to Xcode's MCP server as AGENTS.md says: right after the worktree is set
 
 - A changed component with no preview gets one, as the project's preview skill says when it has one: a building block that renders on its own. A whole screen, or a view that needs many services mocked, gets none: the simulator checks it.
 - When the connection or a render fails, say so with the error, and which simulator check stood in. Never report a preview check that didn't run.
-- Don't render while `build.sh` or `test.sh` runs in the worktree.
+- Don't render while `dev build` or `dev test` runs in the worktree.
 - Leave the preview simulators booted: every session and project shares them.
 - **A preview that presents a sheet**, such as `.sheet(isPresented: .constant(true))`, lags (macOS 27.2): `Dynamic Type` doesn't reach the sheet, a snapshot can show the previous render's sheet or one mid-motion, and the Mac's leaves the sheet out. Render each configuration twice and keep the second once you've looked at it, again while it shows the earlier sheet. Take the text sizes and the Mac from a preview with nothing presented, adding one when the file has none, and report what no render showed, such as the sheet at an accessibility size. A preview of an inspector, or of the view alone, takes every variant.
 
@@ -50,37 +50,37 @@ When the check is part of a ticket and your tool has subagents (Claude's Agent t
 - the matrix, built from the ticket's acceptance criteria, not memory, item by item: every text size, device and appearance a criterion names, for every item it covers, plus the default text size for any layout change. A gap the reviewer finds costs a round of fixes;
 - each capture's `--sources`, and the folder for its screenshots, such as one in the scratchpad;
 - the paths of `.dev/datasets.md`, `.dev/platforms.md` and `.dev/skills/validate-ui.md` the check needs, and the `workspaceIdentifier` when it renders previews (a Claude subagent shares the session's connection to Xcode);
-- its rules: drive the simulator as "Drive and inspect the app" says, never with the iOS Simulator MCP tool, whose access prompt the developer can't answer from the phone; compile a Kit it edited with `./Scripts/build.sh --kit <Kit>`, into the Kit's own folder; shut down no simulator; and stop and return any request only the developer can grant, such as an approval, rather than wait on a prompt they can't see.
+- its rules: drive the simulator as "Drive and inspect the app" says, never with the iOS Simulator MCP tool, whose access prompt the developer can't answer from the phone; compile a Kit it edited with `./Scripts/dev build --kit <Kit>`, into the Kit's own folder; shut down no simulator; and stop and return any request only the developer can grant, such as an approval, rather than wait on a prompt they can't see.
 
 While it runs, don't build or test in the worktree. It returns each screenshot's path with a caption and alt text, what it verified and couldn't, and which checks were previews and which the simulator. Open a few of the screenshots before keeping them, and send it back for any that look wrong. When it returns a request only the developer can grant, ask them, recording the wait (AGENTS.md).
 
 ## Run on the simulator
 
 ```bash
-./Scripts/build.sh                              # generates the workspace when it's missing
-./Scripts/run.sh [--keep-data] [--flag <name>]  # boots this checkout's simulator, reinstalls the app, erasing its data unless --keep-data, and launches it
-P=$(./Scripts/simulators.sh phone --udid)       # its UDID, for simctl
+./Scripts/dev build                              # generates the workspace when it's missing
+./Scripts/dev run [--keep-data] [--flag <name>]  # boots this checkout's simulator, reinstalls the app, erasing its data unless --keep-data, and launches it
+P=$(./Scripts/dev simulators phone --udid)       # its UDID, for simctl
 ```
 
-- Boot only through the scripts, never `xcrun simctl boot`: `run.sh`, or for a check with no app to run, or before a project's own install, such as a Watch app's, `./Scripts/simulators.sh boot` (`--ipad` for the iPad).
-- The flow's idle step shuts the checkout's simulators down when the candidate is recorded and at `flow.sh`'s stops for the developer, not at `task.sh wait start`: boot again to resume.
-- To keep the app's data, as a dataset load or a check across launches needs, give `run.sh` `--keep-data`: it installs over the app the simulator has, from the build `run.sh` takes, the newest of the gate's and Xcode's. A project's own install, such as a Watch app's, takes the gate's build, `PRODUCTS=$(./Scripts/build.sh --products)`, right after `./Scripts/build.sh`, so the gate holds the newest.
-- A development flag without `run.sh`: `SIMCTL_CHILD_<prefix>_DEVELOPMENT_FLAGS=<name> xcrun simctl launch …`, with `<prefix>` from `./Scripts/config.sh environmentPrefix`.
-- A check the ticket's criteria give the iPad runs on this checkout's iPad Pro, `./Scripts/simulators.sh ipad`, created on first use and deleted with the worktree: `./Scripts/run.sh --simulator "$(./Scripts/simulators.sh ipad)"`, with `P=$(./Scripts/simulators.sh ipad --udid)` for simctl.
+- Boot only through the scripts, never `xcrun simctl boot`: `dev run`, or for a check with no app to run, or before a project's own install, such as a Watch app's, `./Scripts/dev simulators boot` (`--ipad` for the iPad).
+- The flow's idle step shuts the checkout's simulators down when the candidate is recorded and at `dev flow`'s stops for the developer, not at `dev task wait start`: boot again to resume.
+- To keep the app's data, as a dataset load or a check across launches needs, give `dev run` `--keep-data`: it installs over the app the simulator has, from the build `dev run` takes, the newest of the gate's and Xcode's. A project's own install, such as a Watch app's, takes the gate's build, `PRODUCTS=$(./Scripts/dev build --products)`, right after `./Scripts/dev build`, so the gate holds the newest.
+- A development flag without `dev run`: `SIMCTL_CHILD_<prefix>_DEVELOPMENT_FLAGS=<name> xcrun simctl launch …`, with `<prefix>` from `./Scripts/dev config environmentPrefix`.
+- A check the ticket's criteria give the iPad runs on this checkout's iPad Pro, `./Scripts/dev simulators ipad`, created on first use and deleted with the worktree: `./Scripts/dev run --simulator "$(./Scripts/dev simulators ipad)"`, with `P=$(./Scripts/dev simulators ipad --udid)` for simctl.
 
 ## Test data
 
 Every check takes its rows from the same place, so it can be repeated and reviewed:
 
-- **When `.dev/datasets.md` exists**, it says how the app loads named datasets in place: the launch argument, what each loads and how they combine, where their rows and IDs are documented, how to tell a load finished, and what it leaves set. Install the app keeping its data, `./Scripts/run.sh --keep-data`, then launch it again with its argument: `xcrun simctl launch --terminate-running-process "$P" <devBundleID> <argument>`. When no dataset has the rows a check needs, the same PR adds or extends one and lists it there.
-- **When it doesn't**, every `run.sh` without `--keep-data` starts from an empty store, and a check types its rows in through the app. The first ticket whose check needs rows no screen can enter adds the mechanism, a Dev build launched with named recipes that load their rows in place, and writes `.dev/datasets.md`.
+- **When `.dev/datasets.md` exists**, it says how the app loads named datasets in place: the launch argument, what each loads and how they combine, where their rows and IDs are documented, how to tell a load finished, and what it leaves set. Install the app keeping its data, `./Scripts/dev run --keep-data`, then launch it again with its argument: `xcrun simctl launch --terminate-running-process "$P" <devBundleID> <argument>`. When no dataset has the rows a check needs, the same PR adds or extends one and lists it there.
+- **When it doesn't**, every `dev run` without `--keep-data` starts from an empty store, and a check types its rows in through the app. The first ticket whose check needs rows no screen can enter adds the mechanism, a Dev build launched with named recipes that load their rows in place, and writes `.dev/datasets.md`.
 - Leave no hand-made rows in a store the developer keeps, typed in or set with `sqlite3`.
 
 ## Drive and inspect the app
 
 Drive the simulator with Xcode's DeviceInteraction tools and `xcrun simctl` alone. Reach a screen by tapping there from the app's first screen, so every check takes the same path through the same rows (`.dev/datasets.md` says how to reach the screens its datasets fill). Prefer a dataset or launch arguments to a long path of taps.
 
-- **Drive the app with DeviceInteraction**, Xcode's MCP tools, only once `run.sh` or `./Scripts/simulators.sh boot` booted `$P`, since a session boots a simulator that isn't, outside the scripts:
+- **Drive the app with DeviceInteraction**, Xcode's MCP tools, only once `dev run` or `./Scripts/dev simulators boot` booted `$P`, since a session boots a simulator that isn't, outside the scripts:
   - **Start** a session with `DeviceInteractionStartSession` on `$P`, never a device. When its answer points to a `device-interaction` skill, go on without it: this set has none, so use the commands below.
   - **Each `DeviceInteractionSynthesize` call** with the session's key runs one command, or none to only read, and returns a screenshot and the UI hierarchy, a system alert's included, with each element's hit point (Xcode 27.2):
     - `t <x> <y>` taps at a hit point from the latest hierarchy, never a position guessed from a screenshot, and flips a SwiftUI `Toggle` too;
@@ -92,19 +92,19 @@ Drive the simulator with Xcode's DeviceInteraction tools and `xcrun simctl` alon
   - Codex's block allows the three calls without asking. A Claude developer allows them in their own settings' `permissions.allow`, as `mcp__xcode__DeviceInteractionStartSession`, `mcp__xcode__DeviceInteractionSynthesize` and `mcp__xcode__DeviceInteractionEndSession`, so a check doesn't stop at each call.
 - **Wait about 1.5 s after each tap** before a screenshot, or it may show the screen before the tap.
 - **Screenshots**: `xcrun simctl io "$P" screenshot <screenshots>/<what>.png`, at the device's full resolution, then look at the image rather than trusting the command. DeviceInteraction's are at 1x, for reading the screen.
-- **A permission**: grant it before the launch with `xcrun simctl privacy "$P" grant <service> <devBundleID>`, for calendar, contacts, location, photos, media-library, microphone, motion, reminders or siri, so no prompt shows. Notifications and Health have no grant: tap through their prompt at its button's hit point, and say so in the report. `xcrun simctl privacy "$P" reset all <devBundleID>` brings back Calendar's and Health's prompts. The notifications prompt comes back only after `xcrun simctl uninstall "$P" <devBundleID>`, `./Scripts/simulators.sh shutdown`, then `./Scripts/run.sh`; without them the app's first request is denied with no prompt. The shutdown is the session's: a subagent returns this step to it, and goes on once the session ran it.
+- **A permission**: grant it before the launch with `xcrun simctl privacy "$P" grant <service> <devBundleID>`, for calendar, contacts, location, photos, media-library, microphone, motion, reminders or siri, so no prompt shows. Notifications and Health have no grant: tap through their prompt at its button's hit point, and say so in the report. `xcrun simctl privacy "$P" reset all <devBundleID>` brings back Calendar's and Health's prompts. The notifications prompt comes back only after `xcrun simctl uninstall "$P" <devBundleID>`, `./Scripts/dev simulators shutdown`, then `./Scripts/dev run`; without them the app's first request is denied with no prompt. The shutdown is the session's: a subagent returns this step to it, and goes on once the session ran it.
 - **Face ID**: enroll a face with `xcrun simctl spawn "$P" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1`, then `xcrun simctl spawn "$P" notifyutil -p com.apple.BiometricKit.enrollmentChanged`. While the app's prompt shows, `xcrun simctl spawn "$P" notifyutil -p com.apple.BiometricKit_Sim.pearl.match` passes it, and `xcrun simctl spawn "$P" notifyutil -p com.apple.BiometricKit_Sim.pearl.nomatch` fails it, with an alert the hierarchy lists.
 - **What nothing drives**: a control by its label, only at its hit point; the Face ID prompt itself, which no hierarchy lists; and a live view of the simulator. Say in the report what a check couldn't reach.
 - **An iPad's compact width** is a narrow window: drag its bottom-right handle, about 14 pt inside the window's corner in the latest hierarchy, with `mt`. On an iPad Pro 13-inch in portrait (iPadOS 27.2), `mt [1018 1362] 0.5 [800 1362] 0.6 [400 1362] 1.0 [400 1362] 0.4` gives 375 pt, and `mt [690 1362] 0.5 [850 1362] 0.6 [1031 1374] 1.0 [1031 1374] 0.4` restores the full size. Relaunch the app at that width (`xcrun simctl launch --terminate-running-process`) to see what it opens on, and restore the size after: it holds, as the orientation does.
 - **Appearance, text size, language**: `xcrun simctl ui "$P" appearance dark`, `xcrun simctl ui "$P" content_size extra-extra-large`, and `xcrun simctl launch "$P" "<devBundleID>" -AppleLanguages "(es)"` for a shipped language.
-- **Logs**: `./Scripts/logs.sh` streams the app's console output, `--mac` the Mac's: run it in the background, reproduce, then stop it.
+- **Logs**: `./Scripts/dev logs` streams the app's console output, `--mac` the Mac's: run it in the background, reproduce, then stop it.
 
 ## Other platforms
 
-Check a change on each platform `./Scripts/config.sh platforms` lists whose screens it touches, and on the iPhone what one saves for another. A check that reaches the Mac follows [mac.md](mac.md), beside this skill.
+Check a change on each platform `./Scripts/dev config platforms` lists whose screens it touches, and on the iPhone what one saves for another. A check that reaches the Mac follows [mac.md](mac.md), beside this skill.
 
-- **When `.dev/platforms.md` exists**, it has the project's steps per platform: the screenshots and appearances each takes, and what to read back. A Watch's check boots this checkout's iPhone with its paired Watch, `./Scripts/simulators.sh watch`, with `./Scripts/simulators.sh boot --watch`.
-- **When it doesn't**, for a platform beyond the iPhone and the Mac: boot its simulator through the scripts, a Watch with `boot --watch`, install its app from `$PRODUCTS` with `xcrun simctl install` on its UDID (`./Scripts/simulators.sh watch --udid` for a Watch), take its screenshots as on the iPhone, and write the steps into `.dev/platforms.md` in the same PR.
+- **When `.dev/platforms.md` exists**, it has the project's steps per platform: the screenshots and appearances each takes, and what to read back. A Watch's check boots this checkout's iPhone with its paired Watch, `./Scripts/dev simulators watch`, with `./Scripts/dev simulators boot --watch`.
+- **When it doesn't**, for a platform beyond the iPhone and the Mac: boot its simulator through the scripts, a Watch with `boot --watch`, install its app from `$PRODUCTS` with `xcrun simctl install` on its UDID (`./Scripts/dev simulators watch --udid` for a Watch), take its screenshots as on the iPhone, and write the steps into `.dev/platforms.md` in the same PR.
 
 ## Checklist
 
