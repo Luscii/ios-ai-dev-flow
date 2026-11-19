@@ -750,13 +750,13 @@ fake edit RaceScreen.swift
 output="$(review_from claude code --context "$TMP/ticket.md")"
 status=$?
 expect "A reviewer that edits a file fails the review" test "$status" -eq 1 \
-  -a "$(state '.reviews[0].runs[0].status')" = "failed" -a "$(grep -c "It changed the worktree" <<< "$output")" = "1"
+  -a "$(state '.reviews[0].runs[0].status')" = "failed" -a "$(grep -c "The worktree changed while the review ran, which neither the reviewer nor the session may do" <<< "$output")" = "1"
 reset claude-opus-5-5 high
 at_s7
 fake edit Notes.swift
 output="$(review_from claude code --context "$TMP/ticket.md")"
 status=$?
-expect "A reviewer that adds a file fails the review" test "$status" -eq 1 -a "$(grep -c "It changed the worktree" <<< "$output")" = "1"
+expect "A reviewer that adds a file fails the review" test "$status" -eq 1 -a "$(grep -c "The worktree changed while the review ran, which neither the reviewer nor the session may do" <<< "$output")" = "1"
 
 # Codex starts only once its MCP servers are listed and each is disabled: a listing that fails, or answers
 # something else, stops the review before any reviewer runs, and the listing runs in the reviewer's own
@@ -1572,7 +1572,7 @@ fake edit RaceScreen.swift
 output="$(review_from claude code --context "$TMP/ticket.md")"
 status=$?
 expect "A script that edits the worktree fails the run" test "$status" -eq 1 \
-  -a -n "$(grep -F "It changed the worktree" <<< "$output")"
+  -a -n "$(grep -F "The worktree changed while the review ran, which neither the reviewer nor the session may do" <<< "$output")"
 # A reviewer of the session's own family, with the config's reason: the handoff says so
 reset claude-opus-5-5 high
 reviewed_as claude claude-opus-5-5 "Only Claude is set up here"
