@@ -2355,8 +2355,7 @@ struct RoundsTests {
   }
 
   @Test
-  func
-    `s 3's cap stops at the stage the task is at, naming another round and the developer's decision on each finding`()
+  func `s 3's cap stops where the task is, naming another round and the developer's decision on each`()
     throws
   {
     #expect(try Self.blocked(2, returned: false).designCap == nil)
