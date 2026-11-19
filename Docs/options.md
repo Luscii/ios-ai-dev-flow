@@ -137,7 +137,7 @@ A project can run the flow over a team's repository with nothing of it tracked: 
 | `install.private` | `true` | Install writes the project's tracked files |
 | `install.hooks` | The folder of the project's own git hooks, from the root | dev-flow-work's three hooks alone |
 | `install.skipSkills` | A list of skill names | Every skill of the configured sets is linked |
-| `worktree.generate` | A shell command | `wt.sh new` runs `Scripts/generate.sh --auto` when it's there |
+| `worktree.generate` | A shell command | `wt.sh new` runs `./Scripts/dev generate --auto` when `Scripts/generate.sh` is there |
 
 ```json
 "install": { "private": true, "hooks": "hooks", "skipSkills": ["writing-spec", "writing-tickets", "roadmap"] },
@@ -199,5 +199,5 @@ Install doesn't link the named skills, so the project's own folder of that name 
 
 - **The sync** brings a worktree with no config or bootstrap of its own the main checkout's `.dev/config.json` and `Scripts/dev` first, from any checkout, and syncs each worktree by its own config's `sync`, the main checkout's for one with none. `sync` lists the rest of the layer's own files, the thin package's among them: its `Package.swift`, `Package.resolved` and `Sources`, never its `.build`.
 - **Install**, in a private layer, runs by the bootstrap the sync brought: `./Scripts/dev install`. A worktree the sync gave no `Scripts/Tool/Package.swift` stops there, with the fix.
-- **Generate** is the command this key gives, run with `bash -c` in the worktree, in place of `Scripts/generate.sh --auto`.
+- **Generate** is the command this key gives, run with `bash -c` in the worktree, in place of `./Scripts/dev generate --auto`.
 - **A branch with commits of its own**, which `flow.sh start` refuses, is told this same setup to run before its start: `./Scripts/dev install` in a private layer, and this command.

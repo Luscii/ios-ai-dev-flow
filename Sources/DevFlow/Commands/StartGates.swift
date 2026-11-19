@@ -26,12 +26,12 @@ enum StartGates {
     // merged.sh records a merge in its worktree only, which it removes
     if ctx.isLinkedWorktree == false {
       problems.append(
-        "This is the main checkout, where a ticket's merge can't be recorded: a ticket's task runs in its own worktree. Make it with ./Scripts/wt.sh new <type>/<slug>, and start there"
+        "This is the main checkout, where a ticket's merge can't be recorded: a ticket's task runs in its own worktree. Make it with ./Scripts/dev wt new <type>/<slug>, and start there"
       )
     }
     if branchParts(branch) == nil {
       problems.append(
-        "The branch \(branch) isn't <type>/<kebab-slug>, with a type of \(types.joined(separator: ", ")): make the worktree with ./Scripts/wt.sh new <type>/<slug>"
+        "The branch \(branch) isn't <type>/<kebab-slug>, with a type of \(types.joined(separator: ", ")): make the worktree with ./Scripts/dev wt new <type>/<slug>"
       )
     }
     let xcode = xcodeProblem(ctx)
@@ -130,7 +130,7 @@ enum StartGates {
   static func releaseProblem(_ ctx: Context) -> String? {
     if ctx.isLinkedWorktree {
       return
-        "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task and its deploy run in the main checkout, at origin/main"
+        "This is a linked worktree, whose record dev merged removes with it, on a branch S11 would validate: a release's task and its deploy run in the main checkout, at origin/main"
     }
     let fetch = ctx.gitOutput(["fetch", "--quiet", "origin", "main"])
     guard fetch.succeeded else {
@@ -164,13 +164,13 @@ enum StartGates {
     }
 
     let fresh =
-      "HEAD is \(head.prefix(7)), not origin/main's head \(main.prefix(7)): a task starts on a worktree fresh from origin/main, before any commit of its own (./Scripts/wt.sh new <type>/<slug>). "
+      "HEAD is \(head.prefix(7)), not origin/main's head \(main.prefix(7)): a task starts on a worktree fresh from origin/main, before any commit of its own (./Scripts/dev wt new <type>/<slug>). "
     guard ctx.gitOutput(["merge-base", "--is-ancestor", "HEAD", "origin/main"]).succeeded == false else {
       return fresh + "A worktree only behind it catches up with git merge --ff-only origin/main"
     }
 
     // The setup wt new gives a new worktree, as the commands to run in this one
-    let sync = ctx.isLinkedWorktree ? ["./Scripts/sync-worktrees.sh \(Shell.quoted(ctx.root))"] : []
+    let sync = ctx.isLinkedWorktree ? ["./Scripts/dev sync-worktrees \(Shell.quoted(ctx.root))"] : []
     let setup = (sync + WorktreeCommand.setupSteps(ctx).map(\.command)).map { "\($0), " }.joined()
     // A branch already on origin takes its commits there in, so publish's push needs no force a ruleset may refuse
     let branch = ctx.currentBranch ?? "<branch>"
@@ -192,7 +192,7 @@ enum StartGates {
     }
 
     return
-      "The worktree misses files the config syncs from the main checkout: \(missing.joined(separator: ", ")). Copy them in: ./Scripts/sync-worktrees.sh \(Shell.quoted(ctx.root))"
+      "The worktree misses files the config syncs from the main checkout: \(missing.joined(separator: ", ")). Copy them in: ./Scripts/dev sync-worktrees \(Shell.quoted(ctx.root))"
   }
 
   /// Xcode's MCP server doesn't permit the main checkout, when the project's agents use that server. A status

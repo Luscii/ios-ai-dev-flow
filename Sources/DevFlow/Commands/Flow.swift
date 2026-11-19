@@ -76,21 +76,21 @@ public enum FlowCommand {
     }
     if noHook, starting == false || why.isEmpty {
       throw Failure(
-        "--no-hook goes with flow.sh start, saying why no agents' hook sees it: flow.sh start … --no-hook --reason <what the developer said>"
+        "--no-hook goes with dev flow start, saying why no agents' hook sees it: dev flow start … --no-hook --reason <what the developer said>"
       )
     }
     // A reason is --no-hook's, never a run's own
     if why.isEmpty == false, noHook == false {
-      throw Failure("--reason says why of --no-hook: flow.sh start … --no-hook --reason <what the developer said>")
+      throw Failure("--reason says why of --no-hook: dev flow start … --no-hook --reason <what the developer said>")
     }
 
-    try lock(ctx, as: "flow.sh")
+    try lock(ctx, as: "dev flow")
     let task = try Task.current(ctx)
     if starting {
       // The ticket the task works, ready for an agent, or a chore's word that it has none, before anything is saved
       guard (ticket != nil) != noTicket else {
         throw Failure(
-          "Name the task's ticket: flow.sh start … --ticket <note's path>, or --no-ticket for a chore that has none"
+          "Name the task's ticket: dev flow start … --ticket <note's path>, or --no-ticket for a chore that has none"
         )
       }
 
@@ -123,12 +123,12 @@ public enum FlowCommand {
 
         if let holder = holder(of: ticket, ctx) {
           throw Failure(
-            "The task in \(holder) works this ticket already: go on there, or abandon that task there on the developer's word, task.sh abandon --reason <their words>, before starting it here: \(ticket)"
+            "The task in \(holder) works this ticket already: go on there, or abandon that task there on the developer's word, dev task abandon --reason <their words>, before starting it here: \(ticket)"
           )
         }
       } else if context.isEmpty {
         throw Failure(
-          "Give the reviewers a chore's short note with its why and what done looks like: flow.sh start … --no-ticket --context <file>"
+          "Give the reviewers a chore's short note with its why and what done looks like: dev flow start … --no-ticket --context <file>"
         )
       }
       // The effort the session's CLI gives in its shell (Agents), so a start without --effort needn't remember it
@@ -139,7 +139,7 @@ public enum FlowCommand {
         model: model, effort: effort, call: ["flow"] + arguments, noHook: noHook ? why : "", ticket: ticket ?? "",
       )
     } else if ticket != nil || noTicket {
-      throw Failure("A task's ticket is the one it started with: --ticket and --no-ticket go with flow.sh start only")
+      throw Failure("A task's ticket is the one it started with: --ticket and --no-ticket go with dev flow start only")
     }
     // The context every review gets, kept with the task, with a copy of each file, before anything stops the run
     if context.isEmpty == false {
@@ -154,7 +154,7 @@ public enum FlowCommand {
     // without is recorded once the session reads it.
     if model.isEmpty == false, model != savedModel {
       let say =
-        "\(settingsStop)as \(model), but the task saved \(savedModel). Only the developer changes the model. Ask them, then: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>"
+        "\(settingsStop)as \(model), but the task saved \(savedModel). Only the developer changes the model. Ask them, then: dev task switch --model <id> [--effort <level>] --reason <what the developer asked>"
       try waitOn(task, say, at: state)
       task.idle()
       throw Failure(say, code: 2)
@@ -165,14 +165,14 @@ public enum FlowCommand {
       }
     } else if effort.isEmpty == false, effort != savedEffort {
       let say =
-        "\(settingsStop)at \(effort), but the task saved \(savedEffort). Only the developer changes the effort. Ask them, then: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
+        "\(settingsStop)at \(effort), but the task saved \(savedEffort). Only the developer changes the effort. Ask them, then: dev task switch --model <id> --effort <level> --reason <what the developer asked>"
       try waitOn(task, say, at: state)
       task.idle()
       throw Failure(say, code: 2)
     } else if effort.isEmpty, savedEffort.isEmpty == false, let turn = Agents.effort(ctx: ctx), turn != savedEffort {
       // Claude Code raises the effort for a turn, as on ultrathink, so a turn's own effort only warns
       Log.warning(
-        "This turn runs at \(turn), but the task saved \(savedEffort). When the developer changed the session's effort, record it: task.sh switch --model <id> --effort <level> --reason <what the developer asked>"
+        "This turn runs at \(turn), but the task saved \(savedEffort). When the developer changed the session's effort, record it: dev task switch --model <id> --effort <level> --reason <what the developer asked>"
       )
     }
     // The wait a stop above opened, as on a mistyped --model, ends on a run that gives the setting it stopped on, whose
@@ -211,7 +211,9 @@ public enum FlowCommand {
         }
       }
       if ctx.capture(["gh", "pr", "create", "--help"], errorOutput: .merge).stdout.contains("--attach") == false {
-        Log.warning("This gh can't attach screenshots to a PR, which publish.sh needs for a UI change: brew upgrade gh")
+        Log.warning(
+          "This gh can't attach screenshots to a PR, which dev publish needs for a UI change: brew upgrade gh"
+        )
       }
     }
 
@@ -260,14 +262,14 @@ public enum FlowCommand {
         }
         // A step that ends with an option's ellipsis takes no period of its own
         let say = next["say"].string ?? ""
-        Log.write("\(say)\(say.hasSuffix(".") ? "" : ".") Then run flow.sh again.")
+        Log.write("\(say)\(say.hasSuffix(".") ? "" : ".") Then run dev flow again.")
         return
       }
 
       let before = Shell.sha256(of: task.statePath)
       var code: Int32 = 0
       let cleanup = Interrupts.shared.push {
-        Log.error("Interrupted at \(stage). Run flow.sh again to continue.")
+        Log.error("Interrupted at \(stage). Run dev flow again to continue.")
       }
       switch step {
       case "activate":
@@ -368,11 +370,11 @@ public enum FlowCommand {
       }
       if code != 0 {
         throw Failure(
-          "Stopped at \(title(stage, state)): its \(step) didn't succeed, so nothing after it ran. Fix or wait out what it says, then run flow.sh again."
+          "Stopped at \(title(stage, state)): its \(step) didn't succeed, so nothing after it ran. Fix or wait out what it says, then run dev flow again."
         )
       }
       if Shell.sha256(of: task.statePath) == before {
-        throw Failure("The \(step) of \(title(stage, state)) changed nothing, so flow.sh stops rather than repeat it")
+        throw Failure("The \(step) of \(title(stage, state)) changed nothing, so dev flow stops rather than repeat it")
       }
       steps += 1
     }
@@ -384,9 +386,9 @@ public enum FlowCommand {
   nonisolated(unsafe) static var locked: Set<String> = []
 
   static let usage = """
-    Usage: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket> [--context <file>]...
+    Usage: dev flow start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket> [--context <file>]...
                          [--no-hook --reason <what the developer said>]
-           flow.sh [--model <id>] [--effort <level>] [--context <file>]...
+           dev flow [--model <id>] [--effort <level>] [--context <file>]...
 
     Starts the ticket's task (start), and advances it: it takes each step that needs no one, and stops at the turn of
     whoever is next, naming the step. Its rules are in Docs/development-process.md's Task progress.
@@ -482,7 +484,7 @@ public enum FlowCommand {
     guard let scope = task.ticketScope(state) else {
       if warned == false {
         Log.warning(
-          "The ticket's note isn't at \(path) any more, so this run can't tell whether it changed since the task recorded it. A note moved or renamed in the vault is pointed at with task.sh ticket --path <note> --reason <why>"
+          "The ticket's note isn't at \(path) any more, so this run can't tell whether it changed since the task recorded it. A note moved or renamed in the vault is pointed at with dev task ticket --path <note> --reason <why>"
         )
       }
       warned = true
@@ -502,18 +504,18 @@ public enum FlowCommand {
     // At S7's round cap, a return waits for the developer's decision
     let rescope =
       state.capped
-      ? "S7's round cap holds, so a change of the task's scope waits for the developer's decision: \(TaskState.roundCap). Then it goes back to classify the task again, task.sh back S1 --reason <what changed>"
-      : "A change of the task's scope goes back to classify it again, task.sh back S1 --reason <what changed>"
+      ? "S7's round cap holds, so a change of the task's scope waits for the developer's decision: \(TaskState.roundCap). Then it goes back to classify the task again, dev task back S1 --reason <what changed>"
+      : "A change of the task's scope goes back to classify it again, dev task back S1 --reason <what changed>"
     // A return to S2 needs a later stage's result, which S3 has once the design is handed to it
     let what =
       state.currentStage == "S1"
-      ? "Classify the task from it as it is now, which records it: task.sh classify <routine|design> [--risk <kind>]... --reason <why>"
+      ? "Classify the task from it as it is now, which records it: dev task classify <routine|design> [--risk <kind>]... --reason <why>"
       : rescope
         + (state.isDesignTask && state.stageStatus("S3") != "pending"
-          ? ", or to design it, task.sh back S2 --reason <what changed>" : "")
-        + ". One that keeps the scope, such as a typo, is recorded with task.sh ticket --reason <why it keeps the task's scope>, which the reviewer reads"
+          ? ", or to design it, dev task back S2 --reason <what changed>" : "")
+        + ". One that keeps the scope, such as a typo, is recorded with dev task ticket --reason <why it keeps the task's scope>, which the reviewer reads"
     let text = (try? String(contentsOfFile: diff, encoding: .utf8)) ?? ""
-    return "The ticket's note changed since the task recorded it: \(path)\n\(text)\n\(what). Then run flow.sh again."
+    return "The ticket's note changed since the task recorded it: \(path)\n\(text)\n\(what). Then run dev flow again."
   }
 
   /// A step's error, as the engine printed it when it ran as its own process

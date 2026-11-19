@@ -150,15 +150,24 @@ struct PrivateLayerTests {
     // What wt new runs, and what the start's refusal of a branch with commits names, with what runs each again from
     // anywhere, by the worktree's path, the project's own generate whole in a shell of its own in the worktree
     let steps = { WorktreeCommand.setupSteps(fixture.context).map { "\($0.name): \($0.command) | \($0.again)" } }
-    let script = { (step: String) in Shell.quoted("\(fixture.root)/Scripts/\(step)") }
-    let install = "install: ./Scripts/install.sh | \(script("install.sh"))"
-    #expect(steps() == [install, "generate: ./Scripts/generate.sh --auto | \(script("generate.sh")) --auto"])
+    let dev = Shell.quoted("\(fixture.root)/Scripts/dev")
+    let install = "install: ./Scripts/dev install | \(dev) install"
+    #expect(steps() == [install, "generate: ./Scripts/dev generate --auto | \(dev) generate --auto"])
     let generate = "mise trust --quiet && ./Scripts/generate.sh --no-open"
     let there = "generate: \(generate) | (cd \(Shell.quoted(fixture.root)) && bash -c \(Shell.quoted(generate)))"
     try configure(["worktree": ["generate": generate]])
     #expect(steps() == [install, there])
     try configure(["worktree": ["generate": generate], "install": ["private": true]])
-    #expect(steps() == ["install: ./Scripts/dev install | \(script("dev")) install", there])
+    #expect(steps() == [install, there])
+    // A private layer installs with no shim, and generates only with one or the project's own command
+    for script in ["install", "generate"] {
+      try FileManager.default.removeItem(atPath: "\(fixture.root)/Scripts/\(script).sh")
+    }
+    #expect(steps() == [install, there])
+    try configure(["install": ["private": true]])
+    #expect(steps() == [install])
+    try configure([:])
+    #expect(steps() == [])
   }
 
   @Test func `outside a repository, where git can't say, every path counts as tracked`() {

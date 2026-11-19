@@ -147,11 +147,11 @@ public struct TaskState {
   /// The round cap's stop, and back's refusal at it: another round, which a fix takes, with an extend for a finding
   /// beyond the ticket, or the developer's decision on each finding
   public static let roundCap =
-    "another round, which a fix takes, task.sh decide round --reason <the developer's words>, with task.sh decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>"
+    "another round, which a fix takes, dev task decide round --reason <the developer's words>, with dev task decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, dev task decide <id> <accept|reject> --reason <the developer's words>"
 
   /// S3's cap, at the stage the task is at: another round of revisions, or the developer's decision on each finding
   public static let designRoundCap =
-    "another round, task.sh decide round --reason <the developer's words>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>"
+    "another round, dev task decide round --reason <the developer's words>, or their decision on each finding, dev task decide <id> <accept|reject> --reason <the developer's words>"
 
   public var json: JSON
   /// When this command runs, as every record it writes is stamped
@@ -438,11 +438,11 @@ public struct TaskState {
   /// The design, as long as its file still says what was recorded
   public func currentDesign(sha: String) throws {
     if design == .null {
-      throw TaskError("No design is recorded. Write it, then: task.sh design <file>")
+      throw TaskError("No design is recorded. Write it, then: dev task design <file>")
     }
     if design["sha"].string != sha {
       throw TaskError(
-        "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded, so no review covers it. Record it again from S2: task.sh back S2 --reason <why>, then task.sh design <file>"
+        "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded, so no review covers it. Record it again from S2: dev task back S2 --reason <why>, then dev task design <file>"
       )
     }
   }
@@ -484,7 +484,7 @@ public struct TaskState {
     let open = openFindings
     let unknown = named.filter { name in open.contains { $0["id"].string == name } == false }
     if unknown.isEmpty == false {
-      throw TaskError("No finding \(unknown.joined(separator: ", ")) is open: task.sh status lists the findings")
+      throw TaskError("No finding \(unknown.joined(separator: ", ")) is open: dev task status lists the findings")
     }
     let chosen = needsAction + open.filter { named.contains($0["id"].string ?? "") }
     var seen = Set<String>()
@@ -513,13 +513,13 @@ public struct TaskState {
     let designPosition = try position(designStage)
     if i > designPosition, designFindings.isEmpty == false {
       throw TaskError(
-        "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): task.sh back \(designStage) --reason <why>\(designStage == "S1" ? ", then task.sh classify design" : "")"
+        "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): dev task back \(designStage) --reason <why>\(designStage == "S1" ? ", then dev task classify design" : "")"
       )
     }
     let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
     if beyond.isEmpty == false {
       throw TaskError(
-        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: task.sh decide <id> <extend|accept|reject> --reason <the developer's words>"
+        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: dev task decide <id> <extend|accept|reject> --reason <the developer's words>"
       )
     }
   }

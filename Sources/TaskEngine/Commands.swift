@@ -216,18 +216,18 @@ extension TaskState {
     let i = try position(id)
     let other = stages.first { $0["status"].string == "active" && $0["id"].string != id }?["id"].string
     if stages[(i + 1)...].contains(where: { $0["status"].string != "pending" }) {
-      throw TaskError("Later stages have results. Return to \(id) with: task.sh back \(id) --reason <why>")
+      throw TaskError("Later stages have results. Return to \(id) with: dev task back \(id) --reason <why>")
     }
     if status == "active", let other {
       throw TaskError(
-        "\(other) is still active. Complete or skip it first: \(isTicket ? "flow.sh names its step" : "task.sh stage \(other) completed --release <version>")"
+        "\(other) is still active. Complete or skip it first: \(isTicket ? "dev flow names its step" : "dev task stage \(other) completed --release <version>")"
       )
     }
     // A review's questions keep their stage blocked until the developer's answer is recorded, which lifts it: no other
     // status is set over them
     if status != "blocked", let review = stages[i]["asks"]["review"].int {
       throw TaskError(
-        "\(id) is blocked: \(stages[i]["reason"].string ?? ""). Record the developer's answer, which sets \(id) active again: task.sh answer \(review) --reason <the developer's words>"
+        "\(id) is blocked: \(stages[i]["reason"].string ?? ""). Record the developer's answer, which sets \(id) active again: dev task answer \(review) --reason <the developer's words>"
       )
     }
     try gate(
@@ -294,11 +294,11 @@ extension TaskState {
   public mutating func amendClassification(reason: String) throws {
     let stamp = JSON.string(now)
     guard json["classification"] != .null else {
-      throw TaskError("This task isn't classified yet: task.sh classify <routine|design> --reason <why>")
+      throw TaskError("This task isn't classified yet: dev task classify <routine|design> --reason <why>")
     }
     guard try stage("S4")["status"].string == "active" else {
       throw TaskError(
-        "A classification is amended while S4 is active. To classify again: task.sh back S1 --reason <why>"
+        "A classification is amended while S4 is active. To classify again: dev task back S1 --reason <why>"
       )
     }
 
@@ -322,11 +322,11 @@ extension TaskState {
     case "start":
       if waiting {
         throw TaskError(
-          "Already waiting on the developer: \(json["waiting"]["reason"].string ?? ""). End it first: task.sh wait end"
+          "Already waiting on the developer: \(json["waiting"]["reason"].string ?? ""). End it first: dev task wait end"
         )
       }
       if reason.isEmpty {
-        throw TaskError("Say what the developer is asked: task.sh wait start --reason <what's asked>")
+        throw TaskError("Say what the developer is asked: dev task wait start --reason <what's asked>")
       }
       json["waiting"] = ["reason": .string(reason), "at": .string(now)]
 
@@ -337,13 +337,13 @@ extension TaskState {
           return
         }
         throw TaskError(
-          "Nothing is waiting on the developer. Start a wait when you ask them: task.sh wait start --reason <what's asked>"
+          "Nothing is waiting on the developer. Start a wait when you ask them: dev task wait start --reason <what's asked>"
         )
       }
       json["waiting"] = .null
 
     default:
-      throw TaskError("A wait starts or ends: task.sh wait <start|end>")
+      throw TaskError("A wait starts or ends: dev task wait <start|end>")
     }
     record(event: ["event": "wait", "status": .string(status), "reason": reason.isEmpty ? .null : .string(reason)])
   }
@@ -378,7 +378,7 @@ extension TaskState {
 
     let knownRisks = known.fields.keys.sorted()
     if stages[i]["status"].isIn("active", "blocked") == false {
-      throw TaskError("S1 isn't active. To classify again: task.sh back S1 --reason <why>")
+      throw TaskError("S1 isn't active. To classify again: dev task back S1 --reason <why>")
     }
     let unknown = (risks + unchanged).filter { knownRisks.contains($0) == false }
     if unknown.isEmpty == false {
@@ -392,21 +392,21 @@ extension TaskState {
       )
     }
     if kind == "routine", risks.isEmpty == false {
-      throw TaskError("A task with a risk needs a design: task.sh classify design")
+      throw TaskError("A task with a risk needs a design: dev task classify design")
     }
     if kind == "routine" {
       let fixing = json["fixing"].elements.compactMap(\.string)
       let designFixes = try addressed(named: fixing).filter { $0["route"].string == "design" }
       if designFixes.isEmpty == false {
         throw TaskError(
-          "\(Self.ids(designFixes)) change the design, so its fix needs a design and its review: task.sh classify design"
+          "\(Self.ids(designFixes)) change the design, so its fix needs a design and its review: dev task classify design"
         )
       }
     }
     let leftOut = detected.filter { risks.contains($0) == false && unchanged.contains($0) == false }
     if leftOut.isEmpty == false {
       throw TaskError(
-        "The changes show \(titles(of: leftOut)), so classify with: task.sh classify design \(leftOut.lazy.map { "--risk \($0)" }.joined(separator: " ")) --reason <why>, or --logic-unchanged <kind> for one whose logic they keep"
+        "The changes show \(titles(of: leftOut)), so classify with: dev task classify design \(leftOut.lazy.map { "--risk \($0)" }.joined(separator: " ")) --reason <why>, or --logic-unchanged <kind> for one whose logic they keep"
       )
     }
     json["classification"] = [
@@ -441,13 +441,13 @@ extension TaskState {
       // design task's return, which needs a later stage's result, or else its stage set active again
       let next =
         if stageStatus("S1") != "completed" {
-          "classify the task first, task.sh classify design --reason <why>"
+          "classify the task first, dev task classify design --reason <why>"
         } else if isDesignTask == false {
-          "a routine task has none, so to design it, task.sh back S1 --reason <why>, then task.sh classify design --reason <why>"
+          "a routine task has none, so to design it, dev task back S1 --reason <why>, then dev task classify design --reason <why>"
         } else if try stages[(position("S2") + 1)...].contains(where: { $0["status"].string != "pending" }) {
-          "task.sh back S2 --reason <why> returns to it"
+          "dev task back S2 --reason <why> returns to it"
         } else {
-          "task.sh stage S2 active returns to it"
+          "dev task stage S2 active returns to it"
         }
       throw TaskError("A design is recorded while S2 is active\(isTicket ? ": \(next)" : "")")
     }
@@ -531,7 +531,7 @@ extension TaskState {
     let name = json["task"].string ?? ""
     guard validation["status"] == "completed" else {
       throw TaskError(
-        "\(name)'s S11 is \(validation["status"].string ?? "pending"): a deploy ships the commit S11 validated, so complete it first: task.sh stage S11 completed --release <version>"
+        "\(name)'s S11 is \(validation["status"].string ?? "pending"): a deploy ships the commit S11 validated, so complete it first: dev task stage S11 completed --release <version>"
       )
     }
     guard validation["commit"].string == commit else {
@@ -558,22 +558,22 @@ extension TaskState {
     let i = try position(id)
     if isTicket, isDesignTask == false, ["S2", "S3"].contains(id) {
       throw TaskError(
-        "A routine task skips S2 and S3. To design it: task.sh back S1 --reason <why>, then task.sh classify design"
+        "A routine task skips S2 and S3. To design it: dev task back S1 --reason <why>, then dev task classify design"
       )
     }
     if stages[(i + 1)...].contains(where: { $0["status"].string != "pending" }) == false {
-      throw TaskError("No later stage has a result. Use: task.sh stage \(id) active")
+      throw TaskError("No later stage has a result. Use: dev task stage \(id) active")
     }
     if let active = stages[..<i].first(where: { $0["status"].string == "active" })?["id"].string {
       throw TaskError(
-        "\(active) is active, before \(id), so the task hasn't reached \(id) to return to it: flow.sh names \(active)'s step"
+        "\(active) is active, before \(id), so the task hasn't reached \(id) to return to it: dev flow names \(active)'s step"
       )
     }
     // A return would drop a review's questions with the stage they block, so their answer comes first
     if let asked = stages[i...].first(where: { $0["asks"]["review"].int != nil }) {
       let review = asked["asks"]["review"].int ?? 0
       throw TaskError(
-        "\(asked["id"].string ?? "") is blocked: \(asked["reason"].string ?? ""). Record the developer's answer before returning: task.sh answer \(review) --reason <the developer's words>"
+        "\(asked["id"].string ?? "") is blocked: \(asked["reason"].string ?? ""). Record the developer's answer before returning: dev task answer \(review) --reason <the developer's words>"
       )
     }
     // A ticket's fix records the findings it addresses, so a recheck counts an unsuccessful fix only for those
@@ -631,7 +631,7 @@ extension TaskState {
     try requireCandidate(commit: commit, tree: tree)
     if noUI, detected.isEmpty == false, override.isEmpty {
       throw TaskError(
-        "The changes match ui.detect, so a screen may show them: \(detected.prefix(5).joined(separator: "; ")). Take this commit's captures, or say what keeps every screen the same: task.sh candidate --no-ui --reason <why> --no-ui-reason <what>"
+        "The changes match ui.detect, so a screen may show them: \(detected.prefix(5).joined(separator: "; ")). Take this commit's captures, or say what keeps every screen the same: dev task candidate --no-ui --reason <why> --no-ui-reason <what>"
       )
     }
     let uncovered = previewed.filter { file in
@@ -646,7 +646,7 @@ extension TaskState {
     }
     if noUI == false, uncovered.isEmpty == false, noPreview.isEmpty {
       throw TaskError(
-        "\(uncovered.joined(separator: ", ")) changed and have previews, and no preview capture of this candidate names them as its source. Render each and keep it: evidence.sh add preview <image> --caption <what it shows> --sources <file>. If its previews can't show the change: task.sh candidate --no-preview --reason <why>"
+        "\(uncovered.joined(separator: ", ")) changed and have previews, and no preview capture of this candidate names them as its source. Render each and keep it: dev evidence add preview <image> --caption <what it shows> --sources <file>. If its previews can't show the change: dev task candidate --no-preview --reason <why>"
       )
     }
     let i = try position("S6")
@@ -685,15 +685,15 @@ extension TaskState {
     guard isTicket, stageStatus("S6") == "active" else {
       let next =
         stageStatus("S6") == "completed"
-        ? "this one is recorded, and a fix returns with task.sh back S4 --reason <why>"
-        : "flow.sh makes S6 active once S5's checks pass on the commit"
+        ? "this one is recorded, and a fix returns with dev task back S4 --reason <why>"
+        : "dev flow makes S6 active once S5's checks pass on the commit"
       throw TaskError("A candidate is recorded while S6 is active\(isTicket ? ": \(next)" : "")")
     }
 
     try seenByS4(tree: tree, commit: commit)
     let missing = try unchecked(commit)
     if missing.isEmpty == false {
-      throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(commit.prefix(7)). Run: task.sh check")
+      throw TaskError("\(missing.joined(separator: ", ")) didn't pass on \(commit.prefix(7)). Run: dev task check")
     }
   }
 
@@ -749,7 +749,7 @@ extension TaskState {
       current["candidate"] == candidate["commit"]
     else {
       throw TaskError(
-        "Review \(reviewID) run \(run) isn't the code review review.sh is running on candidate \(candidate["id"].int ?? 0), so no answer of it is recorded"
+        "Review \(reviewID) run \(run) isn't the code review dev review is running on candidate \(candidate["id"].int ?? 0), so no answer of it is recorded"
       )
     }
 
@@ -955,24 +955,24 @@ extension TaskState {
       // An id names one finding of either review, since both take ids from one count
       let key = openFindings.contains { $0["id"].string == id } ? "findings" : "designFindings"
       guard let finding = (openFindings + openDesignFindings).first(where: { $0["id"].string == id }) else {
-        throw TaskError("No finding \(id) is open: task.sh status lists the findings")
+        throw TaskError("No finding \(id) is open: dev task status lists the findings")
       }
 
-      let fix = key == "findings" ? "it gets fixed, task.sh back S4 --reason <why>" : "the design is revised"
+      let fix = key == "findings" ? "it gets fixed, dev task back S4 --reason <why>" : "the design is revised"
       if kind == "accept", finding["severity"].string != "Medium" {
         throw TaskError(
-          "The developer accepts the risk of a Medium finding only. \(id) is \(finding["severity"].string ?? ""): \(fix), unless the developer rejects it as wrong, task.sh decide \(id) reject --reason <the developer's words>"
+          "The developer accepts the risk of a Medium finding only. \(id) is \(finding["severity"].string ?? ""): \(fix), unless the developer rejects it as wrong, dev task decide \(id) reject --reason <the developer's words>"
         )
       }
       // A design finding has no scope: a change of the ticket's scope found at S2 or S3 is the review's question
       if kind == "extend", key == "designFindings" {
         throw TaskError(
-          "\(id) is the design review's, which goes beyond the ticket only as its question to the developer. Record their decision on it: task.sh decide \(id) <accept|reject> --reason <the developer's words>"
+          "\(id) is the design review's, which goes beyond the ticket only as its question to the developer. Record their decision on it: dev task decide \(id) <accept|reject> --reason <the developer's words>"
         )
       }
       if kind == "extend", finding["inScope"].bool == true {
         throw TaskError(
-          "Fixing \(id) is within the ticket. A fix beyond it, or one no finding names, is recorded with task.sh decide extend --reason <the developer's words>"
+          "Fixing \(id) is within the ticket. A fix beyond it, or one no finding names, is recorded with dev task decide extend --reason <the developer's words>"
         )
       }
       json[key] = .array(

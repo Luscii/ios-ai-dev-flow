@@ -329,7 +329,7 @@ Each task runs in its own worktree, `.worktrees/<branch-slug>`, one branch to a 
 No command adopts a branch that already has commits: `wt.sh new` makes only a new branch, and `flow.sh start` refuses a HEAD with commits of its own, naming these steps:
 
 1. Rebase the branch: `git rebase origin/main`.
-2. Set its worktree up as `wt.sh new` does: `./Scripts/sync-worktrees.sh <worktree>`, which brings a private layer's worktree the main checkout's config and bootstrap too, then `./Scripts/install.sh` in a project, or `./Scripts/dev install` in a private layer, and `./Scripts/generate.sh --auto` when it has one.
+2. Set its worktree up as `dev wt new` does: `./Scripts/dev sync-worktrees <worktree>`, which brings a private layer's worktree the main checkout's config and bootstrap too, then `./Scripts/dev install`, and `./Scripts/dev generate --auto` when it has `Scripts/generate.sh`.
 3. `git reset origin/main`, which keeps the work uncommitted.
 4. Start the task, and commit the work again at S4.
 5. When the branch is already on `origin`, merge `origin`'s branch before the candidate with the ours strategy, `git merge -s ours origin/<branch>`, which keeps the work's tree: `publish.sh` pushes with a lease, which would replace the commits there, and a ruleset that forbids a force-push refuses that, while it takes the merge as a fast-forward.

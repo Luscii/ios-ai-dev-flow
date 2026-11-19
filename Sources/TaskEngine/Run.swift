@@ -48,7 +48,7 @@ public struct RunLog: Equatable {
       .joined(separator: " ")
     guard line.isEmpty == false else {
       throw TaskError(
-        "Say what broke or needed a workaround, or what a skill should have told you: task.sh note \"<what happened>\""
+        "Say what broke or needed a workaround, or what a skill should have told you: dev task note \"<what happened>\""
       )
     }
 
@@ -73,7 +73,7 @@ public struct RunLog: Equatable {
     }
     if logged.isEmpty == nothing.isEmpty {
       throw TaskError(
-        "Record the tickets the run's review logged, or that it logged none and what it looked at: task.sh run-review --logged <note>, once for each note, or task.sh run-review --nothing-to-log --reason <what it looked at>"
+        "Record the tickets the run's review logged, or that it logged none and what it looked at: dev task run-review --logged <note>, once for each note, or dev task run-review --nothing-to-log --reason <what it looked at>"
       )
     }
 
@@ -155,7 +155,7 @@ extension TaskState {
       } else if event["event"] == "ticket-stop" {
         add(
           event["at"],
-          "flow.sh stopped at \(event["stage"].string ?? ""): the ticket's note changed (\(event["diff"].string ?? ""))",
+          "dev flow stopped at \(event["stage"].string ?? ""): the ticket's note changed (\(event["diff"].string ?? ""))",
         )
       } else if event["event"] == "ticket" {
         add(
