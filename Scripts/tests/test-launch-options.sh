@@ -81,7 +81,7 @@ expect_rejected "a flag with a suffix is rejected" --flag hyrox2
 expect_rejected "a name only mentioned in a comment is rejected" --flag notAFlag
 expect_rejected "an unknown flag is rejected" --flag unknown
 expect_rejected "a missing flag name is rejected" --flag
-expect_rejected "another option in place of the name is rejected" --flag --no-icloud
+expect_rejected "another option in place of the name is rejected" --flag --keep-data
 expect_rejected "a test's enum is no flag" --flag testOnly
 
 # A valid flag gets past option parsing and on to the simulator steps

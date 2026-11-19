@@ -334,10 +334,10 @@ extension TaskState {
   }
 
   /// What a recheck covers unless the session says, from the counted files changed since the last candidate reviewed:
-  /// targeted when none changed, or only files the findings name, each file of a location that names several, which
-  /// gets the earlier findings and the changes since that candidate, and full otherwise
+  /// targeted when none changed, or only files the open findings name, each file of a location that names several,
+  /// which gets the earlier findings and the changes since that candidate, and full otherwise
   public func defaultCoverage(changed: [String]) -> JSON {
-    let locations: [Substring] = json["findings"].elements.flatMap { finding in
+    let locations: [Substring] = openFindings.flatMap { finding in
       (finding["location"].string ?? "").split { $0 == ";" || $0 == "," }
     }
     let named = locations.compactMap { location -> String? in

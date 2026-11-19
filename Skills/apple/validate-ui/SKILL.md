@@ -19,7 +19,7 @@ Check a UI change in its previews first, and in the simulator only what previews
 Connect to Xcode's MCP server as AGENTS.md says: right after the worktree is set up, for a ticket with something to preview, with the developer's `allow-folder` permission (`xcrun mcp-server status` lists the permitted folders).
 
 1. **Connect**: `XcodeOpenWorkspace` with this worktree's workspace, or its project, by absolute path; under Tuist, run `./Scripts/generate.sh --auto` first when it's missing. Pass the `workspaceIdentifier` it returns to every later call, or the previews render the main checkout's sources.
-2. **Scheme and destination**: `XcodeSwitchScheme` to `<scheme>` (a scheme of test targets alone can't run previews), then `XcodeSwitchRunDestination` to the destination of the platform the file builds for (`.dev/platforms.md`): `./Scripts/simulators.sh phone`, this checkout's simulator, for the iPhone, `simulators.sh watch` for a Watch app, and `My Mac` for a Mac-only app, which has no simulators, so `simulators.sh` refuses; never a device. `generate.sh` resets both, and any script that builds or tests can run it, so switch both again before the next render after `build.sh`, `run.sh`, `test.sh` or a check.
+2. **Scheme and destination**: `XcodeSwitchScheme` to `<scheme>` (a scheme of test targets alone can't run previews), then `XcodeSwitchRunDestination` to the destination of the platform the file builds for (`.dev/platforms.md`): `./Scripts/simulators.sh phone`, this checkout's simulator, for the iPhone, `simulators.sh watch` for a Watch app, and `My Mac` for a Mac-only app, which has no simulators, so `simulators.sh` refuses; never a device. `generate.sh` resets both, and any script that builds or tests can run it, so switch both again before the next render after `build.sh`, `test.sh` or a check.
 3. **Render** each changed view's previews with `RenderPreview`:
    - `sourceFilePath`: the file's path in the Xcode project, from `XcodeGlob`, such as `**/SettingsView.swift`. A local package's file is under the project's folder (`<name>/Packages/<package>/Sources/…`); its path from the repository's root fails with `SourceFileNotFoundInProjectError`.
    - `previewDefinitionIndexInFile`: the file's `#Preview`, counting from 0.
@@ -57,30 +57,23 @@ While it runs, don't build or test in the worktree. It returns each screenshot's
 ## Run on the simulator
 
 ```bash
-./Scripts/build.sh                 # generates the workspace when it's missing
-./Scripts/run.sh [--flag <name>]   # boots this checkout's simulator, reinstalls the app, erasing its data, and launches it
+./Scripts/build.sh                              # generates the workspace when it's missing
+./Scripts/run.sh [--keep-data] [--flag <name>]  # boots this checkout's simulator, reinstalls the app, erasing its data unless --keep-data, and launches it
+P=$(./Scripts/simulators.sh phone --udid)       # its UDID, for simctl
 ```
 
-- Boot only through the scripts, never `xcrun simctl boot`: `run.sh`, or for a check with no app to run, or before an install that keeps the app's data, `./Scripts/simulators.sh boot` (`--ipad` for the iPad).
+- Boot only through the scripts, never `xcrun simctl boot`: `run.sh`, or for a check with no app to run, or before a project's own install, such as a Watch app's, `./Scripts/simulators.sh boot` (`--ipad` for the iPad).
 - The flow's idle step shuts the checkout's simulators down when the candidate is recorded and at `flow.sh`'s stops for the developer, not at `task.sh wait start`: boot again to resume.
-- To keep the app's data, as a dataset load or a check across launches needs, install with `simctl` from the folder `build.sh` builds into (a project's own steps, such as a Watch app's, reuse `$PRODUCTS`):
-  ```bash
-  N=$(./Scripts/config.sh name)
-  ./Scripts/simulators.sh boot                # this checkout's simulator
-  P=$(./Scripts/simulators.sh phone --udid)   # its UDID, for simctl
-  PRODUCTS=$(./Scripts/build.sh --products)   # fails until build.sh has built here
-  xcrun simctl install "$P" "$PRODUCTS/$(./Scripts/config.sh configuration)-iphonesimulator/$N.app"
-  xcrun simctl launch --terminate-running-process "$P" "$(./Scripts/config.sh devBundleID)"
-  ```
+- To keep the app's data, as a dataset load or a check across launches needs, give `run.sh` `--keep-data`: it installs over the app the simulator has, from the build `run.sh` takes, the newest of the gate's and Xcode's. A project's own install, such as a Watch app's, takes the gate's build, `PRODUCTS=$(./Scripts/build.sh --products)`, right after `./Scripts/build.sh`, so the gate holds the newest.
 - A development flag without `run.sh`: `SIMCTL_CHILD_<prefix>_DEVELOPMENT_FLAGS=<name> xcrun simctl launch …`, with `<prefix>` from `./Scripts/config.sh environmentPrefix`.
-- A check the ticket's criteria give the iPad runs on this checkout's iPad Pro, `./Scripts/simulators.sh ipad`, created on first use and deleted with the worktree: `./Scripts/run.sh --simulator "$(./Scripts/simulators.sh ipad)"`, or `boot --ipad` and `P=$(./Scripts/simulators.sh ipad --udid)` above.
+- A check the ticket's criteria give the iPad runs on this checkout's iPad Pro, `./Scripts/simulators.sh ipad`, created on first use and deleted with the worktree: `./Scripts/run.sh --simulator "$(./Scripts/simulators.sh ipad)"`, with `P=$(./Scripts/simulators.sh ipad --udid)` for simctl.
 
 ## Test data
 
 Every check takes its rows from the same place, so it can be repeated and reviewed:
 
-- **When `.dev/datasets.md` exists**, it says how the app loads named datasets in place: the launch argument, what each loads and how they combine, where their rows and IDs are documented, how to tell a load finished, and what it leaves set. Install with `simctl` as above, and launch with its argument. When no dataset has the rows a check needs, the same PR adds or extends one and lists it there.
-- **When it doesn't**, every `run.sh` starts from an empty store, and a check types its rows in through the app. The first ticket whose check needs rows no screen can enter adds the mechanism, a Dev build launched with named recipes that load their rows in place, and writes `.dev/datasets.md`.
+- **When `.dev/datasets.md` exists**, it says how the app loads named datasets in place: the launch argument, what each loads and how they combine, where their rows and IDs are documented, how to tell a load finished, and what it leaves set. Install the app keeping its data, `./Scripts/run.sh --keep-data`, then launch it again with its argument: `xcrun simctl launch --terminate-running-process "$P" <devBundleID> <argument>`. When no dataset has the rows a check needs, the same PR adds or extends one and lists it there.
+- **When it doesn't**, every `run.sh` without `--keep-data` starts from an empty store, and a check types its rows in through the app. The first ticket whose check needs rows no screen can enter adds the mechanism, a Dev build launched with named recipes that load their rows in place, and writes `.dev/datasets.md`.
 - Leave no hand-made rows in a store the developer keeps, typed in or set with `sqlite3`.
 
 ## Drive and inspect the app

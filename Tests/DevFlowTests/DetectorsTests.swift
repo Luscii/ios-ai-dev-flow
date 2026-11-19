@@ -495,6 +495,25 @@ struct DetectorsTests {
     #expect([2, 6, 11, 12, 22].map { ChangedFiles.position(of: $0, in: hunks) } == [2, 4, 9, 12, 21])
   }
 
+  @Test func `a public declaration changed in generated Swift is no API change, as kits counts none`() throws {
+    let fixture = Fixture()
+    fixture.write("Package.swift", Self.manifest)
+    fixture.write("Sources/Engine/API.swift", Self.api)
+    fixture.write("Sources/Engine/Generated/API.generated.swift", Self.api)
+    fixture.repository()
+    let old = "func record(_ entry: String) {}"
+    let new = "func record(_ entry: String, at: Int) {}"
+    let changes = {
+      try #require(ChangedFiles(fixture.context)).touchesPublic(
+        project: fixture.context.project, ChangedFiles.apiChange,
+      )
+    }
+    fixture.write("Sources/Engine/Generated/API.generated.swift", Self.api.replacing(old, with: new))
+    #expect(try changes() == false)
+    fixture.write("Sources/Engine/API.swift", Self.api.replacing(old, with: new))
+    #expect(try changes())
+  }
+
   @Test func `a change to an existing public declaration's signature shows the public API changed`() throws {
     let api = "Sources/Engine/API.swift"
     let changed = { (old: String, new: String) in

@@ -489,7 +489,6 @@ public enum FlowCommand {
     locked.insert(ctx.root)
   }
 
-  /// A step's error, as the engine printed it when it ran as its own process
   /// The stop when the ticket's note changed since the task took it, with its diff and the commands that take it,
   /// recording the stop once per change, from the version the task took. A note gone from its path is warned of once
   /// per run, with the command that points the task at it
@@ -535,6 +534,7 @@ public enum FlowCommand {
     return "The ticket's note changed since the task recorded it: \(path)\n\(text)\n\(what). Then run flow.sh again."
   }
 
+  /// A step's error, as the engine printed it when it ran as its own process
   static func report(_ error: Error) {
     switch error {
     case let failure as Failure:

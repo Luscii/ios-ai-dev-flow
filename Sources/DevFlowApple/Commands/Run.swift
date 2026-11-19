@@ -3,9 +3,9 @@ import Foundation
 
 // MARK: - LaunchOptions
 
-/// run.sh's launch options: --no-icloud and --flag <name>
+/// run.sh's launch options: --keep-data and --flag <name>
 public struct LaunchOptions {
-  public var noICloud = false
+  public var keepData = false
   public var flags: [String] = []
   /// Every other argument, for the target options
   public var rest: [String] = []
@@ -46,8 +46,8 @@ public struct LaunchOptions {
     var rest = arguments[...]
     while let argument = rest.popFirst() {
       switch argument {
-      case "--no-icloud":
-        options.noICloud = true
+      case "--keep-data":
+        options.keepData = true
 
       case "--flag":
         let names = try flagNames(ctx)
@@ -74,9 +74,9 @@ public enum RunCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    // The launch options come out before the shared target parser, which rejects unknown options. --no-icloud
-    // (DEBUG only) launches with <PREFIX>_DISABLE_ICLOUD=1 so the CloudKit sync engine never starts. Each --flag
-    // <name> is passed in <PREFIX>_DEVELOPMENT_FLAGS, and the app persists it. The prefix is the project's.
+    // The launch options come out before the shared target parser, which rejects unknown options. --keep-data
+    // installs over the simulator's app with no uninstall first. Each --flag <name> is passed in
+    // <PREFIX>_DEVELOPMENT_FLAGS, the prefix the project's.
     let launch = try LaunchOptions.parse(arguments, ctx)
     let appName = ctx.project.name
     let bundleID = ctx.project.devBundleID
@@ -117,17 +117,9 @@ public enum RunCommand {
       Log.success("App installed on device")
       Log.step("Launching app on device...")
       var launchArguments = ["xcrun", "devicectl", "device", "process", "launch", "--device", udid]
-      var variables: [String] = []
-      if launch.noICloud {
-        Log.info("iCloud disabled for this run (\(prefix)_DISABLE_ICLOUD=1)")
-        variables.append("\"\(prefix)_DISABLE_ICLOUD\":\"1\"")
-      }
       if flags.isEmpty == false {
         Log.info("Development flags on: \(flags)")
-        variables.append("\"\(prefix)_DEVELOPMENT_FLAGS\":\"\(flags)\"")
-      }
-      if variables.isEmpty == false {
-        launchArguments += ["--environment-variables", "{\(variables.joined(separator: ","))}"]
+        launchArguments += ["--environment-variables", "{\"\(prefix)_DEVELOPMENT_FLAGS\":\"\(flags)\"}"]
       }
       launchArguments.append(bundle)
       guard ctx.run(launchArguments, errorOutput: FileHandle.standardOutput) == 0 else {
@@ -153,10 +145,6 @@ public enum RunCommand {
 
       Log.info("App path: \(appPath)")
       var open = ["open", "-n", appPath]
-      if launch.noICloud {
-        Log.info("iCloud disabled for this run (\(prefix)_DISABLE_ICLOUD=1)")
-        open += ["--env", "\(prefix)_DISABLE_ICLOUD=1"]
-      }
       if flags.isEmpty == false {
         Log.info("Development flags on: \(flags)")
         open += ["--env", "\(prefix)_DEVELOPMENT_FLAGS=\(flags)"]
@@ -201,9 +189,11 @@ public enum RunCommand {
     // Under the build gate's lock, shared, until the simulator has its own copy, so no gate build changes it, and
     // only then, so a build waits on no boot
     let bundle = try Xcode.withGateLock(ctx, shared: true) {
-      try install(appName, configuration: configuration, bundleID: bundleID, on: udid, ctx)
+      try install(
+        appName, configuration: configuration, bundleID: bundleID, on: udid, keepingData: launch.keepData, ctx,
+      )
     }
-    try launchOnSimulator(udid, bundle: bundle, launch: launch, flags: flags, prefix: prefix, start: start, ctx)
+    try launchOnSimulator(udid, bundle: bundle, flags: flags, prefix: prefix, start: start, ctx)
   }
 
   // MARK: Internal
@@ -220,9 +210,10 @@ public enum RunCommand {
       -d, --device [UUID]      Run on a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Run on a specific simulator
       -m, --mac                Run the Mac build (build.sh --mac first), the default for a Mac-only app
-          --no-icloud          DEBUG: launch with CloudKit sync disabled (local-only)
-          --flag <name>        Turn on a development flag, a case of the config's flags.type (repeatable).
-                               It stays on across relaunches until switched off in developer tools.
+          --keep-data          On a simulator, install over the app it has, keeping the app's data, where
+                               run.sh uninstalls it first otherwise. A device's and the Mac's runs keep it anyway
+          --flag <name>        Turn on a development flag, a case of the config's flags.type (repeatable),
+                               passed to the app in <prefix>_DEVELOPMENT_FLAGS
 
     Environment:
       DEBUG=1                  Enable verbose output
@@ -231,13 +222,14 @@ public enum RunCommand {
       run.sh                              # auto-detect simulator
       run.sh --device                     # auto-detect connected device
       run.sh --device 00001234-ABCDEF     # specific device
-      run.sh --simulator "iPhone 16"      # specific simulator
+      run.sh --simulator "<simulator>"    # specific simulator
       run.sh --mac                        # the Mac build
     """
 
-  /// Finds the app and installs it on the booted simulator with that UDID, giving its bundle identifier
+  /// Finds the app and installs it on the booted simulator with that UDID, giving its bundle identifier: over the app
+  /// the simulator has when it keeps its data, and once that app is uninstalled otherwise
   static func install(
-    _ appName: String, configuration: String, bundleID: String, on udid: String, _ ctx: Context,
+    _ appName: String, configuration: String, bundleID: String, on udid: String, keepingData: Bool, _ ctx: Context,
   ) throws -> String {
     guard let appPath = Xcode.app(named: appName, configuration: configuration, ctx) else {
       throw Exit(1)
@@ -250,8 +242,9 @@ public enum RunCommand {
 
     // It erases the app's data, so one that fails lets the install go on only once simctl lists no such app, as for
     // one that was never installed, which some Xcode versions fail
-    Log.debug("Uninstalling old version...")
-    if try Simulators.simctl(["uninstall", udid, bundle], ctx, errorOutput: FileHandle.nullDevice) != 0,
+    Log.debug(keepingData ? "Keeping the installed app's data" : "Uninstalling old version...")
+    if keepingData == false,
+      try Simulators.simctl(["uninstall", udid, bundle], ctx, errorOutput: FileHandle.nullDevice) != 0,
       try Simulators.installed(bundle, on: udid, ctx)
     {
       throw Failure("xcrun simctl uninstall \(udid) \(bundle) failed, and the app is still installed, with its data")
@@ -269,16 +262,11 @@ public enum RunCommand {
 
   /// Launches the installed app on the simulator with that UDID, with the run's variables
   static func launchOnSimulator(
-    _ udid: String, bundle: String, launch: LaunchOptions, flags: String, prefix: String, start: Date,
-    _ ctx: Context,
+    _ udid: String, bundle: String, flags: String, prefix: String, start: Date, _ ctx: Context,
   ) throws {
     // SIMCTL_CHILD_* variables are forwarded to the launched process
     Log.step("Launching app...")
     var variables: [String: String?] = [:]
-    if launch.noICloud {
-      Log.info("iCloud disabled for this run (\(prefix)_DISABLE_ICLOUD=1)")
-      variables["SIMCTL_CHILD_\(prefix)_DISABLE_ICLOUD"] = "1"
-    }
     if flags.isEmpty == false {
       Log.info("Development flags on: \(flags)")
       variables["SIMCTL_CHILD_\(prefix)_DEVELOPMENT_FLAGS"] = flags

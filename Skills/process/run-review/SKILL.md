@@ -7,9 +7,9 @@ description: Review how the flow went on a task's run and what its skills should
 
 Review how the flow itself went on the run, what broke, needed a workaround or misled, and what the run taught that a skill should carry, so the next task starts from it, and log each finding the developer chooses where its fix lands. Its rules are in `Docs/development-process.md` ("The run's review").
 
-Run it while the task's record exists: when the developer says the PR merged, before `./Scripts/merged.sh` removes the worktree, and for a release once its S12 completes. It's never a gate: when the developer would rather skip it, run `merged.sh`, which records the run as "not reviewed".
+Run it while the task's record exists: when the developer says the PR merged, before `./Scripts/merged.sh` removes the worktree, and for a project's release once its S12 completes. It's never a gate: when the developer would rather skip it, run `merged.sh`, which records the run as "not reviewed".
 
-A release's run is its own task in the main checkout, reviewed for the same flow and skill findings: give each `task.sh` command below its `--release <version>`, the note and the outcome included.
+A project's release is its own task in the main checkout, reviewed for the same flow and skill findings: give each `task.sh` command below its `--release <version>`, the note and the outcome included. dev-flow-work's own release is a chore in a worktree, reviewed at its merge as a ticket's is.
 
 When `.dev/skills/run-review.md` exists, read it too: the project's own additions to this skill, such as a part of its process whose findings go to another backlog.
 
@@ -111,4 +111,4 @@ It has no acceptance criteria or `estimate:` yet: the developer's triage gives t
 ./Scripts/task.sh run-review --nothing-to-log --reason "<what it looked at, and why it logged none>"
 ```
 
-Give each note its own `--logged`, by its whole path: each ticket written, and each one whose Comments took the evidence. A run's review is recorded once. For a ticket, run `./Scripts/merged.sh` next, which writes the outcome into the ticket's note; a release's record keeps its own.
+Give each note its own `--logged`, by its whole path: each ticket written, and each one whose Comments took the evidence. A run's review is recorded once. For a task in a worktree, run `./Scripts/merged.sh` next, which writes the outcome into the ticket's note, or for a chore into the main checkout's `.dev/approved.log`, and for dev-flow-work's release under its backlog's `Release:` line too; a project's release's record keeps its own.

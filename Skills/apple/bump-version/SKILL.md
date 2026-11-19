@@ -16,7 +16,7 @@ When `.dev/skills/bump-version.md` exists, read it too: the project's own additi
 1. Decide the new version: a new user-facing feature raises the minor, a fix-only release the patch. Confirm it with the developer when they didn't give it.
 2. Edit every `MARKETING_VERSION` the search found, and leave the `$(MARKETING_VERSION)` references, such as `CFBundleShortVersionString`'s, as they are.
 3. Under Tuist, regenerate the workspace, since `Project.swift` changed: `./Scripts/generate.sh`.
-4. Offer the natural follow-up: the new version's release notes (`release-notes` skill, `Docs/AppStore/ReleaseNotes/<version>/`).
+4. Offer the natural follow-up: the new version's release notes (`release-notes` skill, in the folder its project's notes name).
 
 - A version bump alone needs no schema or sync change, but when the release includes SwiftData model changes, check the project's schema rules (its `swiftdata-models` skill, when it has one) for whether a schema version snapshot is required.
 - Name the change plainly, as the history does: "Bump marketing version to X.Y.Z".

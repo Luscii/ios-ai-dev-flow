@@ -87,7 +87,7 @@ To set a project up:
 
 The project keeps `.dev/` and `Scripts/` at its repository's top, where git runs the hooks from: install and doctor refuse a project in a subfolder, whose hooks would never run. They also refuse an `AGENTS.md` or a `.codex/config.toml` that isn't UTF-8, which install can't merge the flow's block into without losing the project's text: save it as UTF-8.
 
-From then on, `dev config <key>` gives the skills the project's values, and `dev doctor` names whatever is missing or behind. Each clone sets its vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. A task's state lives in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`; git ignores all of them, and `.dev/.env`.
+From then on, `dev config <key>` gives the skills the project's values, and `dev doctor` names whatever is missing or behind. Each clone sets its vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there, and runs `./Scripts/dev install`, which sets its git hooks up and links it to the framework, before `dev doctor`. A task's state lives in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`; git ignores all of them, and `.dev/.env`.
 
 To try a change to dev-flow-work in a project before it's tagged, set `DEV_FLOW_PATH=<folder of this repository>`: the thin package then builds against that folder instead of the tag.
 
@@ -97,7 +97,7 @@ A project that shares its repository with people who don't use the flow can run 
 
 What a developer needs before `dev install`, which `dev doctor` then checks where it can:
 
-- Xcode, for an Apple project, with its MCP server permitted to serve the main checkout: `sudo xcrun mcp-server allow-folder <main checkout> --always`.
+- A Swift toolchain, for every project, since `Scripts/dev` builds the tool with it: Xcode, or for a project with no app its Command Line Tools or another Swift toolchain. An Apple project needs Xcode itself, with its MCP server permitted to serve the main checkout: `sudo xcrun mcp-server allow-folder <main checkout> --always`.
 - For an Apple app that ships on the Mac, the permissions the `validate-ui` skill's checks there need, which macOS gives the terminal, the app the agent's shell runs in: Screen Recording, Accessibility, and Automation of System Events, in System Settings › Privacy & Security, where Accessibility's list is Device Control and Data Access, called Accessibility on earlier macOS.
 - `mise` (`brew install mise`), which installs the tools a project pins.
 - `gh`, signed in: `gh auth login`. A clone with another remote beside `origin`, such as a fork's `upstream`, needs no `gh repo set-default`: the flow names `origin`'s repository to `gh`.

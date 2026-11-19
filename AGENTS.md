@@ -102,7 +102,7 @@ Use the project scripts, never ad hoc build, test or format commands: they run t
 ./Scripts/changes.sh        # The changelog's entries waiting for a release, one file per PR (dev-flow-work's own checkout)
 ./Scripts/mark-viewed.sh    # Tick a PR's uncounted files as viewed on GitHub (publish runs it)
 ./Scripts/pr-size.sh        # Added lines of logic and infrastructure vs the size target (fails above the limit)
-./Scripts/approved.sh       # Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release
+./Scripts/approved.sh       # Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release, a deploy
 ./Scripts/suites.sh         # Run the process scripts' bash suites and the tool's Swift tests
 ./Scripts/wt.sh             # Make a ticket's worktree from origin/main (new), or pick one and start a session in it
 ./Scripts/sync-worktrees.sh # Copy the files git doesn't track into the worktrees (sync-worktrees skill)
