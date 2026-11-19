@@ -5,7 +5,7 @@ description: Take a ticket's finished work through the flow's stages to an open 
 
 # Opening a PR
 
-The stages' rules are AGENTS.md's, and in full the process doc's Task progress (`Docs/development-process.md`): this skill is their order. When `.dev/skills/opening-pr.md` exists, read it too: the project's own additions to these steps, such as a check it runs by hand.
+The stages' rules are AGENTS.md's, with each gate's reason in the process doc's Task progress (`Docs/development-process.md`), and the cases a rule excepts in the refusal that meets one: this skill is their order. When `.dev/skills/opening-pr.md` exists, read it too: the project's own additions to these steps, such as a check it runs by hand.
 
 Work in the branch's own worktree. Its task was started with `dev flow start` as AGENTS.md says: start it first if it wasn't. After each step, run `./Scripts/dev flow` again and show the developer the checklist when a stage changed: it takes every step that needs no one, and says whose turn is next.
 

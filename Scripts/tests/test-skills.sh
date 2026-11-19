@@ -119,9 +119,10 @@ output="$(grep -rn -i 'rocketsim' "$REPO/Skills")"
 expect "no skill names RocketSim" '[ -z "$output" ]'
 
 # shims <path>...: names each line of the files under the paths that names a flow command by its shim, <command>.sh,
-# bare or by a path, where a document names the bootstrap, ./Scripts/dev <command>: a private layer may leave a shim's
-# path as the team's own script. The commands are the shims install writes here, every command's, so a project's own
-# script, as Scripts/deploy.sh, and a suite aren't. The .DS_Store Finder writes in a folder it shows is no document.
+# bare or by a path, where a skill, a template or the process doc names the bootstrap, ./Scripts/dev <command>: a
+# private layer may leave a shim's path as the team's own script. The commands are the shims install writes here,
+# every command's, so a project's own script, as Scripts/deploy.sh, and a suite aren't. The .DS_Store Finder writes
+# in a folder it shows is no document.
 # Exits 1 when it names one, and when Python fails, with its error
 shims() {
   python3 -I - "$SCRIPTS" "$@" <<'PY'
@@ -140,9 +141,9 @@ print("\n".join(found))
 sys.exit(1 if found else 0)
 PY
 }
-output="$(shims "$REPO/Skills" "$REPO/Templates" 2>&1)"
+output="$(shims "$REPO/Skills" "$REPO/Templates" "$REPO/Docs/development-process.md" 2>&1)"
 status=$?
-expect "no skill or template names a flow command by its shim, only by the bootstrap" '[ "$status" -eq 0 ] && [ -z "$output" ]'
+expect "no skill, template or line of the process doc names a flow command by its shim, only by the bootstrap" '[ "$status" -eq 0 ] && [ -z "$output" ]'
 
 # The check names a shim by its path, bare, or without ./, and passes the bootstrap, a suite and a project's own script
 mkdir -p "$TMP/docs"
