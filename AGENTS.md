@@ -39,7 +39,7 @@ The framework carries nothing of any one project: a project's values come from i
 `.dev/config.json`, and a skill that needs one reads it through the tool. The spec
 is in the `specs/` of the vault folder `./Scripts/dev config vault` prints.
 
-<!-- dev-flow 7.0.1 -->
+<!-- dev-flow 8.0.0 -->
 ## Development Process
 
 Trunk-based: `main` is always releasable. These are the hard rules; `Docs/development-process.md` has each one's details and reasons.
