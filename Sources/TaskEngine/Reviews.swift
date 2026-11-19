@@ -26,10 +26,6 @@ extension TaskState {
         "coverage": coverage,
       ])
     }
-    // The coverage the session gave is the run's that takes one, a recheck's: a first review takes none
-    if review(reviewID)["type"] == "code", coverage != .null {
-      json["givenCoverage"] = .null
-    }
   }
 
   /// The revision of the ticket's change the run's handoff listed, read with the handoff, which the run's answer

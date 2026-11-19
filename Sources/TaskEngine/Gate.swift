@@ -154,7 +154,6 @@ extension TaskState {
 
     case ("S7", "completed"):
       let review = try stage("S7")["review"]
-      let candidate = lastCandidate
       let recorded = try stage("S6")["candidate"]
       // A change of the ticket's note no review has read yet keeps S7 for its review; the developer's skip stays theirs
       let ticket = json["ticketPending"]
@@ -163,21 +162,7 @@ extension TaskState {
           "The ticket's note changed at \(ticket["stage"].string ?? "") (\(ticket["by"].string ?? ""): \(ticket["reason"].string ?? "")), and no review has read it. Run flow.sh: its S7 review reads the change"
         )
       }
-      // The change the developer asked for, exactly as asked, passes without a review: they review it again at S9
-      if candidate["directed"] != .null, candidate["commit"] == recorded,
-        review == .null || review["commit"] != candidate["commit"]
-      {
-        if head != candidate["commit"].string {
-          throw TaskError(
-            "The worktree isn't candidate \(candidate["id"].int ?? 0) anymore. Go back to S5 to check the change: task.sh back S5 --reason <why>\(Self.directedBack("S5"))"
-          )
-        }
-        if blocking.isEmpty == false {
-          throw TaskError(
-            "\(Self.ids(blocking)) block the candidate. Fix them (task.sh back S4 --reason <why>), unless the developer rejects them: task.sh decide <id> reject --reason <the developer's words>"
-          )
-        }
-      } else if review == .null || review["commit"] != recorded {
+      if review == .null || review["commit"] != recorded {
         throw TaskError("No review covers the candidate. Have it reviewed: review.sh code")
       } else if head != review["commit"].string {
         throw TaskError(
@@ -224,11 +209,6 @@ extension TaskState {
     }
   }
 
-  /// A directed candidate's way back to the stage given, beside the session's own
-  static func directedBack(_ stage: String) -> String {
-    ", or for a change the developer asked for, exactly as asked: task.sh back \(stage) --by developer --reason <the developer's words>"
-  }
-
   /// S4's rules read the worktree's tree it completed on, so S5 and the candidate refuse another, which goes back
   /// through them
   func seenByS4(tree: String, commit: String) throws {
@@ -249,7 +229,7 @@ extension TaskState {
     let commit = candidate["commit"]
     let reviewCovers = review["commit"] == commit
     let recorded = try stage("S6")["candidate"]
-    let reviewed = s7["status"].string == "completed" && (reviewCovers || s7["directed"]["commit"] == commit)
+    let reviewed = s7["status"].string == "completed" && reviewCovers
     // A skipped review is the developer's decision, recorded with its reason, on the candidate S6 recorded
     let skipped = s7["status"].string == "skipped"
     if (reviewed || skipped) == false || recorded != commit {
@@ -264,9 +244,8 @@ extension TaskState {
     let short = (commit.string ?? "").prefix(7)
     if head != commit.string {
       let after = reviewCovers ? "review \(review["id"].int ?? 0) of" : "candidate \(candidate["id"].int ?? 0),"
-      let directed = candidate["directed"] != .null ? Self.directedBack("S5") : ""
       throw TaskError(
-        "The worktree changed after \(after) \(short). Check the change from S5: task.sh back S5 --reason <why>\(directed)"
+        "The worktree changed after \(after) \(short). Check the change from S5: task.sh back S5 --reason <why>"
       )
     }
     let missing = try unchecked(commit.string ?? "")
@@ -275,9 +254,8 @@ extension TaskState {
     }
     let recordedMaterial = [candidate["diffSha"]] + candidate["ui"]["captures"].elements.map { $0["sha"] }
     if material.map(JSON.string) != recordedMaterial {
-      let directed = candidate["directed"] != .null ? Self.directedBack("S6") : ""
       throw TaskError(
-        "Candidate \(candidate["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>\(directed)"
+        "Candidate \(candidate["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record it again: task.sh back S6 --reason <why>"
       )
     }
     if isDesignTask {

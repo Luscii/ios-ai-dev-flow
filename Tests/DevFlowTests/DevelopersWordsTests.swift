@@ -282,11 +282,6 @@ struct DevelopersWordsTests {
       ["invented"],
     ),
     ("./Scripts/dev task --release 1 --release 2 --release 3 stage S7 skipped --reason x", "task.sh stage", ["x"]),
-    (
-      "Scripts/dev task back S4 --by developer --reason \"Address my PR comments\"", "task.sh back",
-      ["Address my PR comments"],
-    ),
-    ("./Scripts/task.sh back S4 --reason \"Rename it\" --by developer", "task.sh back", ["Rename it"]),
     ("./Scripts/task.sh stage S7 skipped --reason \"Skip it\"", "task.sh stage", ["Skip it"]),
     ("./Scripts/task.sh stage --reason \"Skip it\" S7 skipped", "task.sh stage", ["Skip it"]),
     // The developer's approval of a risk, and a release's S12 completed, which is the developer's stage
@@ -386,14 +381,15 @@ struct DevelopersWordsTests {
     "./Scripts/task.sh decide --help",
     "./Scripts/task.sh decide F1 accept --reason x -h",
     "./Scripts/approved.sh --help",
-    // A return and a stage's status that aren't the developer's, whatever their reason holds
+    // A return and a stage's status that aren't the developer's, whatever their reason holds: every return is the
+    // session's, one for a change the developer asked for on the PR included
     "./Scripts/task.sh back S4 --reason \"The review found F1\"",
+    "Scripts/dev task back S4 --reason \"Address my PR comments\"",
     "./Scripts/task.sh back S4 --reason \"$(cat why.txt)\"",
     "./Scripts/task.sh stage S4 completed --reason \"$WHY\"",
     "./Scripts/task.sh stage S4 completed --no-tests --reason skipped",
     "./Scripts/task.sh note \"decide F1 accept --reason x\"",
-    // After --, --by developer and skipped are text, so the return and the status aren't the developer's
-    "./Scripts/task.sh back S4 --reason \"The review found F1\" -- --by developer",
+    // After --, skipped is text, so the status isn't the developer's
     "./Scripts/task.sh stage S4 completed --reason why -- skipped",
     "./Scripts/task.sh note -- --reason \"a note's text\"",
     "./Scripts/task.sh note -- decide F1 accept --reason x",
@@ -425,15 +421,13 @@ struct DevelopersWordsTests {
     "./Scripts/task.sh decide F1 accept --reason 'It costs $5'",
     "./Scripts/task.sh decide \"$ID\" accept --reason \"Accept the risk\"",
     "./Scripts/task.sh \"$COMMAND\" F1 accept --reason \"Accept the risk\"",
-    "./Scripts/task.sh back S4 --by \"$WHO\" --reason \"Rename it\"",
     "./Scripts/task.sh stage S7 \"$STATUS\" --reason \"Skip it\"",
     // A command of dev's that a variable holds
     "./Scripts/dev \"$COMMAND\" decide round --reason \"One more\"",
     // xargs gives the call words the hook can't read, so none runs behind it: a reason, one after the reason it
-    // reads, the --by developer or the skipped that makes a call the developer's, the command, or dev's own
+    // reads, the skipped that makes a call the developer's, the command, or dev's own
     "echo words | xargs ./Scripts/task.sh decide F1 accept --reason",
     "echo --reason invented | xargs ./Scripts/task.sh decide F1 accept --reason \"Accept the risk\"",
-    "echo --by developer | xargs ./Scripts/task.sh back S4 --reason \"The review found F1\"",
     "echo skipped --reason invented | xargs ./Scripts/task.sh stage S7",
     "echo decide F1 accept --reason invented | xargs -n 9 ./Scripts/task.sh",
     "echo decide round --reason invented | xargs ./Scripts/task.sh --release 5.0.0",
@@ -511,7 +505,7 @@ struct DevelopersWordsTests {
     let codex = transcript([
       Self.started("turn-1"), Self.message("turn-1", [("Address my PR comments", "user.text", "user")]),
     ])
-    let command = ShellCommands("./Scripts/task.sh back S4 --by developer --reason \"Address my PR comments\"").commands
+    let command = ShellCommands("./Scripts/task.sh answer 1 --reason \"Address my PR comments\"").commands
     #expect(DevelopersWords.denial(of: command, transcript: codex, turn: "turn-1") == nil)
     #expect(
       DevelopersWords.denial(of: command, transcript: codex, turn: "turn-2")?.contains(

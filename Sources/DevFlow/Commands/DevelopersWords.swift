@@ -4,10 +4,10 @@ import TaskEngine
 // MARK: - DevelopersWords
 
 /// The agents' hook's check of a `--reason` that records the developer's words: approved.sh's, with the value its size
-/// step gives PR_SIZE_OVERRIDE, and task.sh's abandon, answer, decide, approve, back --by developer, a stage's skip
-/// and a release's S12 completed. The whole reason
-/// must be in what the developer typed or answered in the session's current turn, as its transcript holds it, Claude
-/// Code's or Codex 0.165.0's, or the call is denied, and so is one whose words or transcript the hook can't read.
+/// step gives PR_SIZE_OVERRIDE, and task.sh's abandon, answer, decide, approve, a stage's skip and a release's S12
+/// completed. The whole reason must be in what the developer typed or answered in the session's current turn, as its
+/// transcript holds it, Claude Code's or Codex 0.165.0's, or the call is denied, and so is one whose words or
+/// transcript the hook can't read.
 /// Tests: Tests/DevFlowTests/DevelopersWordsTests.swift, and the hook's cases in Scripts/tests/test-guardrails.sh and
 /// test-approved.sh
 enum DevelopersWords {
@@ -49,12 +49,12 @@ enum DevelopersWords {
   }
 
   /// The checked call a simple command runs, or nil: approved.sh in the one shape it runs, and task.sh's abandon,
-  /// answer, decide, approve, back --by developer, stage <id> skipped and stage S12 completed, each by any path or as
-  /// dev's command, as the first word from the program it runs on that names one, so no wrapper hides it, though a
-  /// reader's words and a builtin's, such as echo's, are only names. A word a variable or a substitution holds, where
-  /// the hook reads whether the call is checked, reads as checked, and anywhere in a checked call leaves its words
-  /// unread. xargs leaves every call it runs unread, a help call included, as the developer decided on 2026-11-16: it
-  /// gives a call words the hook can't read
+  /// answer, decide, approve, stage <id> skipped and stage S12 completed, each by any path or as dev's command, as the
+  /// first word from the program it runs on that names one, so no wrapper hides it, though a reader's words and a
+  /// builtin's, such as echo's, are only names. A word a variable or a substitution holds, where the hook reads whether
+  /// the call is checked, reads as checked, and anywhere in a checked call leaves its words unread. xargs leaves every
+  /// call it runs unread, a help call included, as the developer decided on 2026-11-16: it gives a call words the hook
+  /// can't read
   static func call(_ words: [String]) -> Call? {
     let runs = PreToolUseCommand.executed(words)
     guard PreToolUseCommand.mentions(words) == false,
@@ -113,13 +113,11 @@ enum DevelopersWords {
 
       var positional: [String] = []
       var reasons: [String] = []
-      var by: [String] = []
       var rest = arguments.dropFirst()[...]
       while let argument = rest.popFirst() {
         if TaskCommand.valued.contains(argument) {
           let value = rest.popFirst()
           reasons += argument == "--reason" ? [value].compactMap(\.self) : []
-          by += argument == "--by" ? [value].compactMap(\.self) : []
         } else if argument == "--" {
           positional += rest
           break
@@ -134,9 +132,6 @@ enum DevelopersWords {
           "approve",
           "decide":
           true
-
-        case "back":
-          by.contains { $0 == "developer" || held($0) }
 
         case "stage":
           // A skip, and a release's S12 completed, the developer's stage

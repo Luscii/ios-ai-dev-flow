@@ -19,7 +19,6 @@ public enum FlowCommand {
     }
     var model = ""
     var effort = ""
-    var coverage = ""
     var why = ""
     var context: [String] = []
     var ticket: String?
@@ -38,7 +37,6 @@ public enum FlowCommand {
         noHook = true
 
       case "--context",
-        "--coverage",
         "--effort",
         "--model",
         "--reason",
@@ -52,8 +50,6 @@ public enum FlowCommand {
           model = value
         case "--effort":
           effort = value
-        case "--coverage":
-          coverage = value
         case "--reason":
           why = value
         case "--ticket":
@@ -83,16 +79,9 @@ public enum FlowCommand {
         "--no-hook goes with flow.sh start, saying why no agents' hook sees it: flow.sh start … --no-hook --reason <what the developer said>"
       )
     }
-    if coverage.isEmpty == false, ["targeted", "full"].contains(coverage) == false || why.isEmpty || noHook {
-      throw Failure(
-        "Say what the recheck covers, and why, on any run before it: flow.sh --coverage <targeted|full> --reason <why>"
-      )
-    }
-    // A reason is the one of --coverage or --no-hook, never a run's own
-    if why.isEmpty == false, coverage.isEmpty, noHook == false {
-      throw Failure(
-        "--reason says why of --coverage or --no-hook: flow.sh --coverage <targeted|full> --reason <why>, or flow.sh start … --no-hook --reason <what the developer said>"
-      )
+    // A reason is --no-hook's, never a run's own
+    if why.isEmpty == false, noHook == false {
+      throw Failure("--reason says why of --no-hook: flow.sh start … --no-hook --reason <what the developer said>")
     }
 
     try lock(ctx, as: "flow.sh")
@@ -156,11 +145,6 @@ public enum FlowCommand {
     if context.isEmpty == false {
       try task.update { $0.addContext(context) }
       try task.keepContext(context)
-    }
-    // What the next recheck covers, kept on the task for the code review's run that takes it, so a run that stops
-    // before it, as at S6 for the candidate, doesn't drop it
-    if coverage.isEmpty == false {
-      try task.update { $0.giveCoverage(coverage, reason: why) }
     }
     var state = try task.load()
     let savedModel = state.json["session"]["model"].string ?? ""
@@ -332,7 +316,7 @@ public enum FlowCommand {
           let covered = Set(strays.paths).isSubset(of: shared["paths"].elements.compactMap(\.string))
           // And its changelog's and pages' reasons, which S4's gates refuse once they no longer apply
           let changes = try current.stage(stage)
-          // The flow's own return keeps the change the developer directed, and the wait the session opened
+          // The flow's own return keeps the wait the session opened
           try task.update { try $0.back(to: stage, reason: reason, fixes: [], by: "flow") }
           try task.stage(
             stage, "completed", noTests: noTests, sharedPR: covered ? shared["reason"].string ?? "" : "",
@@ -355,8 +339,7 @@ public enum FlowCommand {
         } else {
           arguments = [type]
         }
-        // The coverage the task holds for the recheck: the session's, kept until a recheck's run takes it, or one an
-        // interrupted or failed run of this candidate's recheck saved, or the flow's own
+        // The coverage the flow chose for a recheck
         let scope = next["coverage"]["scope"].string ?? ""
         let scopeWhy = next["coverage"]["reason"].string ?? ""
         if type == "code", scope.isEmpty == false {
@@ -403,7 +386,7 @@ public enum FlowCommand {
   static let usage = """
     Usage: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket> [--context <file>]...
                          [--no-hook --reason <what the developer said>]
-           flow.sh [--model <id>] [--effort <level>] [--context <file>]... [--coverage <targeted|full> --reason <why>]
+           flow.sh [--model <id>] [--effort <level>] [--context <file>]...
 
     Starts the ticket's task (start), and advances it: it takes each step that needs no one, and stops at the turn of
     whoever is next, naming the step. Its rules are in Docs/development-process.md's Task progress.
@@ -415,7 +398,6 @@ public enum FlowCommand {
       --no-ticket                                start: a chore with no ticket, whose --context file gives its why and what done looks like
       --context <file>                           A file outside the worktree that every review reads, such as the spec
       --no-hook --reason <what the developer said>  start: why no agents' hook saw it, as in a CLI without hooks
-      --coverage <targeted|full> --reason <why>  What a fix's next recheck covers, when you know better than the flow
       -h, --help                                 Show this help message
 
     Exits 0 at the session's turn, 2 at the developer's, 130 when interrupted, and 1 on failure.

@@ -377,8 +377,8 @@ print("\n".join(json.dumps(entry) for entry in entries))' > "$SAID"
 decide="./Scripts/task.sh decide F2 accept --reason"
 check "Claude's record of a decision with the option the developer picked passes" 0 - \
   claude "$decide \"Accept the risk (Recommended)\"" "$REPO" "$SAID"
-check "and of a change they asked for, in the words they typed, whatever their case" 0 - \
-  claude "./Scripts/dev task back S4 --by developer --reason \"address my PR comments\"" "$REPO" "$SAID"
+check "and of an answer, in the words they typed, whatever their case" 0 - \
+  claude "./Scripts/dev task answer 1 --reason \"address my PR comments\"" "$REPO" "$SAID"
 check "a paraphrase of their answer is denied, naming the words and what to do" 2 \
   "task.sh decide records the developer's words, and \"The developer accepts the risk\" is in none of their messages or answers of this turn. Ask the developer, or quote their words exactly" \
   claude "$decide \"The developer accepts the risk\"" "$REPO" "$SAID"

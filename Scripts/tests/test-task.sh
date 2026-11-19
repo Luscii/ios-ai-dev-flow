@@ -975,8 +975,8 @@ expect "After --, a note takes its text whole: one that starts with a dash, --he
 task classify routine --reason "A fix on an established pattern" > /dev/null
 output="$(task back S1 --reason "Reads as text" -- --by developer)"
 status=$?
-expect "After --, another command's option is text too, so a return isn't the developer's, which needs a PR" \
-  test "$status" -eq 0 -a "$(state '.directed')" = "null" -a "$(state '.stages[0].status')" = "active"
+expect "After --, an option's name is text too, so a return takes one task.sh doesn't know" \
+  test "$status" -eq 0 -a "$(state '.stages[0].status')" = "active"
 output="$(task note --help -- "text")"
 expect "Before --, --help prints the usage, which shows -- for a note and among the options" \
   test -n "$(grep -F 'note [--] "<what happened>"' <<< "$output")" \
@@ -1809,22 +1809,14 @@ expect "S8 passes a current review with every finding fixed, decided, or Low and
   -a -n "$(task status | grep -F "  F3 Medium code · RaceScreen.swift:1 · accept by the developer: The developer, in the chat: the re-sort is fine for 1.23")" \
   -a -n "$(task status | grep -F "  F2 Low code · RaceScreen.swift:1 · deferred")"
 
-# A change the developer asks for on the PR, exactly as asked, passes S7 without a review and adds no round of fixes
+# A change the developer asks for on the PR returns as any other: task.sh back takes no --by, and the next candidate
+# gets the reviewer
 output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
 status=$?
-expect "A change the developer asks for comes from the PR, which this task has none of" test "$status" -eq 1 \
-  -a -n "$(grep -F "this task has no PR yet" <<< "$output")" -a "$(state '.stages[3].status')" = "completed"
+expect "task.sh back takes no --by" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "completed" \
+  -a -n "$(grep -F "Unknown option: --by" <<< "$output")"
 publish > /dev/null
 task stage S9 active > /dev/null
-output="$(task back S4 --by codex --reason "Codex asked")"
-status=$?
-expect "Only the developer directs a change" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "completed"
-output="$(task back S4 --by developer --reason "The developer: sort the splits by station" --fix F2)"
-status=$?
-expect "A change the developer asks for fixes no finding" test "$status" -eq 1 -a "$(state '.stages[3].status')" = "completed"
-output="$(task back S1 --by developer --reason "The developer: another store")"
-status=$?
-expect "A change the developer asks for returns to S4, S5 or S6" test "$status" -eq 1 -a -n "$(grep -F "returns to S4, S5 or S6" <<< "$output")"
 # A routine task has no design to return to, so its return to S2 or S3 names S1, which classifies it again
 for stage in S2 S3; do
   output="$(task back "$stage" --reason "Another store")"
@@ -1833,35 +1825,24 @@ for stage in S2 S3; do
     -a -n "$(grep -F "A routine task skips S2 and S3. To design it: task.sh back S1 --reason <why>, then task.sh classify design" <<< "$output")"
 done
 expect "A return the task refuses asks GitHub for nothing, so the PR stays as it is" test ! -e "$TMP/pr-ready.log"
-output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
+output="$(task back S4 --reason "The developer: sort the splits by station")"
 status=$?
-expect "A change the developer asks for is recorded for the next candidate" \
-  test "$status" -eq 0 -a "$(state '.directed.reason')" = "The developer: sort the splits by station" \
-  -a "$(state '[.events[] | select(.event == "back")][-1].by')" = "developer" \
-  -a -n "$(task status | grep -F "Next candidate: the change the developer asked for")"
+expect "A change the developer asks for returns as the session's" \
+  test "$status" -eq 0 -a "$(state '[.events[] | select(.event == "back")][-1].by')" = "null"
 expect "and its return marks the PR a draft, as any return from a published candidate does" \
   test "$(cat "$TMP/pr-ready.log")" = "pr ready 151 --undo" \
   -a -n "$(grep -F "PR #151 is a draft until the next publish.sh" <<< "$output")"
 task stage S4 completed > /dev/null
 task stage S5 completed > /dev/null
 task stage S6 active > /dev/null
-output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
-status=$?
-expect "A second change the developer asks for, with no return of the session's own between them, is theirs too" \
-  test "$status" -eq 0 -a "$(state '.directed.reason')" = "The developer: sort the splits by station"
+output="$(task back S4 --reason "The developer: sort the splits by station")"
 expect "A task already back, whose PR is a draft, asks GitHub for nothing more" \
   test "$(wc -l < "$TMP/pr-ready.log" | tr -d ' ')" = "1"
 next_candidate
 output="$(task stage S7 completed)"
 status=$?
-expect "The candidate passes S7 without a review, and adds no round of fixes" test "$status" -eq 0 \
-  -a "$(state '.candidates[-1].directed.reason')" = "The developer: sort the splits by station" -a "$(state '.directed')" = "null" \
-  -a "$(state '.reviewed | length')" = "2" \
-  -a -n "$(task status | grep -F "[x] S7  Independent local review · reviewer · candidate 3: the change the developer asked for, not independently reviewed")"
-task stage S8 active > /dev/null
-output="$(task stage S8 completed)"
-status=$?
-expect "S8 passes it on its checks" test "$status" -eq 0 -a -n "$(task status | grep -F "[x] S8  Final local gate")"
+expect "Its candidate doesn't pass S7 without a review" test "$status" -eq 1 \
+  -a -n "$(grep -F "No review covers the candidate. Have it reviewed: review.sh code" <<< "$output")"
 
 # Only merged.sh records the merge, once it checks GitHub and origin/main: task.sh refuses S9's completion and S10
 for change in "S9 completed" "S10 completed" "S10 active"; do
@@ -1872,20 +1853,6 @@ for change in "S9 completed" "S10 completed" "S10 active"; do
     -a "$(state '[.stages[-2:][] | .status] | join(" ")')" = "pending pending" \
     -a -n "$(grep -F "which only merged.sh records" <<< "$output")"
 done
-
-# A return of the session's own clears the developer's direction, and until the next publish, a change the developer
-# asks for goes in a candidate the reviewer reads with it
-output="$(task back S4 --reason "A change of the session's own")"
-status=$?
-expect "A return without the developer clears it" test "$status" -eq 0 -a "$(state '.directed')" = "null"
-task stage S4 completed > /dev/null
-task stage S5 completed > /dev/null
-task stage S6 active > /dev/null
-output="$(task back S4 --by developer --reason "The developer: sort the splits by station")"
-status=$?
-expect "and the developer's return after it is refused, naming the session's, so the next candidate gets the reviewer" \
-  test "$status" -eq 1 -a "$(state '.directed')" = "null" -a "$(state '.stages[5].status')" = "active" \
-  -a -n "$(grep -F "The session's own return to S4 since the PR's last publish (A change of the session's own) puts its change in the next candidate too, which gets the independent review: task.sh back S4 --reason <why>" <<< "$output")"
 
 # dev deploy runs the project's deploy step, only as approved.sh's step on the developer's yes, which sets its marker,
 # and only in the main checkout, with no changes, at origin/main's head, which must be the commit the release's S11

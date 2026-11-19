@@ -246,7 +246,6 @@ extension TaskState {
       update(stage: review) { $0.merge(["status": "completed", "reason": "Merged", "by": reviewer, "at": stamp]) }
       record(event: ["event": "stage", "stage": "S9", "status": "completed", "reason": "Merged"])
     }
-    let last = lastCandidate
     let validated = isTicket == false && id == "S11" && status == "completed"
     update(stage: i) { stage in
       stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
@@ -276,12 +275,6 @@ extension TaskState {
           "reason": .string(sharedPR), "risks": .array(shared.risks.map { .string($0) }),
           "paths": .array(shared.paths.map { .string($0) }),
         ]
-      }
-      // S7 completed on the change the developer asked for records that, with the candidate, in place of a review
-      if id == "S7", status == "completed", last["directed"] != .null,
-        stage["review"] == .null || stage["review"]["commit"] != last["commit"]
-      {
-        stage["directed"] = ["candidate": last["id"], "commit": last["commit"], "reason": last["directed"]["reason"]]
       }
     }
     if status == "active" || status == "completed" {
@@ -558,8 +551,8 @@ extension TaskState {
 
   // MARK: back
 
-  /// Returns to an earlier stage, invalidating the later results. `by` is "developer" for the change they asked for
-  /// on the PR, "flow" for flow.sh's own return after a late commit, and empty for any other
+  /// Returns to an earlier stage, invalidating the later results. `by` is "flow" for flow.sh's own return after a late
+  /// commit, which keeps the wait the session opened, and empty for any other
   public mutating func back(to id: String, reason: String, fixes: [String], by: String) throws {
     let stamp = JSON.string(now)
     let i = try position(id)
@@ -592,42 +585,6 @@ extension TaskState {
         let fixing = Array(Set(json["fixing"].elements.compactMap(\.string) + addressed)).sorted()
         json["fixing"] = .array(fixing.map { .string($0) })
       }
-    }
-    // The change the developer asked for on the PR, exactly as asked, marks the next candidate to pass S7 without a
-    // review, since the developer reviews it again at S9. flow.sh's own return after a late commit keeps it, and the
-    // wait the session opened, and any other return clears it: the change is the session's too. A return past S6
-    // keeps the candidate, whose mark goes with it, so the reviewer reads it
-    let own = json["events"].elements.reversed().prefix { $0["event"] != "published" }.first {
-      $0["event"] == "back" && $0["by"] == .null
-    }
-    let last = json["candidates"].elements.count - 1
-    if by.isEmpty {
-      json["directed"] = .null
-      if last >= 0, try i > position("S6") {
-        json["candidates"][last]["directed"] = .null
-      }
-    } else if by == "flow" {
-      // Kept as the developer directed it
-    } else if isTicket == false {
-      throw TaskError("Only a ticket has a change the developer asked for on its PR")
-    } else if json["pr"] == .null {
-      throw TaskError(
-        "A change the developer asks for comes from their review of the PR (S9), and this task has no PR yet. Its candidate gets the independent review: task.sh back \(id) --reason <why>"
-      )
-    } else if try i < position("S4") || i > position("S6") {
-      throw TaskError(
-        "A change the developer asked for returns to S4, S5 or S6. One that changes the design needs its review: task.sh back \(id) --reason <why>"
-      )
-    } else if needsAction.isEmpty == false {
-      throw TaskError(
-        "\(Self.ids(needsAction)) still need action, so the next candidate gets the independent review: task.sh back \(id) --reason <why>"
-      )
-    } else if let own {
-      throw TaskError(
-        "The session's own return to \(own["stage"].string ?? "") since the PR's last publish (\(own["reason"].string ?? "")) puts its change in the next candidate too, which gets the independent review: task.sh back \(id) --reason <why>"
-      )
-    } else {
-      json["directed"] = ["reason": .string(reason), "at": stamp]
     }
     for index in stages.indices where index >= i {
       let invalidated = invalidated(stages[index], why: reason)
@@ -711,8 +668,7 @@ extension TaskState {
     }
     json["candidates"].append([
       "id": .int(id), "commit": .string(commit), "base": .string(base), "tree": .string(tree), "diff": .string(diff),
-      "diffSha": .string(diffSha), "checks": .array(checks(on: commit)), "directed": json["directed"], "ui": ui,
-      "at": stamp,
+      "diffSha": .string(diffSha), "checks": .array(checks(on: commit)), "ui": ui, "at": stamp,
     ])
     let worker = by(stage: stages[i])
     update(stage: i) {
@@ -720,9 +676,7 @@ extension TaskState {
     }
     record(event: [
       "event": "candidate", "id": .int(id), "commit": .string(commit), "base": .string(base),
-      "directed": .bool(json["directed"] != .null),
     ])
-    json["directed"] = .null
   }
 
   /// The candidate's gates that don't read its captures, which task.sh candidate passes before it writes any of the
@@ -950,16 +904,6 @@ extension TaskState {
       findings.append(finding)
     }
     json[key] = .array(findings)
-  }
-
-  // MARK: coverage
-
-  /// What the session says the next recheck covers, given to a flow.sh run that may stop before it, kept for the next
-  /// code review's run, which takes it once
-  public mutating func giveCoverage(_ scope: String, reason: String) {
-    json["givenCoverage"] = [
-      "scope": .string(scope), "reason": .string("\(reason) (the session's, given to flow.sh at \(currentStage))"),
-    ]
   }
 
   // MARK: published

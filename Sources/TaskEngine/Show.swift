@@ -56,11 +56,6 @@ extension TaskState {
       )
     }
     lines += approvedSteps.map(Self.approvedLine)
-    if json["directed"] != .null {
-      lines.append(
-        "Next candidate: the change the developer asked for, exactly as asked, which passes S7 without a review: \(json["directed"]["reason"].string ?? "")"
-      )
-    }
     let marks = ["completed": "[x]", "active": "[>]", "skipped": "[-]", "blocked": "[!]", "pending": "[ ]"]
     for stage in stages {
       let id = stage["id"].string ?? ""
@@ -89,9 +84,6 @@ extension TaskState {
       } else if review != .null {
         let outcome = { (part: String) in (review[part]["outcome"].string ?? "").replacing("-", with: " ") }
         line += " · review \(review["id"].int ?? 0): code \(outcome("code")), UI/UX \(outcome("ui"))"
-      } else if stage["directed"] != .null {
-        line +=
-          " · candidate \(stage["directed"]["candidate"].int ?? 0): the change the developer asked for, not independently reviewed"
       }
       // Only what a return really invalidated: a stage it found active or blocked held a result only if it has a
       // review, and the PR stage's result for the candidate it shows again still stands
