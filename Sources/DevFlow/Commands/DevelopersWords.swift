@@ -75,7 +75,7 @@ enum DevelopersWords {
     if ["approved.sh", "dev", "task.sh"].contains(name),
       words[..<script].contains(where: { ($0 as NSString).lastPathComponent == "xargs" })
     {
-      return Call(name: name, words: nil)
+      return Call(name: name == "dev" ? name : "dev \(name.dropLast(3))", words: nil)
     }
     if name == "dev", let command = arguments.first {
       // Its command, which a variable may hold as it may hold task.sh's
@@ -93,7 +93,7 @@ enum DevelopersWords {
         return nil
       }
       if arguments.prefix(4).contains(where: held) {
-        return Call(name: name, words: nil)
+        return Call(name: "dev approved", words: nil)
       }
       guard arguments.count > 3, arguments[0] == "--reason", arguments[2] == "--" else {
         return nil
@@ -101,7 +101,7 @@ enum DevelopersWords {
 
       let size =
         arguments[3].hasPrefix("PR_SIZE_OVERRIDE=") ? [String(arguments[3].drop { $0 != "=" }.dropFirst())] : []
-      return Call(name: name, words: [arguments[1]] + size)
+      return Call(name: "dev approved", words: [arguments[1]] + size)
 
     case "task.sh":
       // Read as TaskCommand.run reads it: each leading --release <version> after the command, a -h or --help among
@@ -145,7 +145,7 @@ enum DevelopersWords {
         }
       // Every --reason is checked, though task.sh records the last
       return checked
-        ? Call(name: "task.sh \(command)", words: arguments.contains(where: held) ? nil : reasons) : nil
+        ? Call(name: "dev task \(command)", words: arguments.contains(where: held) ? nil : reasons) : nil
 
     default:
       return nil

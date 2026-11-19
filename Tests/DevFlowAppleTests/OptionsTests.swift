@@ -378,8 +378,8 @@ struct TestRunsTests {
     let notes = task.runLog().entries.filter { $0["kind"] == "note" }
     #expect(
       notes.map { $0["text"].string } == [
-        "test.sh --ui: LampUITests/testLights(), of LanternUITests, passed only on its retry",
-        "test.sh --ui: LampUITests/testDims(), of LanternUITests, passed only on its retry",
+        "dev test --ui: LampUITests/testLights(), of LanternUITests, passed only on its retry",
+        "dev test --ui: LampUITests/testDims(), of LanternUITests, passed only on its retry",
       ]
     )
     #expect(notes.allSatisfy { $0["stage"] == "S1" })

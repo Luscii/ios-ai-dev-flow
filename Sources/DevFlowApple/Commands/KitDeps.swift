@@ -530,10 +530,10 @@ public enum KitDepsCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: kit-deps.sh
+    Usage: dev kit-deps
 
     Check every Kit dependency against the layer rules in the file the config's kitDependencies
-    names, which ./Scripts/config.sh kitDependencies prints (.dev/kit-dependencies.txt when the
+    names, which ./Scripts/dev config kitDependencies prints (.dev/kit-dependencies.txt when the
     config names none): dependencies point down a layer, feature Kits never depend on each
     other, no package cycles, test-only Kits only in test targets, third-party packages only in
     their wrapper Kit, no Kit depends on one a forbid line forbids it, and each target declares

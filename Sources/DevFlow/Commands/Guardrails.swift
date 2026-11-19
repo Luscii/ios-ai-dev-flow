@@ -67,7 +67,7 @@ public enum PreToolUseCommand {
     let commands = ShellCommands(command).commands
     if call?["agent_id"].string.map({ $0.isEmpty == false }) == true,
       let name = commands.lazy
-        .compactMap({ DevelopersWords.call($0)?.name ?? approved($0).map { _ in "approved.sh" } })
+        .compactMap({ DevelopersWords.call($0)?.name ?? approved($0).map { _ in "dev approved" } })
         .first
     {
       throw denied(
@@ -163,7 +163,7 @@ public enum PreToolUseCommand {
     }
     if starts(in: command, cwd: cwd, home: home, elsewhere: elsewhere).contains(where: \.held) {
       return
-        "The hook can't tell which worktree this start runs in: a variable, a command substitution or a cd before it names the folder, or it's a Codex call's relative path, which Codex's hook input reads from the session's folder rather than the call's. Run the start by its script's path written out, its absolute path in Codex, <worktree>/Scripts/flow.sh start …, with its options as plain words."
+        "The hook can't tell which worktree this start runs in: a variable, a command substitution or a cd before it names the folder, or it's a Codex call's relative path, which Codex's hook input reads from the session's folder rather than the call's. Run the start by its script's path written out, its absolute path in Codex, <worktree>/Scripts/dev flow start …, with its options as plain words."
     }
     if let reason = recordDenial(records, shell.writes, folders: folders, home: home) {
       return reason
@@ -187,7 +187,7 @@ public enum PreToolUseCommand {
       ? "write the commit's message to a file and commit with git commit -F <file>"
       : "\(guarded.variables.contains(word) ? "name" : "run") \(word) in a call of its own"
     return
-      "The hook doesn't read \(grammar), and this command names \(word), so it can't tell whether the command makes a move only the developer or publish.sh makes. Write it without \(grammar), or \(remedy)."
+      "The hook doesn't read \(grammar), and this command names \(word), so it can't tell whether the command makes a move only the developer or dev publish makes. Write it without \(grammar), or \(remedy)."
   }
 
   /// Why a file tool's call is denied: a path under a worktree's .dev/tasks/, from Write's, Edit's or MultiEdit's
@@ -553,11 +553,11 @@ public enum PreToolUseCommand {
 
   /// Why an agent's write of a task's records is denied, whichever tool makes it
   private static let records =
-    "A task's records in .dev/tasks/ change only through the flow's scripts: run the task.sh command for the move (./Scripts/task.sh --help), or ask the developer."
+    "A task's records in .dev/tasks/ change only through the flow's scripts: run the dev task command for the move (./Scripts/dev task --help), or ask the developer."
 
   /// Why an agent's removal of a task's records is denied, which no script makes
   private static let removal =
-    "Removing a task's records in .dev/tasks/, its reviews and approvals among them, is no agent's: merged.sh removes them with the worktree, once its PR merges. An rm there or of its checkout's .dev or root, an mv of any of them, git clean with -x or -X, git stash with -a and git worktree remove of the worktree remove them; git clean without -x and -X keeps them. A task the developer drops before its PR merges goes on their word alone: ask them, and run ./Scripts/task.sh abandon --reason <the developer's words> in its worktree."
+    "Removing a task's records in .dev/tasks/, its reviews and approvals among them, is no agent's: dev merged removes them with the worktree, once its PR merges. An rm there or of its checkout's .dev or root, an mv of any of them, git clean with -x or -X, git stash with -a and git worktree remove of the worktree remove them; git clean without -x and -X keeps them. A task the developer drops before its PR merges goes on their word alone: ask them, and run ./Scripts/dev task abandon --reason <the developer's words> in its worktree."
 
   /// What a denial of a record whose checkout doesn't exist adds, since the hook can't tell a fixture's from it
   private static let unplaced =
@@ -584,20 +584,20 @@ public enum PreToolUseCommand {
       deploys.contains(where: { invokes(Array(words[runs...]), $0, folders: folders, home: home) })
     {
       return
-        "The project's deploy step ships a release, which is the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- ./Scripts/dev deploy --release <version>, which runs it in the main checkout at the commit the release's S11 validated."
+        "The project's deploy step ships a release, which is the developer's: ask them, and on their yes run ./Scripts/dev approved --reason \"<their words>\" -- ./Scripts/dev deploy --release <version>, which runs it in the main checkout at the commit the release's S11 validated."
     }
     let reads = runs < words.count && readers.contains((words[runs] as NSString).lastPathComponent)
     if names.contains("PR_SIZE_OVERRIDE") {
       return
-        "A size past the limit is the developer's to approve: show them the count, and propose a split or ask for their yes to a count, with room for the local review's fixes. On their yes, run the size check with their words and that count, ./Scripts/approved.sh --reason \"<their words>\" -- PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh --up-to <count>, which records their approval on the task up to it."
+        "A size past the limit is the developer's to approve: show them the count, and propose a split or ask for their yes to a count, with room for the local review's fixes. On their yes, run the size check with their words and that count, ./Scripts/dev approved --reason \"<their words>\" -- PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/dev pr-size --up-to <count>, which records their approval on the task up to it."
     }
     if names.contains(PrePushCommand.marker) {
       return
-        "\(PrePushCommand.marker) is publish.sh's own, for its push: open or update the PR with ./Scripts/publish.sh."
+        "\(PrePushCommand.marker) is dev publish's own, for its push: open or update the PR with ./Scripts/dev publish."
     }
     if names.contains(ApprovedCommand.marker) {
       return
-        "\(ApprovedCommand.marker) is approved.sh's own, for the step it runs on the developer's yes: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- <step>."
+        "\(ApprovedCommand.marker) is dev approved's own, for the step it runs on the developer's yes: ask them, and on their yes run ./Scripts/dev approved --reason \"<their words>\" -- <step>."
     }
     for (index, word) in words.enumerated() {
       switch word.split(separator: "/").last.map(String.init) ?? word {
@@ -624,7 +624,7 @@ public enum PreToolUseCommand {
           })
         {
           return
-            "\(mention) starts a cloud agent on GitHub, and agents only run locally: write it without the mention, as publish.sh's body has none."
+            "\(mention) starts a cloud agent on GitHub, and agents only run locally: write it without the mention, as dev publish's body has none."
         }
         // The repository and its settings are the developer's to decide, as they decided on 2026-11-14: a change of
         // them runs through approved.sh, on their yes, as the API's write of a name or an archiving does
@@ -633,16 +633,16 @@ public enum PreToolUseCommand {
             && action.map({ ["edit", "delete", "archive", "unarchive", "rename"].contains(words[$0]) }) == true
         {
           return
-            "The repository and its settings are the developer's to decide: ask them. On their yes, run a change of its settings, its name or its archiving with ./Scripts/approved.sh --reason \"<their words>\" -- <the command>, gh repo edit or gh api -X PATCH repos/<owner>/<repo>, which records their words; deleting it is theirs, on GitHub. Read the settings with gh api repos/<owner>/<repo> or gh repo view."
+            "The repository and its settings are the developer's to decide: ask them. On their yes, run a change of its settings, its name or its archiving with ./Scripts/dev approved --reason \"<their words>\" -- <the command>, gh repo edit or gh api -X PATCH repos/<owner>/<repo>, which records their words; deleting it is theirs, on GitHub. Read the settings with gh api repos/<owner>/<repo> or gh repo view."
         }
         if words[pr] == "api", Self.movesThroughAPI(Array(words[(pr + 1)...])) {
           return
-            "Through gh api too, only the developer merges, approves or queues a PR, only publish.sh opens one, and no agent writes a branch, main or master included, or a tag, marks a PR ready, updates its branch or requests changes on it: stop at S9 and tell the developer it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>. A comment or a reply passes whatever it names, and so does a review's body= text."
+            "Through gh api too, only the developer merges, approves or queues a PR, only dev publish opens one, and no agent writes a branch, main or master included, or a tag, marks a PR ready, updates its branch or requests changes on it: stop at S9 and tell the developer it's ready for their review. Read a PR's state with gh pr view <number> --json <fields>. A comment or a reply passes whatever it names, and so does a review's body= text."
         }
         // A release creates its tag or removes it, as the developer decided on 2026-11-13
         if words[pr] == "release", let action, ["create", "new", "delete"].contains(words[action]) {
           return
-            "merged.sh tags dev-flow-work's versions, on the merge of a release's PR, and a project's release tag is the developer's: on their yes, ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> v<version> pushes it. A GitHub release of a tag that exists is the developer's to decide too: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- gh release create <tag> --verify-tag …, or gh release delete <tag>. Read a release with gh release view or gh release list."
+            "dev merged tags dev-flow-work's versions, on the merge of a release's PR, and a project's release tag is the developer's: on their yes, ./Scripts/dev approved --reason \"<their words>\" -- git push <remote> v<version> pushes it. A GitHub release of a tag that exists is the developer's to decide too: ask them, and on their yes run ./Scripts/dev approved --reason \"<their words>\" -- gh release create <tag> --verify-tag …, or gh release delete <tag>. Read a release with gh release view or gh release list."
         }
         // A comment, a review, an issue opened, a close's or a reopen's comment, in any spelling of -c, and a gh api
         // write, as every rule reads one
@@ -672,11 +672,11 @@ public enum PreToolUseCommand {
         case "create",
           "new":
           return
-            "A PR opens through ./Scripts/publish.sh once the final local gate (S8) passes: it pushes the candidate and opens the PR with its report."
+            "A PR opens through ./Scripts/dev publish once the final local gate (S8) passes: it pushes the candidate and opens the PR with its report."
 
         case "edit" where options.contains { $0.firstMatch(of: /^(-[tbF]|--(title|body|body-file)(=|$))/) != nil }:
           return
-            "A PR's title and body change through ./Scripts/publish.sh --title <title> --body <file>, which checks them as it checks a new PR's and keeps its report."
+            "A PR's title and body change through ./Scripts/dev publish --title <title> --body <file>, which checks them as it checks a new PR's and keeps its report."
 
         case "review" where set("--approve", "a", in: options, valued: "bFR"):
           return "Only the developer approves a PR. Post findings as review comments instead."
@@ -689,15 +689,15 @@ public enum PreToolUseCommand {
         // candidate the review passed, until publish.sh pushes and marks ready the next, from inside the tool
         case "ready":
           return
-            "Only the flow and the developer mark a PR ready or a draft: a return (task.sh back) makes it a draft, and publish.sh marks it ready with the next candidate the final local gate (S8) passed. Run ./Scripts/flow.sh, which names the next step."
+            "Only the flow and the developer mark a PR ready or a draft: a return (dev task back) makes it a draft, and dev publish marks it ready with the next candidate the final local gate (S8) passed. Run ./Scripts/dev flow, which names the next step."
 
         case "update-branch":
           return
-            "gh pr update-branch moves the PR's branch past the candidate its review passed: merge origin/main into the worktree's branch, take it through S4–S8 (task.sh back S4 --reason <why>), and publish.sh pushes it."
+            "gh pr update-branch moves the PR's branch past the candidate its review passed: merge origin/main into the worktree's branch, take it through S4–S8 (dev task back S4 --reason <why>), and dev publish pushes it."
 
         case "close":
           return
-            "Closing a PR is the developer's, on GitHub, and so is removing its branch: ask them. On their yes to the branch's removal, run ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> --delete <branch>."
+            "Closing a PR is the developer's, on GitHub, and so is removing its branch: ask them. On their yes to the branch's removal, run ./Scripts/dev approved --reason \"<their words>\" -- git push <remote> --delete <branch>."
 
         default:
           continue
@@ -733,7 +733,7 @@ public enum PreToolUseCommand {
         // is its plumbing
         if ["push", "send-pack"].contains(words[action]) {
           return
-            "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh dev-flow-work's version tags. A branch's removal and a project's release tag are the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> --delete <branch>, or git push <remote> v<version>. A scratch repository's own bare origin takes a fetch instead: git --git-dir=<origin> fetch <checkout> <branch>:<branch>."
+            "An agent runs no git push: ./Scripts/dev publish pushes a PR's branch, and dev merged dev-flow-work's version tags. A branch's removal and a project's release tag are the developer's: ask them, and on their yes run ./Scripts/dev approved --reason \"<their words>\" -- git push <remote> --delete <branch>, or git push <remote> v<version>. A scratch repository's own bare origin takes a fetch instead: git --git-dir=<origin> fetch <checkout> <branch>:<branch>."
         }
         let options = Array(words[(action + 1)...].prefix { $0 != "--" })
         // git takes an unambiguous prefix of a long option, so --no-veri is --no-verify
@@ -791,7 +791,7 @@ public enum PreToolUseCommand {
           || words[(index + 1)...].contains("bootstatus")
             && clustered("b", in: Array(words[(index + 1)...]), valued: "")):
         return
-          "A simulator boots through ./Scripts/run.sh, which installs the app, or ./Scripts/simulators.sh boot for a check with no app to run: both boot this checkout's own simulator under its lock and wait until it finished booting, which simctl boot and bootstatus -b go around (validate-ui skill)."
+          "A simulator boots through ./Scripts/dev run, which installs the app, or ./Scripts/dev simulators boot for a check with no app to run: both boot this checkout's own simulator under its lock and wait until it finished booting, which simctl boot and bootstatus -b go around (validate-ui skill)."
 
       case "tee" where reads == false:
         if let reason = recordDenial(records, files(after: index, in: words), folders: folders, home: home) {
@@ -1228,7 +1228,7 @@ public enum PreCommitCommand {
       "ERROR: A commit or merge on '\(branch)' is blocked by the git hooks: \(branch) changes only through a merged PR, which the developer merges on GitHub."
     )
     Log.write(
-      "Make the ticket's worktree with ./Scripts/wt.sh new <type>/<kebab-slug>. --no-verify is the developer's way around this hook, for a commit or merge of their own: an agent stops here and tells them."
+      "Make the ticket's worktree with ./Scripts/dev wt new <type>/<kebab-slug>. --no-verify is the developer's way around this hook, for a commit or merge of their own: an agent stops here and tells them."
     )
     throw Exit(1)
   }

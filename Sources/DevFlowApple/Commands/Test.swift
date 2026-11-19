@@ -90,7 +90,7 @@ public struct TestOptions {
       let source = source(ctx)
       guard ctx.fileExists(source) else {
         throw Failure(
-          "--kit reads the Kits with tests from allTestTargets in a Tuist Project.swift, and there's no \(ctx.relative(source)): run ./Scripts/test.sh for every test"
+          "--kit reads the Kits with tests from allTestTargets in a Tuist Project.swift, and there's no \(ctx.relative(source)): run ./Scripts/dev test for every test"
         )
       }
 
@@ -155,7 +155,7 @@ public enum TestCommand {
 
   public static func run(_ arguments: [String], ctx: Context) throws {
     let options = try TestOptions.parse(arguments, ctx)
-    let target = try Simulators.Target.parse(options.rest, script: "test.sh", usage: usage, ctx)
+    let target = try Simulators.Target.parse(options.rest, script: "dev test", usage: usage, ctx)
     let runs = try runs(options, target, ctx.project)
     try GenerateCommand.run(["--auto"], ctx: ctx)
     try ctx.requireXcodeTool("xcodebuild")
@@ -179,7 +179,7 @@ public enum TestCommand {
   }
 
   static let usage = """
-    Usage: test.sh [OPTIONS]
+    Usage: dev test [OPTIONS]
 
     Run the test scheme, project.testScheme in .dev/config.json (the app's scheme by default), in
     project.configuration, by default on this checkout's test simulator: "<name> Tests" in the main
@@ -190,10 +190,10 @@ public enum TestCommand {
 
     --ui runs the UI tests the same way, of the scheme project.uiTestScheme names, and runs a failed test
     once more: one that passes on its retry passes the run, which names it and notes it on the checkout's
-    task when one is started (task.sh note), for the run's review. A run reads its own result bundle,
+    task when one is started (dev task note), for the run's review. A run reads its own result bundle,
     which it keeps beside the build gate's folder, so Xcode's Reports don't list it, and fails when it
     can't. With project.watchUITestScheme, --ui then runs that scheme on the checkout's test Watch
-    simulator, "<test simulator> Watch", created unpaired on first use as simulators.sh watch picks its
+    simulator, "<test simulator> Watch", created unpaired on first use as dev simulators watch picks its
     type. --only, --simulator, --device and --mac run the first scheme alone, and --watch the Watch's
     alone.
 
@@ -217,14 +217,14 @@ public enum TestCommand {
                                project's script can set a pass's language, appearance or text size
 
     Examples:
-      test.sh                              # every test, on the checkout's test simulator
-      test.sh --kit <Kit>                  # only that Kit's tests
-      test.sh --ui                         # the UI tests, then the Watch's
-      test.sh --ui --skip AppUITests/Sweep # the UI tests but one
-      test.sh --ui --watch                 # only the Watch's UI tests
-      test.sh --device                     # auto-detect connected device
-      test.sh --simulator "<simulator>"    # specific simulator
-      test.sh --mac                        # on the Mac
+      dev test                              # every test, on the checkout's test simulator
+      dev test --kit <Kit>                  # only that Kit's tests
+      dev test --ui                         # the UI tests, then the Watch's
+      dev test --ui --skip AppUITests/Sweep # the UI tests but one
+      dev test --ui --watch                 # only the Watch's UI tests
+      dev test --device                     # auto-detect connected device
+      dev test --simulator "<simulator>"    # specific simulator
+      dev test --mac                        # on the Mac
     """
 
   /// The schemes a run of test.sh tests, in order: the test scheme, or with --ui the UI tests' and then, on a run
@@ -251,7 +251,7 @@ public enum TestCommand {
       }
       guard let watch else {
         throw Failure(
-          "test.sh --ui --watch runs the Watch's UI tests, of the scheme project.watchUITestScheme names in \(Project.configFile), and it names none"
+          "dev test --ui --watch runs the Watch's UI tests, of the scheme project.watchUITestScheme names in \(Project.configFile), and it names none"
         )
       }
 
@@ -259,7 +259,7 @@ public enum TestCommand {
     }
     guard let scheme = project.uiTestScheme else {
       throw Failure(
-        "test.sh --ui runs the UI tests, of the scheme project.uiTestScheme names in \(Project.configFile), and it names none"
+        "dev test --ui runs the UI tests, of the scheme project.uiTestScheme names in \(Project.configFile), and it names none"
       )
     }
 
@@ -351,7 +351,7 @@ public enum TestCommand {
 
     Log.success("\(titled) tests passed")
     if kitList != nil {
-      Log.warning("Only those Kits' tests ran. Run every test with ./Scripts/test.sh before pushing.")
+      Log.warning("Only those Kits' tests ran. Run every test with ./Scripts/dev test before pushing.")
     }
   }
 
@@ -360,7 +360,7 @@ public enum TestCommand {
   static func noteRetried(_ tests: [String], scheme: String, _ ctx: Context) throws {
     for test in tests {
       Log.warning("Passed only on its retry, so it may be flaky: \(test)")
-      try Apple.note("test.sh --ui: \(test), of \(scheme), passed only on its retry", ctx)
+      try Apple.note("dev test --ui: \(test), of \(scheme), passed only on its retry", ctx)
     }
   }
 

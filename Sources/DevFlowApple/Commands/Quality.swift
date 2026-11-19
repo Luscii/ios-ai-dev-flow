@@ -19,7 +19,7 @@ public enum LintCommand {
     // walk would take in hidden folders and Generated/, so its defaults lint the files format.sh formats
     var passes = [["--config", config, "--strict", "--quiet"]]
     if ctx.fileExists("\(ctx.root)/\(config)") == false {
-      Log.warning("No \(config) found, so SwiftLint's defaults lint the files format.sh formats")
+      Log.warning("No \(config) found, so SwiftLint's defaults lint the files dev format formats")
       passes = [["--strict", "--quiet"] + FormatCommand.swiftFiles(ctx)]
     }
     if ctx.fileExists("\(ctx.root)/\(testsConfig)") {
@@ -30,7 +30,7 @@ public enum LintCommand {
     guard passes.allSatisfy({ ctx.runTool("swiftlint", $0) == 0 }) else {
       Log.duration("Linting", since: start)
       Log.warning("SwiftLint found violations")
-      Log.info("Run './Scripts/format.sh' to automatically fix some issues")
+      Log.info("Run './Scripts/dev format' to automatically fix some issues")
       throw Exit(1)
     }
 
@@ -41,7 +41,7 @@ public enum LintCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: lint.sh [OPTIONS]
+    Usage: dev lint [OPTIONS]
 
     Lint Swift code using SwiftLint in strict mode
 
@@ -169,7 +169,7 @@ public enum FormatCommand {
       if pass < 3 {
         Log.info("The formatters changed \(changed) file(s). Formatting again, until a pass changes none")
       } else {
-        Log.warning("The formatters still changed \(changed) file(s) on pass \(pass). Run format.sh again")
+        Log.warning("The formatters still changed \(changed) file(s) on pass \(pass). Run dev format again")
       }
     }
     // The formatters rewrite a file even when its content ends as it started, so it keeps its date, or Xcode
@@ -186,10 +186,10 @@ public enum FormatCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: format.sh [OPTIONS] [FILE...]
+    Usage: dev format [OPTIONS] [FILE...]
 
     Format Swift code using SwiftFormat and Apple swift-format. With files, formats
-    only those, skipping any that format.sh never formats, such as generated code.
+    only those, skipping any that dev format never formats, such as generated code.
     Runs the pair until a pass changes no file, three passes at most, since each
     rewraps what the other wrapped. When Apple swift-format fails, every file is
     put back as the run found it.
@@ -276,7 +276,7 @@ public enum SourceryCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: sourcery.sh [OPTIONS] [KIT...]
+    Usage: dev sourcery [OPTIONS] [KIT...]
 
     Run Sourcery code generation for all packages, or only the Kits given
 
@@ -344,7 +344,7 @@ public enum SwiftGenCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: swiftgen.sh
+    Usage: dev swiftgen
 
     Run SwiftGen for each swiftgen.yml, at the root or in a top-level folder, in its folder
 
@@ -368,7 +368,7 @@ public enum AnalyzeCommand {
   public static func run(_ arguments: [String], ctx: Context) throws {
     let changedOnly = arguments.contains("--changed")
     let target = try Simulators.Target.parse(
-      arguments.filter { $0 != "--changed" }, script: "analyze.sh", usage: usage, ctx,
+      arguments.filter { $0 != "--changed" }, script: "dev analyze", usage: usage, ctx,
     )
     // Without its config SwiftLint turns on no analyzer rule, so a clean build would check nothing
     guard ctx.fileExists("\(ctx.root)/.swiftlint.yml") else {
@@ -472,7 +472,7 @@ public enum AnalyzeCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: analyze.sh [OPTIONS]
+    Usage: dev analyze [OPTIONS]
 
     Clean-build the app and run SwiftLint's analyzer rules on it (strict: any finding fails)
 

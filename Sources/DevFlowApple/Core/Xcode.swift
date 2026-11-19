@@ -122,7 +122,7 @@ public enum Xcode {
     }
     if quiet == false {
       Log.error("No DerivedData folder for \(workspacePath) in \(derivedDataLocation(ctx))")
-      Log.info("Build this checkout first: ./Scripts/build.sh", to: .stderr)
+      Log.info("Build this checkout first: ./Scripts/dev build", to: .stderr)
     }
     return nil
   }
@@ -145,7 +145,7 @@ public enum Xcode {
         "App '\(name).app' not found in this checkout's DerivedData or its build gate's (config=\(configuration), sdk=\(sdk))"
       )
       let option = ["macosx": " --mac", "iphoneos": " --device"][sdk] ?? ""
-      Log.info("Build it first: ./Scripts/build.sh\(option)", to: .stderr)
+      Log.info("Build it first: ./Scripts/dev build\(option)", to: .stderr)
       return nil
     }
 
@@ -176,10 +176,9 @@ public enum Xcode {
   /// The marker a gate build leaves in its folder until it's verified clean: a folder with it is deleted first
   static let gateMarker = ".dev-flow-gate-unverified"
 
-  /// The script this process runs, with its arguments, as "test.sh --ui"
+  /// The command this process runs, with its arguments, as "dev test --ui"
   static var caller: String {
-    let script = CommandLine.arguments.dropFirst().first.map { "\($0).sh" } ?? "dev"
-    return ([script] + CommandLine.arguments.dropFirst(2)).joined(separator: " ")
+    (["dev"] + CommandLine.arguments.dropFirst()).joined(separator: " ")
   }
 
   /// Every DerivedData folder of a workspace or an Xcode project under the checkout: its container's, and those Xcode

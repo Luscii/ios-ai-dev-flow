@@ -82,7 +82,7 @@ public enum RunCommand {
     let bundleID = ctx.project.devBundleID
     let configuration = ctx.project.configuration
     let prefix = ctx.project.environmentPrefix
-    let target = try Simulators.Target.parse(launch.rest, script: "run.sh", usage: usage, ctx)
+    let target = try Simulators.Target.parse(launch.rest, script: "dev run", usage: usage, ctx)
     let flags = launch.flags.joined(separator: ",")
     let start = Date()
 
@@ -199,19 +199,19 @@ public enum RunCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: run.sh [OPTIONS]
+    Usage: dev run [OPTIONS]
 
     Run the app on the iOS Simulator, a real device, or the Mac. A simulator that isn't booted is booted.
     The app installs only once simctl bootstatus says the simulator finished booting, up to 3 minutes, and
-    5 s more after a boot run.sh made, which another script on that simulator waits for too.
+    5 s more after a boot dev run made, which another script on that simulator waits for too.
 
     Options:
       -h, --help               Show this help message
       -d, --device [UUID]      Run on a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Run on a specific simulator
-      -m, --mac                Run the Mac build (build.sh --mac first), the default for a Mac-only app
+      -m, --mac                Run the Mac build (dev build --mac first), the default for a Mac-only app
           --keep-data          On a simulator, install over the app it has, keeping the app's data, where
-                               run.sh uninstalls it first otherwise. A device's and the Mac's runs keep it anyway
+                               dev run uninstalls it first otherwise. A device's and the Mac's runs keep it anyway
           --flag <name>        Turn on a development flag, a case of the config's flags.type (repeatable),
                                passed to the app in <prefix>_DEVELOPMENT_FLAGS
 
@@ -219,11 +219,11 @@ public enum RunCommand {
       DEBUG=1                  Enable verbose output
 
     Examples:
-      run.sh                              # auto-detect simulator
-      run.sh --device                     # auto-detect connected device
-      run.sh --device 00001234-ABCDEF     # specific device
-      run.sh --simulator "<simulator>"    # specific simulator
-      run.sh --mac                        # the Mac build
+      dev run                              # auto-detect simulator
+      dev run --device                     # auto-detect connected device
+      dev run --device 00001234-ABCDEF     # specific device
+      dev run --simulator "<simulator>"    # specific simulator
+      dev run --mac                        # the Mac build
     """
 
   /// Finds the app and installs it on the booted simulator with that UDID, giving its bundle identifier: over the app
@@ -279,6 +279,6 @@ public enum RunCommand {
     Log.duration("App deployment", since: start)
     Log.success("App launched successfully")
     Log.write("")
-    Log.info("Use './Scripts/logs.sh' to stream logs")
+    Log.info("Use './Scripts/dev logs' to stream logs")
   }
 }

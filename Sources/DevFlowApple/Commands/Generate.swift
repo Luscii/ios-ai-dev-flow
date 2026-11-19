@@ -57,7 +57,7 @@ public enum GenerateCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: generate.sh [OPTIONS]
+    Usage: dev generate [OPTIONS]
 
     Generate Xcode workspace using Tuist
 

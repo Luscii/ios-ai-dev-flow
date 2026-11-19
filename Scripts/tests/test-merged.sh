@@ -97,6 +97,15 @@ cat > "$MAIN/Scripts/install.sh" <<STUB
 echo "install in \$(pwd -P) at \$(git rev-parse HEAD)" >> "$TMP/installs.log"
 STUB
 chmod +x "$MAIN/Scripts/install.sh"
+# Its bootstrap runs that install.sh for dev install, as the set-up after a pin bump calls it, and the real bootstrap,
+# as dev-real, for every other command
+mv "$MAIN/Scripts/dev" "$MAIN/Scripts/dev-real"
+cat > "$MAIN/Scripts/dev" <<'STUB'
+#!/bin/bash
+[ "$1" != install ] || { shift && exec "$(dirname "$0")/install.sh" "$@"; }
+exec "$(dirname "$0")/dev-real" "$@"
+STUB
+chmod +x "$MAIN/Scripts/dev"
 mkdir -p "$MAIN/.github" && cp "$SCRIPTS/../Templates/pull_request_template.md" "$MAIN/.github/"
 printf '.dev/\n.mcp.json\n' > "$MAIN/.gitignore"
 git -C "$MAIN" add -A
@@ -387,7 +396,7 @@ answer OPEN
 output="$(merged)"
 status=$?
 expect "A PR GitHub shows open waits on the developer, exit 2, with nothing changed" \
-  '[ "$status" -eq 2 ] && says "merged on GitHub (OPEN): run merged.sh once the developer merges it" && unchanged'
+  '[ "$status" -eq 2 ] && says "merged on GitHub (OPEN): run dev merged once the developer merges it" && unchanged'
 rm "$TMP/fake/pr-151.json"
 output="$(merged)"
 status=$?
@@ -401,7 +410,7 @@ answer MERGED "$(git -C "$MAIN" rev-parse HEAD)" "$(git -C "$WT" rev-parse HEAD)
 output="$(merged)"
 status=$?
 expect "A merge commit missing from origin/main is refused" \
-  '[ "$status" -eq 1 ] && says "on origin/main as fetched now: run merged.sh again once it fetches" && unchanged'
+  '[ "$status" -eq 1 ] && says "on origin/main as fetched now: run dev merged again once it fetches" && unchanged'
 git -C "$MAIN" checkout --quiet -B main origin/main
 
 # From here on the PR is merged on origin's main, as GitHub merges it
@@ -418,9 +427,9 @@ output="$(merged)"
 status=$?
 expect "A commit after the PR's head is in no PR, so the branch is kept, naming the commands that keep it and drop it" \
   '[ "$status" -eq 1 ] && says "doesn'"'"'t hold: they'"'"'re in no PR" \
-    && says "Ask the developer whether to keep them on a branch of their own, git -C $WT branch <type>/<kebab-slug> && git -C $WT reset --keep $pr_head, or to drop them, git -C $WT reset --keep $pr_head, and run merged.sh again. Either keeps the changes no commit holds" \
+    && says "Ask the developer whether to keep them on a branch of their own, git -C $WT branch <type>/<kebab-slug> && git -C $WT reset --keep $pr_head, or to drop them, git -C $WT reset --keep $pr_head, and run dev merged again. Either keeps the changes no commit holds" \
     && unchanged'
-drop="$(sed -n 's/.*or to drop them, \(.*\), and run merged.sh again.*/\1/p' <<< "$output")"
+drop="$(sed -n 's/.*or to drop them, \(.*\), and run dev merged again.*/\1/p' <<< "$output")"
 git -C "$TMP/origin.git" update-ref -d refs/pull/151/head
 output="$(merged)"
 status=$?
@@ -475,7 +484,7 @@ output="$(merged)"
 status=$?
 expect "Xcode with the worktree's workspace open is refused, naming XcodeCloseWorkspace" \
   '[ "$status" -eq 1 ] && says "Xcode has $WT/Summit.xcworkspace open, the worktree" \
-    && says "close it with XcodeCloseWorkspace, then run merged.sh again" && unchanged'
+    && says "close it with XcodeCloseWorkspace, then run dev merged again" && unchanged'
 
 answer OPEN
 echo "// A draft" > "$WT/Summit/Draft.swift"
@@ -493,7 +502,7 @@ run task.sh note "The splits suite needed a second run"
 output="$(merged)"
 status=$?
 expect "The merge is recorded, completing the developer's review, and after-merge runs in the worktree" \
-  '[ "$status" -eq 0 ] && says "PR #151 was merged with a merge commit, not squashed as the flow merges: its merge is recorded all the same. The repository'"'"'s GitHub settings allow it: ./Scripts/doctor.sh names the ones to change, with the command that changes them" \
+  '[ "$status" -eq 0 ] && says "PR #151 was merged with a merge commit, not squashed as the flow merges: its merge is recorded all the same. The repository'"'"'s GitHub settings allow it: ./Scripts/dev doctor names the ones to change, with the command that changes them" \
     && [ "$(jq -r "[.stages[] | select(.id == \"S9\" or .id == \"S10\") | .status] | join(\" \")" \
     "$TMP/after/feat-race-splits.json")" = "completed completed" ] && grep -qxF "after-merge in $WT" "$TMP/after/calls.log"'
 expect "The ticket's task line is ticked with the merge's date, no release in a project, and no other line changes" \
@@ -629,7 +638,7 @@ git -C "$MAIN" worktree lock "$WT"
 output="$(merged)"
 status=$?
 expect "A worktree git won't remove stops the run, with the ticket done and the worktree kept" \
-  '[ "$status" -eq 1 ] && says "once fixed, run merged.sh again" && ticked race-splits-01-screen && [ -d "$WT" ]'
+  '[ "$status" -eq 1 ] && says "once fixed, run dev merged again" && ticked race-splits-01-screen && [ -d "$WT" ]'
 git -C "$MAIN" worktree unlock "$WT"
 stopped="$(grep -F "The run's review:" "$NOTE")"
 run task.sh note "The worktree was locked"
@@ -694,7 +703,7 @@ expect "Once it's released, each runs in turn, and both tickets end ticked once 
     && [ ! -e "$FIRST_WT" ] && [ ! -e "$SECOND_WT" ]'
 
 # In a project too, the main checkout's main is pulled from origin/main, which the next worktree starts from, and a
-# merge that changed the thin package's pin runs the main checkout's install.sh after the pull, saying so, or the
+# merge that changed the thin package's pin runs the main checkout's dev install after the pull, saying so, or the
 # pull would run the bump's tool on the version before's skills and doc. The main checkout is behind origin's main,
 # as the developer's merge on GitHub leaves it
 clean
@@ -712,9 +721,9 @@ merge
 git -C "$MAIN" checkout --quiet -B main HEAD~1
 output="$(merged)"
 status=$?
-expect "A merge that changed the pin runs the main checkout's install.sh once it's pulled, saying so" '[ "$status" -eq 0 ] \
+expect "A merge that changed the pin runs the main checkout's install by its bootstrap once it's pulled, saying so" '[ "$status" -eq 0 ] \
   && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ "$(cat "$TMP/installs.log")" = "install in $MAIN at $MERGE" ] \
-  && says "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: $MAIN/Scripts/install.sh" \
+  && says "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: $MAIN/Scripts/dev install" \
   && gone'
 unbump
 # A branch git doesn't delete, once the worktree is removed, is left and named, and the main checkout is pulled and set
@@ -746,7 +755,7 @@ merge rebase
 git -C "$MAIN" checkout --quiet -B main "$BEFORE"
 output="$(merged)"
 status=$?
-expect "A rebase merge whose pin bump is in an earlier copy runs the main checkout's install.sh" '[ "$status" -eq 0 ] \
+expect "A rebase merge whose pin bump is in an earlier copy runs the main checkout's install" '[ "$status" -eq 0 ] \
   && [ "$(git -C "$MAIN" rev-parse main)" = "$MERGE" ] && [ "$(cat "$TMP/installs.log")" = "install in $MAIN at $MERGE" ] \
   && gone'
 unbump
@@ -761,7 +770,7 @@ output="$(merged)"
 status=$?
 expect "A main checkout on another branch is named with the pull and the install to run, and nothing runs" \
   '[ "$status" -eq 0 ] && [ ! -e "$TMP/installs.log" ] && [ "$(git -C "$MAIN" branch --show-current)" = "elsewhere" ] \
-    && says "not main, so it wasn'"'"'t pulled: ask the developer whether to switch it to main, and on their yes run git -C $MAIN switch main && git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" \
+    && says "not main, so it wasn'"'"'t pulled: ask the developer whether to switch it to main, and on their yes run git -C $MAIN switch main && git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/dev install" \
     && gone'
 git -C "$MAIN" checkout --quiet main
 git -C "$MAIN" branch --quiet -D elsewhere
@@ -777,7 +786,7 @@ status=$?
 expect "A main checkout that can't fast-forward is named with the pull and the install to run, and nothing runs" \
   '[ "$status" -eq 0 ] && [ ! -e "$TMP/installs.log" ] \
     && says "t fast-forward to origin/main, which commits or changes of its own stop: ask the developer how to bring it there" \
-    && says "then run git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/install.sh" && gone'
+    && says "then run git -C $MAIN pull --ff-only origin main && $MAIN/Scripts/dev install" && gone'
 unbump
 
 # A private layer's merges are its team's, whatever their method (Docs/options.md): a merge commit there is
@@ -986,7 +995,7 @@ output="$(merged)"
 status=$?
 under="$(grep -A1 -F -- "- [x] Release: 1.10.1" "$BACKLOG" | tail -n 1)"
 expect "A release's merge whose worktree git won't remove stops, its line ticked with its run's review under it" \
-  '[ "$status" -eq 1 ] && says "once fixed, run merged.sh again" && [ -d "$WT" ] \
+  '[ "$status" -eq 1 ] && says "once fixed, run dev merged again" && [ -d "$WT" ] \
     && [ "$under" = "    - The run'"'"'s review: not reviewed. Its notes and anomalies:" ]'
 git -C "$MAIN" worktree unlock "$WT"
 run task.sh run-review --nothing-to-log --reason "the release's record"
@@ -1299,7 +1308,7 @@ merge squash
 output="$(merged)"
 status=$?
 expect "A merge that holds a changelog file isn't tagged, naming it, and its record finishes" '[ "$status" -eq 0 ] \
-  && says "PR #173'"'"'s merge names 1.14.0, but holds Changes/fix-later.md, which it didn'"'"'t gather, so 1.14.0 isn'"'"'t tagged. CHANGELOG.md keeps 1.14.0 with no tag, and Templates/Tool/Package.swift pins it, which no project can fetch, and the next changes.sh release gathers them as the version after it. Ask the developer whether to release that version now, or to leave 1.14.0 untagged until the next release" \
+  && says "PR #173'"'"'s merge names 1.14.0, but holds Changes/fix-later.md, which it didn'"'"'t gather, so 1.14.0 isn'"'"'t tagged. CHANGELOG.md keeps 1.14.0 with no tag, and Templates/Tool/Package.swift pins it, which no project can fetch, and the next dev changes release gathers them as the version after it. Ask the developer whether to release that version now, or to leave 1.14.0 untagged until the next release" \
   && [ -z "$(git -C "$TMP/origin.git" tag -l 1.14.0)" ] && [ -z "$(git -C "$MAIN" tag -l 1.14.0)" ] \
   && ticked race-splits-01-screen && gone'
 
@@ -1344,8 +1353,8 @@ rm "$WT/.mcp.json" "$TMP/fake/status.json"
 expect "An abandon is refused while the PR is open, the branch is on origin and Xcode has the workspace open, naming each" \
   '[ "$status" -eq 1 ] && says "Nothing was removed:" && says "PR #181 is open: closing it is the developer'"'"'s" \
     && says "The branch feat/race-dropped is on origin: its removal is the developer'"'"'s" \
-    && says "./Scripts/approved.sh --reason \"<their words>\" -- git push origin --delete feat/race-dropped" \
-    && says "Xcode has $WT/Summit.xcworkspace open, the worktree'"'"'s workspace, and keeps its DerivedData in use: close it with XcodeCloseWorkspace, then run task.sh abandon again" \
+    && says "./Scripts/dev approved --reason \"<their words>\" -- git push origin --delete feat/race-dropped" \
+    && says "Xcode has $WT/Summit.xcworkspace open, the worktree'"'"'s workspace, and keeps its DerivedData in use: close it with XcodeCloseWorkspace, then run dev task abandon again" \
     && [ -d "$WT" ] && ! grep -q "Task abandoned" "$NOTE" && [ ! -e "$TMP/after/calls.log" ]'
 answer CLOSED "" "$(git -C "$WT" rev-parse HEAD)"
 output="$(abandon "Drop it")"
@@ -1402,7 +1411,7 @@ merge squash
 output="$(abandon "Drop it")"
 status=$?
 expect "A merged PR's task isn't abandoned, naming merged.sh" '[ "$status" -eq 1 ] && [ -d "$WT" ] \
-  && says "PR #182 is merged, so its task isn'"'"'t abandoned: ./Scripts/merged.sh records it"'
+  && says "PR #182 is merged, so its task isn'"'"'t abandoned: ./Scripts/dev merged records it"'
 
 # A ticket's note that can't be written, as one moved in the vault, refuses the abandon before its step runs, naming
 # task.sh ticket --path, and so does another runner holding the worktree's lock, as a background flow.sh does
@@ -1417,7 +1426,7 @@ status=$?
 mv "$TMP/moved.md" "$NOTE"
 expect "An abandon whose ticket's note can't be written is refused before its step runs, naming task.sh ticket --path" \
   '[ "$status" -eq 1 ] && says "Nothing was removed:" \
-    && says "The ticket'"'"'s note can'"'"'t be written: $NOTE. A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note> --reason <why>" \
+    && says "The ticket'"'"'s note can'"'"'t be written: $NOTE. A note moved or renamed in the vault is pointed at with ./Scripts/dev task ticket --path <note> --reason <why>" \
     && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ]'
 # The note is replaced whole in its folder, so a folder that can't be written refuses it too
 chmod a-w "$(dirname "$NOTE")"
@@ -1427,7 +1436,7 @@ chmod u+w "$(dirname "$NOTE")"
 expect "and so is one whose note's folder can't be written, though the note can" \
   '[ "$status" -eq 1 ] && says "The ticket'"'"'s note can'"'"'t be written: $NOTE" && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ]'
 python3 -I -c 'import fcntl, sys, time
-f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); f.truncate(0); f.write("flow.sh (process 4242)\n")
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); f.truncate(0); f.write("dev flow (process 4242)\n")
 f.flush(); print("held", flush=True); time.sleep(20)' "$WT/.dev/tasks/flow.lock" > "$TMP/held" &
 holder=$!
 until grep -q held "$TMP/held" 2> /dev/null; do sleep 0.1; done
@@ -1436,7 +1445,7 @@ status=$?
 kill "$holder" 2> /dev/null
 wait "$holder" 2> /dev/null
 expect "and so is one while another runner holds the worktree's lock, naming it" \
-  '[ "$status" -eq 1 ] && says "flow.sh (process 4242) is already advancing this worktree'"'"'s task. One runs at a time." \
+  '[ "$status" -eq 1 ] && says "dev flow (process 4242) is already advancing this worktree'"'"'s task. One runs at a time." \
     && [ -d "$WT" ] && [ ! -e "$TMP/after/calls.log" ]'
 
 # A task with no ticket leaves the words in the main checkout's log of approved steps. A removal git refuses, as of a
@@ -1472,7 +1481,7 @@ ready race-kept race-splits-01-screen 184
 output="$(cd "$WT" && ./Scripts/task.sh abandon 2>&1)"
 status=$?
 expect "An abandon with no reason is refused, asking for the developer's words" '[ "$status" -eq 1 ] && [ -d "$WT" ] \
-  && says "Record what the developer said: task.sh abandon --reason <the developer'"'"'s words>"'
+  && says "Record what the developer said: dev task abandon --reason <the developer'"'"'s words>"'
 output="$(cd "$MAIN" && ./Scripts/task.sh abandon --reason "Drop it" 2>&1)"
 status=$?
 expect "The main checkout has no worktree to abandon" '[ "$status" -eq 1 ] && says "This is the main checkout, so there'"'"'s no worktree to remove"'
@@ -1512,7 +1521,7 @@ status=$?
 rm "$TMP/fake/fail-after-merge"
 expect "Its after-merge step runs, and one that fails keeps the worktree, its branch and the step's log, recording nothing" \
   '[ "$status" -eq 1 ] && says "after-merge at the abandon exited with 1" \
-    && says "Nothing was removed, and what the step did stays: task.sh abandon runs it again" \
+    && says "Nothing was removed, and what the step did stays: dev task abandon runs it again" \
     && [ -d "$WT" ] && git -C "$MAIN" rev-parse --verify --quiet "feat/$SLUG" > /dev/null \
     && [ "$(wc -l < "$TMP/after/calls.log")" -eq 1 ] && ls "$WT"/.dev/tasks/*/steps/*-after-merge.log > /dev/null 2>&1 \
     && ! grep -qs "feat/race-unstarted" "$MAIN/.dev/approved.log"'

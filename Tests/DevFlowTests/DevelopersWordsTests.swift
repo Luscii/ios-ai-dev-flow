@@ -262,54 +262,54 @@ struct DevelopersWordsTests {
   // MARK: The checked calls
 
   @Test(arguments: [
-    ("./Scripts/approved.sh --reason \"Yes\" -- git push origin --delete feat/old", "approved.sh", ["Yes"]),
+    ("./Scripts/approved.sh --reason \"Yes\" -- git push origin --delete feat/old", "dev approved", ["Yes"]),
     (
       "/work/app/Scripts/approved.sh --reason \"Yes, 600\" -- PR_SIZE_OVERRIDE=\"Go up to 600\" ./Scripts/pr-size.sh --up-to 600",
-      "approved.sh", ["Yes, 600", "Go up to 600"],
+      "dev approved", ["Yes, 600", "Go up to 600"],
     ),
-    ("./Scripts/dev approved --reason Yes -- gh release delete v1", "approved.sh", ["Yes"]),
-    ("timeout 600 ./Scripts/approved.sh --reason Yes -- gh repo edit --enable-wiki", "approved.sh", ["Yes"]),
+    ("./Scripts/dev approved --reason Yes -- gh release delete v1", "dev approved", ["Yes"]),
+    ("timeout 600 ./Scripts/approved.sh --reason Yes -- gh repo edit --enable-wiki", "dev approved", ["Yes"]),
     // The step's later words are approved.sh's own to read, a variable among them
-    ("./Scripts/approved.sh --reason Yes -- git push origin --delete \"$BRANCH\"", "approved.sh", ["Yes"]),
-    ("./Scripts/task.sh abandon --reason \"Drop it\"", "task.sh abandon", ["Drop it"]),
-    ("./Scripts/task.sh decide F1 accept --reason \"Accept the risk\"", "task.sh decide", ["Accept the risk"]),
-    ("./Scripts/task.sh decide round --reason \"One more\"", "task.sh decide", ["One more"]),
-    ("./Scripts/task.sh decide extend --reason \"Go beyond\"", "task.sh decide", ["Go beyond"]),
-    ("./Scripts/task.sh --release 5.0.0 answer 2 --reason \"Use B\"", "task.sh answer", ["Use B"]),
+    ("./Scripts/approved.sh --reason Yes -- git push origin --delete \"$BRANCH\"", "dev approved", ["Yes"]),
+    ("./Scripts/task.sh abandon --reason \"Drop it\"", "dev task abandon", ["Drop it"]),
+    ("./Scripts/task.sh decide F1 accept --reason \"Accept the risk\"", "dev task decide", ["Accept the risk"]),
+    ("./Scripts/task.sh decide round --reason \"One more\"", "dev task decide", ["One more"]),
+    ("./Scripts/task.sh decide extend --reason \"Go beyond\"", "dev task decide", ["Go beyond"]),
+    ("./Scripts/task.sh --release 5.0.0 answer 2 --reason \"Use B\"", "dev task answer", ["Use B"]),
     // Each leading --release goes after the command, as task.sh moves it
     (
-      "./Scripts/task.sh --release 5.0.0 --release 5.0.0 decide round --reason invented", "task.sh decide",
+      "./Scripts/task.sh --release 5.0.0 --release 5.0.0 decide round --reason invented", "dev task decide",
       ["invented"],
     ),
-    ("./Scripts/dev task --release 1 --release 2 --release 3 stage S7 skipped --reason x", "task.sh stage", ["x"]),
-    ("./Scripts/task.sh stage S7 skipped --reason \"Skip it\"", "task.sh stage", ["Skip it"]),
-    ("./Scripts/task.sh stage --reason \"Skip it\" S7 skipped", "task.sh stage", ["Skip it"]),
+    ("./Scripts/dev task --release 1 --release 2 --release 3 stage S7 skipped --reason x", "dev task stage", ["x"]),
+    ("./Scripts/task.sh stage S7 skipped --reason \"Skip it\"", "dev task stage", ["Skip it"]),
+    ("./Scripts/task.sh stage --reason \"Skip it\" S7 skipped", "dev task stage", ["Skip it"]),
     // The developer's approval of a risk, and a release's S12 completed, which is the developer's stage
     (
-      "./Scripts/task.sh approve schema --reason \"Yes, the model's right\"", "task.sh approve",
+      "./Scripts/task.sh approve schema --reason \"Yes, the model's right\"", "dev task approve",
       ["Yes, the model's right"],
     ),
-    ("./Scripts/task.sh stage S12 completed --release 2.4.0 --reason \"It's out\"", "task.sh stage", ["It's out"]),
-    ("env DEBUG=1 bash ./Scripts/task.sh answer 1 --reason \"Use B\"", "task.sh answer", ["Use B"]),
+    ("./Scripts/task.sh stage S12 completed --release 2.4.0 --reason \"It's out\"", "dev task stage", ["It's out"]),
+    ("env DEBUG=1 bash ./Scripts/task.sh answer 1 --reason \"Use B\"", "dev task answer", ["Use B"]),
     // A wrapper the hook doesn't read past hides none: the call is its first word that names one
     (
-      "arch -arm64 ./Scripts/task.sh decide F1 accept --reason \"Accept the risk\"", "task.sh decide",
+      "arch -arm64 ./Scripts/task.sh decide F1 accept --reason \"Accept the risk\"", "dev task decide",
       ["Accept the risk"],
     ),
-    ("stdbuf -oL ./Scripts/approved.sh --reason Yes -- gh release delete v1", "approved.sh", ["Yes"]),
-    ("/usr/bin/time ./Scripts/dev task abandon --reason \"Drop it\"", "task.sh abandon", ["Drop it"]),
-    ("script -q /dev/null ./Scripts/task.sh answer 1 --reason \"Use B\"", "task.sh answer", ["Use B"]),
+    ("stdbuf -oL ./Scripts/approved.sh --reason Yes -- gh release delete v1", "dev approved", ["Yes"]),
+    ("/usr/bin/time ./Scripts/dev task abandon --reason \"Drop it\"", "dev task abandon", ["Drop it"]),
+    ("script -q /dev/null ./Scripts/task.sh answer 1 --reason \"Use B\"", "dev task answer", ["Use B"]),
     // Each --reason is checked, and a call without one is the command's to refuse
-    ("./Scripts/task.sh decide F1 accept --reason A --reason B", "task.sh decide", ["A", "B"]),
-    ("./Scripts/task.sh decide F1 accept", "task.sh decide", []),
-    ("./Scripts/task.sh decide F1 accept --reason", "task.sh decide", []),
+    ("./Scripts/task.sh decide F1 accept --reason A --reason B", "dev task decide", ["A", "B"]),
+    ("./Scripts/task.sh decide F1 accept", "dev task decide", []),
+    ("./Scripts/task.sh decide F1 accept --reason", "dev task decide", []),
     // After --, a word is text, as task.sh reads it: --help asks for no usage there, and skipped is a stage's status
-    ("./Scripts/task.sh decide F1 accept --reason \"Use B\" -- --help", "task.sh decide", ["Use B"]),
-    ("./Scripts/task.sh --release 5.0.0 decide round --reason \"One more\" -- -h", "task.sh decide", ["One more"]),
-    ("./Scripts/task.sh stage S7 --reason \"Skip it\" -- skipped", "task.sh stage", ["Skip it"]),
-    ("./Scripts/task.sh stage --reason \"Skip it\" -- S7 skipped --reason text", "task.sh stage", ["Skip it"]),
+    ("./Scripts/task.sh decide F1 accept --reason \"Use B\" -- --help", "dev task decide", ["Use B"]),
+    ("./Scripts/task.sh --release 5.0.0 decide round --reason \"One more\" -- -h", "dev task decide", ["One more"]),
+    ("./Scripts/task.sh stage S7 --reason \"Skip it\" -- skipped", "dev task stage", ["Skip it"]),
+    ("./Scripts/task.sh stage --reason \"Skip it\" -- S7 skipped --reason text", "dev task stage", ["Skip it"]),
     // A -- that is an option's value ends nothing
-    ("./Scripts/task.sh decide F1 accept --reason -- --by developer", "task.sh decide", ["--"]),
+    ("./Scripts/task.sh decide F1 accept --reason -- --by developer", "dev task decide", ["--"]),
   ])
   func `a checked call is found by any path, as dev's command, after --release and behind a wrapper`(
     command: String, name: String, words: [String],
@@ -319,7 +319,7 @@ struct DevelopersWordsTests {
 
   @Test func `a stage a variable holds, completed, may be S12, so its words are left unread`() {
     let commands = ShellCommands("./Scripts/task.sh --release 2.4.0 stage \"$STAGE\" completed --reason x").commands
-    #expect(DevelopersWords.call(commands[0]) == DevelopersWords.Call(name: "task.sh stage", words: nil))
+    #expect(DevelopersWords.call(commands[0]) == DevelopersWords.Call(name: "dev task stage", words: nil))
   }
 
   @Test func `task.sh and the hook read a call's leading --release options alike`() {
@@ -360,7 +360,7 @@ struct DevelopersWordsTests {
     #expect(ShellCommands("git ls-files | xargs ./Scripts/format.sh").commands.compactMap(DevelopersWords.call).isEmpty)
     let named = ShellCommands("./Scripts/task.sh decide F1 accept --reason \"Use xargs\"").commands
     #expect(
-      named.compactMap(DevelopersWords.call) == [DevelopersWords.Call(name: "task.sh decide", words: ["Use xargs"])]
+      named.compactMap(DevelopersWords.call) == [DevelopersWords.Call(name: "dev task decide", words: ["Use xargs"])]
     )
   }
 
@@ -369,7 +369,7 @@ struct DevelopersWordsTests {
       .commands
     #expect(
       commands.compactMap(DevelopersWords.call) == [
-        DevelopersWords.Call(name: "task.sh decide", words: ["It's wrong"])
+        DevelopersWords.Call(name: "dev task decide", words: ["It's wrong"])
       ]
     )
   }
@@ -482,7 +482,7 @@ struct DevelopersWordsTests {
     )
     #expect(
       paraphrase.hasPrefix(
-        "task.sh decide records the developer's words, and \"The developer accepts the risk\" is in none"
+        "dev task decide records the developer's words, and \"The developer accepts the risk\" is in none"
       )
     )
     #expect(paraphrase.contains("Ask the developer, or quote their words exactly"))
@@ -491,13 +491,13 @@ struct DevelopersWordsTests {
       "./Scripts/approved.sh --reason \"Yes, go up to 600\" -- PR_SIZE_OVERRIDE=\"Approved by the developer\" ./Scripts/pr-size.sh"
     #expect(
       DevelopersWords.denial(of: ShellCommands(size).commands, transcript: claude, turn: nil)?
-        .contains("approved.sh records the developer's words, and \"Approved by the developer\" is in none") == true
+        .contains("dev approved records the developer's words, and \"Approved by the developer\" is in none") == true
     )
     let second =
       "./Scripts/task.sh decide F1 accept --reason \"Accept the risk\"; ./Scripts/task.sh answer 1 --reason \"Use B\""
     #expect(
       DevelopersWords.denial(of: ShellCommands(second).commands, transcript: claude, turn: nil)?
-        .contains("task.sh answer records the developer's words, and \"Use B\"") == true
+        .contains("dev task answer records the developer's words, and \"Use B\"") == true
     )
   }
 
@@ -520,7 +520,7 @@ struct DevelopersWordsTests {
       DevelopersWords.denial(of: command, transcript: transcript, turn: turn) ?? ""
     }
     let lead =
-      "task.sh decide records the developer's words, and the hook can't check them against the session's transcript: "
+      "dev task decide records the developer's words, and the hook can't check them against the session's transcript: "
     #expect(denial(nil, nil).hasPrefix("\(lead)the hook's input names none"))
     #expect(denial("", "turn-1").hasPrefix("\(lead)the hook's input names none"))
     #expect(

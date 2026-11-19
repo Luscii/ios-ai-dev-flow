@@ -20,7 +20,7 @@ public enum ChangesCommand {
       throw Failure("Only dev-flow-work's own checkout keeps changelog files, since a project keeps no changelog")
     }
     guard arguments == ["release"] else {
-      throw Failure("Gather the files waiting for a release: changes.sh release")
+      throw Failure("Gather the files waiting for a release: dev changes release")
     }
 
     // A run that stopped partway leaves its writes behind, and a release on top of them would release twice
@@ -216,7 +216,7 @@ public enum ChangesCommand {
   static let pages = ["README.md", "Docs/development-flow.html"]
 
   static let usage = """
-    Usage: changes.sh release
+    Usage: dev changes release
 
     The changelog's entries waiting for a release, one file per PR in Changes/<branch, with - for />.md, in dev-flow-work's own checkout.
     Their rules are in AGENTS.md and Docs/development-process.md's Releases.
@@ -370,7 +370,7 @@ public enum ChangesCommand {
     guard deleted.isEmpty || reason.isEmpty == false else {
       let what = deleted.count == 1 ? "another PR's entry" : "other PRs' entries"
       throw Failure(
-        "This branch deletes \(what) waiting for the release, \(deleted.joined(separator: ", ")): git checkout \(base) -- \(deleted.joined(separator: " ")) puts \(deleted.count == 1 ? "it" : "them") back. Or say why, as a revert of that PR does: task.sh stage S4 completed --no-changelog-reason <why>"
+        "This branch deletes \(what) waiting for the release, \(deleted.joined(separator: ", ")): git checkout \(base) -- \(deleted.joined(separator: " ")) puts \(deleted.count == 1 ? "it" : "them") back. Or say why, as a revert of that PR does: dev task stage S4 completed --no-changelog-reason <why>"
       )
     }
 
@@ -396,12 +396,12 @@ public enum ChangesCommand {
     // A change to the waiting file of an earlier PR whose branch had this name would lose its entry
     if ctx.git(["cat-file", "-e", "\(base):./\(file)"]) != nil {
       throw Failure(
-        "\(file) holds an earlier PR's entry, waiting for its release, so this branch can't add its own. Do this work on a branch of another name: wt.sh new <type>/<slug>"
+        "\(file) holds an earlier PR's entry, waiting for its release, so this branch can't add its own. Do this work on a branch of another name: dev wt new <type>/<slug>"
       )
     }
     guard reason.isEmpty == false else {
       throw Failure(
-        "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: task.sh stage S4 completed --no-changelog-reason <why>"
+        "This branch adds no changelog entry. Write it in \(file): its kind on the first line (Kind: patch, Kind: minor or Kind: major), then its entry. Or say why it needs none: dev task stage S4 completed --no-changelog-reason <why>"
       )
     }
   }
@@ -440,7 +440,7 @@ public enum ChangesCommand {
     let waiting = entries(ctx.paths(["ls-tree", "-r", "-z", "--name-only", tree, "--", "\(folder)/"]))
     guard waiting.isEmpty else {
       throw Failure(
-        "This release's merge with origin/main holds \(waiting.joined(separator: ", ")), which a PR merged after the release gathered the others. Revert the release's commits, merge origin/main, run ./Scripts/changes.sh release again, then write the version's intro and its pin in Templates/Tool/Package.swift again"
+        "This release's merge with origin/main holds \(waiting.joined(separator: ", ")), which a PR merged after the release gathered the others. Revert the release's commits, merge origin/main, run ./Scripts/dev changes release again, then write the version's intro and its pin in Templates/Tool/Package.swift again"
       )
     }
 
@@ -465,7 +465,7 @@ public enum ChangesCommand {
     }
     guard reason.isEmpty == false else {
       throw Failure(
-        "This branch has its changelog entry, a change every project sees, and changes neither \(names), which describe the flow. Update what they say of what it changed, or say why neither describes it: task.sh stage S4 completed --no-pages-reason <why>"
+        "This branch has its changelog entry, a change every project sees, and changes neither \(names), which describe the flow. Update what they say of what it changed, or say why neither describes it: dev task stage S4 completed --no-pages-reason <why>"
       )
     }
   }

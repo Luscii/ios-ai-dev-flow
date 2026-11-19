@@ -13,7 +13,7 @@ public enum MarkViewedCommand {
       throw Usage.show(usage)
     }
     guard let pr = arguments.first, pr.isEmpty == false, pr.allSatisfy(\.isNumber) else {
-      throw Failure("Give the PR number: mark-viewed.sh <PR number>")
+      throw Failure("Give the PR number: dev mark-viewed <PR number>")
     }
 
     // GitHub ticks a file as of the PR's head, and unticks it once a later head changes it, so wait until the
@@ -37,7 +37,7 @@ public enum MarkViewedCommand {
     }
     guard prHead == headSha else {
       throw Failure(
-        "PR #\(pr) is at \(prHead.prefix(7)), but this worktree is at \(headSha.prefix(7)), and GitHub didn't show the push while this waited. Run this again once it does; a commit that isn't pushed yet goes through ./Scripts/publish.sh first, from the PR's worktree."
+        "PR #\(pr) is at \(prHead.prefix(7)), but this worktree is at \(headSha.prefix(7)), and GitHub didn't show the push while this waited. Run this again once it does; a commit that isn't pushed yet goes through ./Scripts/dev publish first, from the PR's worktree."
       )
     }
 
@@ -92,10 +92,10 @@ public enum MarkViewedCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: mark-viewed.sh <PR number>
+    Usage: dev mark-viewed <PR number>
 
-    Ticks as viewed on GitHub the PR's files that pr-size.sh doesn't count, once GitHub has this worktree's last commit,
-    as publish.sh does after each push. Its rules are in Docs/development-process.md's Viewed files.
+    Ticks as viewed on GitHub the PR's files that dev pr-size doesn't count, once GitHub has this worktree's last
+    commit, as dev publish does after each push. Its rules are in Docs/development-process.md's Viewed files.
 
     Options:
       -h, --help    Show this help message

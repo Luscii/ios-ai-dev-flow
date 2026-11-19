@@ -290,7 +290,7 @@ has() {
 output="$(git -C "$REPO" push --quiet origin HEAD 2>&1)"
 status=$?
 expect "A branch push publish didn't make is refused" test "$status" -ne 0 \
-  -a -n "$(grep -F "A branch push goes through ./Scripts/publish.sh" <<< "$output")"
+  -a -n "$(grep -F "A branch push goes through ./Scripts/dev publish" <<< "$output")"
 
 # Before S8 passes, nothing is pushed or opened
 reset
@@ -308,7 +308,7 @@ task stage S8 completed > /dev/null
 output="$(publish --title "Publish the review package")"
 status=$?
 expect "A new PR without its body is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
-  -a -n "$(grep -F -- "publish.sh --title <title> --body <file>" <<< "$output")"
+  -a -n "$(grep -F -- "dev publish --title <title> --body <file>" <<< "$output")"
 
 # A commit after S8 passed makes it stale
 commit "// after the gate"
@@ -389,7 +389,7 @@ status=$?
 expect "A candidate whose review the developer skipped is published" test "$status" -eq 0 \
   -a "$(grep -c "^pr create" "$TMP/calls.log")" = "1" -a "$(state '.pr.number')" = "151"
 expect "The publish says the developer reviews it next, leaving the checklist to flow.sh" \
-  test -n "$(grep -F "Candidate 1 is PR #151: " <<< "$output" | grep -F ". Run flow.sh: the developer reviews it next (S9).")" \
+  test -n "$(grep -F "Candidate 1 is PR #151: " <<< "$output" | grep -F ". Run dev flow: the developer reviews it next (S9).")" \
   -a -z "$(grep -F "[x] S8" <<< "$output")"
 expect "The report says the review was skipped, and why" \
   has "**Independent review**: skipped by the developer's decision. The developer skipped the review for this PR." "$TMP/fake/body.md"
@@ -492,7 +492,7 @@ status=$?
 rm "$TMP/fake/during-push"
 expect "A return during publish.sh's push leaves it publishing nothing, with the PR a draft" test "$status" -eq 1 \
   -a "$(cat "$TMP/calls.log")" = "pr ready 151 --undo" -a "$(stage_of S4)" = "active" \
-  -a -n "$(grep -F "The task went back while publish.sh ran, so candidate $(state '.candidates[-1].id') isn't published: go through the flow again." <<< "$output")"
+  -a -n "$(grep -F "The task went back while dev publish ran, so candidate $(state '.candidates[-1].id') isn't published: go through the flow again." <<< "$output")"
 # The save fails after GitHub marked the PR ready, as on a full disk: the task has no record of the publication, and
 # a return marks the PR a draft all the same, since the PR stage's start was saved before GitHub changed
 to_s8 "[]" "[]" --no-ui
@@ -739,7 +739,7 @@ to_s8 "[]"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
 status=$?
 expect "A UI candidate without screenshots is refused" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
-  -a -n "$(grep -F "Choose its screenshots: publish.sh --screenshot <capture id>" <<< "$output")"
+  -a -n "$(grep -F "Choose its screenshots: dev publish --screenshot <capture id>" <<< "$output")"
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot 7)"
 status=$?
 expect "A capture that isn't of the candidate is refused, listing the candidate's own" test "$status" -eq 1 \
@@ -820,15 +820,15 @@ status=$?
 expect "A capture kept after its candidate was recorded is refused, naming the return to S6" test "$status" -eq 1 \
   -a ! -e "$TMP/calls.log" -a "$LATER" = "2" \
   -a -n "$(grep -F "Capture 2 shows candidate 1's source, but was kept after the candidate was recorded" <<< "$output")" \
-  -a -n "$(grep -F "task.sh back S6 --reason <why>. Candidate 1's captures: 1 The race screen [after], in dark mode" <<< "$output")"
+  -a -n "$(grep -F "dev task back S6 --reason <why>. Candidate 1's captures: 1 The race screen [after], in dark mode" <<< "$output")"
 output="$(cd "$REPO" && ./Scripts/evidence.sh list --candidate HEAD 2>&1)"
 expect "evidence.sh list marks it as kept after the candidate, and the candidate's own capture as before" \
-  test -n "$(grep -F "The race screen, in light mode  (kept after candidate 1 was recorded, so not on it: task.sh back S6 --reason <why>" <<< "$output")" \
+  test -n "$(grep -F "The race screen, in light mode  (kept after candidate 1 was recorded, so not on it: dev task back S6 --reason <why>" <<< "$output")" \
   -a -n "$(grep -E "^current +simulator +1-after.png +The race screen \[after\], in dark mode$" <<< "$output")"
 task back S6 --reason "The light mode capture, for the PR" > /dev/null
 output="$(cd "$REPO" && ./Scripts/evidence.sh list --candidate HEAD 2>&1)"
 expect "With S6 active again, evidence.sh list names the candidate, which records one with it" \
-  test -n "$(grep -F "in light mode  (kept after candidate 1 was recorded, so not on it: task.sh candidate records one with it)" <<< "$output")"
+  test -n "$(grep -F "in light mode  (kept after candidate 1 was recorded, so not on it: dev task candidate records one with it)" <<< "$output")"
 task candidate > /dev/null
 # Kept once the candidate is recorded and before S7 begins, when the engine refuses a return to S6, which no later
 # stage's result needs: the list names S6 made active again, and the candidate after it
@@ -836,7 +836,7 @@ task candidate > /dev/null
 output="$(cd "$REPO" && ./Scripts/evidence.sh list --candidate HEAD 2>&1)"
 refused="$(task back S6 --reason "The large text capture")"
 expect "Before S7 begins, evidence.sh list names S6 made active again, then the candidate, where a return is refused" \
-  test -n "$(grep -F "in large text  (kept after candidate 2 was recorded, so not on it: task.sh stage S6 active, then task.sh candidate, records one with it)" <<< "$output")" \
+  test -n "$(grep -F "in large text  (kept after candidate 2 was recorded, so not on it: dev task stage S6 active, then dev task candidate, records one with it)" <<< "$output")" \
   -a -n "$(grep -F "No later stage has a result" <<< "$refused")"
 task stage S6 active > /dev/null && task candidate > /dev/null
 status=$?
@@ -885,7 +885,7 @@ status=$?
 rm "$TMP/fake/behind"
 expect "A mark-viewed that fails leaves the PR published and the review material written, naming the command to run" \
   test "$status" -eq 1 -a "$(state '.pr.number')" = "151" -a -f "$REPO/.dev/review/151/ticket.md" \
-  -a -n "$(grep -F "./Scripts/mark-viewed.sh 151" <<< "$output")" -a -z "$(grep -F "Push first" <<< "$output")"
+  -a -n "$(grep -F "./Scripts/dev mark-viewed 151" <<< "$output")" -a -z "$(grep -F "Push first" <<< "$output")"
 
 # The report credits the reviewer that ran the review, even after the developer switches the session's family
 reset
@@ -1060,7 +1060,7 @@ BEFORE="$(git -C "$REPO" rev-parse HEAD)"
 for i in $(seq 1 600); do echo "let split$i = $i"; done > "$REPO/Splits.swift"
 to_s8 "[]" "[]" --no-ui
 refused "A candidate past the limit isn't published without the developer's approval" \
-  './Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh' \
+  './Scripts/dev approved --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size' \
   --title "Publish the review package" --body "$TMP/template.md"
 expect "and nothing changes in the task" test "$(state '(.stages[] | select(.id == "PR")) | .status')" = "pending" \
   -a "$(state '.sizeApprovals // [] | length')" = "0"

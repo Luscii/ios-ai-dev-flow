@@ -1354,7 +1354,7 @@ status=$?
 expect "S4 refuses a framework branch without its changelog entry, naming the file and its flag" \
   test "$status" -eq 1 -a "$(s4 .status)" = "active" \
   -a -n "$(grep -F "This branch adds no changelog entry. Write it in Changes/chore-race-screen.md" <<< "$output")" \
-  -a -n "$(grep -F -- "task.sh stage S4 completed --no-changelog-reason <why>" <<< "$output")"
+  -a -n "$(grep -F -- "dev task stage S4 completed --no-changelog-reason <why>" <<< "$output")"
 output="$(task stage S4 completed --no-changelog-reason "Only a suite changed" --no-pages-reason "Nothing they describe")"
 status=$?
 expect "--no-pages-reason on a branch that has no entry is refused, since it needs no page changed" \
@@ -1438,7 +1438,7 @@ status=$?
 expect "A branch that adds its entry and changes neither page that describes the flow is refused, naming both and the flag" \
   test "$status" -eq 1 -a "$(s4 .status)" = "active" \
   -a -n "$(grep -F "changes neither README.md nor Docs/development-flow.html, which describe the flow" <<< "$output")" \
-  -a -n "$(grep -F -- "task.sh stage S4 completed --no-pages-reason <why>" <<< "$output")"
+  -a -n "$(grep -F -- "dev task stage S4 completed --no-pages-reason <why>" <<< "$output")"
 from_s4 --no-pages-reason "Only a suite changed"
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
@@ -1484,7 +1484,7 @@ status=$?
 expect "A branch that renames another PR's waiting file is refused with its own entry, naming the checkout that puts it back" \
   test "$status" -eq 1 -a "$(s4 .status)" = "active" \
   -a -n "$(grep -F "This branch deletes another PR's entry waiting for the release, Changes/feat-other.md: git checkout $(git -C "$REPO" rev-parse origin/main) -- Changes/feat-other.md puts it back" <<< "$output")" \
-  -a -n "$(grep -F -- "Or say why, as a revert of that PR does: task.sh stage S4 completed --no-changelog-reason <why>" <<< "$output")"
+  -a -n "$(grep -F -- "Or say why, as a revert of that PR does: dev task stage S4 completed --no-changelog-reason <why>" <<< "$output")"
 from_s4 --no-changelog-reason "It reverts feat/other"
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
@@ -1561,7 +1561,7 @@ git_commit "A later PR's entry"
 git -C "$REPO" push --quiet origin HEAD:main
 git -C "$REPO" checkout --quiet chore/race-screen
 git -C "$REPO" branch --quiet -D others
-remedy="This release's merge with origin/main holds Changes/fix-later.md, which a PR merged after the release gathered the others. Revert the release's commits, merge origin/main, run ./Scripts/changes.sh release again, then write the version's intro and its pin in Templates/Tool/Package.swift again"
+remedy="This release's merge with origin/main holds Changes/fix-later.md, which a PR merged after the release gathered the others. Revert the release's commits, merge origin/main, run ./Scripts/dev changes release again, then write the version's intro and its pin in Templates/Tool/Package.swift again"
 output="$(task candidate --no-ui --reason "Only the store changed")"
 status=$?
 expect "The candidate refuses a release whose merge with origin/main holds a file, naming the file and the remedy" \
@@ -1589,7 +1589,7 @@ status=$?
 expect "A branch whose file an earlier PR's waiting entry holds is refused, naming a fresh branch" \
   test "$status" -eq 1 \
   -a -n "$(grep -F "Changes/chore-race-screen.md holds an earlier PR's entry, waiting for its release" <<< "$output")" \
-  -a -n "$(grep -F "wt.sh new <type>/<slug>" <<< "$output")"
+  -a -n "$(grep -F "dev wt new <type>/<slug>" <<< "$output")"
 printf -- '- This PR'"'"'s entry\n' >> "$REPO/Changes/chore-race-screen.md"
 git_commit "Change the earlier entry"
 reset
@@ -1874,7 +1874,7 @@ configure ".steps.deploy = \"./Scripts/deploy.sh\" | .steps[\"validate-release\"
 output="$(APPROVED='' deploy --release 1.40.0)"
 status=$?
 expect "A deploy approved.sh doesn't run is refused, naming its call" test "$status" -eq 1 \
-  -a -n "$(grep -F 'A deploy is the developer'"'"'s: ask them, and on their yes run ./Scripts/approved.sh --reason "<their words>" -- ./Scripts/dev deploy --release <version>' <<< "$output")"
+  -a -n "$(grep -F 'A deploy is the developer'"'"'s: ask them, and on their yes run ./Scripts/dev approved --reason "<their words>" -- ./Scripts/dev deploy --release <version>' <<< "$output")"
 output="$(deploy now)"
 status=$?
 expect "A deploy that names no release is refused" test "$status" -eq 1 \

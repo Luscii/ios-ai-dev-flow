@@ -104,7 +104,7 @@ expect "and leaves the worktree as it was" test $? -eq 0
 output="$("$REPO/Scripts/changes.sh" 2>&1)"
 status=$?
 expect "changes.sh with no subcommand names it" \
-  test "$status" -eq 1 -a -n "$(grep -F "changes.sh release" <<< "$output")"
+  test "$status" -eq 1 -a -n "$(grep -F "dev changes release" <<< "$output")"
 
 # A project's checkout keeps no changelog files
 PROJECT="$TMP/project"

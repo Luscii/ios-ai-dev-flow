@@ -9,11 +9,12 @@ struct ApprovedTests {
   // MARK: Internal
 
   @Test(arguments: [
-    "PR_SIZE_OVERRIDE=\"One PR, the developer's choice\" ./Scripts/pr-size.sh --up-to 650",
-    "PR_SIZE_OVERRIDE=yes Scripts/pr-size.sh --up-to 650 HEAD",
-    // Up to the count the developer approves, with room for the local review's fixes
-    "PR_SIZE_OVERRIDE=yes ./Scripts/pr-size.sh --up-to 750",
-    "PR_SIZE_OVERRIDE=yes ./Scripts/pr-size.sh --up-to 750 HEAD",
+    // A size past the limit, by the checkout's bootstrap, up to the count the developer approves, with room for the
+    // local review's fixes
+    "PR_SIZE_OVERRIDE=\"One PR, the developer's choice\" ./Scripts/dev pr-size --up-to 650",
+    "PR_SIZE_OVERRIDE=yes Scripts/dev pr-size --up-to 650 HEAD",
+    "PR_SIZE_OVERRIDE=yes ./Scripts/dev pr-size --up-to 750",
+    "PR_SIZE_OVERRIDE=yes ./Scripts/dev pr-size --up-to 750 HEAD",
     "gh api -X PATCH repos/o/r -F allow_merge_commit=false -F squash_merge_commit_title=PR_TITLE",
     "gh api --method=PATCH /repos/o/r -f description=x --hostname github.example.com",
     "gh api -XPATCH repos/o/r --field=delete_branch_on_merge=true",
@@ -60,18 +61,20 @@ struct ApprovedTests {
     "gh release create v9 --verify-tag --verify-tag", "gh release create v9 -t --verify-tag",
     "gh release create v9 -- --verify-tag", "gh release create v9 --verify-tag --target main",
     "gh release create v9 --verify-tag ./asset.zip", "gh release delete v9 --cleanup-tag",
-    // A size past the limit: its variable first, then the checkout's own script, and nothing else
-    "PR_SIZE_OVERRIDE= ./Scripts/pr-size.sh", "PR_SIZE_OVERRIDE=x ./Scripts/publish.sh",
-    "PR_SIZE_OVERRIDE=x ./pr-size.sh",
-    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --help", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh HEAD extra",
+    // A size past the limit: its variable first, then the checkout's bootstrap and pr-size, and nothing else. The
+    // shim's call, which a private layer's team may keep as its own script, in every layout
+    "PR_SIZE_OVERRIDE= ./Scripts/dev pr-size", "PR_SIZE_OVERRIDE=x ./Scripts/dev publish",
+    "PR_SIZE_OVERRIDE=x ./dev pr-size --up-to 750", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750",
+    "PR_SIZE_OVERRIDE=x Scripts/pr-size.sh --up-to 650 HEAD",
+    "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size --help", "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size HEAD extra",
     // --up-to takes a count, a whole number of lines, before the commit, once
-    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to many",
-    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 0", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to -5",
-    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh HEAD --up-to 750",
-    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750 --up-to 900",
-    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750 HEAD extra",
+    "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size --up-to", "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size --up-to many",
+    "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size --up-to 0", "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size --up-to -5",
+    "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size HEAD --up-to 750",
+    "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size --up-to 750 --up-to 900",
+    "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size --up-to 750 HEAD extra",
     // A size past the limit with no count, which the developer always gives
-    "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh", "PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh HEAD",
+    "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size", "PR_SIZE_OVERRIDE=x ./Scripts/dev pr-size HEAD",
     // A deploy: the checkout's own bootstrap, and its release alone after deploy
     "./Scripts/deploy.sh", "./Scripts/dev deploy", "./Scripts/dev deploy now", "./Scripts/dev deploy --help",
     "./Scripts/dev deploy --release", "./Scripts/dev deploy --release 2.4.0 now", "./Scripts/dev publish",
@@ -86,17 +89,23 @@ struct ApprovedTests {
   }
 
   @Test func `each refusal says why, and whose the move is`() {
-    #expect(refusal("rm -rf .dev")?.hasPrefix("approved.sh runs only the steps a developer's yes allows") == true)
+    #expect(refusal("rm -rf .dev")?.hasPrefix("dev approved runs only the steps a developer's yes allows") == true)
     #expect(refusal("git push origin --delete main")?.contains("only through a merged PR") == true)
     #expect(refusal("git push origin --delete refs/tags/v9")?.contains("isn't a branch") == true)
     #expect(refusal("git push --tags origin")?.contains("it pushes every tag: give the release's alone") == true)
-    #expect(refusal("git push origin HEAD")?.contains("publish.sh's") == true)
+    #expect(refusal("git push origin HEAD")?.contains("dev publish's") == true)
     #expect(refusal("git push --no-verify origin --delete x")?.contains("it skips the git hooks") == true)
     #expect(refusal("gh release create v9 --verify-tag --target main")?.contains("push the tag first") == true)
     #expect(refusal("gh release create v9 --verify-tag=false")?.contains("--verify-tag takes no value") == true)
     #expect(refusal("gh release create v9 -t --verify-tag")?.contains("takes --verify-tag") == true)
     #expect(refusal("gh api -X PATCH repos/o/r --input f")?.contains("can't read") == true)
     #expect(refusal("./dev deploy --release 2.4.0")?.hasPrefix("./dev isn't a checkout's Scripts/dev") == true)
+    #expect(
+      refusal("PR_SIZE_OVERRIDE=x ./Scripts/pr-size.sh --up-to 750")?.hasPrefix(
+        "./Scripts/pr-size.sh isn't a checkout's Scripts/dev pr-size: a size past the limit runs the size check of the "
+          + #"worktree it's for by its bootstrap, PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count>"#
+      ) == true
+    )
     #expect(
       refusal("./Scripts/dev deploy")?.contains("and a deploy (./Scripts/dev deploy --release <version>)") == true
     )
@@ -151,7 +160,7 @@ struct ApprovedTests {
     #expect(refusal("git push origin v1.2.0 v1.3.0")?.contains("one release tag, with nothing else") == true)
     #expect(refusal("git push origin v1.2.0 :feat/old")?.contains("one release tag, with nothing else") == true)
     for step in ["git push origin release-1.2", "git push origin +v1.2.0", "git push origin v1.2.0:v1.2.0"] {
-      #expect(refusal(step)?.contains("A branch push is publish.sh's") == true, "\(step)")
+      #expect(refusal(step)?.contains("A branch push is dev publish's") == true, "\(step)")
     }
     // dev-flow-work's own checkout, whose versions merged.sh tags on a release's merge
     let framework = Fixture()
@@ -162,7 +171,7 @@ struct ApprovedTests {
     #expect(
       ApprovedCommand.refusal(
         of: ["git", "push", "origin", "v4.0.2"], from: framework.root, ctx: framework.context,
-      )?.hasPrefix("merged.sh tags dev-flow-work's versions") == true
+      )?.hasPrefix("dev merged tags dev-flow-work's versions") == true
     )
   }
 

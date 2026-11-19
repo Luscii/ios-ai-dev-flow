@@ -105,13 +105,13 @@ public enum ApprovedCommand {
   }
 
   static let usage = """
-    Usage: approved.sh --reason "<the developer's words>" -- <step>
+    Usage: dev approved --reason "<the developer's words>" -- <step>
 
     Runs a step that's the developer's, on their yes in the chat, with their words recorded on the worktree's task, or
     in the main checkout's .dev/approved.log. Its rules are in Docs/development-process.md's Working with the developer.
 
     Steps:
-      PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count> [<commit>]    A size past the limit, up to a count
+      PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count> [<commit>]   A size past the limit, up to a count
       gh api -X PATCH repos/<owner>/<repo> [-F <key>=<value>]...                          The repository's settings
       gh repo edit [<repo>] --<setting>[=<value>]...                                      The repository's settings
       git [-C <folder>] push <remote> --delete <branch>...                                A branch's removal, not main's
@@ -129,7 +129,7 @@ public enum ApprovedCommand {
 
   /// What approved.sh runs, for a refusal of anything else
   static let steps =
-    "approved.sh runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/pr-size.sh --up-to <count>), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), a project's release tag (git push <remote> v<version>), a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>), and a deploy (./Scripts/dev deploy --release <version>). Run any other command yourself, as the hook lets it through, or ask the developer."
+    "dev approved runs only the steps a developer's yes allows: a size past the limit (PR_SIZE_OVERRIDE=… ./Scripts/dev pr-size --up-to <count>), the repository's settings (gh api -X PATCH repos/<owner>/<repo>, gh repo edit), a branch's removal (git push <remote> --delete <branch>), a project's release tag (git push <remote> v<version>), a release of a tag that exists (gh release create <tag> --verify-tag, gh release delete <tag>), and a deploy (./Scripts/dev deploy --release <version>). Run any other command yourself, as the hook lets it through, or ask the developer."
 
   /// The words approved.sh runs for the step, or why it won't: as given, but a branch's removal names each branch as
   /// refs/heads/<name>, so a tag of the same name on the remote, which this clone may not hold, is never what goes,
@@ -196,7 +196,7 @@ public enum ApprovedCommand {
         PreToolUseCommand.checkout(of: PreToolUseCommand.resolve($0, from: folder, home: ctx.home)) != nil
       }) {
         return
-          "\(word) names a task's records in .dev/tasks/, which change only through ./Scripts/task.sh and the flow's other scripts: approved.sh names none."
+          "\(word) names a task's records in .dev/tasks/, which change only through ./Scripts/dev task and the flow's other scripts: dev approved names none."
       }
     }
     return nil
@@ -254,7 +254,7 @@ public enum ApprovedCommand {
   /// runs in every worktree never mix: the main checkout is the parent of git's common directory
   static func log(_ entry: [String: JSON], _ ctx: Context) throws {
     guard let common = ctx.git(["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
-      throw Failure("This checkout isn't in a git repository, so approved.sh can't find the main checkout's log")
+      throw Failure("This checkout isn't in a git repository, so dev approved can't find the main checkout's log")
     }
 
     let folder = "\((common as NSString).deletingLastPathComponent)/\(Project.folder)"
@@ -280,39 +280,30 @@ public enum ApprovedCommand {
 
   // MARK: Private
 
-  private static let form = #"approved.sh --reason "<the developer's words>" -- <step>"#
+  private static let form = #"dev approved --reason "<the developer's words>" -- <step>"#
 
-  /// PR_SIZE_OVERRIDE=<their words> <checkout>/Scripts/pr-size.sh --up-to <count> [<commit>]: the size check run
-  /// with the developer's approval, which pr-size.sh records on that checkout's task up to the count they gave. Where a private layer's team keeps its own Scripts/pr-size.sh, the check runs by the bootstrap,
-  /// <checkout>/Scripts/dev pr-size, as the AGENTS.md block's commands name it
+  /// PR_SIZE_OVERRIDE=<their words> <checkout>/Scripts/dev pr-size --up-to <count> [<commit>]: the size check run
+  /// by the checkout's bootstrap with the developer's approval, which it records on that checkout's task up to the
+  /// count they gave. Its shim's call is refused in every layout: a private layer's team may keep its own
+  /// Scripts/pr-size.sh there, which records no approval
   private static func size(_ words: [String], from folder: String, ctx: Context) -> String? {
-    let script = PreToolUseCommand.resolve(words.dropFirst().first ?? "", from: folder, home: ctx.home)
-    let bootstrap = (script as NSString).lastPathComponent == "dev" && words.dropFirst(2).first == "pr-size"
-    let call = bootstrap ? 3 : 2
-    guard (call...call + 3).contains(words.count), words[0].count > "PR_SIZE_OVERRIDE=".count else {
-      return
-        "A size past the limit is PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/pr-size.sh --up-to <count> [<commit>], with nothing else: \(steps)"
+    let call = "PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/dev pr-size --up-to <count> [<commit>]"
+    guard (3...6).contains(words.count), words[0].count > "PR_SIZE_OVERRIDE=".count else {
+      return "A size past the limit is \(call), with nothing else: \(steps)"
     }
 
+    let script = PreToolUseCommand.resolve(words[1], from: folder, home: ctx.home)
     let scripts = (script as NSString).deletingLastPathComponent
     let checkout = (scripts as NSString).deletingLastPathComponent
-    guard bootstrap || (script as NSString).lastPathComponent == "pr-size.sh",
+    guard (script as NSString).lastPathComponent == "dev", words[2] == "pr-size",
       (scripts as NSString).lastPathComponent == "Scripts",
       FileManager.default.fileExists(atPath: "\(checkout)/\(Project.configFile)")
     else {
       return
-        "\(words[1]) isn't a checkout's Scripts/pr-size.sh: a size past the limit runs the size check of the worktree it's for."
+        "\(words[1]) isn't a checkout's Scripts/dev pr-size: a size past the limit runs the size check of the worktree it's for by its bootstrap, \(call)."
     }
 
-    // The team's own script there runs no size check of the framework's, and records no approval
-    let layer = Context(root: checkout, scripts: scripts, callerDirectory: checkout, environment: ctx.environment)
-    guard bootstrap || Setup.keepsOwn("pr-size", layer) == false else {
-      let dev = ((words[1] as NSString).deletingLastPathComponent as NSString).appendingPathComponent("dev")
-      return
-        "\(words[1]) is the project's own script, not the framework's size check: give the check by the bootstrap, PR_SIZE_OVERRIDE=\"<their words>\" \(dev) pr-size --up-to <count> [<commit>]."
-    }
-
-    var rest = words.dropFirst(call)
+    var rest = words.dropFirst(3)
     guard rest.first == "--up-to" else {
       return
         "A size past the limit is approved up to a count, with room for the local review's fixes: give it with --up-to <count>."
@@ -323,7 +314,7 @@ public enum ApprovedCommand {
 
     rest = rest.dropFirst(2)
     if let word = rest.first, rest.count > 1 || word.hasPrefix("-") {
-      return "pr-size.sh takes --up-to <count> and then a commit, not \(rest.joined(separator: " "))."
+      return "dev pr-size takes --up-to <count> and then a commit, not \(rest.joined(separator: " "))."
     }
     return nil
   }
@@ -362,7 +353,7 @@ public enum ApprovedCommand {
     case ("release", "create"):
       let hints = [
         "--target":
-          "it makes the tag at a commit: push the tag first, as merged.sh does dev-flow-work's and git push <remote> v<version> a project's"
+          "it makes the tag at a commit: push the tag first, as dev merged does dev-flow-work's and git push <remote> v<version> a project's"
       ]
       let read = parse(
         Array(words.dropFirst(2)),
@@ -378,7 +369,7 @@ public enum ApprovedCommand {
       }
       guard parsed.uses["--verify-tag"]?.count == 1 else {
         return
-          "gh release create takes --verify-tag, so gh refuses a tag that doesn't exist: merged.sh pushes dev-flow-work's version tags, and git push <remote> v<version> a project's release tag."
+          "gh release create takes --verify-tag, so gh refuses a tag that doesn't exist: dev merged pushes dev-flow-work's version tags, and git push <remote> v<version> a project's release tag."
       }
       guard parsed.positionals.count == 1 else {
         return "gh release create takes its tag alone, with no files to upload."
@@ -414,7 +405,7 @@ public enum ApprovedCommand {
         Flag("-F", "--field", valued: true, repeatable: true), Flag("--hostname", valued: true),
       ],
       hints: [
-        "--input": "its payload is a file, which approved.sh can't read", "-H": "a header changes the request",
+        "--input": "its payload is a file, which dev approved can't read", "-H": "a header changes the request",
         "--header": "a header changes the request",
       ],
     )
@@ -425,7 +416,7 @@ public enum ApprovedCommand {
       parsed.positionals.count == 1, parsed.positionals[0].wholeMatch(of: /\/?repos\/[^\/]+\/[^\/]+/) != nil
     else {
       return
-        "approved.sh's API step is the repository's settings: gh api -X PATCH repos/<owner>/<repo> -F <key>=<value>..."
+        "dev approved's API step is the repository's settings: gh api -X PATCH repos/<owner>/<repo> -F <key>=<value>..."
     }
 
     let fields = (parsed.uses["-f"] ?? []) + (parsed.uses["-F"] ?? [])
@@ -435,7 +426,7 @@ public enum ApprovedCommand {
     if let field = (parsed.uses["-F"] ?? []).compactMap(\.self).first(where: {
       $0.split(separator: "=", maxSplits: 1).last?.hasPrefix("@") == true
     }) {
-      return "\(field) reads its value from a file, which approved.sh can't read: give the value in the words."
+      return "\(field) reads its value from a file, which dev approved can't read: give the value in the words."
     }
     return nil
   }
@@ -475,7 +466,7 @@ public enum ApprovedCommand {
     let remote = parsed.positionals[0]
     let remotes = ctx.git(["remote"], in: folder)?.split(separator: "\n").map(String.init) ?? []
     guard remotes.contains(remote) else {
-      return "\(remote) isn't one of the repository's remotes: approved.sh pushes to a remote by its name."
+      return "\(remote) isn't one of the repository's remotes: dev approved pushes to a remote by its name."
     }
 
     let deleting = parsed.uses["--delete"] != nil
@@ -491,10 +482,10 @@ public enum ApprovedCommand {
       if branch.hasPrefix("refs/heads/") {
         branch.removeFirst("refs/heads/".count)
       } else if branch.hasPrefix("refs/") {
-        return "\(refspec) isn't a branch: approved.sh only removes branches."
+        return "\(refspec) isn't a branch: dev approved only removes branches."
       }
       guard branch.isEmpty == false, branch.contains(where: { "*:+".contains($0) }) == false else {
-        return "\(refspec) isn't a branch's name: approved.sh removes each branch by its name."
+        return "\(refspec) isn't a branch's name: dev approved removes each branch by its name."
       }
       guard ["main", "master", "HEAD"].contains(branch) == false else {
         return "\(branch) changes only through a merged PR."
@@ -509,16 +500,16 @@ public enum ApprovedCommand {
     let tag = refspec.hasPrefix("refs/tags/") ? String(refspec.dropFirst("refs/tags/".count)) : refspec
     guard tag.wholeMatch(of: /v\d+(\.\d+)*/) != nil else {
       return
-        "A branch push is publish.sh's, after its gate: approved.sh removes a branch, with --delete or :<branch>, and pushes a project's release tag, v<version>."
+        "A branch push is dev publish's, after its gate: dev approved removes a branch, with --delete or :<branch>, and pushes a project's release tag, v<version>."
     }
     guard alone else {
-      return "approved.sh pushes one release tag, with nothing else: git push <remote> v<version>."
+      return "dev approved pushes one release tag, with nothing else: git push <remote> v<version>."
     }
 
     let top = ctx.git(["rev-parse", "--show-toplevel"], in: folder) ?? folder
     let checkout = Context(root: top, scripts: "\(top)/Scripts", callerDirectory: top, environment: ctx.environment)
     guard checkout.isFramework == false else {
-      return "merged.sh tags dev-flow-work's versions, once on a release's merge, so approved.sh pushes no tag here."
+      return "dev merged tags dev-flow-work's versions, once on a release's merge, so dev approved pushes no tag here."
     }
     guard let commit = ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\(tag)^{commit}"], in: folder) else {
       return "There's no tag \(tag) here: tag the release's commit first, with git tag \(tag) <commit>."

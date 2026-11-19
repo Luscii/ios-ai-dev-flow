@@ -139,7 +139,7 @@ enum Framework {
     let waiting = ChangesCommand.entries(ctx.paths(["ls-tree", "-r", "-z", "--name-only", commit, "--", "\(folder)/"]))
     if waiting.isEmpty == false {
       Log.warning(
-        "PR #\(number)'s merge names \(version), but holds \(waiting.joined(separator: ", ")), which it didn't gather, so \(version) isn't tagged. CHANGELOG.md keeps \(version) with no tag, and Templates/Tool/Package.swift pins it, which no project can fetch, and the next changes.sh release gathers them as the version after it. Ask the developer whether to release that version now, or to leave \(version) untagged until the next release"
+        "PR #\(number)'s merge names \(version), but holds \(waiting.joined(separator: ", ")), which it didn't gather, so \(version) isn't tagged. CHANGELOG.md keeps \(version) with no tag, and Templates/Tool/Package.swift pins it, which no project can fetch, and the next dev changes release gathers them as the version after it. Ask the developer whether to release that version now, or to leave \(version) untagged until the next release"
       )
       return
     }
@@ -440,12 +440,6 @@ struct Setup {
   static func isPrivate(_ ctx: Context) -> Bool {
     ctx.isFramework == false
       && Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root).installPrivate
-  }
-
-  /// Whether a private layer's team keeps its own script at a command's shim's path, one git tracks, which install
-  /// leaves there, so the command runs by the bootstrap, as the commands table names it
-  static func keepsOwn(_ command: String, _ ctx: Context) -> Bool {
-    isPrivate(ctx) && tracked(["Scripts/\(command).sh"], ctx).isEmpty == false
   }
 
   /// The paths among these that git tracks, as a file or as a folder with tracked files, whatever their case, since
@@ -1243,7 +1237,7 @@ public enum InstallCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: install.sh
+    Usage: dev install
 
     Sets the project up on the framework its thin package pins: the shims, git hooks, .dev/.gitignore, skills, doc, PR
     template, AGENTS.md block, the agents' hooks, and Claude's auto memory off. Running it again changes nothing.
@@ -1336,7 +1330,7 @@ public enum DoctorCommand {
       // shuts them down. The step is optional, so this warns
       if ctx.project.skills.contains("apple"), Steps.entry("idle", in: config) == .absent {
         Log.warning(
-          "No idle step, so a task's simulators stay booted once its check ends: give steps.idle in \(Project.configFile), \"./Scripts/simulators.sh shutdown\" or {\"skip\": \"<why>\"}"
+          "No idle step, so a task's simulators stay booted once its check ends: give steps.idle in \(Project.configFile), \"./Scripts/dev simulators shutdown\" or {\"skip\": \"<why>\"}"
         )
       }
     }
@@ -1364,10 +1358,10 @@ public enum DoctorCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: doctor.sh
+    Usage: dev doctor
 
-    Checks the project's setup against the framework version it runs on, and exits 1 naming each problem, and install.sh
-    for those it fixes. It also warns of what this computer lacks for the flow.
+    Checks the project's setup against the framework version it runs on, and exits 1 naming each problem, and dev
+    install for those it fixes. It also warns of what this computer lacks for the flow.
     """
 
   /// What this computer lacks for the flow that doctor can check, as the README's "A new computer" lists it:
@@ -1470,7 +1464,7 @@ public enum DoctorCommand {
 
     let headings = [PublishCommand.localHeadings.screenshots, PublishCommand.localHeadings.followUps]
     return headings.filter { template.split(separator: "\n").contains(Substring($0)) }.map {
-      "The PR template has the heading \($0), which pr.report \"local\" keeps for publish.sh's own section, so every publish fails: rename it"
+      "The PR template has the heading \($0), which pr.report \"local\" keeps for dev publish's own section, so every publish fails: rename it"
     }
   }
 
@@ -1509,7 +1503,7 @@ public enum DoctorCommand {
     }
     let fields = flow.map { "-F \($0.0)=\($0.1)" }
     return
-      "GitHub allows \(off.map(\.2).joined(separator: ", ")) in this repository, where the flow squashes each PR into one commit of its title and description, and deletes its branch. They're the developer's to decide: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- gh api \(host ?? "")-X PATCH repos/\(repo["full_name"].string ?? "{owner}/{repo}") \(fields.joined(separator: " "))"
+      "GitHub allows \(off.map(\.2).joined(separator: ", ")) in this repository, where the flow squashes each PR into one commit of its title and description, and deletes its branch. They're the developer's to decide: ask them, and on their yes run ./Scripts/dev approved --reason \"<their words>\" -- gh api \(host ?? "")-X PATCH repos/\(repo["full_name"].string ?? "{owner}/{repo}") \(fields.joined(separator: " "))"
   }
 
   /// That GitHub takes no draft PR in the repository, when doctor can tell: a private one on github.com, of a personal
@@ -1528,7 +1522,7 @@ public enum DoctorCommand {
       : ctx.capture(["gh", "api", "orgs/\(owner)", "--jq", ".plan.name"], in: ctx.root, errorOutput: .discard).text
         == "free" ? "of an organization on the Free plan" : nil
     return plan.map {
-      "GitHub takes no draft PRs in \(repo["full_name"].string ?? owner), a private repository \($0): a return after the PR opens leaves it ready, so it can merge at what the task went back from until the next publish.sh"
+      "GitHub takes no draft PRs in \(repo["full_name"].string ?? owner), a private repository \($0): a return after the PR opens leaves it ready, so it can merge at what the task went back from until the next dev publish"
     }
   }
 
@@ -1749,7 +1743,7 @@ public enum ConfigCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: config.sh <key>
+    Usage: dev config <key>
 
     Prints a value of .dev/config.json, one per line for a list: a key of the project, such as name or platforms, or a
     path into the file, such as size.target. Exits 1 for a key the file lacks and the engine gives no default for.

@@ -169,8 +169,8 @@ public enum Tool {
     return """
       Usage: dev <command> [options]
 
-      The project's command-line tool: ./Scripts/<command>.sh is dev <command>. Each command takes -h for its
-      options, and DEBUG=1 for verbose output.
+      The project's command-line tool, which its bootstrap runs as ./Scripts/dev <command>. Each command takes -h for
+      its options, and DEBUG=1 for verbose output.
 
       Commands:
       \(listing.joined(separator: "\n"))

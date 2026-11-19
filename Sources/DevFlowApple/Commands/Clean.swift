@@ -91,7 +91,7 @@ public enum CleanCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: clean.sh [OPTIONS]
+    Usage: dev clean [OPTIONS]
 
     Deep clean this checkout's build artifacts
 
@@ -145,7 +145,7 @@ public enum CleanPackagesCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: clean-packages.sh
+    Usage: dev clean-packages
 
     Remove .build folders from local Swift packages
     """
@@ -202,7 +202,7 @@ public enum CleanDerivedCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: clean-derived.sh
+    Usage: dev clean-derived
 
     Delete the DerivedData folders and the simulators of the worktree this runs in: the folder of every
     workspace and Xcode project in it that Xcode opened, and its build gate's. Run it in a merged PR's

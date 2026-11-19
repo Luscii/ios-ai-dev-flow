@@ -722,11 +722,11 @@ cp "$TMP/config.json" "$WORKTREE/.dev/config.json"
 output="$(simulators "$MAIN" wait)"
 status=$?
 expect "wait is an unknown command" test "$status" -eq 1 \
-  -a -n "$(grep -F "Unknown command: wait. See: simulators.sh --help" <<< "$output")"
+  -a -n "$(grep -F "Unknown command: wait. See: dev simulators --help" <<< "$output")"
 output="$(simulators "$MAIN" --help)"
 status=$?
 expect "The help lists boot with its options, and says nothing of a wait, a slot or the settings' limit" test "$status" -eq 0 \
-  -a -n "$(grep -F "simulators.sh boot [--ipad | --watch]" <<< "$output")" \
+  -a -n "$(grep -F "dev simulators boot [--ipad | --watch]" <<< "$output")" \
   -a -z "$(grep -i -E "slot|simulators\.sh wait|DEV_FLOW_SIMULATORS|DEV_FLOW_CHECK" <<< "$output")"
 
 echo ""
