@@ -17,5 +17,5 @@ DRY_RUN=1 ./Scripts/sync-worktrees.sh         # what would change, copying nothi
 
 Run it from anywhere in the repository. `./Scripts/wt.sh new` already ran it on the worktree it made. In a fresh worktree it may first build the tool, about half a minute.
 
-- **What it copies**: the project's `sync` list in `.dev/config.json`, which `./Scripts/config.sh sync` prints: paths from the main checkout, globs allowed. Without the list, or with an empty one, it copies nothing. A source missing from the main checkout is reported and skipped.
+- **What it copies**: the project's `sync` list in `.dev/config.json`, which `./Scripts/config.sh sync` prints: paths from the main checkout, globs allowed. Without the list, or with an empty one, it copies nothing else. A worktree with no `.dev/config.json` or `Scripts/dev` of its own, as a private layer's, whose files git doesn't track, gets the main checkout's first. A source missing from the main checkout is reported and skipped.
 - **Keeping the list**: when a new gitignored file becomes required in every worktree, add its path to `sync` in the PR that needs it. Never list build or generated output, which each worktree makes itself: `.build/`, `.swiftpm/`, `Derived/`, `DerivedData/`, a workspace Tuist generates (`./Scripts/generate.sh` makes it in the worktree), `.DS_Store`, lock files or scratch folders.

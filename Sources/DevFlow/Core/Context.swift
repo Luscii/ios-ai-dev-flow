@@ -56,9 +56,14 @@ public struct Context: Sendable {
   }
 
   /// DEV_FLOW_PATH: a folder of the framework's sources a project's bootstrap builds its thin package against
-  /// instead of the pinned tag, to try a change before it's tagged. Nothing about it is committed.
+  /// instead of the pinned tag, to try a change before it's tagged. Nothing about it is committed. Never read in the
+  /// framework's own checkout, whose install, doctor and setup check read its own sources
   public var frameworkOverride: String? {
-    environment["DEV_FLOW_PATH"].flatMap { $0.isEmpty ? nil : absolute($0) }
+    if isFramework {
+      nil
+    } else {
+      environment["DEV_FLOW_PATH"].flatMap { $0.isEmpty ? nil : absolute($0) }
+    }
   }
 
   /// The link `dev install` writes to the framework's files this checkout runs on, which git ignores

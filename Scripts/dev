@@ -64,9 +64,18 @@ else
   if [ ! -x "$TOOL" ]; then
     mkdir -p "$PACKAGE/.build"
     echo "🔄 Building the tool, $WHERE..." >&2
-    # A fresh environment: an Xcode build phase sets SDKROOT and the platform for the app's build, not the Mac's
+    # A fresh environment: an Xcode build phase sets SDKROOT and the platform for the app's build, not the Mac's.
+    # A proxy's and SSH's variables stay, which the pin's fetch may need
+    KEPT=()
+    for name in http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY SSH_AUTH_SOCK \
+      GIT_SSH GIT_SSH_COMMAND; do
+      if [ -n "${!name:-}" ]; then
+        KEPT+=("$name=${!name}")
+      fi
+    done
     if ! env -i HOME="$HOME" PATH="$PATH:/usr/bin:/bin" TMPDIR="${TMPDIR:-/tmp}" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
-      ${FRAMEWORK:+DEV_FLOW_PATH="$FRAMEWORK"} swift build -c release --package-path "$PACKAGE" --product "$PRODUCT" > "$PACKAGE/.build/build.log" 2>&1; then
+      ${KEPT[@]+"${KEPT[@]}"} ${FRAMEWORK:+DEV_FLOW_PATH="$FRAMEWORK"} swift build -c release --package-path "$PACKAGE" \
+      --product "$PRODUCT" > "$PACKAGE/.build/build.log" 2>&1; then
       tail -n 20 "$PACKAGE/.build/build.log" >&2
       fail "The tool, $WHERE, didn't build. Its log: $PACKAGE/.build/build.log."
     fi

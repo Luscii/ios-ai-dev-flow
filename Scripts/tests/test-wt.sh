@@ -182,6 +182,13 @@ expect "An install that fails leaves the worktree, naming the fix, and generates
   -a -n "$(grep -F "its install failed. Once fixed, run: $MAIN/.worktrees/race-pace/Scripts/install.sh && $MAIN/.worktrees/race-pace/Scripts/generate.sh --auto" <<< "$output")" \
   -a -z "$(grep -F generate "$TMP/calls.log")"
 rm "$TMP/fake/fail-install"
+# A sync that fails names the sync again by the main checkout's bootstrap, which every layout has, then the rest
+mkdir -p "$TMP/failing" && printf '#!/bin/bash\nexit 23\n' > "$TMP/failing/rsync" && chmod +x "$TMP/failing/rsync"
+output="$(export PATH="$TMP/failing:$PATH"; wt new fix/race-sync)"
+status=$?
+expect "A sync that fails leaves the worktree, naming the sync again by the main checkout's bootstrap" test "$status" -eq 1 \
+  -a -d "$MAIN/.worktrees/race-sync" \
+  -a -n "$(grep -F "its files didn't sync. Once fixed, run: $MAIN/Scripts/dev sync-worktrees $MAIN/.worktrees/race-sync && $MAIN/.worktrees/race-sync/Scripts/install.sh" <<< "$output")"
 git -C "$MAIN" remote set-url origin "$TMP/missing.git"
 output="$(wt new fix/race-laps)"
 status=$?

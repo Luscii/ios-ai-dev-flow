@@ -1172,34 +1172,51 @@ for flag in --no-changelog-reason --no-pages-reason; do
     -a -n "$(grep -F -- "$flag is for a branch of dev-flow-work's own checkout" <<< "$output")"
 done
 
-# In a project, the checks run on a commit that holds what install writes from its config and framework, here this
-# repository's files: a config that changes it, as a check added without install, fails before any check runs,
-# naming the file and install, and passes once install's changes are committed. Every case above has neither a
-# framework linked nor a thin package, so nothing is compared. The case leaves the branch, its hooks and the link as
-# it found them
+# In a project, the checks run on a commit that holds what install writes from its config and its pinned framework,
+# here this repository's files, which a thin package's checkout links to: a config that changes it, as a check added
+# without install, fails before any check runs, naming the file and install, and passes once install's changes are
+# committed. DEV_FLOW_PATH changes nothing of it, and a link install wrote under it fails, naming install with it
+# unset. Every case above has neither a framework linked nor a thin package, so nothing is compared. The case leaves
+# the branch, its hooks and the link as it found them
 reset
 setup_head="$(git -C "$REPO" rev-parse HEAD)"
 FRAMEWORK="$(cd "$SCRIPTS/.." && pwd -P)"
-# install_setup: install on this repository's files, with the git hooks it sets off, and its changes committed
+mkdir -p "$REPO/Scripts/Tool/.build/checkouts"
+printf '// swift-tools-version: 5.9\nimport PackageDescription\n\nlet package = Package(name: "Tool")\n' \
+  > "$REPO/Scripts/Tool/Package.swift"
+ln -s "$FRAMEWORK" "$REPO/Scripts/Tool/.build/checkouts/dev-flow-work"
+# An override, a copy of what install reads, whose block has a rule the pin's doesn't
+OVERRIDE="$TMP/override"
+mkdir -p "$OVERRIDE"
+cp -R "$FRAMEWORK/CHANGELOG.md" "$FRAMEWORK/Scripts" "$FRAMEWORK/Skills" "$FRAMEWORK/Templates" "$FRAMEWORK/Docs" "$OVERRIDE/"
+echo "- A rule only the override has." >> "$OVERRIDE/Templates/AGENTS.md"
+# install_setup [override]: install, on the pinned checkout or the override given, and its changes committed with
+# the git hooks it sets skipped
 install_setup() {
-  (cd "$REPO" && DEV_FLOW_PATH="$FRAMEWORK" ./Scripts/dev install > /dev/null 2>&1)
-  git -C "$REPO" config --unset core.hooksPath
+  (cd "$REPO" && DEV_FLOW_PATH="${1:-}" ./Scripts/dev install > /dev/null 2>&1)
   git -C "$REPO" add -A
-  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Set up on the framework"
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --no-verify -m "Set up on the framework"
 }
 install_setup
-# The link install wrote is the override's, which the checks run on while DEV_FLOW_PATH names it
-export DEV_FLOW_PATH="$FRAMEWORK"
+export DEV_FLOW_PATH="$OVERRIDE"
 task start --model claude-opus-5-5 --effort high > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
 commit RaceScreen.swift "struct RaceScreen {}"
 task stage S4 active > /dev/null
+# The git hooks run only while core.hooksPath names the flow's, which S4 and S5 check as doctor does
+git -C "$REPO" config --unset core.hooksPath
+output="$(task stage S4 completed)"
+status=$?
+expect "A checkout whose core.hooksPath isn't the flow's fails S4's setup check, naming it and install" test "$status" -eq 1 \
+  -a -n "$(grep -F "The git hooks aren't installed: core.hooksPath isn't Scripts/hooks" <<< "$output")" \
+  -a -n "$(grep -F "Run ./Scripts/dev install, then commit what it changes" <<< "$output")"
+git -C "$REPO" config core.hooksPath Scripts/hooks
 task stage S4 completed > /dev/null
 task stage S5 active > /dev/null
 output="$(task check)"
 status=$?
-expect "A project's checks pass on a commit that holds what install writes" test "$status" -eq 0 \
-  -a "$(state '.checks | length')" = "3"
+expect "A project's checks pass on a commit that holds what install writes from the pin, whatever DEV_FLOW_PATH names" \
+  test "$status" -eq 0 -a "$(state '.checks | length')" = "3"
 jq --arg dir "$TMP/checks" '.steps.check += [{name: "lint", command: "bash \($dir)/check"}]' "$CONFIG" > "$TMP/next.json" \
   && mv "$TMP/next.json" "$CONFIG"
 output="$(task check)"
@@ -1213,22 +1230,23 @@ output="$(task check)"
 status=$?
 expect "Once install's changes are committed, the checks run and pass" test "$status" -eq 0 \
   -a "$(state '.checks | length')" = "6"
-# Once DEV_FLOW_PATH is unset, the link it left holds files other than the pin's: S5 names install
-unset DEV_FLOW_PATH
+# Install under the override writes its block and links it, which the pin doesn't: S5 names install with it unset
+install_setup "$OVERRIDE"
 output="$(task check)"
 status=$?
-expect "A framework link an earlier DEV_FLOW_PATH left fails before any check runs, once it's unset, naming install" \
+expect "A setup install wrote under DEV_FLOW_PATH fails before any check runs, naming install with it unset" \
   test "$status" -eq 1 -a "$(state '.checks | length')" = "6" \
-  -a -n "$(grep -F ".dev/framework links to $FRAMEWORK, which an earlier DEV_FLOW_PATH left, and it's unset: run ./Scripts/dev install" <<< "$output")"
+  -a -n "$(grep -F ".dev/framework links to $OVERRIDE, which DEV_FLOW_PATH named, not the pin's checkout: run ./Scripts/dev install with DEV_FLOW_PATH unset" <<< "$output")"
+unset DEV_FLOW_PATH
 # A thin package pins the framework install links, so a project's checkout without the link was never set up
-mkdir -p "$REPO/Scripts/Tool" && echo "// swift-tools-version: 6.0" > "$REPO/Scripts/Tool/Package.swift"
 rm "$REPO/.dev/framework"
 output="$(task check)"
 status=$?
 expect "A thin package with no framework linked fails before any check runs, naming the link and install" \
   test "$status" -eq 1 -a "$(state '.checks | length')" = "6" \
   -a -n "$(grep -F "No framework is linked at .dev/framework, so the setup can't be compared with what install writes: run ./Scripts/dev install" <<< "$output")"
-rm -r "$REPO/Scripts/Tool"
+git -C "$REPO" config --unset core.hooksPath
+rm -r "$REPO/Scripts/Tool" "$OVERRIDE"
 git -C "$REPO" reset --quiet --hard "$setup_head"
 
 # A config a start would refuse: S4's completion refuses it, naming what the start refuses, and so does S5 before
