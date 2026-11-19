@@ -72,8 +72,8 @@ P=$(./Scripts/simulators.sh phone --udid)       # its UDID, for simctl
 
 Every check takes its rows from the same place, so it can be repeated and reviewed:
 
-- **When `.dev/datasets.md` exists**, it says how the app loads named datasets in place: the launch argument, what each loads and how they combine, where their rows and IDs are documented, how to tell a load finished, and what it leaves set. Install with `simctl` as above, and launch with its argument. When no dataset has the rows a check needs, the same PR adds or extends one and lists it there.
-- **When it doesn't**, every `run.sh` starts from an empty store, and a check types its rows in through the app. The first ticket whose check needs rows no screen can enter adds the mechanism, a Dev build launched with named recipes that load their rows in place, and writes `.dev/datasets.md`.
+- **When `.dev/datasets.md` exists**, it says how the app loads named datasets in place: the launch argument, what each loads and how they combine, where their rows and IDs are documented, how to tell a load finished, and what it leaves set. Install the app keeping its data, `./Scripts/run.sh --keep-data`, then launch it again with its argument: `xcrun simctl launch --terminate-running-process "$P" <devBundleID> <argument>`. When no dataset has the rows a check needs, the same PR adds or extends one and lists it there.
+- **When it doesn't**, every `run.sh` without `--keep-data` starts from an empty store, and a check types its rows in through the app. The first ticket whose check needs rows no screen can enter adds the mechanism, a Dev build launched with named recipes that load their rows in place, and writes `.dev/datasets.md`.
 - Leave no hand-made rows in a store the developer keeps, typed in or set with `sqlite3`.
 
 ## Drive and inspect the app
