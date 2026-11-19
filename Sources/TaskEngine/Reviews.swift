@@ -85,8 +85,9 @@ extension TaskState {
   }
 
   /// Records an architecture review's answer on S3, with its findings, which keep their ids across rechecks as a code
-  /// review's do, and returns its outcome: changes-required while a Critical or High one needs action, which returns
-  /// the task to S2; needs-input while the answer asks the developer; and accepted otherwise
+  /// review's do, and returns its outcome: changes-required while a Critical or High one needs action, which keeps S3
+  /// active, as S7's keep S7, until the session revises the design from S2 or the developer rejects each; needs-input
+  /// while the answer asks the developer; and accepted otherwise
   public mutating func recordArchitectureReview(reviewID: Int, run: Int, design: JSON, answer: JSON) throws -> String {
     let s3 = try position("S3")
     // Only while S3 is active: a return to S2 during the review leaves it
@@ -111,24 +112,13 @@ extension TaskState {
       answer, into: "designFindings", parts: ["design"], reviewID: reviewID, run: run, unit: design["version"],
       fixing: [],
     )
-    let todo = designNeedsAction
-    let blocking = todo.filter { $0["severity"].isIn("Critical", "High") }
+    let blocked = designNeedsAction.contains { $0["severity"].isIn("Critical", "High") }
     let outcome =
-      blocking.isEmpty ? (answer["questions"].elements.isEmpty ? "accepted" : "needs-input") : "changes-required"
+      blocked ? "changes-required" : (answer["questions"].elements.isEmpty ? "accepted" : "needs-input")
     update(stage: s3) { stage in
       stage["review"] = [
         "id": .int(reviewID), "run": .int(run), "design": design["version"], "sha": design["sha"],
         "outcome": .string(outcome), "findings": true,
-      ]
-    }
-    // The send-back is the one return after which S2 completes on the same design, once the developer decides each
-    // finding that blocked it
-    if outcome == "changes-required" {
-      let version = "design v\(design["version"].int ?? 0)"
-      try back(to: "S2", reason: "Architecture review \(reviewID) sent \(version) back", fixes: [], by: "")
-      json["designSentBack"] = [
-        "review": .int(reviewID), "design": design["version"], "sha": design["sha"],
-        "findings": .array(blocking.map { $0["id"] }),
       ]
     }
     return outcome

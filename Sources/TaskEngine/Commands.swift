@@ -247,17 +247,12 @@ extension TaskState {
       record(event: ["event": "stage", "stage": "S9", "status": "completed", "reason": "Merged"])
     }
     let last = lastCandidate
-    let reviewed = designVerdict.review
     let validated = isTicket == false && id == "S11" && status == "completed"
     update(stage: i) { stage in
       stage.merge(["status": .string(status), "reason": reason.isEmpty ? .null : .string(reason), "at": stamp])
       // The commit a release's S11 validated, the only one its deploy ships
       if validated {
         stage["commit"] = .string(head)
-      }
-      // S3 completed after a return, on the review the developer decided, keeps that review as S8 reads it
-      if id == "S3", status == "completed", stage["review"] == .null {
-        stage["review"] = reviewed
       }
       // The questions a block waited on go with it, and stay through another block: a review's block records its
       // own after this
@@ -426,7 +421,6 @@ extension TaskState {
       "unchanged": .array(unchanged.map { .string($0) }),
       "detected": .array(detected.map { .string($0) }), "reason": .string(reason), "at": stamp,
     ]
-    json["designSentBack"] = .null
     let worker = by(stage: stages[i])
     update(stage: i) { $0.merge(["status": "completed", "reason": .null, "by": worker, "at": stamp]) }
     if kind == "routine" {
@@ -466,9 +460,7 @@ extension TaskState {
     }
 
     if let cap = designCap {
-      throw TaskError(
-        "\(cap). Ask the developer for another round: task.sh decide round --reason <the developer's words>"
-      )
+      throw TaskError("\(cap). Ask the developer: \(Self.designRoundCap)")
     }
 
     let version = json["designs"].elements.count + 1
@@ -637,8 +629,6 @@ extension TaskState {
     } else {
       json["directed"] = ["reason": .string(reason), "at": stamp]
     }
-    // Only the design review's own send-back lets S2 complete on the same design, so any other return ends it
-    json["designSentBack"] = .null
     for index in stages.indices where index >= i {
       let invalidated = invalidated(stages[index], why: reason)
       update(stage: index) { $0 = invalidated }

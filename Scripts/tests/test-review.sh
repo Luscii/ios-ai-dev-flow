@@ -507,7 +507,8 @@ status=$?
 expect "An architecture review needs the ticket and decisions" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a "$(state '.reviews // [] | length')" = "0"
 
-# A High finding sends the design back to S2, where the same design can't be sent again
+# A High finding keeps S3 active, as a code finding keeps S7: S3 completes only once the design is revised or the
+# finding decided, and S2 only on a design recorded since the session's return
 verdict '[{"id": "", "severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
   "expected": "A lightweight migration from 1.3.0", "remedy": "Add Schema_1_4_0 and its stage"}]'
 output="$(review_from claude architecture --context "$TMP/ticket.md")"
@@ -515,21 +516,27 @@ status=$?
 called "--output-schema" && called "$REPO/.dev/tasks/chore-race-screen/reviews/1/architecture-review.schema.json" \
   && grep -qxF -- "- The design to review, version 1: .dev/tasks/chore-race-screen/reviews/1/design-v1.md. Any other version is history." \
     "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md" \
+  && ! grep -qF -- "- The task returned to S2" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md" \
   && cmp -s "$TMP/design.md" "$REPO/.dev/tasks/chore-race-screen/reviews/1/design-v1.md" && grep -q "only with the JSON" "$TMP/calls.log"
 expect "Codex reviews the recorded design, and answers in the result's schema" test $? -eq 0
-expect "A blocking finding returns the task to S2" test "$status" -eq 0 \
-  -a "$(state '[.stages[1:4][] | .status] | join(" ")')" = "active pending pending" \
-  -a "$(state '.stages[2].history[-1].review | "\(.outcome) \(.design)"')" = "changes-required 1" \
-  -a -n "$(grep -F "sent design v1 back with blocking findings, so the task is at S2 again." <<< "$output")" \
+expect "A blocking finding keeps S3 active" test "$status" -eq 0 \
+  -a "$(state '[.stages[1:4][] | .status] | join(" ")')" = "completed active pending" \
+  -a "$(state '.stages[2].review | "\(.outcome) \(.design)"')" = "changes-required 1" \
+  -a "$(state '.designSentBack')" = "null" \
+  -a -n "$(grep -F "It has blocking findings on design v1, which keep S3 active." <<< "$output")" \
   -a -n "$(grep -xF -- "- F1 High, at Storage: RaceGoal has no migration stage. Expected: A lightweight migration from 1.3.0. Remedy: Add Schema_1_4_0 and its stage." <<< "$output")" \
   -a -z "$(grep -F '"remedy"' <<< "$output")"
-task design "$TMP/design.md" > /dev/null
+output="$(task stage S3 completed)"
+status=$?
+expect "S3 doesn't complete while the finding needs a revision" test "$status" -eq 1 \
+  -a -n "$(grep -F "Review 1 has findings that need a revision, F1. Revise the design (task.sh back S2 --reason <why>)" <<< "$output")"
+task back S2 --reason "Add the migration stage F1 asks for" > /dev/null
 output="$(task stage S2 completed)"
 status=$?
-expect "The design it sent back can't go to review again unchanged" test "$status" -eq 1 \
-  -a -n "$(grep -F "Review sent design v2 back" <<< "$output")"
+expect "S2 completes only on a design recorded since the return" test "$status" -eq 1 \
+  -a -n "$(grep -F "S2 completes on a design recorded since it last became active, and design v1 was recorded before" <<< "$output")"
 
-# The revised design gets another independent review, in the same reviewer session
+# The revised design gets another independent review, in the same reviewer session, told why the task came back
 printf '# Design\nA RaceGoal model, with Schema_1_4_0 and its migration stage.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
 task stage S2 completed > /dev/null
@@ -542,21 +549,23 @@ verdict '[{"id": "", "severity": "Low", "location": "Storage", "evidence": "No i
   '[{"id": "F1", "status": "fixed", "note": "Schema_1_4_0 and its stage"}]'
 output="$(review_from claude resume 1)"
 status=$?
-called "resume" && called "thread-7" && grep -qF -- "- The design to review, version 3:" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
-expect "The recheck reviews the revised design in the reviewer's session" test $? -eq 0 -a "$status" -eq 0 \
-  -a "$(state '.stages[2].review | "\(.outcome) \(.design) \(.run)"')" = "accepted 3 2" -a -n "$(grep -F "It accepted design v3" <<< "$output")"
+called "resume" && called "thread-7" && grep -qF -- "- The design to review, version 2:" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md" \
+  && grep -qxF -- "- The task returned to S2: Add the migration stage F1 asks for" "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
+expect "The recheck reviews the revised design in the reviewer's session, told why the task returned" test $? -eq 0 \
+  -a "$status" -eq 0 -a "$(state '.stages[2].review | "\(.outcome) \(.design) \(.run)"')" = "accepted 2 2" \
+  -a -n "$(grep -F "It accepted design v2" <<< "$output")"
 
 # An accepted review doesn't replace the developer's approval of a schema's model design
 task stage S3 completed > /dev/null
 output="$(task stage S4 active)"
 status=$?
 expect "A schema design still needs the developer's approval" test "$status" -eq 1 \
-  -a -n "$(grep -F "doesn't replace the developer's approval: The developer approves the model design, for design v3" <<< "$output")"
+  -a -n "$(grep -F "doesn't replace the developer's approval: The developer approves the model design, for design v2" <<< "$output")"
 task approve schema --reason "The developer approved the RaceGoal model in chat" > /dev/null
 output="$(task stage S4 active)"
 status=$?
 expect "Once the developer approves, S4 starts on the accepted design" test "$status" -eq 0 \
-  -a "$(state '.approvals[0] | "\(.risk) \(.design)"')" = "schema 3"
+  -a "$(state '.approvals[0] | "\(.risk) \(.design)"')" = "schema 2"
 
 # The code review's handoff lists the developer's approvals and their decisions on the design's findings, with their
 # reasons, and no idle step's run
@@ -636,25 +645,23 @@ status=$?
 expect "An edited copy of the design isn't reviewed" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
   -a -n "$(grep -F "saved copy of design v1 isn't what was recorded" <<< "$output")"
 
-# A blocking finding sends the design back even when the reviewer also has questions, which block S2
+# A blocking finding with questions blocks S3, never S2, until the developer answers, and a return waits for the answer
 reset claude-opus-5-5 high
 at_s3
 verdict '[{"id": "", "severity": "Critical", "location": "Storage", "evidence": "Goals are deleted on migration",
   "expected": "Goals survive", "remedy": "Keep the goals table"}]' '["Should old goals convert to race goals?"]'
 output="$(review_from claude architecture --context "$TMP/ticket.md")"
 status=$?
-expect "A blocking finding with questions sends the design back, and blocks S2 for the developer" test "$status" -eq 2 \
-  -a "$(state '.stages[1] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should old goals convert to race goals?" \
-  -a "$(state '.stages[2].history[-1].review.outcome')" = "changes-required"
-output="$(task stage S3 active)"
+expect "A blocking finding with questions blocks S3 for the developer, not S2" test "$status" -eq 2 \
+  -a "$(state '.stages[2] | "\(.status): \(.reason)"')" = "blocked: Review 1 asks the developer: Should old goals convert to race goals?" \
+  -a "$(state '.stages[1].status')" = "completed" -a "$(state '.stages[2].review.outcome')" = "changes-required" \
+  -a -n "$(grep -F "It has blocking findings on design v1, and asks the developer: Should old goals convert to race goals? S3 is blocked until they're answered." <<< "$output")"
+output="$(task back S2 --reason "Keep the goals table")"
 status=$?
-expect "S3 can't review the sent-back design while S2 is blocked" test "$status" -eq 1 \
-  -a "$(state '.stages[2].status')" = "pending" -a -n "$(grep -F "Complete S2 first" <<< "$output")"
+expect "The session's return waits for the developer's answer" test "$status" -eq 1 \
+  -a "$(state '.stages[2].status')" = "blocked" -a -n "$(grep -F "Record the developer's answer before returning" <<< "$output")"
 task answer 1 --reason "No, old goals stay time goals" > /dev/null
-task design "$TMP/design.md" > /dev/null
-output="$(task stage S2 completed)"
-status=$?
-expect "The design it sent back still needs a revision" test "$status" -eq 1 -a -n "$(grep -F "Review sent design v2 back" <<< "$output")"
+task back S2 --reason "Keep the goals table" > /dev/null
 printf '# Design\nA RaceGoal model, with Schema_1_4_0 and its migration stage.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
 task stage S2 completed > /dev/null
@@ -665,12 +672,13 @@ expect "The revised design's review lists the developer's answer, with the quest
   "- Review 1 asked the developer: Should old goals convert to race goals? The developer answered: No, old goals stay time goals" \
   "$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
 
-# A design review started afresh after a send-back is handed the open design findings, and its answer that leaves one
+# A design review started afresh after a return is handed the open design findings, and its answer that leaves one
 # out is refused, as a code review's is
 reset claude-opus-5-5 high
 at_s3
 verdict "[$(finding High "One cache for every race")]"
 review_from claude architecture --context "$TMP/ticket.md" > /dev/null
+task back S2 --reason "A cache per race" > /dev/null
 printf '# Design\nA cache per race.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
 task stage S2 completed > /dev/null
@@ -1194,7 +1202,8 @@ wait "$HOLDER" 2> /dev/null
 expect "review.sh is refused while another runner holds the worktree's lock" test "$status" -eq 1 \
   -a ! -e "$TMP/calls.log" -a "$(state '.reviews // [] | length')" = "0" -a -n "$(grep -F "One runs at a time" <<< "$output")"
 
-# S3 counts its rounds as S7 does: a design sent back after two revisions stops at S2 for the developer, with exit 2
+# S3 counts its rounds as S7 does: a design still blocked after two revisions stops at S3 for the developer, with exit
+# 2, naming another round and their decision on each finding
 reset claude-opus-5-5 high
 at_s3
 high='[{"id": "", "severity": "High", "location": "Storage", "evidence": "RaceGoal has no migration stage",
@@ -1204,6 +1213,7 @@ for version in 1 2 3; do
   if [ "$version" -eq 1 ]; then
     output="$(review_from claude architecture --context "$TMP/ticket.md")"
   else
+    task back S2 --reason "Revise design v$((version - 1))" > /dev/null
     printf '# Design\nRevision %s.\n' "$version" > "$TMP/design.md"
     task design "$TMP/design.md" > /dev/null
     task stage S2 completed > /dev/null
@@ -1214,14 +1224,15 @@ for version in 1 2 3; do
   fi
   status=$?
 done
-expect "A design sent back after two revisions stops at S2 for the developer" test "$status" -eq 2 \
-  -a "$(state '.stages[1].status')" = "active" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
-  -a -n "$(grep -F "Design v3 still needs a revision after 2 rounds, the most without the developer, so the developer decides: another round, task.sh decide round --reason <the developer's words>." <<< "$output")"
+expect "A design still blocked after two revisions stops at S3 for the developer" test "$status" -eq 2 \
+  -a "$(state '.stages[2].status')" = "active" -a "$(state '.reviews[0].runs[2].status')" = "needs-input" \
+  -a -n "$(grep -F "Design v3 still needs a revision after 2 rounds, the most without the developer, so the developer decides: another round, task.sh decide round --reason <the developer's words>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>." <<< "$output")"
+task back S2 --reason "Revise design v3" > /dev/null
 printf '# Design\nRevision 4.\n' > "$TMP/design.md"
 output="$(task design "$TMP/design.md")"
 status=$?
 expect "Its next version waits for the round they grant" test "$status" -eq 1 -a "$(state '.designs | length')" = "3" \
-  -a -n "$(grep -F "Ask the developer for another round: task.sh decide round --reason <the developer's words>" <<< "$output")"
+  -a -n "$(grep -F "Ask the developer: another round, task.sh decide round --reason <the developer's words>, or their decision on each finding" <<< "$output")"
 task decide round --reason "One more revision" > /dev/null
 output="$(task design "$TMP/design.md")"
 status=$?

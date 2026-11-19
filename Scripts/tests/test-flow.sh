@@ -426,8 +426,8 @@ expect "After the session's own return to S7, flow.sh hands the developer's cand
   -a "$(wc -l < "$TMP/calls.log" | tr -d ' ')" -gt "$CALLS" \
   -a "$(state '.stages[6].review.commit')" = "$(state '.candidates[-1].commit')"
 
-# A GPT session, GPT-6.1 Sol at high, on a schema change: Opus 5.5 reviews the design, a rejected design goes
-# back to the session, and S4 waits for the developer's approval of the model design
+# A GPT session, GPT-6.1 Sol at high, on a schema change: Opus 5.5 reviews the design, a blocking finding keeps S3
+# active for the session to revise the design from S2, and S4 waits for the developer's approval of the model design
 reset
 flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify design --risk schema --reason "A new race goal model" > /dev/null
@@ -441,10 +441,12 @@ task design "$TMP/design.md" > /dev/null
 design_answer "[$(finding High | jq -c 'del(.route, .inScope) | .id = ""')]"
 output="$(flow_from other)"
 status=$?
-expect "Opus 5.5 at high reviews the recorded design, and a High finding sends it back to the session at S2" \
-  test "$status" -eq 0 -a "$(state '.stages[1].status')" = "active" -a "$(state '.stages[2].status')" = "pending"
+expect "Opus 5.5 at high reviews the recorded design, and a High finding keeps S3 active, for the session to return to S2" \
+  test "$status" -eq 0 -a "$(state '.stages[1].status')" = "completed" -a "$(state '.stages[2].status')" = "active" \
+  -a -n "$(grep -F "Review 1 has findings that need a revision, F1. Revise the design: task.sh back S2 --reason <why>." <<< "$output")"
 grep -qxF "claude-opus-5-5" "$TMP/calls.log" && grep -qxF "high" "$TMP/calls.log" && grep -qxF -- "--session-id" "$TMP/calls.log"
 expect "The design review runs on claude as Opus 5.5 at high" test $? -eq 0
+task back S2 --reason "F1 needs the sort on load" > /dev/null
 printf '# Design\nA RaceGoal model, sorted on load.\n' > "$TMP/design.md"
 task design "$TMP/design.md" > /dev/null
 design_answer "[]" '[{"id": "F1", "status": "fixed", "note": "It sorts on load"}]'
@@ -473,7 +475,7 @@ expect "Opus 5.5 at high reviews the GPT session's candidate, and the first PR i
 expect "No stage the GPT session owns changed its model or effort" \
   test "$(state '[.stages[] | select(.owner == "session" and .by) | "\(.by.model) \(.by.effort)"] | unique | join(",")')" = "gpt-6.1-sol high"
 
-# A High finding the developer rejects lets the design go on as it is: S2 and S3 complete on it, with no new review
+# A High finding the developer rejects lets the design go on as it is: S3 completes on its review, with no new one
 reset
 flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify design --risk contracts --reason "A new race goal service" > /dev/null
@@ -485,7 +487,7 @@ task decide F1 reject --reason "The developer: the service already keeps one per
 : > "$TMP/calls.log"
 output="$(flow_from other)"
 status=$?
-expect "A rejected High finding lets S2 and S3 complete on the same design, with no new review" test "$status" -eq 0 \
+expect "A rejected High finding lets S3 complete on the same design, with no new review" test "$status" -eq 0 \
   -a "$(state '.stages[2].status')" = "completed" -a "$(state '.stages[3].status')" = "active" -a ! -s "$TMP/calls.log" \
   -a "$(state '.designs | length')" = "1" -a "$(state '.reviews[0].runs | length')" = "1"
 
@@ -520,6 +522,11 @@ output="$(flow_from other)"
 status=$?
 expect "The revised design is reviewed, and S4 is the session's again" test "$status" -eq 0 \
   -a "$(state '.stages[2].review.design')" = "2" -a "$(state '.stages[3].status')" = "active"
+# Its review is told why the task came back: the return's reason, and the code finding the design's fix starts from
+HANDOFF="$REPO/.dev/tasks/chore-race-screen/reviews/1/handoff.md"
+grep -qxF -- "- The task returned to S2: F1 changes the service contract" "$HANDOFF" \
+  && grep -qxF -- "- Code finding F1, High, at RaceScreen.swift:1, changes the design, so its fix starts from this one: check that the design makes it. The splits re-sort on every render" "$HANDOFF"
+expect "The revised design's review names the return's reason and the code finding that changes the design" test $? -eq 0
 commit "// the revised contract"
 task stage S4 completed > /dev/null
 touch "$TMP/fake/fail-test"
@@ -1444,7 +1451,7 @@ expect "Medium findings at S3 are the session's turn, and record no wait on the 
 says "Review 1 run 1: answered. It accepted design v1, with Medium findings. Its answer:" \
   && says "Next: S3 Independent architecture review · session" \
   && [ "$(grep -c "task.sh back S2" <<< "$output")" = "1" ] \
-  && says "Review 1 has Medium findings, F1. Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh decide <id> accept --reason <the developer's words>. Then run flow.sh again."
+  && says "Review 1 has findings that need a revision, F1. Revise the design: task.sh back S2 --reason <why>. The developer can decide them instead, rejecting one as wrong or accepting a Medium one's risk: task.sh decide <id> <accept|reject> --reason <the developer's words>. Then run flow.sh again."
 expect "The review's line gives its outcome, and only the next step what to do: revising the design first, the developer second" test $? -eq 0
 task back S2 --reason "F1 needs the sort on load" > /dev/null
 printf '# Design\nA RaceGoal model, sorted on load.\n' > "$TMP/design.md"

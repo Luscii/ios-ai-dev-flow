@@ -300,7 +300,7 @@
           <p class="skipnote" data-skipnote>A routine ticket skips this stop. Switch to a risky ticket to ride through it.</p>
           <p>The session writes down how it will build the change before building it, and records the design. The record is a copy and a hash, so the version the reviewer reads is the version that gets built.</p>
           <p>The design answers a fixed checklist, the questions reviews kept asking: what each concurrent type hides from its callers, who owns each piece of state and how long it lives, and whether a failure the design simulates matches the real one.</p>
-          <div class="gate"><b>The gate refuses</b><span>A design recorded while S2 isn't active, or from a file in the worktree that git neither tracks nor ignores, and S2's completion without one, or with a design sent back that's neither revised nor decided. A design edited after it was recorded is refused from then on, by S3, S4 and the schema's approval, until a return to S2 records it again for a new review. One whose file is gone reads as its copy.</span></div>
+          <div class="gate"><b>The gate refuses</b><span>A design recorded while S2 isn't active, or from a file in the worktree that git neither tracks nor ignores, and S2's completion on any design but one recorded since S2 last became active, so every return to S2 gets a new design and its review. A design edited after it was recorded is refused from then on, by S3, S4 and the schema's approval, until a return to S2 records it again for a new review. One whose file is gone reads as its copy.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/task.sh design ~/notes/keep-event-names-design.md   # outside the worktree, or a file git tracks or ignores</code></pre></div>
         </article>
 
@@ -308,7 +308,7 @@
           <div class="top"><span class="num">S3</span><span class="chip o-reviewer">reviewer</span><h3>Independent architecture review</h3></div>
           <p class="skipnote" data-skipnote>A routine ticket skips this stop. Switch to a risky ticket to ride through it.</p>
           <p><code>flow.sh</code> hands the design to the reviewer, which runs on this computer with read-only access. It answers with findings, each with a severity, and with questions only the developer can answer.</p>
-          <p>A question stops the stage until the developer answers it, and <code>task.sh answer</code> records the answer as theirs, so the recheck and every later review read it. A Critical or High finding sends the task back to S2, so S4 always builds a design that passed its review, or one whose blocking findings the developer rejected as wrong. A Medium finding is fixed the same way, unless the developer accepts its risk. The design's findings keep their ids, as the code's do, so every recheck says what became of each. S3 counts its rounds as S7 does, so a third revision waits for the developer.</p>
+          <p>A question stops the stage until the developer answers it, and <code>task.sh answer</code> records the answer as theirs, so the recheck and every later review read it. A finding that needs a revision keeps the stage active, as a code finding keeps S7: the session revises the design from S2, so S4 always builds a design that passed its review, or one whose findings the developer rejected as wrong, which lets S3 complete where it is. A Critical or High finding always needs the revision or that rejection, and a Medium one too, unless the developer accepts its risk. A review after a return to S2 is told why the task came back. The design's findings keep their ids, as the code's do, so every recheck says what became of each. S3 counts its rounds as S7 does, so a third revision waits for the developer: another round, or their decision on each finding.</p>
           <div class="gate"><b>The gate refuses</b><span>Moving on with an open question, or with a finding that still needs a revision: a Critical or High one the design hasn't fixed and the developer hasn't rejected, or a Medium one whose risk they haven't accepted. Lifting a question's block any other way than recording the answer.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # runs review.sh architecture for you
 ./Scripts/task.sh answer 1 --reason "Keep the old field until 2.5"   # once you answer review 1's question</code></pre></div>
@@ -441,7 +441,7 @@
       </svg>
     </div>
     <div class="sev" aria-label="What each severity needs">
-      <div><b style="color: var(--step)">Critical, High</b><span>Always fixed before the PR. At S3, the design goes back to S2.</span></div>
+      <div><b style="color: var(--step)">Critical, High</b><span>Always fixed before the PR. At S3, the session revises the design from S2.</span></div>
       <div><b style="color: var(--reviewer)">Medium</b><span>Fixed, unless the developer accepts its risk.</span></div>
       <div><b style="color: var(--muted)">Low</b><span>Can wait. The PR's report lists it.</span></div>
     </div>

@@ -62,15 +62,9 @@ extension TaskState {
 
     case ("S2", "completed"):
       try currentDesign(sha: designSha)
-      let sentBack = try stage("S3")["history"].elements.contains {
-        $0["review"]["sha"] == design["sha"] && $0["review"]["outcome"].string == "changes-required"
-      }
-      // A design sent back goes on as it is only on the developer's decision on each finding that blocked it
-      if sentBack, resolvedSendBack == false {
-        let sent = json["designSentBack"]
-        let decidable = sent["design"] == design["version"] && sent["sha"] == design["sha"]
+      if designRecordedSinceS2 == false {
         throw TaskError(
-          "Review sent design v\(design["version"].int ?? 0) back. Revise it, and record it again: task.sh design <file>\(decidable ? ". Or the developer rejects each finding that blocked it: task.sh decide <id> reject --reason <the developer's words>" : "")"
+          "S2 completes on a design recorded since it last became active, and design v\(design["version"].int ?? 0) was recorded before: revise it, and record it, task.sh design <file>"
         )
       }
 
@@ -83,14 +77,14 @@ extension TaskState {
         try currentDesign(sha: designSha)
         let verdict = designVerdict
         let review = verdict.review
-        if review == .null || verdict.blocked || review["outcome"] == "needs-input" {
+        if review == .null || review["outcome"] == "needs-input" {
           throw TaskError(
             "No architecture review accepted design v\(design["version"].int ?? 0). Have it reviewed: review.sh architecture"
           )
         }
-        if verdict.medium > 0 {
+        if verdict.blocked || verdict.medium > 0 {
           throw TaskError(
-            "Review \(review["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <the developer's words>"
+            "Review \(review["id"].int ?? 0) has findings that need a revision, \(Self.ids(designNeedsAction)). Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> <accept|reject> --reason <the developer's words>"
           )
         }
       }

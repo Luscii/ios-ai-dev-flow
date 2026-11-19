@@ -2266,13 +2266,21 @@ struct RoundsTests {
     try state.next(designSha: designSha, head: "abc1234def", tree: "tree", changed: [])
   }
 
-  /// A design task whose architecture review sent back each of its first `times` designs, so S2 is active again
-  static func sentBack(_ times: Int) throws -> TaskState {
+  /// A design task whose architecture review found a High finding in each of its first `times` designs, each revised
+  /// from S2 as the session does, with task.sh back S2, so S2 is active again, or S3 still is for the last unless
+  /// `returned`
+  static func blocked(_ times: Int, returned: Bool = true) throws -> TaskState {
     var state = try started()
     try state.classify(as: "design", risks: ["sync"], reason: "A design", detected: [])
     for version in 1...times {
+      if version > 1 {
+        try state.back(to: "S2", reason: "Revise design v\(version - 1)", fixes: [], by: "")
+      }
       _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v\(version).md", sha: "d\(version)")
       try Self.review(&state, version, outcome: "changes-required", medium: 0)
+    }
+    if returned {
+      try state.back(to: "S2", reason: "Revise design v\(times)", fixes: [], by: "")
     }
     return state
   }
@@ -2290,8 +2298,8 @@ struct RoundsTests {
     ]
   }
 
-  /// The design recorded last, handed to S3 and reviewed by review `id`: a High finding sends it back, as the engine
-  /// then does, and `medium` Medium ones go with one it accepts. Every earlier finding is fixed
+  /// The design recorded last, handed to S3 and reviewed by review `id`: a High finding, which keeps S3 active, for
+  /// changes-required, and `medium` Medium ones go with one it accepts. Every earlier finding is fixed
   static func review(_ state: inout TaskState, _ id: Int, outcome: String, medium: Int) throws {
     let findings =
       (outcome == "changes-required" ? [finding("High")] : []) + Array(repeating: finding("Medium"), count: medium)
@@ -2346,26 +2354,31 @@ struct RoundsTests {
     return state
   }
 
-  @Test func `s 3 stops at s 2 for the developer past two rounds of revisions, and a round they grant goes on`() throws
+  @Test
+  func
+    `s 3's cap stops at the stage the task is at, naming another round and the developer's decision on each finding`()
+    throws
   {
-    #expect(try Self.sentBack(2).designCap == nil)
-    #expect(try Self.next(Self.sentBack(2))["actor"] == "session")
-    var state = try Self.sentBack(3)
-    let cap = "Design v3 still needs a revision after 2 rounds, the most without the developer"
-    #expect(state.designCap == cap)
+    #expect(try Self.blocked(2, returned: false).designCap == nil)
     #expect(
-      try Self.next(state) == [
-        "actor": "developer", "stage": "S2",
-        "say": .string(
-          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <the developer's words>"
-        ),
-      ]
+      try Self.next(Self.blocked(2, returned: false), designSha: "d2")["say"].string?.hasPrefix("Review 2 has") == true
     )
-    #expect(
-      throws: TaskError(
-        "\(cap). Ask the developer for another round: task.sh decide round --reason <the developer's words>"
-      )
-    ) {
+    var state = try Self.blocked(3, returned: false)
+    let cap = "Design v3 still needs a revision after 2 rounds, the most without the developer"
+    let stop: JSON = [
+      "actor": "developer", "stage": "S3",
+      "say": .string(
+        "\(cap). Ask the developer: another round, task.sh decide round --reason <the developer's words>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>"
+      ),
+    ]
+    #expect(state.designCap == cap)
+    #expect(try Self.next(state, designSha: "d3") == stop)
+    // A session that returns anyway meets the same stop at S2, and its next design waits for the developer
+    try state.back(to: "S2", reason: "Revise design v3", fixes: [], by: "")
+    var atS2 = stop
+    atS2["stage"] = "S2"
+    #expect(try Self.next(state, designSha: "d3") == atS2)
+    #expect(throws: TaskError("\(cap). Ask the developer: \(TaskState.designRoundCap)")) {
       try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v4.md", sha: "d4")
     }
     try state.decide("round", kind: "round", reason: "One more revision")
@@ -2376,7 +2389,7 @@ struct RoundsTests {
   }
 
   @Test func `at s 3's cap with only medium findings, the developer decides before any revision`() throws {
-    var state = try Self.sentBack(2)
+    var state = try Self.blocked(2)
     _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v3.md", sha: "d3")
     try Self.review(&state, 3, outcome: "accepted", medium: 1)
     let cap = "Design v3 still needs a revision after 2 rounds, the most without the developer"
@@ -2392,7 +2405,7 @@ struct RoundsTests {
     // Its Medium one takes their decision, not a reason on S3's completion
     #expect(
       throws: TaskError(
-        "Review 3 has Medium findings, F3. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> accept --reason <the developer's words>"
+        "Review 3 has findings that need a revision, F3. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> <accept|reject> --reason <the developer's words>"
       )
     ) {
       try state.setStage(
@@ -2407,7 +2420,7 @@ struct RoundsTests {
   }
 
   @Test func `a design's findings keep their ids across rechecks, from the count both reviews share`() throws {
-    var state = try Self.sentBack(1)
+    var state = try Self.blocked(1)
     state.json["findings"] = [["id": "F2", "status": "fixed", "part": "code"]]
     #expect(state.openDesignFindings.map(\.["id"]) == ["F1"])
     _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v2.md", sha: "d2")
@@ -2427,7 +2440,7 @@ struct RoundsTests {
   }
 
   @Test func `an answer that loses an open design finding is refused, and leaves the record as it was`() throws {
-    var state = try Self.sentBack(1)
+    var state = try Self.blocked(1)
     _ = try state.recordDesign(file: "/tmp/design.md", copy: "/tmp/v2.md", sha: "d2")
     for (stage, status) in [("S2", "completed"), ("S3", "active")] {
       try state.setStage(stage, status, reason: "", designSha: "d2", detected: [], head: "abc1234def", material: [])
@@ -2444,17 +2457,25 @@ struct RoundsTests {
     #expect(state.json == before)
   }
 
-  @Test func `a high the developer rejects lets s 2 and s 3 complete on the same design, with no new review`() throws {
-    var state = try Self.sentBack(1)
-    #expect(state.json["designSentBack"]["findings"] == ["F1"])
-    #expect(state.stageStatus("S2") == "active")
+  @Test func `a high keeps s 3 active, and once the developer rejects it s 3 completes on that review`() throws {
+    var state = try Self.blocked(1, returned: false)
+    #expect(state.stageStatus("S2") == "completed" && state.stageStatus("S3") == "active")
+    #expect(try state.stage("S3")["review"]["outcome"] == "changes-required")
+    #expect(state.json["designSentBack"] == .null)
+    #expect(
+      try Self.next(state, designSha: "d1") == [
+        "actor": "session", "stage": "S3",
+        "say":
+          "Review 1 has findings that need a revision, F1. Revise the design: task.sh back S2 --reason <why>. The developer can decide them instead, rejecting one as wrong or accepting a Medium one's risk: task.sh decide <id> <accept|reject> --reason <the developer's words>",
+      ]
+    )
     #expect(
       throws: TaskError(
-        "Review sent design v1 back. Revise it, and record it again: task.sh design <file>. Or the developer rejects each finding that blocked it: task.sh decide <id> reject --reason <the developer's words>"
+        "Review 1 has findings that need a revision, F1. Revise the design (task.sh back S2 --reason <why>), or give the developer's decision on each: task.sh decide <id> <accept|reject> --reason <the developer's words>"
       )
     ) {
       try state.setStage(
-        "S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+        "S3", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
       )
     }
     #expect(
@@ -2465,25 +2486,36 @@ struct RoundsTests {
       try state.decide("F1", kind: "extend", reason: "Fix it here")
     }
     try state.decide("F1", kind: "reject", reason: "The cache is per race already")
-    #expect(try Self.next(state, designSha: "d1") == ["actor": "flow", "stage": "S2", "step": "complete"])
-    try state.setStage("S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
-    try state.setStage("S3", "active", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
     #expect(try Self.next(state, designSha: "d1") == ["actor": "flow", "stage": "S3", "step": "complete"])
     try state.setStage("S3", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
     #expect(try state.stage("S3")["review"]["id"] == 1 && state.reviews.count == 1)
   }
 
-  @Test func `any other return leaves a design to be recorded and reviewed again`() throws {
-    // The developer's rejection after another return doesn't bring the sent-back design back
-    var sent = try Self.sentBack(1)
-    try sent.back(to: "S1", reason: "The ticket's scope changed", fixes: [], by: "")
-    try sent.classify(as: "design", risks: ["sync"], reason: "A design", detected: [])
-    try sent.decide("F1", kind: "reject", reason: "The cache is per race already")
-    #expect(try Self.next(sent, designSha: "d1")["actor"] == "session")
-    #expect(throws: TaskError("Review sent design v1 back. Revise it, and record it again: task.sh design <file>")) {
-      try sent.setStage("S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+  @Test func `every return to s 2 leaves a design to be recorded and reviewed again, by task.sh as by flow.sh`() throws
+  {
+    let refusal = TaskError(
+      "S2 completes on a design recorded since it last became active, and design v1 was recorded before: revise it, and record it, task.sh design <file>"
+    )
+    // The session's return for a design finding, even once the developer rejects it there
+    var returned = try Self.blocked(1)
+    try returned.decide("F1", kind: "reject", reason: "The cache is per race already")
+    #expect(try Self.next(returned, designSha: "d1")["actor"] == "session")
+    #expect(throws: refusal) {
+      try returned.setStage(
+        "S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      )
     }
-    // A design S3 accepted, returned to for a code finding that changes it, is reviewed again
+    // A return to S1 that classifies the task again
+    var rescoped = try Self.blocked(1, returned: false)
+    try rescoped.back(to: "S1", reason: "The ticket's scope changed", fixes: [], by: "")
+    try rescoped.classify(as: "design", risks: ["sync"], reason: "A design", detected: [])
+    #expect(try Self.next(rescoped, designSha: "d1")["actor"] == "session")
+    #expect(throws: refusal) {
+      try rescoped.setStage(
+        "S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      )
+    }
+    // A design S3 accepted, returned to for a code finding that changes it, gets a design and its review
     var accepted = try started()
     try accepted.classify(as: "design", risks: ["sync"], reason: "A design", detected: [])
     _ = try accepted.recordDesign(file: "/tmp/design.md", copy: "/tmp/v1.md", sha: "d1")
@@ -2492,11 +2524,19 @@ struct RoundsTests {
       try accepted.setStage(stage, status, reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
     }
     try accepted.back(to: "S2", reason: "F1 changes the design", fixes: [], by: "")
+    #expect(accepted.s2Activation.map { accepted.json["events"][$0]["reason"] } == "F1 changes the design")
     #expect(try Self.next(accepted, designSha: "d1")["actor"] == "session")
-    for (stage, status) in [("S2", "completed"), ("S3", "active")] {
-      try accepted.setStage(stage, status, reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [])
+    #expect(throws: refusal) {
+      try accepted.setStage(
+        "S2", "completed", reason: "", designSha: "d1", detected: [], head: "abc1234def", material: [],
+      )
     }
-    #expect(try Self.next(accepted, designSha: "d1")["step"] == "review")
+    _ = try accepted.recordDesign(file: "/tmp/design.md", copy: "/tmp/v2.md", sha: "d2")
+    #expect(try Self.next(accepted, designSha: "d2") == ["actor": "flow", "stage": "S2", "step": "complete"])
+    for (stage, status) in [("S2", "completed"), ("S3", "active")] {
+      try accepted.setStage(stage, status, reason: "", designSha: "d2", detected: [], head: "abc1234def", material: [])
+    }
+    #expect(try Self.next(accepted, designSha: "d2")["step"] == "review")
   }
 
   @Test
