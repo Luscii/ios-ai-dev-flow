@@ -942,7 +942,7 @@ public enum TaskCommand {
     }
     if logged.isEmpty == false || nothingToLog, command != "run-review" {
       throw Failure(
-        "--logged and --nothing-to-log record the run's review: dev task run-review --logged <note>, once for each note, or dev task run-review --nothing-to-log --reason <what it looked at>"
+        "--logged and --nothing-to-log record the run's review: dev task run-review [--release <version>] --logged <note>, once for each note, or dev task run-review [--release <version>] --nothing-to-log --reason <what it looked at>"
       )
     }
     // The changelog's and the pages' escapes complete S4 in the framework's checkout, which records them for the
@@ -961,7 +961,7 @@ public enum TaskCommand {
     // A note after another's --logged would go unrecorded, and the review is recorded once
     if command == "run-review", let stray = positional.first {
       throw Failure(
-        "Give each note its own --logged, which \(stray) lacks: dev task run-review --logged <note> --logged <note>"
+        "Give each note its own --logged, which \(stray) lacks: dev task run-review [--release <version>] --logged <note> --logged <note>"
       )
     }
     let task = try Task.current(release: release, ctx)
