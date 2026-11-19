@@ -1175,9 +1175,9 @@ done
 # In a project, the checks run on a commit that holds what install writes from its config and its pinned framework,
 # here this repository's files, which a thin package's checkout links to: a config that changes it, as a check added
 # without install, fails before any check runs, naming the file and install, and passes once install's changes are
-# committed. DEV_FLOW_PATH changes nothing of it, and a link install wrote under it fails, naming install with it
-# unset. Every case above has neither a framework linked nor a thin package, so nothing is compared. The case leaves
-# the branch, its hooks and the link as it found them
+# committed. Under DEV_FLOW_PATH, whose tool is built from the override, the comparison is refused, and a link install
+# wrote under it fails once it's unset, naming install. Every case above has neither a framework linked nor a thin
+# package, so nothing is compared. The case leaves the branch, its hooks and the link as it found them
 reset
 setup_head="$(git -C "$REPO" rev-parse HEAD)"
 FRAMEWORK="$(cd "$SCRIPTS/.." && pwd -P)"
@@ -1198,7 +1198,6 @@ install_setup() {
   git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet --no-verify -m "Set up on the framework"
 }
 install_setup
-export DEV_FLOW_PATH="$OVERRIDE"
 task start --model claude-opus-5-5 --effort high > /dev/null
 task classify routine --reason "A fix on an established pattern" > /dev/null
 commit RaceScreen.swift "struct RaceScreen {}"
@@ -1211,11 +1210,20 @@ expect "A checkout whose core.hooksPath isn't the flow's fails S4's setup check,
   -a -n "$(grep -F "The git hooks aren't installed: core.hooksPath isn't Scripts/hooks" <<< "$output")" \
   -a -n "$(grep -F "Run ./Scripts/dev install, then commit what it changes" <<< "$output")"
 git -C "$REPO" config core.hooksPath Scripts/hooks
+output="$(DEV_FLOW_PATH="$OVERRIDE" task stage S4 completed)"
+status=$?
+expect "Under DEV_FLOW_PATH, whose tool is built from the override, S4's setup check is refused, naming it" \
+  test "$status" -eq 1 -a "$(state '.stages[] | select(.id == "S4") | .status')" = "active" \
+  -a -n "$(grep -F "DEV_FLOW_PATH names $OVERRIDE, so this tool is built from it, and only the pinned tool tells the setup the pin writes: unset DEV_FLOW_PATH, then run this again" <<< "$output")"
 task stage S4 completed > /dev/null
 task stage S5 active > /dev/null
+output="$(DEV_FLOW_PATH="$OVERRIDE" task check)"
+status=$?
+expect "and so is S5's, before any check runs" test "$status" -eq 1 -a "$(state '.checks // [] | length')" = "0" \
+  -a -n "$(grep -F "DEV_FLOW_PATH names $OVERRIDE" <<< "$output")"
 output="$(task check)"
 status=$?
-expect "A project's checks pass on a commit that holds what install writes from the pin, whatever DEV_FLOW_PATH names" \
+expect "A project's checks pass on a commit that holds what install writes from the pin" \
   test "$status" -eq 0 -a "$(state '.checks | length')" = "3"
 jq --arg dir "$TMP/checks" '.steps.check += [{name: "lint", command: "bash \($dir)/check"}]' "$CONFIG" > "$TMP/next.json" \
   && mv "$TMP/next.json" "$CONFIG"
@@ -1230,14 +1238,13 @@ output="$(task check)"
 status=$?
 expect "Once install's changes are committed, the checks run and pass" test "$status" -eq 0 \
   -a "$(state '.checks | length')" = "6"
-# Install under the override writes its block and links it, which the pin doesn't: S5 names install with it unset
+# Install under the override writes its block and links it, which the pin doesn't: once it's unset, S5 names install
 install_setup "$OVERRIDE"
 output="$(task check)"
 status=$?
-expect "A setup install wrote under DEV_FLOW_PATH fails before any check runs, naming install with it unset" \
+expect "A setup install wrote under DEV_FLOW_PATH fails before any check runs once it's unset, naming install" \
   test "$status" -eq 1 -a "$(state '.checks | length')" = "6" \
   -a -n "$(grep -F ".dev/framework links to $OVERRIDE, which DEV_FLOW_PATH named, not the pin's checkout: run ./Scripts/dev install with DEV_FLOW_PATH unset" <<< "$output")"
-unset DEV_FLOW_PATH
 # A thin package pins the framework install links, so a project's checkout without the link was never set up
 rm "$REPO/.dev/framework"
 output="$(task check)"

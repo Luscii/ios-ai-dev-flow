@@ -124,7 +124,7 @@ public enum WorktreeCommand {
     let sync = [Shell.quoted("\(main)/Scripts/dev"), "sync-worktrees", Shell.quoted(path)].joined(separator: " ")
     let left = { (steps: [String], first: Int) in ([sync] + steps)[first...].joined(separator: " && ") }
     // A sync that fails names the steps as they'll be once it has brought the scripts it copies
-    let synced = SyncWorktreesCommand.files(into: path, worktree, main: main)
+    let synced = SyncWorktreesCommand.files(into: path, main: main)
     do {
       try SyncWorktreesCommand.run([name.slug], ctx: worktree)
     } catch {
@@ -239,11 +239,13 @@ public enum SyncWorktreesCommand {
       return
     }
 
-    for pattern in paths(ctx, main: main) where glob(pattern, in: main).isEmpty {
+    let listed = targets.flatMap { paths(into: $0, main: main) }
+    for (index, pattern) in listed.enumerated()
+    where listed.firstIndex(of: pattern) == index && glob(pattern, in: main).isEmpty {
       Log.write("  skip (not present in main): \(pattern)")
     }
     // rsync given only a destination lists it
-    let copies = targets.map { ($0, files(into: $0, ctx, main: main)) }
+    let copies = targets.map { ($0, files(into: $0, main: main)) }
     if copies.allSatisfy(\.1.isEmpty) {
       Log.write("Nothing to sync: the main checkout has none of the files the config's sync lists")
       return
@@ -269,30 +271,30 @@ public enum SyncWorktreesCommand {
   static let usage = """
     Usage: sync-worktrees.sh [<worktree>...]
 
-    Copies the files the config's sync lists, which git doesn't track, from the main checkout into every worktree under
-    .worktrees/, or into those named, each by its folder there or its path.
+    Copies the files each worktree's config syncs, which git doesn't track, from the main checkout into every worktree
+    under .worktrees/, or into those named, each by its folder there or its path. One with no config or bootstrap of
+    its own, as a private layer's, gets the main checkout's first, and syncs what the main checkout's config lists.
 
     Environment:
       DRY_RUN=1  Preview the copy without copying anything
     """
 
-  /// The paths to sync, relative to the main checkout, globs allowed, from the project's config. Build and
-  /// generated artifacts (.build, .swiftpm, Derived, the workspace, DerivedData) are deliberately left out: each
-  /// worktree generates its own. A checkout with no config, as a worktree of a project whose config git doesn't
-  /// track, takes the main checkout's list
-  static func paths(_ ctx: Context, main: String) -> [String] {
-    if ctx.fileExists("\(ctx.root)/\(Project.configFile)") || ctx.fileExists("\(main)/\(Project.configFile)") == false {
-      return ctx.project.syncPaths
-    }
-    return Project.load(root: main).syncPaths
+  /// The paths to sync into a worktree, relative to the main checkout, globs allowed: its own config's list, or the
+  /// main checkout's when it has none, as a private layer's before its first sync, as the developer chose on
+  /// 2026-11-19. Build and generated artifacts (.build, .swiftpm, Derived, the workspace, DerivedData) are
+  /// deliberately left out: each worktree generates its own
+  static func paths(into destination: String, main: String) -> [String] {
+    Project.load(root: exists("\(destination)/\(Project.configFile)") ? destination : main).syncPaths
   }
 
   /// What the sync copies into a worktree from the main checkout, of what the main checkout has: the config and the
   /// bootstrap first, when the worktree lacks them, as a private layer's does, whose files git doesn't track, then
-  /// the paths the sync lists
-  static func files(into destination: String, _ ctx: Context, main: String) -> [String] {
+  /// the paths it lists
+  static func files(into destination: String, main: String) -> [String] {
     let own = [Project.configFile, "Scripts/dev"].filter { exists("\(destination)/\($0)") == false }
-    return (own + paths(ctx, main: main).filter { own.contains($0) == false }).flatMap { glob($0, in: main) }
+    return (own + paths(into: destination, main: main).filter { own.contains($0) == false }).flatMap {
+      glob($0, in: main)
+    }
   }
 
   /// The paths a pattern names in a folder, files and symlinks that exist, as the shell expands it in each

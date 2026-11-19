@@ -624,9 +624,14 @@ struct Setup {
   /// summary is refused with its shim in seconds, not in the suites. A thin package with no framework linked was
   /// never set up, so it's refused. None in a checkout with neither, as the suites' stand-ins, nor in one that's the
   /// framework's by its Sources/DevFlow/Tool.swift alone, without the templates install reads, as theirs are. A
-  /// project's is the pin's whatever DEV_FLOW_PATH says, so no PR merges a setup the pin doesn't write
-  static func drift(_ given: Context) throws -> [String] {
-    let ctx = given.with(["DEV_FLOW_PATH": nil])
+  /// project's is refused under DEV_FLOW_PATH, whose tool is built from the override and gives its own commands to
+  /// the shims and the block, so no PR merges a setup the pin doesn't write, as the developer chose on 2026-11-19
+  static func drift(_ ctx: Context) throws -> [String] {
+    if let override = ctx.frameworkOverride {
+      throw Failure(
+        "DEV_FLOW_PATH names \(override), so this tool is built from it, and only the pinned tool tells the setup the pin writes: unset DEV_FLOW_PATH, then run this again"
+      )
+    }
     let setup: Setup
     if ctx.isFramework {
       guard ctx.fileExists("\(ctx.root)/Templates/AGENTS.md") else {

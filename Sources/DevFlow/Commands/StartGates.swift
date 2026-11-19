@@ -184,7 +184,7 @@ enum StartGates {
       return nil
     }
 
-    let missing = SyncWorktreesCommand.paths(ctx, main: main)
+    let missing = SyncWorktreesCommand.paths(into: ctx.root, main: main)
       .flatMap { SyncWorktreesCommand.glob($0, in: main) }
       .filter { SyncWorktreesCommand.exists("\(ctx.root)/\($0)") == false }
     guard missing.isEmpty == false else {

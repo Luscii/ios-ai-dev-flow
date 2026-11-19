@@ -197,7 +197,7 @@ Install doesn't link the named skills, so the project's own folder of that name 
 
 `wt.sh new` sets a worktree up although nothing of the layer is in it:
 
-- **The sync** brings a worktree with no config or bootstrap of its own the main checkout's `.dev/config.json` and `Scripts/dev` first, from any checkout, and lists the main checkout's `sync` when the checkout it runs in has no config. `sync` lists the rest of the layer's own files, the thin package's among them: its `Package.swift`, `Package.resolved` and `Sources`, never its `.build`.
+- **The sync** brings a worktree with no config or bootstrap of its own the main checkout's `.dev/config.json` and `Scripts/dev` first, from any checkout, and syncs each worktree by its own config's `sync`, the main checkout's for one with none. `sync` lists the rest of the layer's own files, the thin package's among them: its `Package.swift`, `Package.resolved` and `Sources`, never its `.build`.
 - **Install**, in a private layer, runs by the bootstrap the sync brought: `./Scripts/dev install`. A worktree the sync gave no `Scripts/Tool/Package.swift` stops there, with the fix.
 - **Generate** is the command this key gives, run with `bash -c` in the worktree, in place of `Scripts/generate.sh --auto`.
 - **A branch with commits of its own**, which `flow.sh start` refuses, is told this same setup to run before its start: `./Scripts/dev install` in a private layer, and this command.
