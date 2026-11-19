@@ -19,12 +19,28 @@ mkdir -p "$TMP/fake"
 # A stand-in adopted project's main checkout: its scripts committed, a bare origin, a file git doesn't track that
 # its config syncs, and a skill and the process doc tracked as links through the git-ignored .dev/framework. Its
 # install.sh and generate.sh stand in for the framework's: each logs where it ran and fails when $TMP/fake says
-# so, and the install links .dev/framework to a framework's files, as the real one links the pinned checkout
+# so, and the install links .dev/framework to a framework's files, as the real one links the pinned checkout. Its
+# bootstrap runs them for dev install and dev generate, as wt new's setup steps call them, and the real one, dev-real,
+# for every other command
 MAIN="$TMP/summit-ios"
 git init --quiet -b main "$MAIN"
 mkdir -p "$MAIN/Scripts" "$MAIN/.dev" "$MAIN/.agents/skills" "$MAIN/Docs" "$TMP/framework/Skills/process/opening-pr" \
   "$TMP/framework/Docs"
-cp "$SCRIPTS/dev" "$SCRIPTS/wt.sh" "$MAIN/Scripts/"
+# stand_in <Scripts folder>: the real bootstrap there as dev-real, and a dev that runs the folder's install.sh and
+# generate.sh for dev install and dev generate, and dev-real for every other command
+stand_in() {
+  cp "$SCRIPTS/dev" "$1/dev-real"
+  cat > "$1/dev" <<'STUB'
+#!/bin/bash
+case "$1" in
+  install | generate) script="$(dirname "$0")/$1.sh" && shift && exec "$script" "$@" ;;
+esac
+exec "$(dirname "$0")/dev-real" "$@"
+STUB
+  chmod +x "$1/dev"
+}
+cp "$SCRIPTS/wt.sh" "$MAIN/Scripts/"
+stand_in "$MAIN/Scripts"
 echo "# Opening a PR" > "$TMP/framework/Skills/process/opening-pr/SKILL.md"
 echo "# Development Process" > "$TMP/framework/Docs/development-process.md"
 ln -s ../../.dev/framework/Skills/process/opening-pr "$MAIN/.agents/skills/opening-pr"
@@ -177,7 +193,7 @@ touch "$TMP/fake/fail-generate"
 output="$(wt new fix/race-timer)"
 status=$?
 expect "A generate that fails leaves the worktree, naming the fix" test "$status" -eq 1 -a -d "$MAIN/.worktrees/race-timer" \
-  -a -n "$(grep -F "its generate failed. Once fixed, run: $MAIN/.worktrees/race-timer/Scripts/generate.sh --auto" <<< "$output")"
+  -a -n "$(grep -F "its generate failed. Once fixed, run: $MAIN/.worktrees/race-timer/Scripts/dev generate --auto" <<< "$output")"
 rm "$TMP/fake/fail-generate"
 : > "$TMP/calls.log"
 touch "$TMP/fake/fail-install"
@@ -185,7 +201,7 @@ output="$(wt new fix/race-pace)"
 status=$?
 expect "An install that fails leaves the worktree, naming the fix, and generates nothing" test "$status" -eq 1 \
   -a -d "$MAIN/.worktrees/race-pace" \
-  -a -n "$(grep -F "its install failed. Once fixed, run: $MAIN/.worktrees/race-pace/Scripts/install.sh && $MAIN/.worktrees/race-pace/Scripts/generate.sh --auto" <<< "$output")" \
+  -a -n "$(grep -F "its install failed. Once fixed, run: $MAIN/.worktrees/race-pace/Scripts/dev install && $MAIN/.worktrees/race-pace/Scripts/dev generate --auto" <<< "$output")" \
   -a -z "$(grep -F generate "$TMP/calls.log")"
 rm "$TMP/fake/fail-install"
 # A sync that fails names the sync again by the main checkout's bootstrap, which every layout has, then the rest
@@ -194,7 +210,7 @@ output="$(export PATH="$TMP/failing:$PATH"; wt new fix/race-sync)"
 status=$?
 expect "A sync that fails leaves the worktree, naming the sync again by the main checkout's bootstrap" test "$status" -eq 1 \
   -a -d "$MAIN/.worktrees/race-sync" \
-  -a -n "$(grep -F "its files didn't sync. Once fixed, run: $MAIN/Scripts/dev sync-worktrees $MAIN/.worktrees/race-sync && $MAIN/.worktrees/race-sync/Scripts/install.sh" <<< "$output")"
+  -a -n "$(grep -F "its files didn't sync. Once fixed, run: $MAIN/Scripts/dev sync-worktrees $MAIN/.worktrees/race-sync && $MAIN/.worktrees/race-sync/Scripts/dev install" <<< "$output")"
 git -C "$MAIN" remote set-url origin "$TMP/missing.git"
 output="$(wt new fix/race-laps)"
 status=$?
@@ -240,8 +256,8 @@ git -C "$MAIN" worktree remove --force "$PIN"
 FW="$TMP/dev-flow"
 git init --quiet -b main "$FW"
 mkdir -p "$FW/Scripts" "$FW/Sources/DevFlow" "$FW/.dev"
-cp "$SCRIPTS/dev" "$SCRIPTS/wt.sh" "$MAIN/Scripts/install.sh" "$MAIN/Scripts/generate.sh" \
-  "$FW/Scripts/"
+cp "$SCRIPTS/wt.sh" "$MAIN/Scripts/install.sh" "$MAIN/Scripts/generate.sh" "$FW/Scripts/"
+stand_in "$FW/Scripts"
 echo "// The tool" > "$FW/Sources/DevFlow/Tool.swift"
 jq '.sync = []' "$SCRIPTS/tests/config.json" > "$FW/.dev/config.json"
 git -C "$FW" add -A

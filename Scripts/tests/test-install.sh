@@ -1685,7 +1685,7 @@ PARTIAL=""
 output="$(cd "$LAYER" && failing ./Scripts/wt.sh new feat/sprint)"
 again="$(grep -o "Once fixed, run: .*" <<< "$output" | sed 's/^Once fixed, run: //')"
 expect "A sync that fails there names the generate, by the shim the sync brings" \
-  '[[ "$again" == *" && $LAYER/.worktrees/sprint/Scripts/generate.sh --auto" ]]'
+  '[[ "$again" == *" && $LAYER/.worktrees/sprint/Scripts/dev generate --auto" ]]'
 output="$(cd "$TMP" && DEV_FLOW_PATH="$FW" bash -c "$again" 2>&1)"
 status=$?
 expect "and what it names, run, generates there" '[ "$status" -eq 0 ] && grep -qF "no workspace to generate" <<< "$output"'

@@ -151,11 +151,11 @@ public enum WorktreeCommand {
     Log.write(path)
   }
 
-  /// The scripts that finish a worktree's setup once its files are synced, of those it has, each with the command
-  /// that runs it in the worktree and the one that runs it again from anywhere, by the worktree's path. A private
-  /// layer installs with the bootstrap, as it has no shim. A worktree with no config yet, as a private layer's before
-  /// its sync, reads the main checkout's, and a script among the paths it's syncing is the main checkout's, which the
-  /// sync copies
+  /// The commands that finish a worktree's setup once its files are synced, of those it has, as its shims tell, each
+  /// by the bootstrap, the flow's own in every layout, with the call that runs it in the worktree and the one that
+  /// runs it again from anywhere, by the worktree's path. A private layer installs with no shim. A worktree with no
+  /// config yet, as a private layer's before its sync, reads the main checkout's, and a shim among the paths it's
+  /// syncing is the main checkout's, which the sync copies
   static func setupSteps(_ ctx: Context, syncing: [String] = []) -> [(name: String, command: String, again: String)] {
     let main = { (try? mainCheckout(ctx)) ?? ctx.root }
     let shim = { (step: String) in
@@ -163,21 +163,19 @@ public enum WorktreeCommand {
       let brought = syncing.contains { file == $0 || file.hasPrefix("\($0)/") }
       return FileManager.default.isExecutableFile(atPath: "\(brought ? main() : ctx.root)/\(file)")
     }
-    let script = { (step: String) in Shell.quoted("\(ctx.root)/Scripts/\(step)") }
+    let dev = Shell.quoted("\(ctx.root)/Scripts/dev")
     var steps: [(name: String, command: String, again: String)] = []
-    if Setup.isPrivate(ctx) {
-      steps.append(("install", "./Scripts/dev install", "\(script("dev")) install"))
-    } else if shim("install") {
-      steps.append(("install", "./Scripts/install.sh", script("install.sh")))
+    if Setup.isPrivate(ctx) || shim("install") {
+      steps.append(("install", "./Scripts/dev install", "\(dev) install"))
     }
-    // worktree.generate, the project's own command, in place of generate.sh --auto, which runs in the worktree. Run
+    // worktree.generate, the project's own command, in place of dev generate --auto, which runs in the worktree. Run
     // again, it runs whole in a shell of its own there, as wt new runs it, and only once the steps before it pass
     let configured = ctx.fileExists("\(ctx.root)/\(Project.configFile)")
     let project = configured ? ctx.project : Project.load(root: main())
     if let generate = project.worktreeGenerate {
       steps.append(("generate", generate, "(cd \(Shell.quoted(ctx.root)) && bash -c \(Shell.quoted(generate)))"))
     } else if shim("generate") {
-      steps.append(("generate", "./Scripts/generate.sh --auto", "\(script("generate.sh")) --auto"))
+      steps.append(("generate", "./Scripts/dev generate --auto", "\(dev) generate --auto"))
     }
     return steps
   }
