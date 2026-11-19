@@ -37,7 +37,7 @@ a script, with a recorded `--reason` escape only where a legitimate exception
 exists, shown to the reviewer; an agent remembers only what no script can decide.
 The framework carries nothing of any one project: a project's values come from its
 `.dev/config.json`, and a skill that needs one reads it through the tool. The spec
-is in the `specs/` of the vault folder `./Scripts/config.sh vault` prints.
+is in the `specs/` of the vault folder `./Scripts/dev config vault` prints.
 
 <!-- dev-flow 7.0.1 -->
 ## Development Process
