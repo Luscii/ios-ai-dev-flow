@@ -38,13 +38,13 @@ public enum MergedCommand {
     var before: String?
     if isMerged == false {
       problems.append(
-        "PR #\(number) isn't merged on GitHub (\(pr["state"].string ?? view.text)): run merged.sh once the developer merges it"
+        "PR #\(number) isn't merged on GitHub (\(pr["state"].string ?? view.text)): run dev merged once the developer merges it"
       )
     } else if ctx.gitOutput(["fetch", "--quiet", "origin", "main"]).succeeded == false
       || ctx.gitOutput(["merge-base", "--is-ancestor", merge, "origin/main"]).succeeded == false
     {
       problems.append(
-        "PR #\(number)'s merge \(merge.prefix(7)) isn't on origin/main as fetched now: run merged.sh again once it fetches"
+        "PR #\(number)'s merge \(merge.prefix(7)) isn't on origin/main as fetched now: run dev merged again once it fetches"
       )
     } else {
       before = mainBefore(merge, head: head, pr: number, ctx)
@@ -54,7 +54,7 @@ public enum MergedCommand {
     if isMerged, let current = ctx.headCommit, current != head {
       if ctx.gitOutput(["fetch", "--quiet", "origin", "pull/\(number)/head"]).succeeded == false {
         problems.append(
-          "PR #\(number)'s head \(head.prefix(7)) isn't the branch's \(current.prefix(7)), and couldn't be fetched to compare them (pull/\(number)/head): run merged.sh again once it fetches"
+          "PR #\(number)'s head \(head.prefix(7)) isn't the branch's \(current.prefix(7)), and couldn't be fetched to compare them (pull/\(number)/head): run dev merged again once it fetches"
         )
       } else if ctx.gitOutput(["merge-base", "--is-ancestor", current, head]).succeeded == false,
         // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of them
@@ -63,7 +63,7 @@ public enum MergedCommand {
         // reset --keep moves the branch keeping the changes no commit holds, and refuses one it would overwrite
         let root = Shell.quoted(ctx.root)
         problems.append(
-          "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer whether to keep them on a branch of their own, git -C \(root) branch <type>/<kebab-slug> && git -C \(root) reset --keep \(head), or to drop them, git -C \(root) reset --keep \(head), and run merged.sh again. Either keeps the changes no commit holds"
+          "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer whether to keep them on a branch of their own, git -C \(root) branch <type>/<kebab-slug> && git -C \(root) reset --keep \(head), or to drop them, git -C \(root) reset --keep \(head), and run dev merged again. Either keeps the changes no commit holds"
         )
       }
     }
@@ -73,7 +73,7 @@ public enum MergedCommand {
     }
     if ctx.isLinkedWorktree == false {
       problems.append(
-        "This is the main checkout, so there's no worktree to remove: a ticket's task runs in the worktree ./Scripts/wt.sh new makes"
+        "This is the main checkout, so there's no worktree to remove: a ticket's task runs in the worktree ./Scripts/dev wt new makes"
       )
     }
     let note = state.ticket.flatMap { $0.isEmpty ? nil : $0 }
@@ -83,7 +83,7 @@ public enum MergedCommand {
     } else if let before, let backlog, let version = releases(merge, before: before, ctx) {
       problems += releaseProblems(version, backlog: backlog)
     }
-    problems += xcodeProblems(ctx, rerun: "merged.sh")
+    problems += xcodeProblems(ctx, rerun: "dev merged")
     guard problems.isEmpty, let date, let before else {
       throw Failure(
         "Nothing was recorded:\n" + problems.lazy.map { "- \($0)" }.joined(separator: "\n"), code: isMerged ? 1 : 2,
@@ -124,7 +124,7 @@ public enum MergedCommand {
       )
     }
     guard ctx.gitOutput(["worktree", "remove", ctx.root], in: main, errorOutput: .terminal).succeeded else {
-      throw Failure("Couldn't remove the worktree \(ctx.root): once fixed, run merged.sh again")
+      throw Failure("Couldn't remove the worktree \(ctx.root): once fixed, run dev merged again")
     }
 
     // A branch git doesn't delete is left, and the main checkout is pulled and set up all the same, since the
@@ -146,7 +146,7 @@ public enum MergedCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: merged.sh
+    Usage: dev merged
 
     Records this worktree's PR once the developer merged it: S10, its ticket done in the vault, the worktree and its
     branch removed, and the main checkout's main pulled. Its rules are in Docs/development-process.md's Task progress
@@ -218,7 +218,7 @@ public enum MergedCommand {
       ? "with a merge commit" : steps > 1 ? "by a rebase of its commits" : nil
     if let method, Setup.isPrivate(ctx) == false {
       Log.warning(
-        "PR #\(number) was merged \(method), not squashed as the flow merges: its merge is recorded all the same. The repository's GitHub settings allow it: ./Scripts/doctor.sh names the ones to change, with the command that changes them"
+        "PR #\(number) was merged \(method), not squashed as the flow merges: its merge is recorded all the same. The repository's GitHub settings allow it: ./Scripts/dev doctor names the ones to change, with the command that changes them"
       )
     }
     return before
@@ -279,7 +279,7 @@ public enum MergedCommand {
     var problems: [String] = []
     if FileManager.default.isReadableFile(atPath: note) == false {
       problems.append(
-        "The ticket's note can't be read: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note> --reason <why>"
+        "The ticket's note can't be read: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/dev task ticket --path <note> --reason <why>"
       )
     }
     guard let backlog else {
@@ -380,13 +380,15 @@ public enum MergedCommand {
   }
 
   /// The main checkout's main brought to origin/main, which the next worktree starts from, when the checkout has
-  /// main checked out, whatever upstream it configures, and set up again with its install.sh when the merge changed
-  /// the thin package's pin from main's before it, as a rebase merge's earlier copy may: the pull alone would run the
-  /// bump's tool, which another checkout built, on the version before's skills and doc. Anything else is warned of
-  /// as a question for the developer, with the commands to run on their yes: the merge is recorded either way
+  /// main checked out, whatever upstream it configures, and set up again by its bootstrap's install when the merge
+  /// changed the thin package's pin from main's before it, as a rebase merge's earlier copy may: the pull alone would
+  /// run the bump's tool, which another checkout built, on the version before's skills and doc. Anything else is
+  /// warned of as a question for the developer, with the commands to run on their yes: the merge is recorded either
+  /// way
   private static func pull(_ main: String, merge: String, before: String, _ ctx: Context) {
     let branch = ctx.git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: main) ?? "a detached HEAD"
-    let install = "\(main)/Scripts/install.sh"
+    let dev = "\(main)/Scripts/dev"
+    let install = "\(dev) install"
     let bumped =
       ctx.gitOutput(["diff", "--quiet", before, merge, "--", "Scripts/Tool/Package.swift"], in: main)
       .succeeded == false
@@ -406,7 +408,7 @@ public enum MergedCommand {
         "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: \(install)"
       )
       // As wt.sh new runs a worktree's: on the main checkout's own scripts, root and pin
-      if ctx.with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil]).run([install], in: main) != 0 {
+      if ctx.with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil]).run([dev, "install"], in: main) != 0 {
         Log.warning("The main checkout's install didn't finish: once fixed, run \(install)")
       }
     }
@@ -428,7 +430,7 @@ public enum MergedCommand {
     do {
       try text.write(toFile: path, atomically: true, encoding: .utf8)
     } catch {
-      throw Failure("Couldn't write \(path): \(error). Once fixed, run merged.sh again")
+      throw Failure("Couldn't write \(path): \(error). Once fixed, run dev merged again")
     }
   }
 }

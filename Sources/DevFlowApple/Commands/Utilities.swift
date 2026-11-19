@@ -24,7 +24,7 @@ public enum GraphCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: graph.sh [OPTIONS]
+    Usage: dev graph [OPTIONS]
 
     Generate and display dependency graph using Tuist
 
@@ -69,7 +69,7 @@ public enum LogsCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: logs.sh [OPTIONS]
+    Usage: dev logs [OPTIONS]
 
     Stream console logs for the app: from this checkout's simulator, or the Mac's for a Mac-only app or --mac
 
@@ -109,10 +109,10 @@ public enum LocalPipelineCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: local-pipeline.sh [OPTIONS]
+    Usage: dev local-pipeline [OPTIONS]
 
-    Run clean.sh, clean-packages.sh, generate.sh --auto, check.sh --all, build.sh, test.sh and analyze.sh in this
-    checkout, with its workspace closed in Xcode first (XcodeCloseWorkspace), since clean.sh deletes its DerivedData.
+    Run dev clean, dev clean-packages, dev generate --auto, dev check --all, dev build, dev test and dev analyze in this
+    checkout, with its workspace closed in Xcode first (XcodeCloseWorkspace), since dev clean deletes its DerivedData.
 
     Options:
       -h, --help    Show this help message

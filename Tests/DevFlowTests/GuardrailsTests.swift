@@ -527,10 +527,10 @@ struct GuardrailsTests {
   @Test func `each reason says whose move it is`() {
     #expect(PreToolUseCommand.denial(of: "gh pr merge 1")?.hasPrefix("Only the developer merges a PR") == true)
     #expect(PreToolUseCommand.denial(of: "gh pr review 1 -a")?.hasPrefix("Only the developer approves") == true)
-    #expect(PreToolUseCommand.denial(of: "gh pr create")?.contains("./Scripts/publish.sh") == true)
+    #expect(PreToolUseCommand.denial(of: "gh pr create")?.contains("./Scripts/dev publish") == true)
     #expect(
       PreToolUseCommand.denial(of: "PR_SIZE_OVERRIDE=x git push")?.contains(
-        "./Scripts/approved.sh --reason \"<their words>\" -- PR_SIZE_OVERRIDE="
+        "./Scripts/dev approved --reason \"<their words>\" -- PR_SIZE_OVERRIDE=\"<their words>\" ./Scripts/dev pr-size"
       ) == true
     )
     #expect(
@@ -544,10 +544,10 @@ struct GuardrailsTests {
       )
         == true
     )
-    #expect(PreToolUseCommand.denial(of: "DEV_FLOW_PUBLISH=1 git push")?.contains("publish.sh's own") == true)
+    #expect(PreToolUseCommand.denial(of: "DEV_FLOW_PUBLISH=1 git push")?.contains("dev publish's own") == true)
     #expect(
       PreToolUseCommand.denial(of: "DEV_FLOW_APPROVED=1 ./Scripts/dev deploy")?.hasPrefix(
-        "DEV_FLOW_APPROVED is approved.sh's own"
+        "DEV_FLOW_APPROVED is dev approved's own"
       ) == true
     )
     #expect(
@@ -556,7 +556,7 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: "git push --no-verify")?.hasPrefix("An agent runs no git push") == true)
     #expect(
       PreToolUseCommand.denial(of: "git push origin v1")?.contains(
-        "merged.sh dev-flow-work's version tags. A branch's removal and a project's release tag are the developer's"
+        "dev merged dev-flow-work's version tags. A branch's removal and a project's release tag are the developer's"
       ) == true
     )
     #expect(
@@ -576,17 +576,17 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: "git send-pack o main")?.hasPrefix("An agent runs no git push") == true)
     #expect(PreToolUseCommand.denial(of: "git -c alias.p=push p")?.hasPrefix("A git alias runs a command") == true)
     let boot = PreToolUseCommand.denial(of: "xcrun simctl boot X")
-    #expect(boot?.contains("./Scripts/run.sh") == true && boot?.contains("./Scripts/simulators.sh boot") == true)
-    #expect(PreToolUseCommand.denial(of: "gh pr edit 1 -t T")?.contains("./Scripts/publish.sh --title") == true)
+    #expect(boot?.contains("./Scripts/dev run") == true && boot?.contains("./Scripts/dev simulators boot") == true)
+    #expect(PreToolUseCommand.denial(of: "gh pr edit 1 -t T")?.contains("./Scripts/dev publish --title") == true)
     #expect(
       PreToolUseCommand.denial(of: "gh api -X PUT repos/o/r/pulls/1/merge")?.hasPrefix(
-        "Through gh api too, only the developer merges, approves or queues a PR, only publish.sh opens one"
+        "Through gh api too, only the developer merges, approves or queues a PR, only dev publish opens one"
       )
         == true
     )
     #expect(
       PreToolUseCommand.denial(of: "gh release create v2")?.hasPrefix(
-        "merged.sh tags dev-flow-work's versions, on the merge of a release's PR, and a project's release tag is the developer's: on their yes, ./Scripts/approved.sh --reason \"<their words>\" -- git push <remote> v<version> pushes it"
+        "dev merged tags dev-flow-work's versions, on the merge of a release's PR, and a project's release tag is the developer's: on their yes, ./Scripts/dev approved --reason \"<their words>\" -- git push <remote> v<version> pushes it"
       ) == true
     )
     #expect(
@@ -594,7 +594,7 @@ struct GuardrailsTests {
     )
     #expect(
       PreToolUseCommand.denial(of: "bash -c 'gh pr view 1'")
-        == "The hook doesn't read a program for bash, from -c or its stdin, and this command names gh, so it can't tell whether the command makes a move only the developer or publish.sh makes. Write it without a program for bash, from -c or its stdin, or run gh in a call of its own."
+        == "The hook doesn't read a program for bash, from -c or its stdin, and this command names gh, so it can't tell whether the command makes a move only the developer or dev publish makes. Write it without a program for bash, from -c or its stdin, or run gh in a call of its own."
     )
     // The scripts whose calls record the developer's words are guarded beside grammar the hook doesn't read
     for (command, script) in [
@@ -1063,7 +1063,7 @@ struct GuardrailsTests {
       "arch -arm64 ./Scripts/dev flow start --model m", "stdbuf -oL Scripts/task.sh start",
     ] {
       let reason = try #require(PreToolUseCommand.denial(of: command, cwd: "/w", home: "/h", elsewhere: true))
-      #expect(reason.contains("its absolute path in Codex, <worktree>/Scripts/flow.sh start …"), "\(command)")
+      #expect(reason.contains("its absolute path in Codex, <worktree>/Scripts/dev flow start …"), "\(command)")
     }
     for command in [
       "/w/.worktrees/a/Scripts/flow.sh start --model m", "cd /w/.worktrees/a && ./Scripts/flow.sh start",

@@ -66,7 +66,7 @@ $output"
 output="$(evidence list)"
 status=$?
 expect "A list with no capture kept names evidence.sh add with its caption" test "$status" -eq 1 \
-  -a -n "$(grep -F "Keep them with: evidence.sh add <preview|simulator> <image>... --caption <what it shows>" <<< "$output")"
+  -a -n "$(grep -F "Keep them with: dev evidence add <preview|simulator> <image>... --caption <what it shows>" <<< "$output")"
 
 # Previews taken of uncommitted changes are kept with the worktree, its HEAD, and the tree they show
 echo "struct RaceSplits {}" > "$REPO/RaceSplits.swift"
@@ -82,7 +82,7 @@ expect "Keeping them leaves git's index untouched" test -z "$(git -C "$REPO" dif
 output="$(evidence add simulator "$TMP/shots/race-dark.png")"
 status=$?
 expect "A capture without a caption is refused, and nothing is kept" test "$status" -ne 0 \
-  -a "$(jq length "$EVIDENCE/evidence.json")" -eq 2 -a -n "$(grep -F "Give what the images show: evidence.sh add … --caption <text>" <<< "$output")"
+  -a "$(jq length "$EVIDENCE/evidence.json")" -eq 2 -a -n "$(grep -F "Give what the images show: dev evidence add … --caption <text>" <<< "$output")"
 printf 'heic' > "$TMP/shots/race.heic"
 output="$(evidence add simulator "$TMP/shots/race.heic" --caption "Race screen")"
 status=$?

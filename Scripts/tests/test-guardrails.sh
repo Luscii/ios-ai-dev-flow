@@ -82,20 +82,20 @@ check "Claude's gh pr merge is denied, with the guard's name" 2 \
   "Denied by the flow's guardrails (dev pre-tool-use): Only the developer merges a PR" claude "gh pr merge 13 --squash"
 check "Codex's gh pr merge is denied" 2 "Only the developer merges a PR" codex "gh pr merge 13"
 check "an approval is denied" 2 "Only the developer approves a PR" codex "gh pr review 13 --approve"
-check "a PR outside publish is denied" 2 "A PR opens through ./Scripts/publish.sh" claude "gh pr create --fill"
+check "a PR outside publish is denied" 2 "A PR opens through ./Scripts/dev publish" claude "gh pr create --fill"
 check "the size override is denied" 2 "A size past the limit is the developer's to approve" \
   claude 'PR_SIZE_OVERRIDE="approved" ./Scripts/publish.sh --title T'
 check "--no-verify is denied" 2 "--no-verify is the developer's way around the git hooks" codex "git commit --no-verify -m x"
 check "and on a merge, which skips pre-merge-commit" 2 "--no-verify is the developer's" claude "git merge --no-verify feat/x"
 check "every agent's push is denied, naming the tool's two" 2 \
-  "An agent runs no git push: ./Scripts/publish.sh pushes a PR's branch, and merged.sh dev-flow-work's version tags" codex "git push origin v1"
+  "An agent runs no git push: ./Scripts/dev publish pushes a PR's branch, and dev merged dev-flow-work's version tags" codex "git push origin v1"
 check "sqlite3 on a simulator's store is denied" 2 "never from sqlite3 on its store" \
   claude 'sqlite3 "$(xcrun simctl get_app_container booted com.example.app data)/Library/default.store" "select 1"'
 check "and through a variable the call sets" 2 "never from sqlite3 on its store" \
   codex 'DB=$(xcrun simctl get_app_container booted com.example.app data) && sqlite3 "$DB/Library/default.store" .tables'
 check "a reader that names sqlite3 passes" 0 - claude "rg -n sqlite3 Skills; xcrun simctl list devices booted"
 check "simctl boot is denied, naming the scripts that boot the checkout's simulator" 2 \
-  "A simulator boots through ./Scripts/run.sh, which installs the app, or ./Scripts/simulators.sh boot" \
+  "A simulator boots through ./Scripts/dev run, which installs the app, or ./Scripts/dev simulators boot" \
   claude "xcrun simctl boot 5C0F7E4A"
 check "a call's CRLF line endings are read as the shell runs them" 2 "Only the developer merges a PR" \
   claude "$(printf 'git status\r\ngh pr merge 13')"
@@ -113,7 +113,7 @@ check "input that isn't JSON is denied" 2 "couldn't read the shell command" give
 check "a shell call without its command is denied" 2 "couldn't read the shell command" \
   given '{"tool_name": "Bash", "tool_input": {}}'
 check "no input is denied" 2 "couldn't read the shell command" given ""
-check "publish's marker is denied" 2 "DEV_FLOW_PUBLISH is publish.sh's own" claude "DEV_FLOW_PUBLISH=1 git push origin HEAD"
+check "publish's marker is denied" 2 "DEV_FLOW_PUBLISH is dev publish's own" claude "DEV_FLOW_PUBLISH=1 git push origin HEAD"
 check "a guarded word in another shell's program is denied" 2 "The hook doesn't read a program for bash" \
   codex "bash -lc 'gh pr view 13'"
 
@@ -243,7 +243,7 @@ check "pre-push refuses a fast-forward of main" 1 "A push to 'main' is blocked" 
 check "even with publish's marker" 1 "A push to 'main' is blocked" publish origin HEAD:main
 check "pre-push refuses deleting main" 1 "A push to 'main' is blocked" push origin --delete main
 check "pre-push refuses a branch push publish didn't make" 1 \
-  "A branch push goes through ./Scripts/publish.sh, which pushes the candidate S8 passed" push origin HEAD
+  "A branch push goes through ./Scripts/dev publish, which pushes the candidate S8 passed" push origin HEAD
 check "and its refusal leaves --no-verify to the developer" 1 \
   "for a push of their own: an agent stops here and tells them." push origin HEAD
 check "and passes publish's, after its size check" 0 "PR size: 0 / 300" publish origin HEAD
@@ -265,7 +265,7 @@ chmod +x "$REPO/Scripts/dev" "$TMP/wt/Scripts/dev"
 check "a worktree's commit on master is refused by the main checkout's tool" 1 \
   "A commit or merge on 'master' is blocked by the git hooks" \
   git -C "$TMP/wt" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m x
-check "and its push by the same tool's pre-push" 1 "A branch push goes through ./Scripts/publish.sh" \
+check "and its push by the same tool's pre-push" 1 "A branch push goes through ./Scripts/dev publish" \
   git -C "$TMP/wt" push --quiet origin HEAD:refs/heads/feat/wt
 WT="$(cd "$TMP/wt" && pwd -P)"
 check "both ran on the worktree, and the worktree's own tool didn't" 0 - test "$(cat "$TMP/tools.log")" \
@@ -336,9 +336,9 @@ for write in "gh api repos/{owner}/{repo}/pulls -f title=T -f head=fix/x -f base
   "gh api graphql -f query='mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'" \
   "gh api -X POST repos/o/r/git/refs --input /tmp/payload.json" "gh api repos/o/r/releases -f tag_name=v2"; do
   check "gh api that could open a PR, write a branch or a tag, or queue a merge is denied: $write" 2 \
-    "only publish.sh opens one, and no agent writes a branch, main or master included, or a tag" codex "$write"
+    "only dev publish opens one, and no agent writes a branch, main or master included, or a tag" codex "$write"
 done
-check "a release, which creates its tag, is denied" 2 "merged.sh tags dev-flow-work's versions" claude "gh release create v2"
+check "a release, which creates its tag, is denied" 2 "dev merged tags dev-flow-work's versions" claude "gh release create v2"
 for comment in "gh api repos/o/r/issues/70/comments -f body='Rebased; it merges cleanly now'" \
   "gh api repos/o/r/pulls/70/comments/99/replies -f body='Fixed: merged.sh now tags the merge'" \
   "gh api repos/o/r/pulls/1/reviews -f event=COMMENT -f body='Please approve after CI passes'" \
@@ -380,16 +380,16 @@ check "Claude's record of a decision with the option the developer picked passes
 check "and of an answer, in the words they typed, whatever their case" 0 - \
   claude "./Scripts/dev task answer 1 --reason \"address my PR comments\"" "$REPO" "$SAID"
 check "a paraphrase of their answer is denied, naming the words and what to do" 2 \
-  "task.sh decide records the developer's words, and \"The developer accepts the risk\" is in none of their messages or answers of this turn. Ask the developer, or quote their words exactly" \
+  "dev task decide records the developer's words, and \"The developer accepts the risk\" is in none of their messages or answers of this turn. Ask the developer, or quote their words exactly" \
   claude "$decide \"The developer accepts the risk\"" "$REPO" "$SAID"
 check "and so is one behind a wrapper the hook doesn't read past" 2 \
-  "task.sh decide records the developer's words, and \"The developer accepts the risk\" is in none" \
+  "dev task decide records the developer's words, and \"The developer accepts the risk\" is in none" \
   claude "stdbuf -oL $decide \"The developer accepts the risk\"" "$REPO" "$SAID"
-check "their words of an earlier message are denied" 2 "approved.sh records the developer's words, and \"Yes, delete the branch\" is in none" \
+check "their words of an earlier message are denied" 2 "dev approved records the developer's words, and \"Yes, delete the branch\" is in none" \
   claude "./Scripts/approved.sh --reason \"Yes, delete the branch\" -- git push origin --delete feat/old" "$REPO" "$SAID"
-check "the question's own text is denied" 2 "task.sh answer records the developer's words" \
+check "the question's own text is denied" 2 "dev task answer records the developer's words" \
   claude "./Scripts/task.sh answer 1 --reason \"Fix it, or accept its risk?\"" "$REPO" "$SAID"
-check "a stage's skip in words they didn't say is denied" 2 "task.sh stage records the developer's words" \
+check "a stage's skip in words they didn't say is denied" 2 "dev task stage records the developer's words" \
   claude "git status && ./Scripts/task.sh stage S7 skipped --reason \"Skip the review\"" "$REPO" "$SAID"
 check "a reason a variable holds is denied, saying to write it out" 2 "Write the call out as plain words" \
   claude "$decide \"\$WORDS\"" "$REPO" "$SAID"

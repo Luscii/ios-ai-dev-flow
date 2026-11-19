@@ -391,7 +391,7 @@ extension PublishCommand {
       }
     }
     throw Failure(
-      "No PR template to check the body against, .github/pull_request_template.md. Run ./Scripts/install.sh"
+      "No PR template to check the body against, .github/pull_request_template.md. Run ./Scripts/dev install"
     )
   }
 

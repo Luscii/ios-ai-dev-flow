@@ -302,7 +302,7 @@ check "Kits without their rules fail, naming the file" 1 ".dev/kit-dependencies.
 new_tree
 help="$(./Scripts/kit-deps.sh --help 2>&1)"
 missing=""
-for words in "./Scripts/config.sh kitDependencies prints" "layer <Kit> <layer>" "wrapper <Module> <Kit>" \
+for words in "./Scripts/dev config kitDependencies prints" "layer <Kit> <layer>" "wrapper <Module> <Kit>" \
   "test-only <Kit>" "exception <Target> <Kit>" "forbid <Kit> <Kit>" "starts with #"; do
   grep -qF -- "$words" <<< "$help" || missing="$missing \"$words\""
 done

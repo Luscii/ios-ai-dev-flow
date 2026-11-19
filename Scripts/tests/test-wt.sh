@@ -283,7 +283,7 @@ output="$(WT_FROM="$FW" wt new feat/race-map)"
 status=$?
 expect "A branch whose changelog file is on origin/main is refused, naming it, with nothing made" test "$status" -eq 1 \
   -a ! -e "$FW/.worktrees/race-map" -a -z "$(git -C "$FW" branch --list feat/race-map)" \
-  -a -n "$(grep -F "Changes/feat-race-map.md is on origin/main, the entry of an earlier PR on a branch of this name, waiting for its release, so this branch couldn't add its own: name the branch otherwise, wt.sh new <type>/<another-slug>" <<< "$output")"
+  -a -n "$(grep -F "Changes/feat-race-map.md is on origin/main, the entry of an earlier PR on a branch of this name, waiting for its release, so this branch couldn't add its own: name the branch otherwise, dev wt new <type>/<another-slug>" <<< "$output")"
 
 # A picked worktree's session starts in it: Claude Code, named, unless the main checkout's .dev/.env names this
 # computer's CLI in DEV_FLOW_SESSION, which gets the name in DEV_FLOW_SESSION_NAME. The fakes log their folder, the

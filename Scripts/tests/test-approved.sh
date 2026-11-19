@@ -166,7 +166,7 @@ output="$(approved "$REPO" --reason "Yes" -- gh pr merge 1)"
 status=$?
 expect "a step no yes allows is refused before anything runs or is recorded" \
   test "$status" -eq 1 -a "$(state '.approved | length')" = "2" -a "$(calls)" = "$before" \
-  -a -n "$(grep -F "approved.sh runs only the steps a developer's yes allows" <<< "$output")"
+  -a -n "$(grep -F "dev approved runs only the steps a developer's yes allows" <<< "$output")"
 output="$(approved "$REPO" --reason " " -- gh release delete v1)"
 status=$?
 expect "an empty reason is refused" test "$status" -eq 1 -a -n "$(grep -F "it's empty" <<< "$output")"
@@ -230,7 +230,7 @@ mkdir -p "$REPO/Kit/Sources/Kit"
 for i in $(seq 1 600); do echo "let value$i = $i"; done > "$REPO/Kit/Sources/Kit/Big.swift"
 git -C "$REPO" add -A && git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Big"
 reason="One PR, by the developer's choice"
-output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh)"
+output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/dev pr-size)"
 status=$?
 expect "a size past the limit without a count is refused, recording nothing, naming --up-to" \
   test "$status" -eq 1 -a "$(state '.sizeApprovals // [] | length')" = "0" \
@@ -239,12 +239,12 @@ output="$(cd "$REPO" && env PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh 2>&1
 status=$?
 expect "and so is the size check run with the override and no count" \
   test "$status" -eq 1 -a "$(state '.sizeApprovals // [] | length')" = "0" \
-  -a -n "$(grep -F 'PR_SIZE_OVERRIDE approves a count, with room for the local review'"'"'s fixes: ./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>' <<< "$output")"
+  -a -n "$(grep -F 'PR_SIZE_OVERRIDE approves a count, with room for the local review'"'"'s fixes: ./Scripts/dev approved --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count>' <<< "$output")"
 
 # Up to the count the developer gives, with room for the local review's fixes: the later checks pass up to it, and
 # only a count past it asks again. A count below the size measured approves nothing
 reason="Up to 650, for the review's fixes"
-output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh --up-to 650)"
+output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/dev pr-size --up-to 650)"
 status=$?
 expect "a size past the limit approved up to a count is recorded up to that count" \
   test "$status" -eq 0 -a "$(state '.sizeApprovals[-1] | "\(.count) \(.reason)"')" = "650 $reason" \
@@ -262,8 +262,8 @@ output="$(cd "$REPO" && ./Scripts/pr-size.sh 2>&1)"
 status=$?
 expect "a count past it fails, and says to ask for a count again" \
   test "$status" -eq 1 -a -n "$(grep -F "past the 650 lines the developer approved" <<< "$output")" \
-  -a -n "$(grep -F -- 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/pr-size.sh --up-to <count>' <<< "$output")"
-output="$(approved "$REPO" --reason "Up to 640" -- PR_SIZE_OVERRIDE="Up to 640" ./Scripts/pr-size.sh --up-to 640)"
+  -a -n "$(grep -F -- 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count>' <<< "$output")"
+output="$(approved "$REPO" --reason "Up to 640" -- PR_SIZE_OVERRIDE="Up to 640" ./Scripts/dev pr-size --up-to 640)"
 status=$?
 expect "a count below the size measured fails the check and records nothing" \
   test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "1" -a "$(state '.sizeApprovals[-1].count')" = "650" \
@@ -275,7 +275,7 @@ expect "--up-to without the developer's approval is refused" \
 # Within the limit too, a count below the size measured fails the check and records nothing
 head -n 400 "$REPO/Kit/Sources/Kit/Big.swift" > "$TMP/big.swift" && mv "$TMP/big.swift" "$REPO/Kit/Sources/Kit/Big.swift"
 git -C "$REPO" add -A && git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Smaller"
-output="$(approved "$REPO" --reason "Up to 350" -- PR_SIZE_OVERRIDE="Up to 350" ./Scripts/pr-size.sh --up-to 350)"
+output="$(approved "$REPO" --reason "Up to 350" -- PR_SIZE_OVERRIDE="Up to 350" ./Scripts/dev pr-size --up-to 350)"
 status=$?
 expect "within the limit too, a count below the size measured fails the check and records nothing" \
   test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "1" \
@@ -283,17 +283,24 @@ expect "within the limit too, a count below the size measured fails the check an
 
 # A yes to a count past the limit, given while the size is still within it, holds once the review's fixes get there;
 # a count within the limit records nothing, and says so
-output="$(approved "$REPO" --reason "Up to 480" -- PR_SIZE_OVERRIDE="Up to 480" ./Scripts/pr-size.sh --up-to 480)"
+output="$(approved "$REPO" --reason "Up to 480" -- PR_SIZE_OVERRIDE="Up to 480" ./Scripts/dev pr-size --up-to 480)"
 status=$?
 expect "a count within the limit records nothing, and says so" \
   test "$status" -eq 0 -a "$(state '.sizeApprovals | length')" = "1" \
   -a -n "$(grep -F "Nothing is recorded: 480 lines are within the 500-line limit" <<< "$output")"
 reason="Up to 700, for the review's fixes"
-output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh --up-to 700)"
+output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/dev pr-size --up-to 700)"
 status=$?
 expect "a count past the limit, given while the size is within it, is recorded up to that count" \
   test "$status" -eq 0 -a "$(state '.sizeApprovals[-1] | "\(.count) \(.reason)"')" = "700 $reason" \
   -a -n "$(grep -F "pass up to 700 lines" <<< "$output")" -a -n "$(grep -F "PR size: 400 / 300" <<< "$output")"
+
+output="$(approved "$REPO" --reason "$reason" -- PR_SIZE_OVERRIDE="$reason" ./Scripts/pr-size.sh --up-to 750)"
+status=$?
+expect "approved.sh takes the size check by the bootstrap alone: the shim's call is refused, naming it, and records nothing" \
+  test "$status" -eq 1 -a "$(state '.sizeApprovals[-1].count')" = "700" -a -z "$(grep -F "PR size:" <<< "$output")" \
+  -a -n "$(grep -F "./Scripts/pr-size.sh isn't a checkout's Scripts/dev pr-size" <<< "$output")" \
+  -a -n "$(grep -F 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count> [<commit>]' <<< "$output")"
 
 # The agents' hook around it
 output="$(hook "" "./Scripts/approved.sh --reason \"Yes\" -- PR_SIZE_OVERRIDE=\"Yes\" ./Scripts/pr-size.sh")"
@@ -302,7 +309,7 @@ expect "the hook passes the session's approved.sh call" test "$status" -eq 0
 output="$(hook "" "PR_SIZE_OVERRIDE=\"Yes\" ./Scripts/pr-size.sh")"
 status=$?
 expect "the hook still denies the size approval an agent runs itself, naming approved.sh" \
-  test "$status" -eq 2 -a -n "$(grep -F "./Scripts/approved.sh --reason" <<< "$output")"
+  test "$status" -eq 2 -a -n "$(grep -F "./Scripts/dev approved --reason" <<< "$output")"
 output="$(hook "agent-1" "./Scripts/approved.sh --reason \"Yes\" -- gh release delete v1")"
 status=$?
 expect "the hook denies approved.sh in a subagent's call" \
@@ -326,7 +333,7 @@ output="$(hook "" "./Scripts/approved.sh --reason \"The developer approved it\" 
 status=$?
 expect "the hook denies approved.sh with words the developer didn't say in the turn, naming them, on the task's run log" \
   test "$status" -eq 2 \
-  -a -n "$(grep -F "approved.sh records the developer's words, and \"The developer approved it\" is in none of their messages or answers of this turn" <<< "$output")" \
+  -a -n "$(grep -F "dev approved records the developer's words, and \"The developer approved it\" is in none of their messages or answers of this turn" <<< "$output")" \
   -a "$(jq -sr '[.[] | select(.kind == "denial")][-1] | (.command | startswith("./Scripts/approved.sh --reason")) and (.reason | contains("quote their words exactly"))' "$REPO/.dev/tasks/feat-approved-test/run.jsonl")" = true
 output="$(hook "" "./Scripts/approved.sh --reason \"Yes\" -- PR_SIZE_OVERRIDE=\"approved\" ./Scripts/pr-size.sh --up-to 650")"
 status=$?
@@ -335,11 +342,11 @@ expect "and a size step whose PR_SIZE_OVERRIDE isn't their words" \
 output="$(hook "agent-1" "./Scripts/task.sh decide F1 accept --reason \"Yes\"")"
 status=$?
 expect "the hook denies a subagent's record of the developer's decision too, naming its command" test "$status" -eq 2 \
-  -a -n "$(grep -F "task.sh decide records the developer's words, which only the session that asked them heard: hand the step back to it" <<< "$output")"
+  -a -n "$(grep -F "dev task decide records the developer's words, which only the session that asked them heard: hand the step back to it" <<< "$output")"
 output="$(hook "agent-1" "./Scripts/task.sh --release 5.0.0 --release 5.0.0 decide round --reason \"Yes\"")"
 status=$?
 expect "and one after repeated leading --release options, which task.sh reads past" test "$status" -eq 2 \
-  -a -n "$(grep -F "task.sh decide records the developer's words, which only the session that asked them heard" <<< "$output")"
+  -a -n "$(grep -F "dev task decide records the developer's words, which only the session that asked them heard" <<< "$output")"
 # xargs gives the call it runs words the hook can't read, so none of the three runs behind it
 fed="printf '%s\\n' 'task decide round --reason invented' | xargs ./Scripts/dev"
 output="$(hook "" "$fed")"
@@ -360,7 +367,7 @@ expect "while one written out passes, for task.sh and for approved.sh" test "$st
 output="$(hook "" "./Scripts/task.sh --release 5.0.0 --release 5.0.0 decide round --reason \"One more round\"")"
 status=$?
 expect "the session's own, after them, is checked against the developer's words" test "$status" -eq 2 \
-  -a -n "$(grep -F "task.sh decide records the developer's words, and \"One more round\" is in none" <<< "$output")"
+  -a -n "$(grep -F "dev task decide records the developer's words, and \"One more round\" is in none" <<< "$output")"
 
 # Failures, against the real ones
 chmod a-w "$REPO/.dev/tasks"
@@ -449,7 +456,7 @@ output="$(cd "$MAIN" && ./Scripts/dev deploy --release 1.0.0 2>&1)"
 status=$?
 expect "a deploy approved.sh doesn't run is refused, naming its call, and deploys nothing" \
   test "$status" -eq 1 -a -z "$(grep -F "deployed from" <<< "$output")" \
-  -a -n "$(grep -F 'run ./Scripts/approved.sh --reason "<their words>" -- ./Scripts/dev deploy --release <version>' <<< "$output")"
+  -a -n "$(grep -F 'run ./Scripts/dev approved --reason "<their words>" -- ./Scripts/dev deploy --release <version>' <<< "$output")"
 output="$(approved "$MAIN" --reason "Yes, ship it" -- ./Scripts/dev deploy)"
 status=$?
 expect "approved.sh refuses a deploy that names no release, before it runs" test "$status" -eq 1 \
@@ -464,10 +471,11 @@ expect "on the developer's yes, approved.sh runs the deploy step with its record
   -a "$(jq -r '[.events[] | select(.event == "deploy")] | length' "$MAIN/.dev/tasks/release-1.0.0.json")" = "1"
 check="$(hook "" "DEV_FLOW_APPROVED=$id ./Scripts/dev deploy --release 1.0.0")"
 expect "the agents' hook denies the marker to a call of the agent's own" \
-  grep -qF "DEV_FLOW_APPROVED is approved.sh's own" <<< "$check"
+  grep -qF "DEV_FLOW_APPROVED is dev approved's own" <<< "$check"
 
 # The private layer, whose team keeps its own Scripts/pr-size.sh, tracked, where the shim goes: the size check
-# runs by the bootstrap, which its message names, and approved.sh runs it so, refusing the team's script
+# names its approval by the bootstrap, as in every layout, and approved.sh runs it so, refusing the shim's call, here
+# the team's script
 jq '.install.private = true' "$MAIN/.dev/config.json" > "$TMP/private.json" && mv "$TMP/private.json" "$MAIN/.dev/config.json"
 printf '#!/bin/bash\necho "The team counts"\n' > "$REPO/Scripts/pr-size.sh"
 for i in $(seq 401 700); do echo "let value$i = $i"; done >> "$REPO/Kit/Sources/Kit/Big.swift"
@@ -475,11 +483,11 @@ git -C "$REPO" add -A && git -C "$REPO" add -f Scripts/pr-size.sh \
   && git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The team's size script"
 output="$(cd "$REPO" && ./Scripts/dev pr-size 2>&1)"
 status=$?
-expect "past the count approved, the check by the bootstrap names the approval by the bootstrap" \
+expect "past the count approved, the check names its approval by the bootstrap, as in every layout" \
   test "$status" -eq 1 -a -n "$(grep -F -- 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count>' <<< "$output")"
 output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/pr-size.sh --up-to 750)"
 status=$?
-expect "approved.sh refuses the team's own pr-size.sh, which records nothing, naming the check by the bootstrap" \
+expect "approved.sh refuses the shim's call, the team's own pr-size.sh here, which records nothing, naming the check by the bootstrap" \
   test "$status" -eq 1 -a "$(state '.sizeApprovals | length')" = "2" -a -z "$(grep -F "The team counts" <<< "$output")" \
   -a -n "$(grep -F 'PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count> [<commit>]' <<< "$output")"
 output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/dev pr-size --up-to 750)"
@@ -489,8 +497,8 @@ expect "and runs the check by the bootstrap on the developer's yes, which record
   -a "$(state '.approved[-1] | "\(.command[1:3] | join(" ")) \(.status)"')" = "./Scripts/dev pr-size 0"
 output="$(approved "$REPO" --reason "Up to 750" -- PR_SIZE_OVERRIDE="Up to 750" ./Scripts/dev pr-size --up-to 750 --verbose)"
 status=$?
-expect "with the same reading of its words as the shim's" \
-  test "$status" -eq 1 -a -n "$(grep -F "pr-size.sh takes --up-to <count> and then a commit" <<< "$output")"
+expect "with --up-to <count> and then a commit alone" \
+  test "$status" -eq 1 -a -n "$(grep -F "dev pr-size takes --up-to <count> and then a commit" <<< "$output")"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed"

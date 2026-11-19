@@ -65,7 +65,7 @@ public enum EvidenceCommand {
       }
       guard caption.isEmpty == false else {
         throw Failure(
-          "Give what the images show: evidence.sh add … --caption <text>, their label on the captures' page"
+          "Give what the images show: dev evidence add … --caption <text>, their label on the captures' page"
         )
       }
 
@@ -94,7 +94,7 @@ public enum EvidenceCommand {
     case "list":
       guard ctx.fileExists(manifestPath) else {
         throw Failure(
-          "No captures are kept for \(branch). Keep them with: evidence.sh add <preview|simulator> <image>... --caption <what it shows>"
+          "No captures are kept for \(branch). Keep them with: dev evidence add <preview|simulator> <image>... --caption <what it shows>"
         )
       }
 
@@ -126,11 +126,11 @@ public enum EvidenceCommand {
       let remedy =
         switch (state?.stageStatus("S6"), state?.stageStatus("S7")) {
         case ("active", _):
-          "task.sh candidate records one with it"
+          "dev task candidate records one with it"
         case (_, "pending"):
-          "task.sh stage S6 active, then task.sh candidate, records one with it"
+          "dev task stage S6 active, then dev task candidate, records one with it"
         default:
-          "task.sh back S6 --reason <why> records the candidate again with it"
+          "dev task back S6 --reason <why> records the candidate again with it"
         }
       let recorded = last["tree"].string == wanted ? last["ui"]["captures"].elements.map { $0["id"] } : nil
       var current = 0
@@ -164,7 +164,7 @@ public enum EvidenceCommand {
 
     case "drop":
       guard positional.isEmpty == false, reason.isEmpty == false else {
-        throw Failure("Give the captures to drop, by id, and why: evidence.sh drop <id>... --reason <why>")
+        throw Failure("Give the captures to drop, by id, and why: dev evidence drop <id>... --reason <why>")
       }
 
       // Each keeps its entry and its image, so the ids stay, and dropping one again replaces its reason. Under the
@@ -175,7 +175,7 @@ public enum EvidenceCommand {
       var manifest = (try? JSON.read(file: URL(fileURLWithPath: manifestPath))) ?? .null
       for id in positional {
         guard let index = manifest.elements.firstIndex(where: { id == "\($0["id"].int ?? 0)" }) else {
-          throw Failure("No capture \(id) is kept for \(branch). See: evidence.sh list")
+          throw Failure("No capture \(id) is kept for \(branch). See: dev evidence list")
         }
 
         manifest[index]["dropped"] = ["reason": .string(reason), "at": .string(Shell.now())]
@@ -186,14 +186,14 @@ public enum EvidenceCommand {
       )
 
     default:
-      throw Failure("Unknown command: \(command). See: evidence.sh --help")
+      throw Failure("Unknown command: \(command). See: dev evidence --help")
     }
   }
 
   // MARK: Internal
 
   static let usage = """
-    Usage: evidence.sh <command> [options]
+    Usage: dev evidence <command> [options]
 
     Keeps a task's UI captures in .dev/tasks/. Their rules are in Docs/development-process.md's Task progress.
 

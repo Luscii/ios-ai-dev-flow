@@ -293,7 +293,7 @@ printf '\n## Screenshots\n' >> "$PROJECT/.github/pull_request_template.md"
 output="$(dev doctor)"
 status=$?
 expect "doctor fails a PR template with a heading pr.report \"local\" keeps for publish, naming it" '[ "$status" -eq 1 ] \
-  && grep -qF "The PR template has the heading ## Screenshots, which pr.report \"local\" keeps for publish.sh'"'"'s own section, so every publish fails: rename it" <<< "$output" \
+  && grep -qF "The PR template has the heading ## Screenshots, which pr.report \"local\" keeps for dev publish'"'"'s own section, so every publish fails: rename it" <<< "$output" \
   && ! grep -qF "heading ## Follow-ups" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .dev/config.json
 output="$(dev doctor)"
@@ -750,7 +750,7 @@ git -C "$PROJECT" checkout --quiet .
 output="$(dev doctor)"
 status=$?
 expect "doctor warns an app with no idle step, with the line to give, and still passes" '[ "$status" -eq 0 ] \
-  && grep -q "No idle step, so a task.s simulators stay booted once its check ends: give steps.idle in .dev/config.json, \"./Scripts/simulators.sh shutdown\"" <<< "$output" \
+  && grep -q "No idle step, so a task.s simulators stay booted once its check ends: give steps.idle in .dev/config.json, \"./Scripts/dev simulators shutdown\"" <<< "$output" \
   && grep -q "idle: none" <<< "$output"'
 jq '.steps.idle = "./Scripts/simulators.sh shutdown"' "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev doctor)"
@@ -1052,7 +1052,7 @@ output="$(dev_pinned doctor)"
 status=$?
 expect "doctor warns of GitHub settings that allow a merge the flow doesn't make, with the command for the repository it read, and passes" '[ "$status" -eq 0 ] \
   && grep -qF "GitHub allows merge commits, a squash commit'"'"'s title other than the PR'"'"'s in this repository" <<< "$output" \
-  && grep -qF "They'"'"'re the developer'"'"'s to decide: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- gh api --hostname github.example.com -X PATCH repos/summit/app -F allow_merge_commit=false -F allow_rebase_merge=false -F allow_squash_merge=true -F squash_merge_commit_title=PR_TITLE -F squash_merge_commit_message=PR_BODY -F delete_branch_on_merge=true" <<< "$output"'
+  && grep -qF "They'"'"'re the developer'"'"'s to decide: ask them, and on their yes run ./Scripts/dev approved --reason \"<their words>\" -- gh api --hostname github.example.com -X PATCH repos/summit/app -F allow_merge_commit=false -F allow_rebase_merge=false -F allow_squash_merge=true -F squash_merge_commit_title=PR_TITLE -F squash_merge_commit_message=PR_BODY -F delete_branch_on_merge=true" <<< "$output"'
 printf '{"allow_merge_commit": false, "allow_rebase_merge": false, "allow_squash_merge": true, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY", "delete_branch_on_merge": true}\n' \
   > "$TMP/cli/gh.api"
 output="$(dev_pinned doctor)"

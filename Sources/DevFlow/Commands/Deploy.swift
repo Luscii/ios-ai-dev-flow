@@ -20,7 +20,7 @@ public enum DeployCommand {
     }
     guard ctx.environment[ApprovedCommand.marker]?.isEmpty == false else {
       throw Failure(
-        "A deploy is the developer's: ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- ./Scripts/dev deploy --release <version>, which records their words before it deploys."
+        "A deploy is the developer's: ask them, and on their yes run ./Scripts/dev approved --reason \"<their words>\" -- ./Scripts/dev deploy --release <version>, which records their words before it deploys."
       )
     }
 
@@ -60,8 +60,8 @@ public enum DeployCommand {
   static let usage = """
     Usage: dev deploy --release <version>
 
-    Runs the project's deploy step, steps.deploy in .dev/config.json, only as approved.sh's step, on the
-    developer's yes: approved.sh --reason "<the developer's words>" -- ./Scripts/dev deploy --release <version>.
+    Runs the project's deploy step, steps.deploy in .dev/config.json, only as dev approved's step, on the
+    developer's yes: dev approved --reason "<the developer's words>" -- ./Scripts/dev deploy --release <version>.
     It runs in the main checkout, with no changes, at origin/main's head, and only when that's the commit the
     release's S11 validated. It records the deploy on the release's task, and sets its S12 active.
     """

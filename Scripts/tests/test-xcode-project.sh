@@ -328,7 +328,7 @@ expect "A folder an unverified build left, interrupted, is deleted before the ne
 # xcodebuild makes no products, so they're made here
 run build.sh --products
 expect "build.sh --products fails while the gate holds no products" \
-  '[ "$status" -eq 1 ] && grep -qF "build.sh has no verified build in $GATE yet" "$TMP/output"'
+  '[ "$status" -eq 1 ] && grep -qF "dev build has no verified build in $GATE yet" "$TMP/output"'
 mkdir -p "$GATE/Build/Products"
 run build.sh --products
 expect "build.sh --products prints the gate's Build/Products alone, and builds nothing" \
@@ -608,8 +608,9 @@ schemes Lantern
 
 # --kit reads the Kits with tests from a Tuist manifest, which this project doesn't have
 run test.sh --kit Lantern
-expect "test.sh --kit refuses a project without a Tuist Project.swift, before any tool runs" '[ "$status" -eq 1 ] \
+expect "test.sh --kit refuses a project without a Tuist Project.swift, before any tool runs, naming every test by the bootstrap" '[ "$status" -eq 1 ] \
   && grep -qF -- "--kit reads the Kits with tests from allTestTargets in a Tuist Project.swift" "$TMP/output" \
+  && grep -qF -- "run ./Scripts/dev test for every test" "$TMP/output" \
   && [ ! -s "$TMP/calls.log" ]'
 
 # The Mac: analyze builds for it when asked, and a Mac-only app builds, tests and analyzes there with no option.
@@ -907,7 +908,7 @@ done
 status=$?
 wait "$FIRST"
 expect "A second run on the simulator waits for the first, naming it, then runs and shuts it down" '[ "$status" -eq 0 ] \
-  && grep -qE "Waiting for another script on the Lantern Tests simulator to finish, held by process [0-9]+, test\.sh, in .*, since " "$TMP/output" \
+  && grep -qE "Waiting for another script on the Lantern Tests simulator to finish, held by process [0-9]+, dev test, in .*, since " "$TMP/output" \
   && called "xcrun simctl shutdown $TESTS" && [ "$(state_of "$TESTS")" = "Shutdown" ]'
 
 # A run interrupted while it shuts its simulator down, after xcodebuild, still shuts it down
@@ -1035,10 +1036,10 @@ expect "With no app built, run.sh fails before it boots" '[ "$status" -eq 1 ] \
   && grep -qF "not found in this checkout" "$TMP/output" && ! grep -qE "^xcrun simctl boot(status)? " "$TMP/calls.log"'
 run run.sh --mac
 expect "With no Mac build, run.sh --mac names build.sh --mac" \
-  '[ "$status" -eq 1 ] && grep -qF "Build it first: ./Scripts/build.sh --mac" "$TMP/output"'
+  '[ "$status" -eq 1 ] && grep -qF "Build it first: ./Scripts/dev build --mac" "$TMP/output"'
 run run.sh --device
 expect "and with no device build, run.sh --device names build.sh --device" \
-  '[ "$status" -eq 1 ] && grep -qF "Build it first: ./Scripts/build.sh --device" "$TMP/output"'
+  '[ "$status" -eq 1 ] && grep -qF "Build it first: ./Scripts/dev build --device" "$TMP/output"'
 touch "$TMP/list-fails"
 run run.sh
 rm "$TMP/list-fails"

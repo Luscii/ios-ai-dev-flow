@@ -67,7 +67,7 @@ public enum PublishCommand {
 
     if pr.isEmpty, title.isEmpty || body.isEmpty {
       throw Failure(
-        "A new PR needs its title and its body, the filled-in PR template: publish.sh --title <title> --body <file>"
+        "A new PR needs its title and its body, the filled-in PR template: dev publish --title <title> --body <file>"
       )
     }
     if body.isEmpty == false, ctx.fileExists(body) == false {
@@ -114,7 +114,7 @@ public enum PublishCommand {
     let listed = captures.isEmpty ? "none" : captures.joined(separator: "; ")
     if candidate["ui"]["applies"].bool == true, screenshots.isEmpty, keeps == false {
       throw Failure(
-        "Candidate \(candidateID) changes what a screen shows. Choose its screenshots: publish.sh --screenshot <capture id>. Its captures: \(listed)"
+        "Candidate \(candidateID) changes what a screen shows. Choose its screenshots: dev publish --screenshot <capture id>. Its captures: \(listed)"
       )
     }
     for screenshot in screenshots {
@@ -131,7 +131,7 @@ public enum PublishCommand {
           EvidenceCommand.shows(kept, tree: candidate["tree"].string ?? "", ctx: ctx)
         {
           throw Failure(
-            "Capture \(id) shows candidate \(candidateID)'s source, but was kept after the candidate was recorded, so the reviewer hasn't judged it. A new candidate of the commit has it, for the reviewer to read, with no check run again: task.sh back S6 --reason <why>. Candidate \(candidateID)'s captures: \(listed)"
+            "Capture \(id) shows candidate \(candidateID)'s source, but was kept after the candidate was recorded, so the reviewer hasn't judged it. A new candidate of the commit has it, for the reviewer to read, with no check run again: dev task back S6 --reason <why>. Candidate \(candidateID)'s captures: \(listed)"
           )
         }
         throw Failure("Capture \(id) isn't one of candidate \(candidateID)'s captures: \(listed)")
@@ -143,7 +143,7 @@ public enum PublishCommand {
       }
       alt = alt.filter { $0 != "[" && $0 != "]" && $0 != "\n" }
       if alt.isEmpty {
-        throw Failure("Capture \(id) has no caption. Give its alt text: publish.sh --screenshot \(id)#<what it shows>")
+        throw Failure("Capture \(id) has no caption. Give its alt text: dev publish --screenshot \(id)#<what it shows>")
       }
       let source = capture["copy"].string ?? ""
       // Names without spaces, so the body's references match the attachments gh uploads
@@ -168,7 +168,7 @@ public enum PublishCommand {
     let startPR = { (started: inout TaskState) in
       if started.stageStatus("S9") != "pending", started.stageStatus("S10") == "pending" {
         try started.back(
-          to: "PR", reason: "publish.sh updates PR #\(pr) with candidate \(candidateID)", fixes: [], by: "",
+          to: "PR", reason: "dev publish updates PR #\(pr) with candidate \(candidateID)", fixes: [], by: "",
         )
       }
       // The PR stage starts only while S8 still passes the candidate the worktree holds
@@ -208,7 +208,7 @@ public enum PublishCommand {
       images += split(current, local: local).owned.filter { $0.hasPrefix("![") }.map { $0 + "\n\n" }.joined()
       if images.isEmpty {
         throw Failure(
-          "PR #\(pr) shows no screenshots of candidate \(candidateID). Choose them: publish.sh --screenshot <capture id>. See: evidence.sh list --candidate \(commit)"
+          "PR #\(pr) shows no screenshots of candidate \(candidateID). Choose them: dev publish --screenshot <capture id>. See: dev evidence list --candidate \(commit)"
         )
       }
       Log.info("PR #\(pr) keeps the screenshots it shows of candidate \(candidateID)")
@@ -304,7 +304,7 @@ public enum PublishCommand {
     try task.update { current in
       guard current.stageStatus("PR") == "active", current.lastCandidate["id"] == candidate["id"] else {
         throw Failure(
-          "The task went back while publish.sh ran, so candidate \(candidateID) isn't published: go through the flow again."
+          "The task went back while dev publish ran, so candidate \(candidateID) isn't published: go through the flow again."
         )
       }
 
@@ -393,10 +393,10 @@ public enum PublishCommand {
     if let unviewed {
       FlowCommand.report(unviewed)
       throw Failure(
-        "PR #\(pr) is published\(page.isEmpty ? "" : ", with its captures' page at \(page)"), but its uncounted files aren't ticked as viewed. Once GitHub shows the push, tick them: ./Scripts/mark-viewed.sh \(pr)"
+        "PR #\(pr) is published\(page.isEmpty ? "" : ", with its captures' page at \(page)"), but its uncounted files aren't ticked as viewed. Once GitHub shows the push, tick them: ./Scripts/dev mark-viewed \(pr)"
       )
     }
-    Log.success("Candidate \(candidateID) is PR #\(pr): \(url). Run flow.sh: the developer reviews it next (S9).")
+    Log.success("Candidate \(candidateID) is PR #\(pr): \(url). Run dev flow: the developer reviews it next (S9).")
     if page.isEmpty == false {
       Log.info(
         "Its captures' page: \(page). Present it to the developer as an Artifact, or open it locally and give them its path. It never goes on the PR."
@@ -413,7 +413,7 @@ public enum PublishCommand {
   static let localHeadings = (screenshots: "## Screenshots", followUps: "## Follow-ups")
 
   static let usage = """
-    Usage: publish.sh [--title <title>] [--body <file>] [--screenshot <capture id>[#<alt text>]]...
+    Usage: dev publish [--title <title>] [--body <file>] [--screenshot <capture id>[#<alt text>]]...
 
     Opens or updates the PR of the candidate S8 passed, with its local review's report. Its rules, and what it refuses
     before anything is pushed, are in Docs/development-process.md's Task progress ("Publishing the candidate").

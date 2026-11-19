@@ -13,7 +13,7 @@ enum Abandon {
 
   static func run(_ task: Task, reason: String, _ ctx: Context) throws {
     guard reason.isEmpty == false else {
-      throw Failure("Record what the developer said: task.sh abandon --reason <the developer's words>")
+      throw Failure("Record what the developer said: dev task abandon --reason <the developer's words>")
     }
 
     // A refused start saves no task, and leaves the hook's stamp and the locks in .dev/tasks/, which the worktree's
@@ -21,12 +21,12 @@ enum Abandon {
     let state = task.exists ? try task.load() : nil
     guard ctx.isLinkedWorktree, let branch = task.branch else {
       throw Failure(
-        "This is the main checkout, so there's no worktree to remove: a ticket's task runs in the worktree ./Scripts/wt.sh new makes"
+        "This is the main checkout, so there's no worktree to remove: a ticket's task runs in the worktree ./Scripts/dev wt new makes"
       )
     }
 
     // No flow.sh, review or check runs in the worktree while its cleanup runs and it goes
-    try FlowCommand.lock(ctx, as: "task.sh abandon")
+    try FlowCommand.lock(ctx, as: "dev task abandon")
     let main = try WorktreeCommand.mainCheckout(ctx)
     // As merged's: Xcode with the worktree's workspace open keeps its DerivedData in use, past the step's cleanup.
     // The ticket's note takes the developer's words, replaced whole in its folder, so a note or a folder that can't
@@ -38,11 +38,11 @@ enum Abandon {
     }
     let problems =
       pushed(state?.json["pr"]["number"].int, branch: branch, ctx)
-      + MergedCommand.xcodeProblems(ctx, rerun: "task.sh abandon")
+      + MergedCommand.xcodeProblems(ctx, rerun: "dev task abandon")
       + (note.isEmpty || writable
         ? []
         : [
-          "The ticket's note can't be written: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note> --reason <why>"
+          "The ticket's note can't be written: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/dev task ticket --path <note> --reason <why>"
         ])
       + (state != nil || task.committedConfig() != nil
         ? []
@@ -59,7 +59,7 @@ enum Abandon {
       ctx.gitOutput(["fetch", "--quiet", "--prune", "origin"], errorOutput: .terminal).succeeded == false
     {
       throw Failure(
-        "Nothing was removed: origin couldn't be fetched, so the commits that go with the worktree can't be counted against it. Run task.sh abandon again once origin answers"
+        "Nothing was removed: origin couldn't be fetched, so the commits that go with the worktree can't be counted against it. Run dev task abandon again once origin answers"
       )
     }
     // Before anything goes, once: a step that fails stops here, keeping what it did, and a rerun at the same stage
@@ -68,7 +68,7 @@ enum Abandon {
       try task.afterMergeStep(at: state?.currentStage)
     } catch let failure as Failure {
       throw Failure(
-        "\(failure.message). Nothing was removed, and what the step did stays: task.sh abandon runs it again"
+        "\(failure.message). Nothing was removed, and what the step did stays: dev task abandon runs it again"
       )
     }
     // Said before they go, since nothing brings them back
@@ -79,7 +79,7 @@ enum Abandon {
     // The record first, since the task's own goes with the worktree
     try record(state, branch: branch, reason: reason, ctx)
     guard ctx.gitOutput(["worktree", "remove", "--force", ctx.root], in: main, errorOutput: .terminal).succeeded else {
-      throw Failure("Couldn't remove the worktree \(ctx.root): once fixed, run task.sh abandon again")
+      throw Failure("Couldn't remove the worktree \(ctx.root): once fixed, run dev task abandon again")
     }
 
     let branchKept = ctx.gitOutput(["branch", "-D", branch], in: main, errorOutput: .terminal).succeeded == false
@@ -116,15 +116,15 @@ enum Abandon {
       switch pr["state"].string {
       case "OPEN":
         problems.append(
-          "PR #\(number) is open: closing it is the developer's, on GitHub. Ask them, and run task.sh abandon again once it's closed"
+          "PR #\(number) is open: closing it is the developer's, on GitHub. Ask them, and run dev task abandon again once it's closed"
         )
 
       case "MERGED":
-        problems.append("PR #\(number) is merged, so its task isn't abandoned: ./Scripts/merged.sh records it")
+        problems.append("PR #\(number) is merged, so its task isn't abandoned: ./Scripts/dev merged records it")
 
       case nil:
         problems.append(
-          "Couldn't read PR #\(number)'s state (\(view.text)), so whether it's open isn't known: run task.sh abandon again once gh answers"
+          "Couldn't read PR #\(number)'s state (\(view.text)), so whether it's open isn't known: run dev task abandon again once gh answers"
         )
 
       default:
@@ -139,11 +139,11 @@ enum Abandon {
     let remote = ctx.gitOutput(["ls-remote", "--exit-code", "--heads", "origin", "refs/heads/\(branch)"])
     if remote.succeeded {
       problems.append(
-        "The branch \(branch) is on origin: its removal is the developer's. Ask them, and on their yes run ./Scripts/approved.sh --reason \"<their words>\" -- git push origin --delete \(branch)"
+        "The branch \(branch) is on origin: its removal is the developer's. Ask them, and on their yes run ./Scripts/dev approved --reason \"<their words>\" -- git push origin --delete \(branch)"
       )
     } else if remote.status != 2 {
       problems.append(
-        "Couldn't read origin's branches, so whether \(branch) is there isn't known: run task.sh abandon again once origin answers. \(remote.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+        "Couldn't read origin's branches, so whether \(branch) is there isn't known: run dev task abandon again once origin answers. \(remote.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
       )
     }
     return problems

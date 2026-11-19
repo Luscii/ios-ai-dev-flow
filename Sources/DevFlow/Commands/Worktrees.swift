@@ -66,8 +66,8 @@ public enum WorktreeCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: wt.sh [<worktree>]
-           wt.sh new <type>/<slug>
+    Usage: dev wt [<worktree>]
+           dev wt new <type>/<slug>
 
     Commands:
       [<worktree>]       Pick a worktree under .worktrees/, and start a session named after it there
@@ -83,7 +83,7 @@ public enum WorktreeCommand {
   static func create(_ arguments: [String], _ ctx: Context) throws {
     guard arguments.count == 1, let name = StartGates.branchParts(arguments[0]) else {
       throw Failure(
-        "Name the worktree's branch <type>/<kebab-slug>, with a type of \(StartGates.types.joined(separator: ", ")): wt.sh new feat/race-splits"
+        "Name the worktree's branch <type>/<kebab-slug>, with a type of \(StartGates.types.joined(separator: ", ")): dev wt new feat/race-splits"
       )
     }
 
@@ -91,7 +91,7 @@ public enum WorktreeCommand {
     let main = try mainCheckout(ctx)
     let path = "\(main)/.worktrees/\(name.slug)"
     guard FileManager.default.fileExists(atPath: path) == false else {
-      throw Failure("\(path) exists already: pick it with wt.sh \(name.slug), or name another slug")
+      throw Failure("\(path) exists already: pick it with dev wt \(name.slug), or name another slug")
     }
     guard ctx.gitOutput(["fetch", "--quiet", "origin", "main"], in: main, errorOutput: .terminal).succeeded else {
       throw Failure("Couldn't fetch origin/main, so the worktree would start from an old main")
@@ -101,7 +101,7 @@ public enum WorktreeCommand {
     let entry = ChangesCommand.file(of: branch)
     if ctx.isFramework, ctx.gitOutput(["cat-file", "-e", "origin/main:\(entry)"], in: main).succeeded {
       throw Failure(
-        "\(entry) is on origin/main, the entry of an earlier PR on a branch of this name, waiting for its release, so this branch couldn't add its own: name the branch otherwise, wt.sh new <type>/<another-slug>"
+        "\(entry) is on origin/main, the entry of an earlier PR on a branch of this name, waiting for its release, so this branch couldn't add its own: name the branch otherwise, dev wt new <type>/<another-slug>"
       )
     }
     guard
@@ -133,7 +133,7 @@ public enum WorktreeCommand {
     }
     guard layer == false || worktree.fileExists("\(path)/Scripts/Tool/Package.swift") else {
       throw Failure(
-        "The worktree is at \(path), but it has no Scripts/Tool/Package.swift, the private layer's thin package. List its files in the main checkout's sync, then: ./Scripts/sync-worktrees.sh \(name.slug), and ./Scripts/dev install there"
+        "The worktree is at \(path), but it has no Scripts/Tool/Package.swift, the private layer's thin package. List its files in the main checkout's sync, then: ./Scripts/dev sync-worktrees \(name.slug), and ./Scripts/dev install there"
       )
     }
 
@@ -267,7 +267,7 @@ public enum SyncWorktreesCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: sync-worktrees.sh [<worktree>...]
+    Usage: dev sync-worktrees [<worktree>...]
 
     Copies the files each worktree's config syncs, which git doesn't track, from the main checkout into every worktree
     under .worktrees/, or into those named, each by its folder there or its path. One with no config or bootstrap of

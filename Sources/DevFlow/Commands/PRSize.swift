@@ -92,7 +92,7 @@ public enum PRSizeCommand {
       }
       guard ctx.environment["PR_SIZE_OVERRIDE"]?.isEmpty == false else {
         throw Failure(
-          "--up-to is the count of the developer's approval, which runs with PR_SIZE_OVERRIDE through approved.sh"
+          "--up-to is the count of the developer's approval, which runs with PR_SIZE_OVERRIDE through dev approved"
         )
       }
 
@@ -189,7 +189,7 @@ public enum PRSizeCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: pr-size.sh [--up-to <count>] [<commit>]
+    Usage: dev pr-size [--up-to <count>] [<commit>]
 
     Counts the added lines of logic and infrastructure since the branch left origin/main against size.target, and fails
     above size.limit unless the developer approved the count. What counts is in Docs/development-process.md's Size limit.
@@ -200,9 +200,13 @@ public enum PRSizeCommand {
       -h, --help       Show this help message
 
     Environment:
-      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of the --up-to count, in their words, through approved.sh
+      PR_SIZE_OVERRIDE="<reason>"  The developer's approval of the --up-to count, in their words, through dev approved
       DEBUG=1                      List the count per file
     """
+
+  /// The developer's approval of a count, which approved.sh takes by the bootstrap alone
+  static let approvalStep =
+    #"./Scripts/dev approved --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" ./Scripts/dev pr-size --up-to <count>"#
 
   /// The check, with the count the developer approves when PR_SIZE_OVERRIDE gives their approval: the ceiling they
   /// named, which the local review's fixes can reach without asking them again, and without which the approval is
@@ -212,7 +216,7 @@ public enum PRSizeCommand {
   @discardableResult
   static func check(_ ctx: Context, commit: String, ceiling: Int?) throws -> Int {
     if ctx.environment["PR_SIZE_OVERRIDE"]?.isEmpty == false, ceiling == nil {
-      throw Failure("PR_SIZE_OVERRIDE approves a count, with room for the local review's fixes: \(approvalStep(ctx))")
+      throw Failure("PR_SIZE_OVERRIDE approves a count, with room for the local review's fixes: \(approvalStep)")
     }
     // The worktree's task, which keeps the developer's approval: one that can't be read has none, which fails closed
     let task = (try? Task.current(ctx)).flatMap { $0.exists ? $0 : nil }
@@ -220,7 +224,7 @@ public enum PRSizeCommand {
     // A yes that no task records would pass this check alone, and no later one
     if ctx.environment["PR_SIZE_OVERRIDE"]?.isEmpty == false, approval == nil {
       throw Failure(
-        "PR_SIZE_OVERRIDE approves a count the worktree's task records, and \(ctx.root) has no task to record it, so nothing would keep the developer's yes: run it in the task's worktree, \(approvalStep(ctx))"
+        "PR_SIZE_OVERRIDE approves a count the worktree's task records, and \(ctx.root) has no task to record it, so nothing would keep the developer's yes: run it in the task's worktree, \(approvalStep)"
       )
     }
     let total = try count(ctx, commit: commit)
@@ -276,18 +280,11 @@ public enum PRSizeCommand {
       Log.info(
         "Split the work into more PRs, or ask the developer to approve a count, with room for the local review's fixes. On their yes, run the size check with their words and that count, which the worktree's task records for its later checks and pushes:"
       )
-      Log.info("  \(approvalStep(ctx))")
-      Log.info("Run 'DEBUG=1 ./Scripts/pr-size.sh' to see the count per file.")
+      Log.info("  \(approvalStep)")
+      Log.info("Run 'DEBUG=1 ./Scripts/dev pr-size' to see the count per file.")
       throw Exit(1)
     }
     return total
-  }
-
-  /// The developer's approval of a count, by the bootstrap where a private layer's team keeps its own pr-size.sh
-  static func approvalStep(_ ctx: Context) -> String {
-    let call = Setup.keepsOwn("pr-size", ctx) ? "./Scripts/dev pr-size" : "./Scripts/pr-size.sh"
-    return #"./Scripts/approved.sh --reason "<their words>" -- PR_SIZE_OVERRIDE="<their words>" "#
-      + "\(call) --up-to <count>"
   }
 
   /// Each file's added lines since the merge base given, as git's diff without renames counts them, so a moved file
@@ -412,7 +409,7 @@ public enum PrePushCommand {
       }
       guard let published = ctx.environment[marker], published.isEmpty == false else {
         Log.write(
-          "ERROR: A branch push goes through ./Scripts/publish.sh, which pushes the candidate S8 passed and opens or updates its PR."
+          "ERROR: A branch push goes through ./Scripts/dev publish, which pushes the candidate S8 passed and opens or updates its PR."
         )
         Log.write(
           "--no-verify is the developer's way around this hook, for a push of their own: an agent stops here and tells them."

@@ -44,7 +44,7 @@ public enum BuildCommand {
       try buildKits(kits, ctx)
       return
     }
-    let target = try Simulators.Target.parse(others, script: "build.sh", usage: usage, ctx)
+    let target = try Simulators.Target.parse(others, script: "dev build", usage: usage, ctx)
 
     let destination = try Simulators.destination(
       useDevice: target.useDevice, deviceID: target.deviceID, simulator: target.simulator, useMac: target.useMac, ctx,
@@ -69,13 +69,13 @@ public enum BuildCommand {
     try Xcode.gateBuild(
       scheme: Xcode.appScheme(ctx), configuration: configuration, destination: destination, folder: folder, ctx,
     )
-    Log.info("Built \(configuration) into \(folder), apart from the build run.sh installs and --products prints")
+    Log.info("Built \(configuration) into \(folder), apart from the build dev run installs and --products prints")
   }
 
   // MARK: Internal
 
   static let usage = """
-    Usage: build.sh [OPTIONS]
+    Usage: dev build [OPTIONS]
 
     Build the app for the iOS Simulator, a real device, or the Mac: project.scheme in .dev/config.json (the
     app's name by default), in project.configuration (Debug by default). Any warning the build leaves fails it.
@@ -85,11 +85,11 @@ public enum BuildCommand {
     minimum, as the app's build compiles it, into the Kit's own .build folder: a subagent that edited one
     Kit compiles it there without touching the worktree's DerivedData, so several subagents build their Kits
     at once. It compiles the Kit and the Kits it depends on, runs no test, and removes a Package.resolved it
-    made that git doesn't keep; the app, its extensions and the Watch still build with build.sh alone.
-    --products prints the folder build.sh builds the app's products into for its default destination, its
+    made that git doesn't keep; the app, its extensions and the Watch still build with dev build alone.
+    --products prints the folder dev build builds the app's products into for its default destination, its
     build gate's Build/Products, and builds nothing.
     --configuration <name> builds the scheme in another configuration of the project's, such as Release,
-    for the same destinations, into a DerivedData of its own beside the build gate's, so the build run.sh
+    for the same destinations, into a DerivedData of its own beside the build gate's, so the build dev run
     installs and --products prints is untouched, whether it passes or fails. Warnings fail it too.
 
     Options:
@@ -99,18 +99,18 @@ public enum BuildCommand {
       -m, --mac                Build for the Mac, the default for a Mac-only app
       --configuration <name>   Build in that configuration, such as Release, apart from the gate's build
       --kit <Kit>              Build only that Kit, with swift build (repeatable)
-      --products               Print the folder build.sh builds the app into, and build nothing
+      --products               Print the folder dev build builds the app into, and build nothing
 
     Environment:
       DEBUG=1                  Enable verbose output
 
     Examples:
-      build.sh                              # auto-detect simulator
-      build.sh --device                     # auto-detect connected device
-      build.sh --device 00001234-ABCDEF     # specific device
-      build.sh --simulator "<simulator>"    # specific simulator
-      build.sh --mac                        # the Mac
-      build.sh --kit <Kit>                  # that Kit alone, into <Kit>/.build
+      dev build                              # auto-detect simulator
+      dev build --device                     # auto-detect connected device
+      dev build --device 00001234-ABCDEF     # specific device
+      dev build --simulator "<simulator>"    # specific simulator
+      dev build --mac                        # the Mac
+      dev build --kit <Kit>                  # that Kit alone, into <Kit>/.build
     """
 
   /// The build gate's Build/Products, where build.sh builds, alone on stdout for a snippet to read. It fails while
@@ -119,7 +119,7 @@ public enum BuildCommand {
     let gate = Xcode.gateFolder(ctx)
     let products = "\(gate)/Build/Products"
     guard ctx.directoryExists(products), ctx.fileExists("\(gate)/\(Xcode.gateMarker)") == false else {
-      throw Failure("build.sh has no verified build in \(gate) yet: run ./Scripts/build.sh")
+      throw Failure("dev build has no verified build in \(gate) yet: run ./Scripts/dev build")
     }
 
     Log.write(products)
@@ -170,7 +170,7 @@ public enum BuildCommand {
       Log.duration("\(kit)", since: start)
     }
     Log.success(
-      "\(kits.joined(separator: ", ")) built. Only those Kits compiled: build the app with build.sh before pushing"
+      "\(kits.joined(separator: ", ")) built. Only those Kits compiled: build the app with dev build before pushing"
     )
   }
 }

@@ -100,7 +100,7 @@ public enum SuitesCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: suites.sh [<suite>...]
+    Usage: dev suites [<suite>...]
 
     Runs the bash suites in Scripts/tests/, each in its own environment, and the tool's own Swift tests, Scripts/Tool's.
     With names, as test-merged, it runs those suites alone, and refuses a name that is no suite's.

@@ -153,19 +153,19 @@ public enum SimulatorsCommand {
       }
 
     default:
-      throw Failure("Unknown command: \(command). See: simulators.sh --help")
+      throw Failure("Unknown command: \(command). See: dev simulators --help")
     }
   }
 
   // MARK: Internal
 
   static let usage = """
-    Usage: simulators.sh phone [--udid]
-           simulators.sh watch [--udid]
-           simulators.sh ipad [--udid]
-           simulators.sh boot [--ipad | --watch]
-           simulators.sh shutdown
-           simulators.sh delete
+    Usage: dev simulators phone [--udid]
+           dev simulators watch [--udid]
+           dev simulators ipad [--udid]
+           dev simulators boot [--ipad | --watch]
+           dev simulators shutdown
+           dev simulators delete
 
     phone prints this checkout's iPhone simulator, "<name>" in the main checkout and "<name> <worktree>"
     in a worktree, created on first use: a worktree's with the device type and runtime of "<name>", and
@@ -181,8 +181,8 @@ public enum SimulatorsCommand {
     and returns once simctl bootstatus says each finished booting, and 5 s more after its own boot: no
     simulator boots with simctl boot. shutdown shuts down
     this checkout's simulators that are booted, at once, its tests' and its Watch UI tests' too, and creates none: a
-    project's idle step, which the flow runs once a task's candidate is recorded and at each stop of flow.sh
-    for the developer, not at a wait recorded in the chat with task.sh wait start. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, then
+    project's idle step, which the flow runs once a task's candidate is recorded and at each stop of dev flow
+    for the developer, not at a wait recorded in the chat with dev task wait start. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, then
     the lock files of its simulators and its build gate, and refuses to run in the main checkout. Both read
     one listing first, and fail, changing nothing, when simctl can't list. A Mac-only app has no simulators:
     phone, watch, ipad and boot refuse, and shutdown and delete find none.
