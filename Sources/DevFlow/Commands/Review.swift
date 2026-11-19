@@ -551,10 +551,10 @@ struct Review {
     }
     let refused = denied.isEmpty ? "" : " It was refused: \(denied)."
 
-    // The architecture result decides S3, as the engine records it with its findings: a Critical or High one sends
-    // the design back to S2, questions block the task for the developer, a Medium one is the session's to revise
-    // unless they accept its risk, and otherwise flow.sh completes S3. What to do next is flow.sh's to say, so the
-    // messages give only the outcome.
+    // The architecture result decides S3, as the engine records it with its findings: questions block S3 for the
+    // developer, a finding that needs a revision keeps S3 active for the session to revise the design from S2, unless
+    // the developer rejects it or accepts a Medium one's risk, and otherwise flow.sh completes S3. What to do next is
+    // flow.sh's to say, so the messages give only the outcome.
     if type == "architecture" {
       var outcome = ""
       // A refused answer, as one that loses an earlier finding or one of a design recorded again since, fails its
@@ -577,23 +577,23 @@ struct Review {
 
       case "changes-required":
         if questions.isEmpty == false {
-          try ask(at: "S2", questions)
+          try ask(at: "S3", questions)
           return finish(
             "needs-input",
-            "It sent \(version) back with blocking findings, and asks the developer: \(questions) S2 is blocked until they're answered.",
+            "It has blocking findings on \(version), and asks the developer: \(questions) S3 is blocked until they're answered.",
             2,
           )
         }
-        // Past the rounds the developer allows, the next revision is theirs to grant
-        if let cap = try task.load().designCap {
+        // Past the rounds the developer allows, the next revision is theirs to grant, or their decision on each
+        if let cap = state.designCap {
           return finish(
             "needs-input",
-            "It sent \(version) back with blocking findings. \(cap), so the developer decides: another round, task.sh decide round --reason <the developer's words>.\(refused)",
+            "It has blocking findings on \(version). \(cap), so the developer decides: \(TaskState.designRoundCap).\(refused)",
             2,
           )
         }
         return finish(
-          "answered", "It sent \(version) back with blocking findings, so the task is at S2 again.\(refused)", 0,
+          "answered", "It has blocking findings on \(version), which keep S3 active.\(refused)", 0,
         )
 
       default:
@@ -720,6 +720,19 @@ struct Review {
         "- The design to review, version \(design["version"].int ?? 0): \(ctx.relative(designCopy)). Any other version is history."
       )
       lines.append("- The worktree is on \(branch) at \(commit.prefix(7))\(dirty ? ", with uncommitted changes" : "").")
+    }
+    // Why the task came back to S2, when a return brought it: the return's reason, and the code findings whose fix
+    // starts from this design
+    if type == "architecture" {
+      let events = state.json["events"].elements
+      if let index = state.s2Activation, events[index]["event"] == "back" {
+        lines.append("- The task returned to S2: \(events[index]["reason"].string ?? "")")
+      }
+      for finding in state.openFindings where finding["route"] == "design" {
+        lines.append(
+          "- Code finding \(finding["id"].string ?? ""), \(finding["severity"].string ?? ""), at \(finding["location"].string ?? ""), changes the design, so its fix starts from this one: check that the design makes it. \(finding["evidence"].string ?? "")"
+        )
+      }
     }
     // The reviewer gets no shell to run git in, so it reads the candidate's diff from the file S6 wrote
     if candidateRecord != .null {

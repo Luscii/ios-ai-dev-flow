@@ -149,30 +149,13 @@ extension TaskState {
       )
 
     case "S2":
-      // S3's rounds, as S7's: past those the developer allows, the next revision is theirs to grant
+      // S3's rounds, as S7's: past those the developer allows, the next revision is theirs to grant, or their decision
       if let cap = designCap {
-        return turn(
-          "developer", "S2",
-          "\(cap). Ask the developer for another round, and record it: task.sh decide round --reason <the developer's words>",
-        )
+        return turn("developer", "S2", "\(cap). Ask the developer: \(Self.designRoundCap)")
       }
-      // A design sent back goes on as it is once the developer decided each finding that blocked it
-      if design != .null, design["sha"].string == designSha, resolvedSendBack {
-        return step("S2", "complete")
-      }
-      // S2 hands its design to review once one is recorded after S2 last became active, so a design sent back,
-      // or one a fix returns to, waits for its revision
-      let events = json["events"].elements
-      let since = events.lastIndex { event in
-        let kind = event["event"].string ?? ""
-        if kind == "classify", event["as"].string == "design" {
-          return true
-        }
-        return (kind == "back" || kind == "stage") && event["stage"].string == "S2"
-          && (event["status"].string ?? "active") == "active"
-      }
-      let recorded = events[((since ?? -1) + 1)...].contains { $0["event"].string == "design" }
-      if design != .null, design["sha"].string == designSha, recorded {
+      // S2 hands its design to review once one is recorded after S2 last became active, so a design a review or a
+      // fix returns to waits for its revision
+      if design != .null, design["sha"].string == designSha, designRecordedSinceS2 {
         return step("S2", "complete")
       }
       return turn(
@@ -192,17 +175,15 @@ extension TaskState {
       if record == .null || record["outcome"].string == "needs-input" {
         return review("S3", "architecture")
       }
-      // Past the rounds the developer allows, a Medium finding is theirs too: another round, or their decision on each
-      if verdict.medium > 0, let cap = designCap {
-        return turn(
-          "developer", "S3",
-          "\(cap). Ask the developer: another round, task.sh decide round --reason <the developer's words>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>",
-        )
-      }
-      if verdict.medium > 0 {
+      // A finding that needs a revision keeps S3 active, as S7's keep S7: the session revises the design from S2, or
+      // the developer decides each, and past the rounds they allow, either is theirs
+      if verdict.blocked || verdict.medium > 0 {
+        if let cap = designCap {
+          return turn("developer", "S3", "\(cap). Ask the developer: \(Self.designRoundCap)")
+        }
         return turn(
           "session", "S3",
-          "Review \(record["id"].int ?? 0) has Medium findings, \(Self.ids(designNeedsAction)). Revise the design: task.sh back S2 --reason <why>. They can go to the developer instead: task.sh decide <id> accept --reason <the developer's words>",
+          "Review \(record["id"].int ?? 0) has findings that need a revision, \(Self.ids(designNeedsAction)). Revise the design: task.sh back S2 --reason <why>. The developer can decide them instead, rejecting one as wrong or accepting a Medium one's risk: task.sh decide <id> <accept|reject> --reason <the developer's words>",
         )
       }
       return step("S3", "complete")

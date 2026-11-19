@@ -149,6 +149,10 @@ public struct TaskState {
   public static let roundCap =
     "another round, which a fix takes, task.sh decide round --reason <the developer's words>, with task.sh decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>"
 
+  /// S3's cap, at the stage the task is at: another round of revisions, or the developer's decision on each finding
+  public static let designRoundCap =
+    "another round, task.sh decide round --reason <the developer's words>, or their decision on each finding, task.sh decide <id> <accept|reject> --reason <the developer's words>"
+
   public var json: JSON
   /// When this command runs, as every record it writes is stamped
   public let now: String
@@ -182,6 +186,19 @@ public struct TaskState {
   /// The design S2 recorded last
   public var design: JSON {
     json["designs"].elements.last ?? .null
+  }
+
+  /// Where S2 last became active, as an index of the task's events: the design classification, a return to S2, or S2
+  /// set active
+  public var s2Activation: Int? {
+    json["events"].elements.lastIndex { event in
+      let kind = event["event"].string ?? ""
+      if kind == "classify" {
+        return event["as"] == "design"
+      }
+      return ["back", "stage"].contains(kind) && event["stage"] == "S2"
+        && (event["status"].string ?? "active") == "active"
+    }
   }
 
   // MARK: Findings
@@ -232,8 +249,8 @@ public struct TaskState {
     return max(Set(results.compactMap { $0["review"]["design"].int }).count - 1, 0)
   }
 
-  /// Why the design S3 reviewed last waits on the developer, or nil: it needs a revision, sent back or for its
-  /// Medium findings, past the rounds they allow, two and one for each they grant at S3
+  /// Why the design S3 reviewed last waits on the developer, or nil: it needs a revision, for a Critical or High
+  /// finding or a Medium one, past the rounds they allow, two and one for each they grant at S3
   public var designCap: String? {
     guard isDesignTask, ["S2", "S3"].contains(currentStage), let s3 = try? stage("S3") else {
       return nil
@@ -527,16 +544,8 @@ public struct TaskState {
   /// blocks the design, and how many Medium ones wait on a revision or the developer, read from its findings as they
   /// stand, so a decision made after it counts
   var designVerdict: (review: JSON, blocked: Bool, medium: Int) {
-    let s3 = (try? stage("S3")) ?? .null
-    // S3 goes on from its own review, or from the one that sent this design back, whose findings the developer
-    // decides: after any other return, the design is reviewed again
-    let sent = json["designSentBack"]
-    let review =
-      s3["review"] != .null
-      ? s3["review"]
-      : s3["history"].elements.last {
-        sent != .null && $0["review"]["id"] == sent["review"] && $0["review"]["design"] == sent["design"]
-      }?["review"] ?? .null
+    // S3 goes on only from its own review: a return to S2 moves it to S3's history, and the next design is reviewed
+    let review = (try? stage("S3"))?["review"] ?? .null
     guard review["findings"] == true, review["sha"] == design["sha"], review["design"] == design["version"] else {
       return (.null, false, 0)
     }
@@ -548,11 +557,9 @@ public struct TaskState {
     )
   }
 
-  /// Whether S2 may complete on the design a review sent back: the send-back is the last return, and the developer
-  /// has decided each finding that blocked it
-  var resolvedSendBack: Bool {
-    let sent = json["designSentBack"]
-    return sent != .null && sent["design"] == design["version"] && sent["sha"] == design["sha"]
-      && sent["findings"].elements.allSatisfy { id in designNeedsAction.contains { $0["id"] == id } == false }
+  /// S2's one rule: it completes on a design recorded since it last became active, so every return to S2, a design
+  /// finding's or a code finding's, gets a design and its review
+  var designRecordedSinceS2: Bool {
+    json["events"].elements[((s2Activation ?? -1) + 1)...].contains { $0["event"] == "design" }
   }
 }
