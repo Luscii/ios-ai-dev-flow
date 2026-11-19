@@ -118,8 +118,20 @@ public enum EvidenceCommand {
       Log.write("Captures for \(subject), in \(directory):")
       let manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
       // The task's last candidate, when it's of this source, has the captures kept before it was recorded: one kept
-      // since reaches the reviewer, and the PR, only on a new candidate
-      let last = (try? Task.current(ctx).load())?.lastCandidate ?? .null
+      // since reaches the reviewer, and the PR, only on a new candidate: the next one while S6 is active, one recorded
+      // again with S6 made active before the review starts, as the engine's refusal of a return then says, and the
+      // return to S6 once S7 has begun
+      let state = try? Task.current(ctx).load()
+      let last = state?.lastCandidate ?? .null
+      let remedy =
+        switch (state?.stageStatus("S6"), state?.stageStatus("S7")) {
+        case ("active", _):
+          "task.sh candidate records one with it"
+        case (_, "pending"):
+          "task.sh stage S6 active, then task.sh candidate, records one with it"
+        default:
+          "task.sh back S6 --reason <why> records the candidate again with it"
+        }
       let recorded = last["tree"].string == wanted ? last["ui"]["captures"].elements.map { $0["id"] } : nil
       var current = 0
       for capture in manifest.elements {
@@ -142,7 +154,7 @@ public enum EvidenceCommand {
         }
         if isCurrent, let recorded, recorded.contains(capture["id"]) == false {
           line +=
-            "  (kept after candidate \(last["id"].int ?? 0) was recorded, so not on it: task.sh back S6 --reason <why> records the candidate again with it)"
+            "  (kept after candidate \(last["id"].int ?? 0) was recorded, so not on it: \(remedy))"
         }
         Log.write(line)
       }

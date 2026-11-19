@@ -116,10 +116,8 @@ EOF
 # swift-format marks each file it's given once, so a formatted file shows. It boots a simulator, after half a
 # second with $TMP/boot-slow, or fails to with $TMP/boot-fails, leaving it booting when the file says so. Its
 # bootstatus returns once the simulator is booted, fails with $TMP/bootstatus-fails, and with
-# $TMP/bootstatus-hangs never answers, and it and each install record when, in $TMP/times. The
-# testing and the previews set list the lines of $TMP/set-<name>, and fail without the file, as simctl does for a
-# set whose folder is missing, and with $TMP/list-hangs the listing without
-# "available", never answers. It installs and launches nothing: an install never answers with $TMP/install-hangs, a
+# $TMP/bootstatus-hangs never answers, and it and each install record when, in $TMP/times. Its listing of the
+# available devices fails with $TMP/list-fails. It installs and launches nothing: an install never answers with $TMP/install-hangs, a
 # launch fails with $TMP/launch-fails, an uninstall fails with $TMP/uninstall-fails, and listapps lists the app with
 # $TMP/app-installed, as simctl's property list does, and fails with $TMP/listapps-fails. It prints the simulator
 # SDK's path, $TMP/sdk, and xctrace lists one connected iPhone
@@ -131,12 +129,6 @@ case "\$1" in
   --sdk) echo "$TMP/sdk" ;;
   xctrace) printf '%s\\n' "== Devices ==" "Test iPhone (27.2) (00008140-000204A82290801E)" "== Simulators ==" ;;
   simctl)
-    if [ "\$2" = "--set" ]; then
-      [ -e "$TMP/set-\$3" ] || exit 1
-      cat "$TMP/set-\$3"
-      exit 0
-    fi
-    [ "\$*" != "simctl list devices" ] || [ ! -e "$TMP/list-hangs" ] || exec "$TMP/test-sleep" 60
     [ "\$*" != "simctl list devices available" ] || [ ! -e "$TMP/list-fails" ] || exit 1
     case "\$2 \$3" in
       "list runtimes") cat "$TMP/runtimes" ;;
@@ -1093,9 +1085,19 @@ expect "One that fails with no such app listed, as for an app never installed, g
   '[ "$status" -eq 0 ] && called "xcrun simctl install $LANTERN .*/Lantern\.app" && grep -qF "App launched successfully" "$TMP/output"'
 touch "$TMP/listapps-fails"
 run run.sh
-rm "$TMP/listapps-fails" "$TMP/uninstall-fails"
+rm "$TMP/listapps-fails"
 expect "and one whose listapps fails, which can't say the app is gone, fails run.sh with no install" '[ "$status" -eq 1 ] \
   && grep -qF "xcrun simctl listapps $LANTERN failed: exit 1" "$TMP/output" && ! grep -q "^xcrun simctl install " "$TMP/calls.log"'
+# --keep-data installs over the app the simulator has, with no uninstall, so the uninstall that would fail is never run
+touch "$TMP/app-installed"
+run run.sh --keep-data
+rm "$TMP/app-installed" "$TMP/uninstall-fails"
+expect "run.sh --keep-data installs over the installed app with no uninstall, keeping its data, and launches it" \
+  '[ "$status" -eq 0 ] && ! grep -q "^xcrun simctl uninstall " "$TMP/calls.log" \
+  && called "xcrun simctl install $LANTERN .*/Lantern\.app" && called "xcrun simctl launch $LANTERN com.example.lantern"'
+run run.sh --no-icloud
+expect "--no-icloud is gone: run.sh refuses it as an unknown option, before any simulator step" \
+  '[ "$status" -eq 1 ] && grep -qF "Unknown option: --no-icloud" "$TMP/output" && ! grep -q "^xcrun simctl" "$TMP/calls.log"'
 touch "$TMP/install-hangs"
 started=$SECONDS
 DEV_FLOW_SIMCTL_TIMEOUT=1 run run.sh

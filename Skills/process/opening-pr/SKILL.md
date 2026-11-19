@@ -9,7 +9,7 @@ The stages' rules are AGENTS.md's, and in full the process doc's Task progress (
 
 Work in the branch's own worktree. Its task was started with `flow.sh start` as AGENTS.md says: start it first if it wasn't. After each step, run `./Scripts/flow.sh` again and show the developer the checklist when a stage changed: it takes every step that needs no one, and says whose turn is next.
 
-- On exit 2, ask the developer what it names, record their answer as it says, and run it again.
+- On exit 2, push a notification when you have a push tool (Claude's `PushNotification`), ask the developer what it names, record their answer as it says, and run it again.
 - On a stop because the ticket's note changed, read its diff. A change of scope goes back as the stop names, `task.sh back S1` or `back S2`; one that keeps the scope, such as a typo, is taken with `task.sh ticket --reason <why it keeps the task's scope>`, and a note moved in the vault with `task.sh ticket --path <note> --reason <why>`.
 
 The UI steps use the apple set's `validate-ui` skill and its `ux-design` skill. A project without that set checks its screens as `.dev/skills/opening-pr.md` says: when it says nothing, ask the developer how, and write their answer there in the same PR.
@@ -26,7 +26,7 @@ git -C <worktree> fetch origin
 git -C <worktree> merge-tree --write-tree origin/main HEAD > /dev/null || git -C <worktree> rebase origin/main
 ```
 
-Run it once the work is committed (step 3), since `merge-tree` reads only commits, and before the candidate (S6). Rebase only on a conflict, and then before the candidate: a rebase makes a new candidate, whose checks and review start over. `task.sh candidate` and `publish.sh` refuse a conflicting branch, naming its files.
+Run it first, on the branch's commits, and again once the work is committed (step 3), since `merge-tree` reads only commits, before the candidate (S6). Rebase only on a conflict, and then before the candidate: a rebase makes a new candidate, whose checks and review start over. `task.sh candidate` and `publish.sh` refuse a conflicting branch, naming its files.
 
 ## 3. Commit and pass the checks (S4–S5)
 
@@ -64,7 +64,7 @@ Then record the candidate:
 
 To fix, run `./Scripts/task.sh back S4 --reason <why>`, with `--fix <id>` for a Low one you fix too, commit, and complete S4. The fix returns through the checks and a new candidate, with new captures when it changes what a screen shows. A fix that changes the design goes back to S2 instead (S1 for a routine task), as `flow.sh` names. The recheck is targeted when the fix touches only the files the findings name, and full otherwise: say otherwise with `flow.sh --coverage <targeted|full> --reason <why>`, on any run before the recheck, which the task keeps for it.
 
-Run at most two rounds of fixes on your own. When the third review still has findings that need action, `flow.sh` stops: show the developer what's left, and record what they decide, `task.sh decide round --reason <the developer's words>` or `task.sh decide <id>`. A review that needs nothing more passes the final gate (S8).
+Run at most two rounds of fixes on your own. When the third review still has findings that need action, `flow.sh` stops: show the developer what's left, and record what they decide, `task.sh decide round --reason <the developer's words>` or `task.sh decide <id> <accept|reject> --reason <the developer's words>`. A review that needs nothing more passes the final gate (S8).
 
 ## 6. Ask what's still open
 

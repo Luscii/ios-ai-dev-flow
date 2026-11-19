@@ -116,22 +116,12 @@ public enum Xcode {
   /// the project it belongs to
   public static func derivedDataDirectory(_ ctx: Context, quiet: Bool = false) -> String? {
     let workspacePath = "\(ctx.root)/\(container(ctx))"
-    let derivedData = derivedDataLocation(ctx)
-    // Every folder's info.plist, since Xcode writes a name's spaces as _, compared through their symlinks
-    let resolved = { (path: String) in URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
     let wanted = resolved(workspacePath)
-    let folders = ((try? FileManager.default.contentsOfDirectory(atPath: derivedData)) ?? []).sorted()
-    for folder in folders {
-      let directory = "\(derivedData)/\(folder)"
-      if let data = FileManager.default.contents(atPath: "\(directory)/info.plist"),
-        let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-        (plist["WorkspacePath"] as? String).map(resolved) == wanted
-      {
-        return directory
-      }
+    if let found = derivedDataFolders(ctx).first(where: { $0.workspace == wanted }) {
+      return found.folder
     }
     if quiet == false {
-      Log.error("No DerivedData folder for \(workspacePath) in \(derivedData)")
+      Log.error("No DerivedData folder for \(workspacePath) in \(derivedDataLocation(ctx))")
       Log.info("Build this checkout first: ./Scripts/build.sh", to: .stderr)
     }
     return nil
@@ -190,6 +180,35 @@ public enum Xcode {
   static var caller: String {
     let script = CommandLine.arguments.dropFirst().first.map { "\($0).sh" } ?? "dev"
     return ([script] + CommandLine.arguments.dropFirst(2)).joined(separator: " ")
+  }
+
+  /// Every DerivedData folder of a workspace or an Xcode project under the checkout: its container's, and those Xcode
+  /// made for another one opened there, such as a Tuist project's .xcodeproj or a Kit's package
+  static func derivedDataDirectories(_ ctx: Context) -> [String] {
+    let root = resolved(ctx.root)
+    return derivedDataFolders(ctx).filter { $0.workspace == root || $0.workspace.hasPrefix("\(root)/") }.map(\.folder)
+  }
+
+  /// Each folder of Xcode's DerivedData location, with the workspace or project its info.plist names, through its
+  /// symlinks: every folder's, since Xcode writes a name's spaces as _
+  static func derivedDataFolders(_ ctx: Context) -> [(folder: String, workspace: String)] {
+    let derivedData = derivedDataLocation(ctx)
+    return ((try? FileManager.default.contentsOfDirectory(atPath: derivedData)) ?? []).sorted().compactMap { folder in
+      let directory = "\(derivedData)/\(folder)"
+      guard let data = FileManager.default.contents(atPath: "\(directory)/info.plist"),
+        let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+        let workspace = plist["WorkspacePath"] as? String
+      else {
+        return nil
+      }
+
+      return (directory, resolved(workspace))
+    }
+  }
+
+  /// A path through its symlinks, as the DerivedData folders are compared
+  static func resolved(_ path: String) -> String {
+    URL(fileURLWithPath: path).resolvingSymlinksInPath().path
   }
 
   /// Where Xcode keeps DerivedData: the custom location its settings name, IDECustomDerivedDataLocation, read

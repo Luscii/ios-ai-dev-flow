@@ -62,7 +62,7 @@ public enum Tool {
     Command(
       name: "approved",
       summary:
-        "Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release",
+        "Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release, a deploy",
       run: ApprovedCommand.run,
     ),
     Command(name: "pre-commit", summary: "The pre-commit hook: no commit on main", run: PreCommitCommand.run),

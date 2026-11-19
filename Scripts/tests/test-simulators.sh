@@ -123,9 +123,6 @@ esac
 EOF
 chmod +x "$TMP/bin/xcrun"
 ln -s /bin/sleep "$TMP/list-sleep"
-# A ps stand-in, which prints $TMP/ps-output, the processes' elapsed times and commands, and fails with $TMP/ps-fails
-printf '#!/bin/bash\n[ ! -e "%s/ps-fails" ] || exit 1\ncat "%s/ps-output" 2> /dev/null\nexit 0\n' "$TMP" "$TMP" > "$TMP/bin/ps"
-chmod +x "$TMP/bin/ps"
 # A log stand-in, so logs.sh streams nothing real, and an open one, so boot opens no Simulator app
 for tool in log open; do
   printf '#!/bin/bash\necho "%s $*" >> "%s/calls.log"\n' "$tool" "$TMP" > "$TMP/bin/$tool"

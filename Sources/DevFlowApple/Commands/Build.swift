@@ -25,7 +25,7 @@ public enum BuildCommand {
       }
       guard let value = rest.popFirst(), value.isEmpty == false, value.hasPrefix("-") == false else {
         throw Failure(
-          argument == "--kit" ? "--kit needs a Kit, such as ModelKit" : "--configuration needs one, such as Release"
+          argument == "--kit" ? "--kit needs a Kit's folder: --kit <Kit>" : "--configuration needs one, such as Release"
         )
       }
 
@@ -108,9 +108,9 @@ public enum BuildCommand {
       build.sh                              # auto-detect simulator
       build.sh --device                     # auto-detect connected device
       build.sh --device 00001234-ABCDEF     # specific device
-      build.sh --simulator "iPhone 16"      # specific simulator
+      build.sh --simulator "<simulator>"    # specific simulator
       build.sh --mac                        # the Mac
-      build.sh --kit WorkoutSessionKit      # that Kit alone, into WorkoutSessionKit/.build
+      build.sh --kit <Kit>                  # that Kit alone, into <Kit>/.build
     """
 
   /// The build gate's Build/Products, where build.sh builds, alone on stdout for a snippet to read. It fails while

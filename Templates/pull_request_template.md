@@ -20,7 +20,7 @@
 
 ## Size
 
-<!-- ./Scripts/pr-size.sh's line: "<N> / <target> added lines of logic and infrastructure". Past the size limit, the report below shows the developer's approval. -->
+<!-- ./Scripts/pr-size.sh's line: "<N> / <target> added lines of logic and infrastructure". Past the size limit, the local review's report shows the developer's approval. -->
 
 ## How to verify
 

@@ -41,6 +41,14 @@ derived_data_folder() {
 derived_data_folder Summit-merged "$MAIN/.worktrees/merged/Summit.xcworkspace"
 derived_data_folder Summit-other "$MAIN/.worktrees/other/Summit.xcworkspace"
 derived_data_folder Summit-main "$MAIN/Summit.xcworkspace"
+# The merged worktree's Tuist project and a Kit's package, each opened in Xcode, which gave each a folder of its own;
+# the other worktree's project; and a folder whose workspace's path only starts with the merged worktree's
+mkdir -p "$MAIN/.worktrees/merged/Summit.xcodeproj" "$MAIN/.worktrees/merged/RaceKit" \
+  "$MAIN/.worktrees/other/Summit.xcodeproj" "$MAIN/.worktrees/merged-two/Summit.xcworkspace"
+derived_data_folder Summit-merged-project "$MAIN/.worktrees/merged/Summit.xcodeproj"
+derived_data_folder RaceKit-merged "$MAIN/.worktrees/merged/RaceKit"
+derived_data_folder Summit-other-project "$MAIN/.worktrees/other/Summit.xcodeproj"
+derived_data_folder Summit-merged-two "$MAIN/.worktrees/merged-two/Summit.xcworkspace"
 mkdir -p "$DERIVED_DATA/ModuleCache.noindex"
 
 # A simctl stand-in whose devices are name|udid lines in $TMP/devices: the merged worktree's phone, Watch
@@ -90,9 +98,10 @@ expect() {
   fi
 }
 
+KEPT="ModuleCache.noindex Summit-main Summit-merged-two Summit-other Summit-other-project"
 clean "$MAIN/.worktrees/merged"
-expect "in a worktree, only its own folder goes" $? 0 \
-  "ModuleCache.noindex Summit-main Summit-other" "Deleted this worktree's DerivedData, Summit-merged"
+expect "in a worktree, the folders of every workspace and project in it go, and only those" $? 0 \
+  "$KEPT" "Deleted this worktree's DerivedData, RaceKit-merged, Summit-merged, Summit-merged-project"
 if grep -qF "Deleted the Summit merged Watch simulator" "$TMP/output" && grep -qF "Deleted the Summit merged simulator" "$TMP/output" \
   && grep -qF "Deleted the Summit merged iPad simulator" "$TMP/output" && [ "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" ]; then
   pass "and so do its simulators, the iPad with the phone and the Watch"
@@ -101,13 +110,11 @@ else
 fi
 
 clean "$MAIN/.worktrees/merged"
-expect "a worktree without a folder deletes nothing" $? 0 \
-  "ModuleCache.noindex Summit-main Summit-other" "This worktree has no DerivedData to delete"
+expect "a worktree without a folder deletes nothing" $? 0 "$KEPT" "This worktree has no DerivedData to delete"
 grep -qF "no simulators to delete" "$TMP/output" && pass "nor simulators" || fail "nor simulators" ""
 
 clean "$MAIN"
-expect "the main checkout refuses, and keeps its folder" $? 1 \
-  "ModuleCache.noindex Summit-main Summit-other" "This is the main checkout"
+expect "the main checkout refuses, and keeps its folder" $? 1 "$KEPT" "This is the main checkout"
 [ "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" ] && pass "and its simulator" || fail "and its simulator" ""
 
 # With Xcode's DerivedData in a custom location, the build gates are there too, beside their lock files and the

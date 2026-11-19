@@ -119,7 +119,9 @@ output="$(grep -rn -i 'rocketsim' "$REPO/Skills")"
 expect "no skill names RocketSim" '[ -z "$output" ]'
 
 # The text every project gets: the skills, the process doc, and the AGENTS.md block's templates
-shared=("$REPO/Skills" "$REPO/Docs/development-process.md" "$REPO/Templates/AGENTS.md" "$REPO/Templates/AGENTS-apple.md")
+# What every project gets: the skills, the doc, the block, and the Apple commands, whose help and messages it reads
+shared=("$REPO/Skills" "$REPO/Docs/development-process.md" "$REPO/Templates/AGENTS.md" "$REPO/Templates/AGENTS-apple.md"
+  "$REPO/Sources/DevFlowApple")
 
 # changes_history <checkout> <grep's options and pattern>: greps the History entries of the checkout's Changes files,
 # which a release moves into the History doc, and names each line it finds by its file and number. The lines down to
@@ -139,7 +141,7 @@ changes_history() {
 history="$REPO/Docs/development-history.md"
 values='Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]'
 output="$(grep -rn -i -E "$values" "${shared[@]}" "$history"; changes_history "$REPO" -i -E "$values")"
-expect "no skill, nothing in the doc and nothing in the block names a project's values" '[ -z "$output" ]'
+expect "no skill, nothing in the doc, the block or the Apple commands names a project's values" '[ -z "$output" ]'
 
 # No app architecture's names, since each project keeps the skills of its own: the Kits, their tests, the types
 # and lint rules of the one the skills came from. And no device's id, an iPhone's or a simulator's
@@ -149,7 +151,7 @@ rules='data_store_outside_services|explicit_kit_import_access|model_context_outs
 ids='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
 names="\b($kits)(Tests)?\b|\b($types)\b|$rules|$ids"
 output="$(grep -rn -E "$names" "${shared[@]}" "$history"; changes_history "$REPO" -E "$names")"
-expect "no skill, nothing in the doc and nothing in the block names one app architecture's Kits, types or lint rules, or a device's id" \
+expect "no skill, nothing in the doc, the block or the Apple commands names one app architecture's Kits, types or lint rules, or a device's id" \
   '[ -z "$output" ]'
 
 # Both checks read a Changes file's History entries, and only them: the bullets above, which go to the changelog,

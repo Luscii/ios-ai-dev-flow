@@ -289,7 +289,7 @@
 
         <article class="card o-session" id="s1" data-stage="S1">
           <div class="top"><span class="num">S1</span><span class="chip o-session">session</span><h3>Requirements and risk assessment</h3></div>
-          <p>The session reads the ticket and sorts it into one of two kinds. <strong>Routine</strong>: a UI change, or a fix that follows a pattern the code already has. <strong>Design</strong>: a change that carries one of the risks the project's config lists, such as a database schema change or a change to a public API. Line count never decides.</p>
+          <p>The session reads the ticket and sorts it into one of two kinds. <strong>Routine</strong>: a UI change, or a fix that follows a pattern the code already has. <strong>Design</strong>: a change that carries one of the risks the project's config lists, such as a database schema change or a change to a public API. A ticket's size alone never decides, though a risk may weigh a change's lines across packages.</p>
           <p>A routine ticket skips S2 and S3, and the checklist says why.</p>
           <div class="gate"><b>The gate refuses</b><span>Calling a ticket routine when its changes show a risk the config can detect, where a moved or renamed file is its old path deleted and its new one added, every line included. S4 also refuses to complete if a detectable risk was left out.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/task.sh classify routine --reason "A fix on the form's existing validation"</code></pre></div>
@@ -309,7 +309,7 @@
           <p class="skipnote" data-skipnote>A routine ticket skips this stop. Switch to a risky ticket to ride through it.</p>
           <p><code>flow.sh</code> hands the design to the reviewer, which runs on this computer with read-only access. It answers with findings, each with a severity, and with questions only the developer can answer.</p>
           <p>A question stops the stage until the developer answers it, and <code>task.sh answer</code> records the answer as theirs, so the recheck and every later review read it. A Critical or High finding sends the task back to S2, so S4 always builds a design that passed its review, or one whose blocking findings the developer rejected as wrong. A Medium finding is fixed the same way, unless the developer accepts its risk. The design's findings keep their ids, as the code's do, so every recheck says what became of each. S3 counts its rounds as S7 does, so a third revision waits for the developer.</p>
-          <div class="gate"><b>The gate refuses</b><span>Moving on with an open question, or with a Critical or High finding the design hasn't fixed. Lifting a question's block any other way than recording the answer.</span></div>
+          <div class="gate"><b>The gate refuses</b><span>Moving on with an open question, or with a finding that still needs a revision: a Critical or High one the design hasn't fixed and the developer hasn't rejected, or a Medium one whose risk they haven't accepted. Lifting a question's block any other way than recording the answer.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # runs review.sh architecture for you
 ./Scripts/task.sh answer 1 --reason "Keep the old field until 2.5"   # once you answer review 1's question</code></pre></div>
         </article>
@@ -348,7 +348,7 @@
 
         <article class="card o-session" id="s8" data-stage="S8">
           <div class="top"><span class="num">S8</span><span class="chip o-session">session</span><h3>Final local gate</h3></div>
-          <p>A last check that nothing slipped in after the review: the review covered the latest candidate, the worktree still holds exactly that commit, every check passed on it, the diff and screenshots are unchanged, and no finding still needs action.</p>
+          <p>A last check that nothing slipped in after the review: the review covered the latest candidate, or the developer skipped it with their reason recorded, the worktree still holds exactly that commit, every check passed on it, the diff and screenshots are unchanged, a risky ticket's design is the one S3 accepted, and no finding still needs action.</p>
           <p>The reviewer finishing is never enough. What passes the gate is every finding having been dealt with.</p>
           <div class="gate"><b>The gate refuses</b><span>Any of those conditions not holding.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/flow.sh        # completes S8 when its gate passes</code></pre></div>
@@ -537,16 +537,26 @@
         <ol>
           <li>Install <code>mise</code> and <code>gh</code>, and sign in: <code>gh auth login</code>.</li>
           <li>Install and sign in to the reviewers' CLIs, <code>codex</code> and <code>claude</code>, since each family reviews the other's work.</li>
-          <li>Set the vault for each project, in its main checkout's <code>.dev/.env</code>: <code>DEV_FLOW_VAULT=~/Notes/&lt;project&gt;</code>.</li>
-          <li>For an Apple app, let Xcode's MCP server serve the main checkout once: <code>sudo xcrun mcp-server allow-folder &lt;main checkout&gt; --always</code>.</li>
+          <li>Install Xcode, or another Swift toolchain for a project with no app: <code>Scripts/dev</code> builds the flow's tool with it.</li>
         </ol>
       </div>
       <div>
-        <h3>In a project</h3>
+        <h3>In a new project</h3>
         <ol>
           <li>Copy <code>Scripts/dev</code> and <code>Templates/Tool/</code> (as <code>Scripts/Tool/</code>) from dev-flow-work, and <code>Templates/config.json</code> to <code>.dev/config.json</code>, then fill in the project's name, platforms and checks.</li>
-          <li>Run <code>./Scripts/dev install</code>: it writes the scripts, git hooks, agents' hooks, skills and process doc.</li>
-          <li>Run <code>./Scripts/dev doctor</code> to check the setup. Commit what install wrote on a branch, push it with <code>git push --no-verify</code>, since the hooks install set up pass only <code>publish.sh</code>'s pushes, and merge its PR.</li>
+          <li>Add <code>.worktrees/</code> and <code>Scripts/Tool/.build/</code> to the project's <code>.gitignore</code>, without which doctor fails.</li>
+          <li>Set its clone up, as below.</li>
+          <li>Commit what install wrote on a branch, push it with <code>git push --no-verify</code>, since the hooks install set up pass only <code>publish.sh</code>'s pushes, and merge its PR.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>In each clone, the first included</h3>
+        <ol>
+          <li>Set the clone's vault, the folder of the project's notes, in its main checkout's <code>.dev/.env</code>: <code>DEV_FLOW_VAULT=~/Notes/&lt;project&gt;</code>.</li>
+          <li>Run <code>./Scripts/dev install</code>: it writes the scripts, git hooks, agents' hooks, skills and process doc, and links the clone to the framework.</li>
+          <li>For an Apple app, let Xcode's MCP server serve the main checkout: <code>sudo xcrun mcp-server allow-folder &lt;main checkout&gt; --always</code>.</li>
+          <li>In Codex, run <code>/hooks</code> in a session there and trust <code>dev pre-tool-use</code>: Codex runs no project hook until you do.</li>
+          <li>Run <code>./Scripts/dev doctor</code> to check the setup.</li>
         </ol>
       </div>
     </div>

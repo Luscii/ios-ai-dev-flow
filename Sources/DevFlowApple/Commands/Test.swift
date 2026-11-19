@@ -218,12 +218,12 @@ public enum TestCommand {
 
     Examples:
       test.sh                              # every test, on the checkout's test simulator
-      test.sh --kit ModelKit               # only ModelKit's tests
+      test.sh --kit <Kit>                  # only that Kit's tests
       test.sh --ui                         # the UI tests, then the Watch's
       test.sh --ui --skip AppUITests/Sweep # the UI tests but one
       test.sh --ui --watch                 # only the Watch's UI tests
       test.sh --device                     # auto-detect connected device
-      test.sh --simulator "iPhone 16"      # specific simulator
+      test.sh --simulator "<simulator>"    # specific simulator
       test.sh --mac                        # on the Mac
     """
 
@@ -296,7 +296,7 @@ public enum TestCommand {
       )
     Log.info("Destination: \(destination)")
 
-    // The Kits given with --kit, such as "ModelKit, DesignKit", or every test, or the UI tests
+    // The Kits given with --kit, as "<Kit>, <Kit>", or every test, or the UI tests
     let kitList = options.kits.isEmpty ? nil : options.kits.joined(separator: ", ")
     let what = run.watch ? "the Watch's UI" : run.ui ? "the UI" : kitList ?? "all"
     let titled = what.prefix(1).uppercased() + what.dropFirst()

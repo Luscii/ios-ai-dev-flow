@@ -477,14 +477,14 @@ public struct ChangedFiles {
     base.map { changes(hunks, in: signatures(in: $0), now: now.components(separatedBy: "\n")) } ?? false
   }
 
-  /// Whether a check finds its change in a Swift file of a package's Sources/, tests left out, given the file's
-  /// hunks with no context, its text at the base, nil when it has none, and its text now. An untracked file is all
-  /// added.
+  /// Whether a check finds its change in a counted Swift file of a package's Sources/, as kits reads them: no test,
+  /// generated file, uncounted fixture or snapshot. It's given the file's hunks with no context, its text at the base,
+  /// nil when it has none, and its text now. An untracked file is all added.
   func touchesPublic(project: Project, _ check: ([Hunk], _ base: String?, _ now: String) -> Bool) -> Bool {
     let untracked = Set(ctx.paths(["ls-files", "--others", "--exclude-standard", "-z"]))
     return changedPaths().contains { path in
       guard path.hasSuffix(".swift"), Self.package(of: path, ctx, base: base) != nil,
-        CountedFiles.isTest(path, project: project) == false
+        CountedFiles.isCounted(path, project: project)
       else {
         return false
       }

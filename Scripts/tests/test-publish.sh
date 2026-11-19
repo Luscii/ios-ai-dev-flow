@@ -838,7 +838,22 @@ expect "evidence.sh list marks it as kept after the candidate, and the candidate
   test -n "$(grep -F "The race screen, in light mode  (kept after candidate 1 was recorded, so not on it: task.sh back S6 --reason <why>" <<< "$output")" \
   -a -n "$(grep -E "^current +simulator +1-after.png +The race screen \[after\], in dark mode$" <<< "$output")"
 task back S6 --reason "The light mode capture, for the PR" > /dev/null
+output="$(cd "$REPO" && ./Scripts/evidence.sh list --candidate HEAD 2>&1)"
+expect "With S6 active again, evidence.sh list names the candidate, which records one with it" \
+  test -n "$(grep -F "in light mode  (kept after candidate 1 was recorded, so not on it: task.sh candidate records one with it)" <<< "$output")"
 task candidate > /dev/null
+# Kept once the candidate is recorded and before S7 begins, when the engine refuses a return to S6, which no later
+# stage's result needs: the list names S6 made active again, and the candidate after it
+(cd "$REPO" && ./Scripts/evidence.sh add simulator "$TMP/after.png" --caption "The race screen, in large text") > /dev/null
+output="$(cd "$REPO" && ./Scripts/evidence.sh list --candidate HEAD 2>&1)"
+refused="$(task back S6 --reason "The large text capture")"
+expect "Before S7 begins, evidence.sh list names S6 made active again, then the candidate, where a return is refused" \
+  test -n "$(grep -F "in large text  (kept after candidate 2 was recorded, so not on it: task.sh stage S6 active, then task.sh candidate, records one with it)" <<< "$output")" \
+  -a -n "$(grep -F "No later stage has a result" <<< "$refused")"
+task stage S6 active > /dev/null && task candidate > /dev/null
+status=$?
+expect "and the engine takes what it names: candidate 3 records the capture" test "$status" -eq 0 \
+  -a "$(state '.candidates[-1].ui.captures | map(.id) | join(" ")')" = "1 2 3"
 task stage S7 active > /dev/null
 review "[]"
 task stage S7 completed > /dev/null
@@ -847,7 +862,7 @@ task stage S8 completed > /dev/null
 output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$LATER")"
 status=$?
 expect "The new candidate of the same commit has it, and publish takes it" test "$status" -eq 0 \
-  -a "$(state '.candidates[-1].ui.captures | map(.id) | join(" ")')" = "1 2" \
+  -a "$(state '.candidates[-1].ui.captures | map(.id) | join(" ")')" = "1 2 3" \
   -a "$(cat "$TMP/attached.log")" = "screenshot-2.png#The race screen, in light mode"
 
 # An upload that fails still saves the PR, without completing its stage, and the next run updates it

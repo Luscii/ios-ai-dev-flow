@@ -344,7 +344,6 @@ struct Review {
     return environment
   }
 
-  /// Whether the answer is the review's result, in its schema's shape
   /// How long a reviewer's run may take, 30 minutes, which DEV_FLOW_REVIEW_TIMEOUT gives in seconds for the suites
   static func timeout(_ ctx: Context) -> TimeInterval {
     Double(ctx.environment["DEV_FLOW_REVIEW_TIMEOUT"] ?? "") ?? 30 * 60
@@ -1097,6 +1096,7 @@ struct Review {
     return message?.split(whereSeparator: \.isNewline).joined(separator: " ")
   }
 
+  /// Whether the answer is the review's result, in its schema's shape
   func isValid(_ result: JSON) -> Bool {
     func validFindings(_ findings: JSON) -> Bool {
       findings.array != nil

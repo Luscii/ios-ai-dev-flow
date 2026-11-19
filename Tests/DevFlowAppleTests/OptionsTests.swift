@@ -6,7 +6,7 @@ import Testing
 
 // MARK: - LaunchOptionsTests
 
-/// run's launch options: --no-icloud and --flag <name>, against a checkout whose sources declare the config's
+/// run's launch options: --keep-data and --flag <name>, against a checkout whose sources declare the config's
 /// DevelopmentFlag with two flags
 struct LaunchOptionsTests {
   static let source = """
@@ -32,22 +32,27 @@ struct LaunchOptionsTests {
   @Test func `a known flag is accepted`() throws {
     let (_, ctx) = Self.context()
     let options = try LaunchOptions.parse(["--flag", "hyrox"], ctx)
-    #expect(options.noICloud == false)
+    #expect(options.keepData == false)
     #expect(options.flags == ["hyrox"])
     #expect(options.rest == [])
   }
 
-  @Test func `repeated flags combine with --no-icloud and keep the target options`() throws {
+  @Test func `repeated flags combine with --keep-data and keep the target options`() throws {
     let (_, ctx) = Self.context()
     let options = try LaunchOptions.parse(
-      ["--simulator", "iPhone 16", "--flag", "hyrox", "--no-icloud", "--flag", "raceForm"], ctx,
+      ["--simulator", "Summit race", "--flag", "hyrox", "--keep-data", "--flag", "raceForm"], ctx,
     )
-    #expect(options.noICloud == true)
+    #expect(options.keepData == true)
     #expect(options.flags == ["hyrox", "raceForm"])
-    #expect(options.rest == ["--simulator", "iPhone 16"])
+    #expect(options.rest == ["--simulator", "Summit race"])
   }
 
-  @Test(arguments: [["hyr.x"], [".*"], ["hyro"], ["hyrox2"], ["notAFlag"], ["unknown"], [], ["--no-icloud"]])
+  @Test func `--no-icloud is no launch option, so it goes to the target options, which refuse it`() throws {
+    let (_, ctx) = Self.context()
+    #expect(try LaunchOptions.parse(["--no-icloud"], ctx).rest == ["--no-icloud"])
+  }
+
+  @Test(arguments: [["hyr.x"], [".*"], ["hyro"], ["hyrox2"], ["notAFlag"], ["unknown"], [], ["--keep-data"]])
   func `anything but a whole flag name is rejected`(value: [String]) {
     let (_, ctx) = Self.context()
     #expect(throws: Failure.self) {

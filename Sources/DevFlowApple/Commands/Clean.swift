@@ -19,8 +19,8 @@ public enum CleanCommand {
     let start = Date()
     var failed = 0
 
-    // This checkout's DerivedData: the folder Xcode keeps for the workspace or the Xcode project it builds, as
-    // clean-derived finds it, so another checkout's stays
+    // This checkout's DerivedData: the folder Xcode keeps for the workspace or the Xcode project it builds, so
+    // another checkout's stays, the main checkout's worktrees' under its root included
     if let derivedData = Xcode.derivedDataDirectory(ctx, quiet: true) {
       Log.info("Removing this checkout's DerivedData...")
       if dryRun {
@@ -168,7 +168,10 @@ public enum CleanDerivedCommand {
       throw Failure("This is the main checkout. Run this in the worktree you're about to remove.")
     }
 
-    if let derivedData = Xcode.derivedDataDirectory(ctx, quiet: true) {
+    // Every workspace's and project's under the worktree, as Xcode opened them, its Tuist project's beside its
+    // workspace
+    let folders = Xcode.derivedDataDirectories(ctx)
+    for derivedData in folders {
       do {
         try FileManager.default.removeItem(atPath: derivedData)
       } catch {
@@ -177,10 +180,14 @@ public enum CleanDerivedCommand {
           "Couldn't delete \(derivedData): \(error.localizedDescription) If Xcode has this worktree's workspace open, close it first (XcodeCloseWorkspace), then run this again."
         )
       }
-      Log.success("Deleted this worktree's DerivedData, \((derivedData as NSString).lastPathComponent)")
+    }
+    if folders.isEmpty {
+      Log.success(
+        "This worktree has no DerivedData to delete: no folder in \(Xcode.derivedDataLocation(ctx)) is of a workspace or project in it"
+      )
     } else {
       Log.success(
-        "This worktree has no DerivedData to delete: no folder in \(Xcode.derivedDataLocation(ctx)) is \(Xcode.container(ctx))'s"
+        "Deleted this worktree's DerivedData, \(folders.lazy.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))"
       )
     }
     // The build gate's own DerivedData and the Mac launches' copies of its app, under its lock, which waits for a
@@ -197,8 +204,9 @@ public enum CleanDerivedCommand {
   static let usage = """
     Usage: clean-derived.sh
 
-    Delete the DerivedData folder and the simulators of the worktree this runs in. Run it in a merged
-    PR's worktree, just before removing the worktree. It refuses to run in the main checkout.
+    Delete the DerivedData folders and the simulators of the worktree this runs in: the folder of every
+    workspace and Xcode project in it that Xcode opened, and its build gate's. Run it in a merged PR's
+    worktree, just before removing the worktree. It refuses to run in the main checkout.
 
     Options:
       -h, --help    Show this help message

@@ -839,6 +839,17 @@ struct CoverageTests {
     #expect(coverage["reason"].string == "The fix changes files the findings do not name: Store.swift")
   }
 
+  @Test func `a finding fixed earlier names no file`() throws {
+    var state = try started()
+    state.json["findings"] = [
+      ["id": "F1", "location": "RaceScreen.swift:1", "status": "open", "severity": "High"],
+      ["id": "F2", "location": "Store.swift:9", "status": "fixed", "severity": "High"],
+    ]
+    let coverage = state.defaultCoverage(changed: ["RaceScreen.swift", "Store.swift"])
+    #expect(coverage["scope"].string == "full")
+    #expect(coverage["reason"].string == "The fix changes files the findings do not name: Store.swift")
+  }
+
   @Test func `each file of a location that names several counts`() throws {
     var state = try started()
     state.json["findings"] = [
