@@ -532,6 +532,14 @@ check "but not a push it makes in a project's checkout" 2 "An agent runs no git 
   claude "git -C $REPO push origin feat/x" "$FRAMEWORK"
 check "nor a merge in a project's checkout, made from dev-flow-work's" 2 "Only the developer merges a PR" \
   claude "cd $REPO && gh pr merge 13" "$FRAMEWORK"
+check "nor a push of a project's checkout an option's value names, for Claude" 2 "An agent runs no git push" \
+  claude "git --git-dir=$REPO/.git push origin HEAD" "$FRAMEWORK"
+check "and for Codex" 2 "An agent runs no git push" codex "git --git-dir=$REPO/.git push origin HEAD" "$FRAMEWORK"
+check "nor one that chained -C options name, each read from the one before, for Claude" 2 \
+  "An agent runs no git push" claude "git -C $TMP -C app push origin HEAD" "$FRAMEWORK"
+check "and for Codex" 2 "An agent runs no git push" codex "git -C $TMP -C app push origin HEAD" "$FRAMEWORK"
+check "An option's value that names dev-flow-work's own checkout still passes" 0 - \
+  claude "git --git-dir=$FRAMEWORK/.git push origin HEAD" "$FRAMEWORK"
 check "nor a file tool's write of a project's task record" 2 "Denied by the flow's guardrails" given "$(jq -nc \
   --arg root "$FRAMEWORK" --arg repo "$REPO" \
   '{tool_name: "Write", cwd: $root, tool_input: {file_path: "\($repo)/.dev/tasks/chore-x.json", content: "{}"}}')"

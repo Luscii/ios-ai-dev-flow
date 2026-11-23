@@ -247,7 +247,8 @@ public enum PreToolUseCommand {
 
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
   /// commands runs in, from the one it starts in and each cd or pushd before it, each word read from there as a path,
-  /// as git -C reads a folder's bare name, and the files its redirections write
+  /// as git -C reads a folder's bare name, and the files its redirections write. An option's value after its = is a
+  /// path too, as git --git-dir=<path> gives one, and each -C's folder is read from the -C before it, as git reads them
   static func places(of command: String, cwd: String, home: String) -> [String] {
     let shell = ShellCommands(command)
     var folder = cwd
@@ -260,6 +261,16 @@ public enum PreToolUseCommand {
         folder = resolve(target, from: folder, home: home)
       }
       places += [folder] + words.map { resolve($0, from: folder, home: home) }
+      var chained = folder
+      for (index, word) in words.enumerated() {
+        if word.hasPrefix("-"), let value = word.split(separator: "=", maxSplits: 1).dropFirst().first {
+          places.append(resolve(String(value), from: folder, home: home))
+        }
+        if index > 0, words[index - 1] == "-C" {
+          chained = resolve(word, from: chained, home: home)
+          places.append(chained)
+        }
+      }
     }
     return places
   }
