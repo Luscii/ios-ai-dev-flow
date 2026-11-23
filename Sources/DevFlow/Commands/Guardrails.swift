@@ -16,10 +16,19 @@ public enum PreToolUseCommand {
   public static func run(_: [String], ctx: Context) throws {
     let call = try? JSONDecoder().decode(JSON.self, from: FileHandle.standardInput.readDataToEndOfFile())
     let cwd = call?["cwd"].string ?? ctx.callerDirectory
+    // A start the hook lets through is stamped, which the start asks for in every checkout
+    func stamp(_ command: String) {
+      for start in starts(in: command, cwd: cwd, home: ctx.home) {
+        HookStamp.write(start.call, session: call?["session_id"].string ?? "", root: start.root)
+      }
+    }
     // dev-flow-work's own checkout runs no guard, so a call in it passes, unless it names a project's checkout too
     if inFramework(cwd),
       places(of: call, cwd: cwd, home: ctx.home).allSatisfy({ inFramework($0) || root(of: $0) == nil })
     {
+      if call?["tool_name"].string != "apply_patch", let command = call?["tool_input"]["command"].string {
+        stamp(command)
+      }
       return
     }
     // Each denial goes on the run's log of the task of each worktree the call runs in or names, for the run's review
@@ -100,9 +109,7 @@ public enum PreToolUseCommand {
     ) ?? DevelopersWords.denial(of: commands, transcript: call?["transcript_path"].string, turn: turn) {
       throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
     }
-    for start in starts(in: command, cwd: cwd, home: ctx.home) {
-      HookStamp.write(start.call, session: call?["session_id"].string ?? "", root: start.root)
-    }
+    stamp(command)
   }
 
   // MARK: Internal
