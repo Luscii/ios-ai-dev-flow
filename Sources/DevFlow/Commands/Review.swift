@@ -22,12 +22,12 @@ public enum ReviewCommand {
     if command == "resume" {
       guard let given = rest.popFirst(), given.isEmpty == false, given.allSatisfy(\.isNumber), let id = Int(given)
       else {
-        throw Failure("Give the review to resume: dev review resume <review id>")
+        throw Failure("Give the review to resume: review.sh resume <review id>")
       }
 
       reviewID = id
     } else if command != "architecture", command != "code" {
-      throw Failure("Unknown review: \(command). See: dev review --help")
+      throw Failure("Unknown review: \(command). See: review.sh --help")
     }
     var context: [String] = []
     var coverage = ""
@@ -68,7 +68,7 @@ public enum ReviewCommand {
       }
     }
     // A review run as its own command holds the worktree's lock, as flow.sh's does, so no two review one candidate
-    try FlowCommand.lock(ctx, as: "dev review")
+    try FlowCommand.lock(ctx, as: "review.sh")
     var review = try Review(
       ctx: ctx, command: command, reviewID: reviewID, context: context, coverage: coverage, why: why,
     )
@@ -82,10 +82,10 @@ public enum ReviewCommand {
   static let outputLines = 200
 
   static let usage = """
-    Usage: dev review <architecture|code> [--context <file>]... [--coverage <targeted|full> --reason <why>]
-           dev review resume <review id> [--context <file>]... [--coverage <targeted|full> --reason <why>]
+    Usage: review.sh <architecture|code> [--context <file>]... [--coverage <targeted|full> --reason <why>]
+           review.sh resume <review id> [--context <file>]... [--coverage <targeted|full> --reason <why>]
 
-    Has the task's reviewer review its design or candidate, as dev flow does at S3 and S7, and prints its answer.
+    Has the task's reviewer review its design or candidate, as flow.sh does at S3 and S7, and prints its answer.
     Its rules are in Docs/development-process.md's Task progress.
 
     Commands:
@@ -119,7 +119,7 @@ struct Review {
     let owner = session["family"].string
     if let other = Agents.running(state.config, ctx: ctx).first(where: { $0.family != owner }) {
       throw Failure(
-        "\(other.variable) is set, so the \(other.family) family's CLI runs this session, but a \(session["model"].string ?? "") session owns this task. If the developer moved it, record that first: dev task switch --model <id> --effort <level> --reason <why>"
+        "\(other.variable) is set, so the \(other.family) family's CLI runs this session, but a \(session["model"].string ?? "") session owns this task. If the developer moved it, record that first: task.sh switch --model <id> --effort <level> --reason <why>"
       )
     }
     model = reviewer["model"].string ?? ""
@@ -148,13 +148,20 @@ struct Review {
       type = record["type"].string ?? ""
     }
     self.type = type
+    // A stage blocked on a review's questions waits for their answer, which nothing else lifts
+    if let blocked = state.stages.first(where: { $0["asks"]["review"].int != nil }) {
+      let asked = blocked["asks"]["review"].int ?? 0
+      throw Failure(
+        "\(blocked["id"].string ?? "") is blocked on review \(asked)'s questions. Record the developer's answer, which sets it active again: task.sh answer \(asked) --reason <what they said>"
+      )
+    }
     // An architecture review examines the design S2 recorded last, while S3 is active, and returns its
     // findings in the shape of architecture-review.schema.json
     if type == "architecture" {
       design = state.design
       guard design != .null, state.stageStatus("S3") == "active" else {
         throw Failure(
-          "An architecture review runs while S3 is active, on the design S2 recorded. See: dev task design <file>"
+          "An architecture review runs while S3 is active, on the design S2 recorded. See: task.sh design <file>"
         )
       }
     } else {
@@ -167,29 +174,35 @@ struct Review {
     if type == "code" {
       let candidate = state.lastCandidate
       candidateRecord = candidate
-      uiApplies = candidate["ui"]["applies"].bool ?? false
+      // A visual candidate's run before its captures are recorded reviews its code alone, and the next judges them
+      awaitsCaptures = TaskState.awaitsCaptures(candidate)
+      uiApplies = candidate["ui"]["applies"].bool == true && awaitsCaptures == false
       guard candidate != .null, state.stageStatus("S7") == "active",
         (try? state.stage("S6"))?["candidate"] == candidate["commit"]
       else {
-        throw Failure("A code review runs while S7 is active, on the candidate S6 recorded. See: dev task candidate")
+        throw Failure("A code review runs while S7 is active, on the candidate S6 recorded. See: task.sh candidate")
       }
 
-      if ctx.headCommit != candidate["commit"].string || ctx.isDirty {
+      // At S7's round cap too, as task.sh back refuses the fix
+      if let cap = state.fixCap {
+        throw Failure("\(cap). Ask the developer: \(state.fixCapWays)")
+      }
+
+      if ctx.isDirty {
+        throw Failure(TaskState.uncommitted(candidate))
+      }
+      if ctx.headCommit != candidate["commit"].string {
         throw Failure(
-          "The worktree isn't candidate \(candidate["id"].int ?? 0) (\((candidate["commit"].string ?? "").prefix(7))) anymore, so the review wouldn't cover it. Check the change from S5 and record a new candidate: dev task back S5 --reason <why>"
+          "The worktree isn't candidate \(candidate["id"].int ?? 0) (\((candidate["commit"].string ?? "").prefix(7))) anymore, so the review wouldn't cover it. Check the change from S5 and record a new candidate: task.sh back S5 --reason <why>"
         )
       }
       // A fix is a new candidate, and the session decides how much of it the review covers
       let last = state.json["reviewed"].elements.last
-      // A change of the ticket's note after this candidate's review has it rechecked, as a fix would be
-      let ticketChanged = state.json["ticketPending"] != .null
-      let earlier = state.json["candidates"].elements.first {
-        $0["id"] == last && (last != candidate["id"] || ticketChanged)
-      }
+      let earlier = state.json["candidates"].elements.first { $0["id"] == last && last != candidate["id"] }
       reviewed = earlier ?? .null
       if reviewed != .null, ["targeted", "full"].contains(coverage) == false || why.isEmpty {
         throw Failure(
-          "Candidate \(reviewed["id"].int ?? 0) was reviewed before this one. Say what the review covers, and why: dev review … --coverage <targeted|full> --reason <why>, targeted for a limited fix, or full when its impact is broader"
+          "Candidate \(reviewed["id"].int ?? 0) was reviewed before this one. Say what the review covers, and why: review.sh … --coverage <targeted|full> --reason <why>, targeted for a limited fix, or full when its impact is broader"
         )
       }
       if reviewed == .null {
@@ -199,6 +212,7 @@ struct Review {
     } else {
       candidateRecord = .null
       uiApplies = false
+      awaitsCaptures = false
       reviewed = .null
       if coverage.isEmpty == false || why.isEmpty == false {
         throw Failure("--coverage and --reason belong to a code review, which rechecks an earlier candidate")
@@ -209,26 +223,26 @@ struct Review {
     // Every review gets the task's saved context, the ticket included, and any file given now, however it's run
     let savedContext =
       state.json["context"].elements.compactMap(\.string)
-      + [state.ticket ?? ""].filter { $0.isEmpty == false }
+      + [state.ticket].filter { $0.isEmpty == false }
     let named = context.map { $0.hasPrefix("/") ? $0 : "\(ctx.root)/\($0)" }
     var seen = Set<String>()
     let all = (savedContext + named).filter { seen.insert($0).inserted }
-    // A file gone from its path is read from the copy the task kept when it was added
+    // A file gone from its path is read from the copy the task kept of it, a ticket's note as last recorded
     for gone in all where ctx.fileExists(gone) == false {
-      guard ctx.fileExists(task.contextCopy(gone)) else {
+      guard ctx.fileExists(task.kept(gone, state)) else {
         throw Failure(
-          "The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it. A ticket's note moved or renamed in the vault is pointed at with dev task ticket --path <note> --reason <why>"
+          "The task's context \(gone) is gone, so the reviewer wouldn't read it: restore it. A ticket's note moved or renamed in the vault is pointed at with task.sh ticket --path <note>"
         )
       }
 
       Log.warning(
-        "The task's context \(gone) is gone, so the review reads the copy the task kept when it was added: \(ctx.relative(task.contextCopy(gone)))"
+        "The task's context \(gone) is gone, so the review reads the copy the task kept of it, as last recorded: \(ctx.relative(task.kept(gone, state)))"
       )
     }
     self.context = all
     if given == nil, all.isEmpty {
       throw Failure(
-        "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: dev review <architecture|code> --context <file>"
+        "Give the reviewer the ticket, with its acceptance criteria, and the decisions so far: review.sh <architecture|code> --context <file>"
       )
     }
 
@@ -237,19 +251,19 @@ struct Review {
       reviewID = given
       guard record["reviewer"] == reviewer else {
         throw Failure(
-          "The task's reviewer changed since review \(given). Start a new review: dev review \(record["type"].string ?? "")"
+          "The task's reviewer changed since review \(given). Start a new review: review.sh \(record["type"].string ?? "")"
         )
       }
 
       // A session continues only in the command that started it
       guard record["cli"].string == cli else {
         throw Failure(
-          "The review command changed since review \(given), from \(record["cli"].string ?? "") to \(cli). Start a new review: dev review \(type)"
+          "The review command changed since review \(given), from \(record["cli"].string ?? "") to \(cli). Start a new review: review.sh \(type)"
         )
       }
       guard let ref = record["session"].string, ref.isEmpty == false else {
         throw Failure(
-          "Review \(given) never started a reviewer session to resume. Start a new review: dev review \(type)"
+          "Review \(given) never started a reviewer session to resume. Start a new review: review.sh \(type)"
         )
       }
 
@@ -298,7 +312,10 @@ struct Review {
   let effort: String
   let design: JSON
   let candidateRecord: JSON
+  /// Whether the run judges the candidate's captures: it changes a screen, and they're recorded
   let uiApplies: Bool
+  /// Whether the candidate changes a screen whose captures follow this run, which reviews its code alone
+  let awaitsCaptures: Bool
   let reviewed: JSON
   let sessionRef: String
   let directory: String
@@ -319,8 +336,7 @@ struct Review {
   /// A fresh environment, as in a new terminal, so the reviewer never inherits the owning session's: HOME, PATH,
   /// USER, LOGNAME, SHELL, TMPDIR and LANG, the config folders claude and codex sign in under, CLAUDE_CONFIG_DIR and
   /// CODEX_HOME, so a reviewer signs in to the session's accounts, and each variable DEV_FLOW_REVIEWER_ENV in the main
-  /// checkout's .dev/.env names, by spaces or commas, with its value in this shell, or as NAME=value the value given,
-  /// a leading ~/ read from HOME, whatever this shell has, a config folder's included. The listing of Codex's MCP
+  /// checkout's .dev/.env names, by spaces or commas, each with its value in this shell. The listing of Codex's MCP
   /// servers and doctor's sign-in checks run in it too, so they see the configuration the reviewer will
   static func environment(_ ctx: Context) -> [String: String] {
     let user = ctx.environment["USER"] ?? ctx.capture(["id", "-un"]).text
@@ -330,16 +346,10 @@ struct Review {
       "SHELL": ctx.environment["SHELL"] ?? "/bin/zsh", "TMPDIR": ctx.environment["TMPDIR"] ?? "/tmp",
       "LANG": ctx.environment["LANG"] ?? "en_US.UTF-8",
     ]
-    // A name this shell doesn't set adds nothing, and keeps a default. The line's entries come after the config
-    // folders, so its NAME=value for one gives that value, whatever this shell has
+    // A name this shell doesn't set adds nothing, and keeps a default
     let named = (ctx.setting("DEV_FLOW_REVIEWER_ENV") ?? "").split(whereSeparator: { $0 == " " || $0 == "," })
-    for entry in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] + named.map(String.init) {
-      let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-      if parts.count == 2 {
-        environment[parts[0]] = parts[1].hasPrefix("~/") ? "\(ctx.home)\(parts[1].dropFirst())" : parts[1]
-      } else {
-        environment[parts[0]] = ctx.environment[parts[0]] ?? environment[parts[0]]
-      }
+    for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] + named.map(String.init) {
+      environment[name] = ctx.environment[name] ?? environment[name]
     }
     return environment
   }
@@ -362,6 +372,105 @@ struct Review {
     id == model || id.hasPrefix(model) && id.dropFirst(model.count).wholeMatch(of: /-\d{8}/) != nil
   }
 
+  /// The command line that asks a reviewer for an answer in a schema: a review's, and the one word a start asks of
+  /// the reviewer it saves, through the same command, so the start meets what a review would
+  static func command(
+    cli: String, prompt: String, model: String, effort: String, schema: String, resultPath: String,
+    sessionRef: String, run: Int, environment: [String: String], _ ctx: Context,
+  ) throws -> [String] {
+    // A project's script runs as a step does, with the review's inputs as the contract in "Reviews" in
+    // Docs/development-process.md names them
+    if Agents.adapters.contains(cli) == false {
+      return [
+        "env", "DEV_FLOW_REVIEW_PROMPT=\(prompt)", "DEV_FLOW_REVIEW_MODEL=\(model)", "DEV_FLOW_REVIEW_EFFORT=\(effort)",
+        "DEV_FLOW_REVIEW_SCHEMA=\(schema)", "DEV_FLOW_REVIEW_RESULT=\(resultPath)",
+        "DEV_FLOW_REVIEW_SESSION=\(sessionRef)",
+        "bash", "-c", cli,
+      ]
+    }
+    if cli == "codex" {
+      var arguments = ["codex", "exec"]
+      if run != 1 {
+        arguments.append("resume")
+      }
+      arguments += [
+        "--json", "-o", resultPath, "-m", model, "-c", "model_reasoning_effort=\"\(effort)\"", "-c",
+        "sandbox_mode=\"read-only\"", "--output-schema", schema,
+      ]
+      // Nor the agents' hook: the sandbox leaves the reviewer none of the moves it guards, so a denial would only
+      // take a check from the reviewer, and land on the session's run log as its own. As a config value, which a
+      // Codex that doesn't know the feature ignores, where --disable would refuse every review
+      arguments += ["-c", "features.hooks=false"]
+      let isolation = try codexIsolation(environment: environment, ctx)
+      arguments += isolation
+      let left = try codexServers(enabled: true, overrides: isolation, environment: environment, ctx)
+      guard left.isEmpty else {
+        throw Failure(
+          "Codex still has MCP servers enabled with \(isolation.joined(separator: " ")): \(left.joined(separator: ", "))"
+        )
+      }
+
+      if run != 1 {
+        arguments.append(sessionRef)
+      }
+      arguments.append(prompt)
+      return arguments
+    }
+    guard let schemaText = try? String(contentsOfFile: schema, encoding: .utf8) else {
+      throw Failure("No schema at \(schema)")
+    }
+
+    var arguments = [
+      "claude", "-p", prompt, "--model", model, "--effort", effort, "--output-format", "json", "--permission-mode",
+      "dontAsk", "--strict-mcp-config",
+    ]
+    arguments += run == 1 ? ["--session-id", sessionRef] : ["--resume", sessionRef]
+    // No shell at all: even git's reading commands can write files, as git diff --output does
+    arguments += ["--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob", "--json-schema", schemaText]
+    // Nor the developer's own settings, plugins, skills and commands. Measured on 2026-11-14, they cost a run 40
+    // tokens, since --tools leaves no Skill tool, and sign-in works without them
+    arguments += ["--disable-slash-commands", "--setting-sources", "project,local"]
+    return arguments
+  }
+
+  /// The overrides that leave Codex no MCP server: its plugins off, and each server its config files list disabled
+  static func codexIsolation(environment: [String: String], _ ctx: Context) throws -> [String] {
+    let plugins = ["--disable", "plugins"]
+    let servers = try codexServers(enabled: true, overrides: plugins, environment: environment, ctx)
+    return plugins + servers.flatMap { ["-c", "mcp_servers.\($0).enabled=false"] }
+  }
+
+  /// The servers `codex mcp list` shows with the overrides, enabled or not, by name. A listing that fails or
+  /// answers something else stops the review: no reviewer starts on servers nobody checked
+  static func codexServers(
+    enabled: Bool, overrides: [String], environment: [String: String], _ ctx: Context,
+  ) throws -> [String] {
+    let command = ["codex"] + overrides + ["mcp", "list", "--json"]
+    let (listing, timedOut) = Shell.capture(
+      command, in: ctx.root, environment: environment, errorOutput: .capture, timeout: Self.timeout(ctx),
+    )
+    if timedOut {
+      throw Failure(
+        "Codex's MCP listing timed out after \(Self.limit(ctx)) (\(command.joined(separator: " "))), and was stopped"
+      )
+    }
+    guard listing.succeeded else {
+      let diagnostics = [listing.text, listing.stderr.trimmingCharacters(in: .newlines)].filter { $0.isEmpty == false }
+      throw Failure(
+        "Codex couldn't list its MCP servers (\(command.joined(separator: " "))): \(diagnostics.joined(separator: "\n"))"
+      )
+    }
+    guard let data = listing.stdout.data(using: .utf8),
+      let servers = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+    else {
+      throw Failure(
+        "Codex's MCP listing isn't the JSON array expected (\(command.joined(separator: " "))): \(listing.stdout)"
+      )
+    }
+
+    return servers.filter { ($0["enabled"] as? Bool ?? false) == enabled }.compactMap { $0["name"] as? String }.sorted()
+  }
+
   /// The review, from the handoff to the reviewer's answer and what it decides; returns the exit code
   mutating func perform() throws -> Int32 {
     // The context of this run only, so a ticket's note task.sh ticket --path replaced isn't listed beside its new one
@@ -373,38 +482,45 @@ struct Review {
       try FileManager.default.copyItem(atPath: design["copy"].string ?? "", toPath: designCopy)
       if Shell.sha256(of: designCopy) != design["sha"].string {
         throw Failure(
-          "The saved copy of design v\(design["version"].int ?? 0) isn't what was recorded. Record the design again from S2: dev task back S2 --reason <why>, then dev task design <file>."
+          "The saved copy of design v\(design["version"].int ?? 0) isn't what was recorded. Record the design again from S2: task.sh back S2 --reason <why>, then task.sh design <file>."
         )
       }
     }
-    // Each copy's name starts with a hash of the file's path, so two files of one name keep a copy each
-    for file in context {
-      let source = file.hasPrefix("/") ? file : "\(ctx.root)/\(file)"
-      let copy =
-        "\(directory)/context/\(Shell.sha256(of: Data(source.utf8)).prefix(8))-\((file as NSString).lastPathComponent)"
-      try? FileManager.default.removeItem(atPath: copy)
-      try FileManager.default.copyItem(
-        atPath: ctx.fileExists(source) ? source : task.contextCopy(source), toPath: copy,
-      )
-    }
+    // One saved state for this run's copies of the context and its handoff: under the task's lock, which each command
+    // that saves the task holds, until the handoff is written
     var since = ""
-    if coverage.isEmpty == false {
-      since = "\(directory)/since-candidate-\(reviewed["id"].int ?? 0).diff"
-      let from = reviewed["commit"].string ?? ""
-      let to = candidateRecord["commit"].string ?? ""
-      // On the paths the two candidates' own diffs touch, so what a merge with origin/main brought isn't the fix
-      let own = task.ownPaths([reviewed, candidateRecord])
-      let diff = ctx.gitOutput(["diff", "--no-ext-diff", from, to, "--"] + own, errorOutput: .terminal)
-      guard diff.succeeded else {
-        throw Failure(
-          "Couldn't diff candidate \(reviewed["id"].int ?? 0) (\(from.prefix(7))) and this one, so the reviewer can't see what changed since"
+    let handoff = "\(directory)/handoff.md"
+    try task.lock()
+    do {
+      defer { task.unlock() }
+      let saved = try task.load()
+      // Each copy's name starts with a hash of the file's path, so two files of one name keep a copy each
+      for file in context {
+        let source = file.hasPrefix("/") ? file : "\(ctx.root)/\(file)"
+        let copy =
+          "\(directory)/context/\(Shell.sha256(of: Data(source.utf8)).prefix(8))-\((file as NSString).lastPathComponent)"
+        try? FileManager.default.removeItem(atPath: copy)
+        try FileManager.default.copyItem(
+          atPath: ctx.fileExists(source) ? source : task.kept(source, saved), toPath: copy,
         )
       }
+      if coverage.isEmpty == false {
+        since = "\(directory)/since-candidate-\(reviewed["id"].int ?? 0).diff"
+        let from = reviewed["commit"].string ?? ""
+        let to = candidateRecord["commit"].string ?? ""
+        // On the paths the two candidates' own diffs touch, so what a merge with origin/main brought isn't the fix
+        let own = task.ownPaths([reviewed, candidateRecord])
+        let diff = ctx.gitOutput(["diff", "--no-ext-diff", from, to, "--"] + own, errorOutput: .terminal)
+        guard diff.succeeded else {
+          throw Failure(
+            "Couldn't diff candidate \(reviewed["id"].int ?? 0) (\(from.prefix(7))) and this one, so the reviewer can't see what changed since"
+          )
+        }
 
-      try diff.stdout.write(toFile: since, atomically: true, encoding: .utf8)
+        try diff.stdout.write(toFile: since, atomically: true, encoding: .utf8)
+      }
+      try writeHandoff(to: handoff, since: since)
     }
-    let handoff = "\(directory)/handoff.md"
-    let ticket = try writeHandoff(to: handoff, since: since)
 
     // The answer's shape, written beside the handoff for the reviewer's tool to read
     let schema = "\(directory)/\(type)-review.schema.json"
@@ -437,22 +553,21 @@ struct Review {
         "\(candidateRecord["commit"].string ?? "") \(candidateRecord["commit"].string ?? "") \(candidateRecord["tree"].string ?? "")"
       if before != expected {
         throw Failure(
-          "The worktree changed from candidate \(candidateRecord["id"].int ?? 0) while the review was prepared. Check the change from S5: dev task back S5 --reason <why>"
+          "The worktree changed from candidate \(candidateRecord["id"].int ?? 0) while the review was prepared. Check the change from S5: task.sh back S5 --reason <why>"
         )
       }
       if material() != recorded {
         throw Failure(
-          "Candidate \(candidateRecord["id"].int ?? 0)'s diff or captures aren't what S6 recorded. Record the candidate again: dev task back S6 --reason <why>"
+          "Candidate \(candidateRecord["id"].int ?? 0)'s diff or captures aren't what was recorded. Record the candidate again: task.sh back S6 --reason <why>"
         )
       }
     }
+    let captures = uiApplies
     try task.update {
       $0.startRun(
         reviewID: reviewID, run: run, candidate: commit, design: design, handoff: handoff, result: resultPath,
-        log: logPath,
-        coverage: coverageRecord,
+        log: logPath, coverage: coverageRecord, captures: captures,
       )
-      $0.recordRunTicket(reviewID: reviewID, run: run, revision: ticket)
     }
 
     // One line: the stage, the reviewer, what it reviews, and the run's log
@@ -493,13 +608,13 @@ struct Review {
     if fingerprint() != before {
       return finish(
         "failed",
-        "The worktree changed while the review ran, which neither the reviewer nor the session may do. See git status.",
+        "The worktree changed while it ran, by the reviewer, which only reads, or by the session's own edit, so its answer isn't kept. See git status, and change nothing there during a review.",
         1,
       )
     }
     if timedOut {
       return finish(
-        "failed", "It timed out after \(Self.limit(ctx)), and was stopped. The next dev flow retries it.", 1,
+        "failed", "It timed out after \(Self.limit(ctx)), and was stopped. The next flow.sh retries it.", 1,
         stopped: true,
       )
     }
@@ -555,10 +670,9 @@ struct Review {
     }
     let refused = denied.isEmpty ? "" : " It was refused: \(denied)."
 
-    // The architecture result decides S3, as the engine records it with its findings: questions block S3 for the
-    // developer, a finding that needs a revision keeps S3 active for the session to revise the design from S2, unless
-    // the developer rejects it or accepts a Medium one's risk, and otherwise flow.sh completes S3. What to do next is
-    // flow.sh's to say, so the messages give only the outcome.
+    // The architecture result is S3's, as the engine records it with its findings, which block nothing: the session
+    // revises the design by them. Questions block S3 for the developer, and otherwise flow.sh completes it. What to do
+    // next is flow.sh's to say, so the messages give only the outcome.
     if type == "architecture" {
       var outcome = ""
       // A refused answer, as one that loses an earlier finding or one of a design recorded again since, fails its
@@ -572,39 +686,19 @@ struct Review {
       }
       let state = try task.load()
       digest = findingsDigest(result, state, key: "designFindings", parts: ["design"])
-      let medium = state.designNeedsAction.count(where: { $0["severity"].string == "Medium" })
       let version = "design v\(design["version"].int ?? 0)"
-      switch outcome {
-      case "needs-input":
+      if outcome == "needs-input" {
         try ask(at: "S3", questions)
         return finish("needs-input", "It asks the developer: \(questions) S3 is blocked until they're answered.", 2)
-
-      case "changes-required":
-        if questions.isEmpty == false {
-          try ask(at: "S3", questions)
-          return finish(
-            "needs-input",
-            "It has blocking findings on \(version), and asks the developer: \(questions) S3 is blocked until they're answered.",
-            2,
-          )
-        }
-        // Past the rounds the developer allows, the next revision is theirs to grant, or their decision on each
-        if let cap = state.designCap {
-          return finish(
-            "needs-input",
-            "It has blocking findings on \(version). \(cap), so the developer decides: \(TaskState.designRoundCap).\(refused)",
-            2,
-          )
-        }
-        return finish(
-          "answered", "It has blocking findings on \(version), which keep S3 active.\(refused)", 0,
-        )
-
-      default:
-        return finish(
-          "answered", "It accepted \(version)\(medium > 0 ? ", with Medium findings" : "").\(refused)", 0,
-        )
       }
+      let todo = state.designNeedsAction
+      return finish(
+        "answered",
+        todo.isEmpty
+          ? "It accepted \(version).\(refused)"
+          : "It reviewed \(version), with findings the session revises the design by, \(TaskState.ids(todo)), which block nothing.\(refused)",
+        0,
+      )
     }
 
     // The code result goes on S7, with an outcome for the code and one for the UI/UX. The engine keeps its
@@ -637,19 +731,16 @@ struct Review {
     if let cap = state.fixCap {
       return finish(
         "needs-input",
-        "Candidate \(candidateID): \(outcomes). \(cap), so the developer decides: \(TaskState.roundCap).", 2,
+        "Candidate \(candidateID): \(outcomes). \(cap), so the developer decides: \(state.fixCapWays).", 2,
       )
     }
     return finish("answered", "Candidate \(candidateID): \(outcomes).\(refused)", 0)
   }
 
-  /// A finding on one line: an architecture review's has no route or scope
+  /// A finding on one line: an architecture review's has no route
   func line(_ finding: JSON) -> String {
     let close = { (text: String) in text.hasSuffix(".") ? text : text + "." }
-    var traits = [finding["severity"].string ?? ""] + [finding["route"].string].compactMap(\.self)
-    if let inScope = finding["inScope"].bool {
-      traits.append(inScope ? "in scope" : "beyond the ticket")
-    }
+    let traits = [finding["severity"].string ?? ""] + [finding["route"].string].compactMap(\.self)
     return
       "- \(finding["id"].string.map { "\($0) " } ?? "")\(traits.joined(separator: ", ")), at \(finding["location"].string ?? ""): \(close(finding["evidence"].string ?? "")) Expected: \(close(finding["expected"].string ?? "")) Remedy: \(close(finding["remedy"].string ?? ""))"
   }
@@ -687,8 +778,8 @@ struct Review {
 
   /// The handoff is everything the reviewer knows about the task: it shares no memory with the session. It carries
   /// what the reviewer judges by, and nothing the prompt says or the review doesn't use, such as the reviewer's own
-  /// model or the checklist. Gives the revision of the ticket's change it lists last, which the run's answer clears
-  func writeHandoff(to path: String, since: String) throws -> JSON {
+  /// model or the checklist
+  func writeHandoff(to path: String, since: String) throws {
     let state = try task.load()
     var lines: [String] = []
     lines.append("# The \(type) review of \(task.name) (review \(reviewID), run \(run))")
@@ -696,26 +787,14 @@ struct Review {
     if let reason = reviewer["reason"].string {
       lines.append("- You're of the session's own family, which the config allows since: \(reason)")
     }
-    if let none = state.json["hook"]["none"].string {
-      lines.append(
-        "- No agents' hook saw the task's start, so nothing shows the session's commands went through the guardrails (dev pre-tool-use). The session says why: \(none). Check that it holds, and report as a code finding any change that weakens a guard or makes a move only the developer or dev publish makes."
-      )
-    }
-    // A chore's task, which passed no ticket's gate
-    if state.ticket == "" {
-      lines.append(
-        "- The task started with --no-ticket, a chore with no ticket, so no ticket's gate ran on it: a note ready for an agent, an estimate within the size target, one task per ticket. Its context files give its why and what done looks like. Report as a code finding a change that is a ticket's work rather than that chore."
-      )
-    }
     for event in state.json["events"].elements where event["event"] == "ticket" {
-      let by = event["by"].string ?? ""
       lines.append(
-        "- The ticket's note changed at \(event["stage"].string ?? ""), taken by \(by == "dev task ticket" ? "dev task ticket as keeping the task's scope" : by): \(event["reason"].string ?? ""). Its diff: \(ctx.relative(event["diff"].string ?? "")). Check that it holds against the note, and report a finding when the change asks for more than the candidate does."
+        "- The ticket's note changed at \(event["stage"].string ?? ""), taken by \(event["by"].string ?? ""): \(event["reason"].string ?? ""). Its diff: \(ctx.relative(event["diff"].string ?? "")). Check that it holds against the note, and report a finding when the change asks for more than the candidate does."
       )
     }
     for event in state.json["events"].elements where event["event"] == "ticket-move" {
       lines.append(
-        "- The ticket's note moved from \(event["from"].string ?? "") to \(event["to"].string ?? ""), as the session recorded: \(event["reason"].string ?? "")"
+        "- The ticket's note moved from \(event["from"].string ?? "") to \(event["to"].string ?? ""), as the session recorded"
       )
     }
     let branch = ctx.currentBranch ?? ""
@@ -725,20 +804,8 @@ struct Review {
       )
       lines.append("- The worktree is on \(branch) at \(commit.prefix(7))\(dirty ? ", with uncommitted changes" : "").")
     }
-    // Why the task came back to S2, when a return brought it: the return's reason, and the code findings whose fix
-    // starts from this design
-    if type == "architecture" {
-      let events = state.json["events"].elements
-      if let index = state.s2Activation, events[index]["event"] == "back" {
-        lines.append("- The task returned to S2: \(events[index]["reason"].string ?? "")")
-      }
-      for finding in state.openFindings where finding["route"] == "design" {
-        lines.append(
-          "- Code finding \(finding["id"].string ?? ""), \(finding["severity"].string ?? ""), at \(finding["location"].string ?? ""), changes the design, so its fix starts from this one: check that the design makes it. \(finding["evidence"].string ?? "")"
-        )
-      }
-    }
-    // The reviewer gets no shell to run git in, so it reads the candidate's diff from the file S6 wrote
+    // The Claude adapter's reviewer gets no shell to run git in, so every reviewer reads the candidate's diff from the
+    // file S6 wrote
     if candidateRecord != .null {
       lines.append(
         "- The candidate to review, candidate \(candidateRecord["id"].int ?? 0): commit \(candidateRecord["commit"].string ?? "") on \(branch), which the worktree holds. Any other candidate is history."
@@ -752,7 +819,7 @@ struct Review {
       lines.append("- Its checks passed on it: \(checks.joined(separator: ", "))")
     }
     // Of the checklist, what the reviewer judges by: the classification, the rule of a logic kept, and the
-    // developer's approvals and decisions beyond the ticket
+    // developer's approvals and decisions
     let classification = state.json["classification"]
     if classification != .null {
       let risks = classification["risks"].elements.compactMap(\.string).map { "\($0) (\(state.titles(of: [$0])))" }
@@ -766,40 +833,47 @@ struct Review {
         )
       }
     }
-    if let limit = state.sizeApproval["limit"].int {
+    if let count = state.sizeApproval["count"].int {
       lines.append(
-        "- Size: past the \(limit)-line limit, approved by the developer up to \(state.sizeApproval["count"].int ?? 0) counted lines: \(state.sizeApproval["reason"].string ?? "")"
+        "- Size: a size up to \(count) counted lines, approved by the developer: \(state.sizeApproval["reason"].string ?? "")"
       )
     }
-    lines += state.approvedSteps.map { "- \(TaskState.approvedLine($0))" }
     lines += state.json["approvals"].elements.map {
       "- The developer approved design v\($0["design"].int ?? 0) for \(state.titles(of: [$0["risk"].string ?? ""])): \($0["reason"].string ?? "")"
     }
-    lines += state.json["designFindings"].elements.filter { $0["decision"] != .null }.map {
-      "- The developer decided design finding \($0["id"].string ?? ""): \($0["decision"]["kind"].string ?? ""), \($0["decision"]["reason"].string ?? "")"
-    }
-    lines += state.json["extended"].elements.map {
-      "- The developer extended the ticket at \($0["stage"].string ?? ""): \($0["reason"].string ?? ""). A change it covers is within the ticket."
+    // On a finding of either review, so a later review of the other type has it too
+    for (of, key) in [("design finding", "designFindings"), ("finding", "findings")] {
+      lines += state.json[key].elements.filter { $0["decision"] != .null }.map {
+        "- The developer decided \(of) \($0["id"].string ?? ""): \($0["decision"]["kind"].string ?? ""), \($0["decision"]["reason"].string ?? "")"
+      }
     }
     if candidateRecord != .null {
       if state.isDesignTask, state.design != .null {
-        lines.append(
-          "- The design S3 accepted, version \(state.design["version"].int ?? 0): \(ctx.relative(state.design["copy"].string ?? ""))"
-        )
+        // The design as the session built it, what its review read, and its findings, which blocked nothing: the code
+        // review checks what's left of them
+        let read = (try? state.stage("S3"))?["review"] ?? .null
+        let version = state.design["version"].int ?? 0
+        var line = "- The design, version \(version): \(ctx.relative(state.design["copy"].string ?? ""))"
+        if let reviewed = read["design"].int, reviewed != version {
+          line +=
+            ". Its review, review \(read["id"].int ?? 0), read version \(reviewed), and the session revised it since, by that review's findings"
+        }
+        lines.append(line)
+        let advised = state.openDesignFindings.filter { $0["decision"] == .null }
+        if advised.isEmpty == false {
+          lines.append(
+            "- The design review's findings, which block nothing and which the session revises the design by. Report as a code finding one the candidate still has:"
+          )
+          lines += advised.map {
+            "  - \($0["id"].string ?? ""), \($0["severity"].string ?? ""), at \($0["location"].string ?? ""): \($0["evidence"].string ?? "") Remedy: \($0["remedy"].string ?? "")"
+          }
+        }
       }
       let tests = (try? state.stage("S4"))?["tests"] ?? .null
       if let none = tests["none"].string {
         let sources = tests["sources"].elements.compactMap(\.string).joined(separator: ", ")
         lines.append(
           "- S4 completed with no test added or changed, though the changes touch Swift outside tests (\(sources)). The session says why none is needed: \(none). Check that it holds, and report a finding for a test the change needs."
-        )
-      }
-      let shared = (try? state.stage("S4"))?["sharedPR"] ?? .null
-      if let why = shared["reason"].string {
-        let risks = state.titles(of: shared["risks"].elements.compactMap(\.string))
-        let paths = shared["paths"].elements.compactMap(\.string).joined(separator: ", ")
-        lines.append(
-          "- S4 completed with changes outside the paths \(risks) may touch in its own PR (\(paths)). The session says why they land together: \(why). Check that it holds, and report a finding for a change that belongs in another PR."
         )
       }
       if uiApplies {
@@ -841,9 +915,13 @@ struct Review {
         }
         if uncovered.isEmpty == false {
           lines.append(
-            "- Changed files with previews that no preview capture names: \(uncovered.joined(separator: ", ")). The session says why their previews can't show the change: \(previews["reason"].string ?? ""). Check that the captures above still show what they change."
+            "- Changed files with previews that no preview capture names: \(uncovered.joined(separator: ", ")). Check that the captures above still show what they change, and report a finding for one the review needs."
           )
         }
+      } else if awaitsCaptures {
+        lines.append(
+          "- UI/UX waits for the captures, which the session takes once this review's code findings are answered, and a later run of this review judges."
+        )
       } else {
         // The session's reasons as it wrote them, which the prompt has the reviewer check against the changes
         lines.append("- UI/UX doesn't apply, as the session said: \(candidateRecord["ui"]["reason"].string ?? "")")
@@ -854,29 +932,6 @@ struct Review {
           )
         }
       }
-      // One reason passes both of the changelog gate's refusals, so the handoff says which the branch met
-      if let changelog = candidateRecord["changelog"]["reason"].string {
-        let changed = ChangesCommand.changedEntries(
-          base: candidateRecord["base"].string ?? "", commit: candidateRecord["commit"].string ?? "", ctx: ctx,
-        )
-        let deleted = changed.filter { $0.status == "D" }.map(\.path)
-        if deleted.isEmpty == false {
-          let what = deleted.count == 1 ? "another PR's changelog entry" : "other PRs' changelog entries"
-          lines.append(
-            "- The branch deletes \(deleted.joined(separator: ", ")), waiting in Changes/ for the release, as \(what). The session says why: \(changelog). Check that it holds, as for a revert of that PR, and report a finding for an entry a project still needs."
-          )
-        }
-        if ChangesCommand.entry(of: ctx.currentBranch ?? "", changed: changed) == nil {
-          lines.append(
-            "- The branch adds no changelog entry in Changes/. The session says why it needs none: \(changelog). Check that it holds, and report a finding for a change a project sees that needs one."
-          )
-        }
-      }
-      if let pages = candidateRecord["pages"]["reason"].string {
-        lines.append(
-          "- The branch has its changelog entry and changes neither \(ChangesCommand.pages.joined(separator: " nor ")), which describe the flow. The session says why neither describes what it changed: \(pages). Check that it holds, and report a finding for what either page says that the change makes wrong."
-        )
-      }
     }
     if coverage.isEmpty == false {
       lines.append("- Coverage: \(coverage), since \(why)")
@@ -884,13 +939,19 @@ struct Review {
         "- The changes since candidate \(reviewed["id"].int ?? 0), the last one reviewed: \(ctx.relative(since))"
       )
     }
-    // Earlier findings keep their ids, so the review says what became of each, a design review's as a code review's
-    for finding in type == "code" ? state.openFindings : state.openDesignFindings {
+    // Earlier findings keep their ids, so the review says what became of each, a design review's as a code review's,
+    // but a UI/UX one before the captures, which the run on them judges
+    for finding in listedFindings(state) {
       var line =
         "- Earlier finding \(finding["id"].string ?? ""), \(finding["severity"].string ?? "") (\(finding["part"].string ?? "")), at \(finding["location"].string ?? ""): \(finding["evidence"].string ?? "")"
       if finding["decision"] != .null {
         line +=
-          " The developer decided: \(finding["decision"]["kind"].string ?? ""), \(finding["decision"]["reason"].string ?? "")"
+          "\(line.hasSuffix(".") ? "" : ".") The developer decided: \(finding["decision"]["kind"].string ?? ""), \(finding["decision"]["reason"].string ?? "")"
+        // Their decision is on the finding as they read it, which the task keeps, and a reviewer with no memory of
+        // that text needs it to tell what more it asks, which is another finding's
+        let read = ["expected", "remedy"].map { finding[$0].string ?? "" }.map { $0.hasSuffix(".") ? $0 : $0 + "." }
+        line +=
+          "\(line.hasSuffix(".") ? "" : ".") It keeps the expected behavior and the remedy they read. Expected: \(read[0]) Remedy: \(read[1]) Report what more you'd ask of it as a new finding."
       }
       lines.append(line)
     }
@@ -912,7 +973,6 @@ struct Review {
       }
     }
     try (lines.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
-    return state.json["ticketPending"]["revision"]
   }
 
   /// The reviewer's command line: each adapter gets the reviewer's model and effort, read-only access, and no way
@@ -925,7 +985,8 @@ struct Review {
     // The project's vision, and what a visual change is judged by: Apple's guidelines where the ux-design skill is
     let vision =
       ctx.fileExists("\(ctx.root)/Docs/vision.md")
-      ? "the project's vision in Docs/vision.md" : "the project's vision in the Vision section of AGENTS.md"
+      ? "the project's vision in Docs/vision.md"
+      : "the project's vision in the Vision or Principles section of AGENTS.md"
     let guidelines =
       ctx.fileExists("\(ctx.root)/.agents/skills/ux-design/SKILL.md")
       ? "Apple's Human Interface Guidelines and the audit checklist in .agents/skills/ux-design/SKILL.md"
@@ -933,23 +994,36 @@ struct Review {
     let read = ctx.relative(handoff)
     // Only the branches that apply: UI/UX's, and the earlier findings', which the handoff lists when any is open
     let ui =
-      uiApplies
-      ? "UI/UX applies: report under ui your findings on the captures the handoff lists, judged against \(guidelines)."
-      : "UI/UX doesn't apply: leave ui's findings empty, check the session's reasons the handoff gives against the changes, and report as a code finding one that doesn't hold."
+      if uiApplies {
+        "UI/UX applies: report under ui your findings on the captures the handoff lists, judged against \(guidelines)."
+      } else if awaitsCaptures {
+        "UI/UX waits for the captures, which the session takes once this review's code findings are answered, so a code fix never takes them again: leave ui's findings empty, and a later run of this review judges them."
+      } else {
+        "UI/UX doesn't apply: leave ui's findings empty, check the session's reasons the handoff gives against the changes, and report as a code finding one that doesn't hold."
+      }
     let loaded = try? task.load()
-    let listed = (type == "code" ? loaded?.openFindings : loaded?.openDesignFindings)?.isEmpty == false
+    let listed = loaded.map(listedFindings)?.isEmpty == false
+    // The run on a visual candidate's captures, after this review's run on its code, which S7 holds
+    let s7 = (try? loaded?.stage("S7"))?["review"] ?? .null
+    let followsCode =
+      uiApplies && s7["id"].int == reviewID && s7["commit"] == candidateRecord["commit"]
+      && s7["ui"]["outcome"] == "pending"
     let rubric =
-      "Rate each finding's severity by its impact: Critical for data loss, security, or a broken build or flow; High for an acceptance criterion unmet, or a bug users hit; Medium for a defect worth fixing here; Low for polish."
+      "Rate each finding's severity by who meets it: Critical for data loss, security, or a broken build or flow; High for a defect an ordinary use of the change hits, or the ticket's main outcome unmet; Medium for one off the main path, or with a way around it; Low for a wrong message, a doc, or polish."
+    // AGENTS.md also holds the flow's rules for how a session works a ticket, which no review judges: on 2026-11-22 a
+    // design review blocked S3 on a question about the PR's size, which the size check asks itself. Nor does a review
+    // read the task's other records, as its run log or an earlier review's output, which took a third of one's time
     var prompt = """
       You're the independent \(type) reviewer of a task, running locally in its git worktree, \(ctx.root): stay in it, and only read: change no file, commit nothing, and start no agent or worktree. The session that owns the task makes every fix.
-      Read \(read) first: it names what you review, and the context. Follow AGENTS.md.
+      Read \(read) first: it names what you review, and the context. Under .dev/tasks, read only the files the handoff names.
+      Judge the change by the project's conventions in AGENTS.md. Its rules for how a session works a ticket, such as the PR's size or a split, are the session's and the scripts': report no finding and ask no question about them.
 
       """
     if run == 1, type == "architecture" {
       prompt += """
         Examine the technical design the handoff names before it's implemented: the approach, module boundaries, data and its storage, shared contracts, and risks, against the ticket's acceptance criteria, the code it touches, and \(vision).
         Check that it answers the S2 checklist: the isolation contract of each actor or @MainActor type (what it hides from synchronous callers, and what crosses its boundary); the lifetime of every piece of state (who owns what outlives a view, and what a recreated view loses); and for each failure it injects, whether it matches the real one (a throw before or after the mutation, and what each leaves behind).
-        Answer only with the JSON your output schema asks for, with findings empty if you found none. \(rubric) Critical and High send the design back, Medium needs a fix or the developer's decision, and Low can wait. Give each finding its location in the design or the code, the evidence, the expected behavior, the remedy you recommend, and its id: \(listed ? "the earlier finding's, as the handoff lists it, when that one remains, and empty for a new one" : "empty, since the handoff lists no earlier finding").
+        Answer only with the JSON your output schema asks for, with findings empty if you found none. \(rubric) None blocks the design: the session revises it by your Critical, High and Medium findings before it builds it, the code review checks what's left, and Low can wait. Give each finding its location in the design or the code, the evidence, the expected behavior, the remedy you recommend, and its id: \(listed ? "the earlier finding's, as the handoff lists it, when that one remains, and empty for a new one" : "empty, since the handoff lists no earlier finding").
         \(listed ? "In earlier, say of each earlier finding the handoff lists whether it's fixed or remains, with what changed or why it remains." : "Leave earlier empty.")
         Put in questions what only the developer can decide: a product ambiguity, a scope decision, an approval such as a schema's model design, or the choice between a finding's remedies when they differ in what the product does. Your review doesn't replace those approvals.
         """
@@ -960,8 +1034,7 @@ struct Review {
         Answer only with the JSON your output schema asks for, with findings empty if you found none. \(rubric) Critical and High block the candidate, Medium needs a fix or the developer's decision, and Low can wait. Give each finding:
         - its location, the evidence, the expected behavior, and the remedy you recommend;
         - its id: \(listed ? "the earlier finding's, as the handoff lists it, when that one remains, and empty for a new one" : "empty, since the handoff lists no earlier finding");
-        - its route: design when the fix changes the technical design (a module boundary, stored data, or a shared contract), and implementation otherwise;
-        - inScope: false when the fix goes beyond the ticket's acceptance criteria.
+        - its route: design when the fix changes the technical design (a module boundary, stored data, or a shared contract), and implementation otherwise.
         \(listed ? "In earlier, say of each earlier finding the handoff lists whether it's fixed or remains, with what changed or why it remains." : "Leave earlier empty.")
         Put in questions what only the developer can decide, such as a product ambiguity, a scope decision, or the choice between a finding's remedies when they differ in what the product does.
         """
@@ -969,19 +1042,26 @@ struct Review {
       // A recheck runs in the reviewer's own session, which holds the first run's rules: it says only what's new
       prompt =
         "Read \(read) again: it names the design to review now, and any new context. Your first prompt's rules still hold. Continue your architecture review where it stopped, or if you finished it, review that design: say in earlier which of the earlier findings the handoff lists are fixed and which remain, list each that remains under its id, and report any new ones."
+    } else if followsCode {
+      // The run on the captures of the candidate this review's last answer covered, whose code it reviewed
+      prompt =
+        "Read \(read) again: the session took the captures of the candidate your last run reviewed, which it lists now. Your first prompt's rules still hold. \(ui) Its code is the one you reviewed: say in earlier which of the earlier findings the handoff lists are fixed and which remain, list each that remains under its id, and report any new ones."
     } else {
       prompt =
         "Read \(read) again: it names the candidate to review now, and any new context. Your first prompt's rules still hold. Continue your code review where it stopped, or if you finished it, review the new candidate: say in earlier which of the earlier findings the handoff lists are fixed and which remain, list each that remains under its id, and report any new ones."
-      // UI/UX's rule, when an earlier run of this review may have been sent the other one, as a run interrupted or
-      // failed on a candidate whose UI applied otherwise, which the session may still hold. A run records only its
-      // commit, which candidates recorded again on it share, so each of theirs counts
+      // UI/UX's rule, when an earlier run of this review may have been sent another one, as a run on a visual
+      // candidate's code before its captures, or one interrupted or failed on a candidate whose UI applied otherwise,
+      // which the session may still hold. A run records only its commit, which candidates recorded again on it
+      // share, so each of theirs counts, with whether the run judged captures
       let state = try? task.load()
+      let rule = { (applies: Bool, captures: Bool) in applies ? (captures ? "captures" : "waits") : "none" }
       let sent = state?.review(reviewID)["runs"].elements.flatMap { run in
         state?.json["candidates"].elements.filter { $0["commit"] == run["candidate"] }.map {
-          $0["ui"]["applies"].bool ?? false
+          rule($0["ui"]["applies"].bool ?? false, run["captures"].bool ?? false)
         } ?? []
       }
-      if sent?.contains(where: { $0 != uiApplies }) == true {
+      let now = rule(candidateRecord["ui"]["applies"].bool ?? false, uiApplies)
+      if sent?.contains(where: { $0 != now }) == true {
         prompt += "\n\(ui)"
       }
     }
@@ -995,91 +1075,20 @@ struct Review {
     } else if coverage == "full" {
       prompt += "\nReview the whole candidate again, not only what changed since the last one reviewed."
     }
-    // A project's script runs as a step does, with the review's inputs as the contract in "Reviews" in
-    // Docs/development-process.md names them
-    if Agents.adapters.contains(cli) == false {
-      return [
-        "env", "DEV_FLOW_REVIEW_PROMPT=\(prompt)", "DEV_FLOW_REVIEW_MODEL=\(model)", "DEV_FLOW_REVIEW_EFFORT=\(effort)",
-        "DEV_FLOW_REVIEW_SCHEMA=\(schema)", "DEV_FLOW_REVIEW_RESULT=\(resultPath)",
-        "DEV_FLOW_REVIEW_SESSION=\(sessionRef)",
-        "bash", "-c", cli,
-      ]
-    }
-    if cli == "codex" {
-      var arguments = ["codex", "exec"]
-      if run != 1 {
-        arguments.append("resume")
-      }
-      arguments += [
-        "--json", "-o", resultPath, "-m", model, "-c", "model_reasoning_effort=\"\(effort)\"", "-c",
-        "sandbox_mode=\"read-only\"", "--output-schema", schema,
-      ]
-      let isolation = try codexIsolation(environment: environment)
-      arguments += isolation
-      let left = try codexServers(enabled: true, overrides: isolation, environment: environment)
-      guard left.isEmpty else {
-        throw Failure(
-          "Codex still has MCP servers enabled with \(isolation.joined(separator: " ")): \(left.joined(separator: ", "))"
-        )
-      }
-
-      if run != 1 {
-        arguments.append(sessionRef)
-      }
-      arguments.append(prompt)
-      return arguments
-    }
-    guard let schemaText = try? String(contentsOfFile: schema, encoding: .utf8) else {
-      throw Failure("No schema at \(schema)")
-    }
-
-    var arguments = [
-      "claude", "-p", prompt, "--model", model, "--effort", effort, "--output-format", "json", "--permission-mode",
-      "dontAsk", "--strict-mcp-config",
-    ]
-    arguments += run == 1 ? ["--session-id", sessionRef] : ["--resume", sessionRef]
-    // No shell at all: even git's reading commands can write files, as git diff --output does
-    arguments += ["--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob", "--json-schema", schemaText]
-    // Nor the developer's own settings, plugins, skills and commands. Measured on 2026-11-14, they cost a run 40
-    // tokens, since --tools leaves no Skill tool, and sign-in works without them
-    arguments += ["--disable-slash-commands", "--setting-sources", "project,local"]
-    return arguments
-  }
-
-  /// The overrides that leave Codex no MCP server: its plugins off, and each server its config files list disabled
-  func codexIsolation(environment: [String: String]) throws -> [String] {
-    let plugins = ["--disable", "plugins"]
-    let servers = try codexServers(enabled: true, overrides: plugins, environment: environment)
-    return plugins + servers.flatMap { ["-c", "mcp_servers.\($0).enabled=false"] }
-  }
-
-  /// The servers `codex mcp list` shows with the overrides, enabled or not, by name. A listing that fails or
-  /// answers something else stops the review: no reviewer starts on servers nobody checked
-  func codexServers(enabled: Bool, overrides: [String], environment: [String: String]) throws -> [String] {
-    let command = ["codex"] + overrides + ["mcp", "list", "--json"]
-    let (listing, timedOut) = Shell.capture(
-      command, in: ctx.root, environment: environment, errorOutput: .capture, timeout: Self.timeout(ctx),
+    return try Self.command(
+      cli: cli, prompt: prompt, model: model, effort: effort, schema: schema, resultPath: resultPath,
+      sessionRef: sessionRef, run: run, environment: environment, ctx,
     )
-    if timedOut {
-      throw Failure(
-        "Codex's MCP listing timed out after \(Self.limit(ctx)) (\(command.joined(separator: " "))), and was stopped"
-      )
-    }
-    guard listing.succeeded else {
-      let diagnostics = [listing.text, listing.stderr.trimmingCharacters(in: .newlines)].filter { $0.isEmpty == false }
-      throw Failure(
-        "Codex couldn't list its MCP servers (\(command.joined(separator: " "))): \(diagnostics.joined(separator: "\n"))"
-      )
-    }
-    guard let data = listing.stdout.data(using: .utf8),
-      let servers = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
-    else {
-      throw Failure(
-        "Codex's MCP listing isn't the JSON array expected (\(command.joined(separator: " "))): \(listing.stdout)"
-      )
-    }
+  }
 
-    return servers.filter { ($0["enabled"] as? Bool ?? false) == enabled }.compactMap { $0["name"] as? String }.sorted()
+  /// The earlier findings the handoff lists, which the answer says are fixed or remain: a design review's, or a code
+  /// review's but a UI/UX one in a run before the candidate's captures, which the run on them judges
+  func listedFindings(_ state: TaskState) -> [JSON] {
+    if type == "code" {
+      state.openFindings.filter { awaitsCaptures == false || $0["part"] != "ui" }
+    } else {
+      state.openDesignFindings
+    }
   }
 
   /// The hashes of the candidate's diff and captures as they are now
@@ -1141,7 +1150,7 @@ struct Review {
       for part in ["code", "ui"] {
         guard result[part]["summary"].string != nil, validFindings(result[part]["findings"]),
           result[part]["findings"].elements.allSatisfy({
-            $0["id"].string != nil && $0["route"].isIn("implementation", "design") && $0["inScope"].bool != nil
+            $0["id"].string != nil && $0["route"].isIn("implementation", "design")
           })
         else {
           return false
@@ -1220,7 +1229,8 @@ struct Review {
       result.isEmpty
       ? "Its log: \(ctx.relative(logPath)), and the reviewer's output: \(ctx.relative(outPath))"
       : "Its answer: \(ctx.relative(resultPath))\(status == "failed" ? ", and its log: \(ctx.relative(logPath))" : "")"
-    Log.write("Review \(reviewID) run \(run): \(status). \(reason) \(files)")
+    let why = reason.isEmpty || ".?!".contains(reason.last ?? ".") ? reason : reason + "."
+    Log.write("Review \(reviewID) run \(run): \(status). \(why) \(files)")
     return code
   }
 }

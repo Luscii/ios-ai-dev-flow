@@ -4,6 +4,14 @@
 # Usage: ./Scripts/tests/test-kit-deps.sh
 
 set -uo pipefail
+# A suite works on its stand-ins alone, whatever started it: none of the variables that name a repository, its objects
+# or a config to git, as a hook's process has them, by git's own list of them, which it prints reading no repository,
+# and none of the developer's own git config, as a signing key or a hooks path, which can fail a stand-in's set-up
+GIT_VARIABLES="$(git rev-parse --local-env-vars)" && [ -n "$GIT_VARIABLES" ] && unset $GIT_VARIABLES || exit 1
+export GIT_CONFIG_GLOBAL=/dev/null
+# nor a root, a scripts folder or a framework's folder a caller's shell names to the tool, which a stand-in's own tool
+# would read before its own
+unset DEV_FLOW_ROOT DEV_FLOW_SCRIPTS DEV_FLOW_PATH
 
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 failures=0
@@ -15,7 +23,7 @@ DEV_FLOW_TOOL="$("$SCRIPTS/dev" engine)" || exit 1
 export DEV_FLOW_TOOL
 # Stand-ins first on the PATH: mise runs what follows its --, and pins Tuist while the stand-in tuist runs, which
 # prints the evaluated manifest TUIST_DUMP names, or fails as on a manifest that doesn't compile
-BIN="$(mktemp -d)"
+BIN="$(mktemp -d)" && cd "$BIN" || exit 1
 trees+=("$BIN")
 printf '#!/bin/bash\ncase "$1" in\n  exec) shift 2; exec "$@" ;;\n  which) [ -x "%s/tuist" ] ;;\n  *) exit 1 ;;\nesac\n' "$BIN" \
   > "$BIN/mise"
@@ -67,10 +75,10 @@ make_kit() {
   fi
 }
 
-# A tree that follows every rule: CoreKit and TestSupportKit (foundation), SharedKit (shared),
+# A tree that follows every rule: CoreKit and TestKit (foundation), SharedKit (shared),
 # AKit and BKit (feature), AppKit (composition), and a Project.swift test target for AKit.
 new_tree() {
-  TREE="$(mktemp -d)"
+  TREE="$(mktemp -d)" || exit 1
   trees+=("$TREE")
   cd "$TREE" || exit 1
   mkdir -p Scripts
@@ -79,19 +87,19 @@ new_tree() {
   cat > .dev/kit-dependencies.txt << 'EOF'
 # Test rules
 layer CoreKit foundation
-layer TestSupportKit foundation
+layer TestKit foundation
 layer SharedKit shared
 layer AKit feature
 layer BKit feature
 layer AppKit composition
 
 wrapper Mixpanel CoreKit
-test-only TestSupportKit
+test-only TestKit
 EOF
   make_kit CoreKit "" "" "Mixpanel"
-  make_kit TestSupportKit "CoreKit" ""
+  make_kit TestKit "CoreKit" ""
   make_kit SharedKit "CoreKit" ""
-  make_kit AKit "SharedKit CoreKit" "TestSupportKit"
+  make_kit AKit "SharedKit CoreKit" "TestKit"
   make_kit BKit "CoreKit" ""
   make_kit AppKit "AKit BKit SharedKit" ""
   cat > Project.swift << 'EOF'
@@ -103,7 +111,7 @@ let project = Project(
       sources: ["AKit/Tests/AKitTests/**"],
       dependencies: [
         .package(product: "AKit", type: .runtime),
-        .package(product: "TestSupportKit", type: .runtime),
+        .package(product: "TestKit", type: .runtime),
       ]
     ),
   ]
@@ -129,7 +137,7 @@ new_tree
 check "a tree that follows the rules passes" 0 "follow the layer rules"
 
 new_tree
-make_kit AKit "SharedKit CoreKit BKit" "TestSupportKit"
+make_kit AKit "SharedKit CoreKit BKit" "TestKit"
 check "a feature Kit depending on another feature fails" 1 "AKit/Package.swift: AKit depends on BKit: feature Kits never depend on each other"
 
 new_tree
@@ -137,12 +145,12 @@ make_kit SharedKit "CoreKit AKit" ""
 check "a dependency pointing up a layer fails" 1 "SharedKit depends on AKit: a shared Kit may not depend on a feature Kit"
 
 new_tree
-make_kit AKit "SharedKit CoreKit TestSupportKit" ""
-check "a library depending on a test-only Kit fails" 1 "TestSupportKit is test-only, so only test targets may depend on it"
+make_kit AKit "SharedKit CoreKit TestKit" ""
+check "a library depending on a test-only Kit fails" 1 "TestKit is test-only, so only test targets may depend on it"
 
 new_tree
-make_kit CoreKit "" "TestSupportKit" "Mixpanel"
-check "a test target depending on a Kit that depends back fails" 1 "CoreKitTests depends on TestSupportKit: TestSupportKit depends back on CoreKit, a package cycle"
+make_kit CoreKit "" "TestKit" "Mixpanel"
+check "a test target depending on a Kit that depends back fails" 1 "CoreKitTests depends on TestKit: TestKit depends back on CoreKit, a package cycle"
 
 new_tree
 sed -i '' '/import CoreKit/d' AKit/Sources/AKit/AKit.swift
@@ -180,18 +188,18 @@ sed -i '' 's/"CoreKit",/.product(name: "CoreKit", package: "CoreKit"),/' SharedK
 check "a Kit declared with .product counts as a Kit dependency" 0 "follow the layer rules"
 
 new_tree
-make_kit AKit "SharedKit CoreKit" "TestSupportKit" "BKit"
+make_kit AKit "SharedKit CoreKit" "TestKit" "BKit"
 echo "internal import BKit" >> AKit/Sources/AKit/AKit.swift
 check "a Kit declared with .product follows the layer rules" 1 "AKit depends on BKit: feature Kits never depend on each other"
 
 new_tree
-sed -i '' 's/\.package(product: "TestSupportKit", type: .runtime),/&\
+sed -i '' 's/\.package(product: "TestKit", type: .runtime),/&\
         .package(product: "BKit", type: .runtime),/' Project.swift
 echo "import BKit" >> AKit/Tests/AKitTests/AKitTests.swift
 check "a Project.swift test target is checked too" 1 "Project.swift: AKitTests depends on BKit: feature Kits never depend on each other"
 
 new_tree
-make_kit AKit "SharedKit CoreKit BKit" "TestSupportKit"
+make_kit AKit "SharedKit CoreKit BKit" "TestKit"
 echo "exception AKit BKit some-ticket" >> .dev/kit-dependencies.txt
 check "an exception lets its offender through" 0 "follow the layer rules"
 
@@ -208,9 +216,9 @@ check "a dependency a forbid line forbids fails, though the layers allow it" 1 \
   "SharedKit depends on CoreKit: $forbids SharedKit from depending on CoreKit"
 
 new_tree
-echo "forbid AKit TestSupportKit" >> .dev/kit-dependencies.txt
+echo "forbid AKit TestKit" >> .dev/kit-dependencies.txt
 check "a forbid line covers the Kit's test targets" 1 \
-  "AKitTests depends on TestSupportKit: $forbids AKit from depending on TestSupportKit"
+  "AKitTests depends on TestKit: $forbids AKit from depending on TestKit"
 
 new_tree
 printf 'forbid SharedKit CoreKit\nexception SharedKit CoreKit some-ticket\n' >> .dev/kit-dependencies.txt
@@ -243,7 +251,7 @@ cat > "$BIN/dump.json" << 'EOF'
 {"targets": [{"name": "AKitTests", "product": "unit_tests",
   "sources": {"globs": [{"glob": {"pathString": "AKit/Tests/AKitTests/**", "type": "relativeToManifest"}}]},
   "dependencies": [{"package": {"product": "AKit", "type": {"runtime": {}}}},
-    {"package": {"product": "TestSupportKit", "type": {"runtime": {}}}},
+    {"package": {"product": "TestKit", "type": {"runtime": {}}}},
     {"package": {"product": "BKit", "type": {"runtime": {}}}}]}]}
 EOF
 echo "import BKit" >> AKit/Tests/AKitTests/AKitTests.swift
@@ -278,10 +286,10 @@ let library: Target = .target(name: "AKit", dependencies: ["SharedKit", "CoreKit
 let package = Package(
   name: "AKit",
   dependencies: [
-    .package(path: "../SharedKit"), .package(path: "../CoreKit"), .package(path: "../TestSupportKit"),
+    .package(path: "../SharedKit"), .package(path: "../CoreKit"), .package(path: "../TestKit"),
     .package(path: "../BKit"),
   ],
-  targets: [library, .testTarget(name: "AKitTests", dependencies: ["AKit", "TestSupportKit", "BKit"])]
+  targets: [library, .testTarget(name: "AKitTests", dependencies: ["AKit", "TestKit", "BKit"])]
 )
 EOF
 echo "import BKit" >> AKit/Tests/AKitTests/AKitTests.swift
@@ -302,7 +310,7 @@ check "Kits without their rules fail, naming the file" 1 ".dev/kit-dependencies.
 new_tree
 help="$(./Scripts/kit-deps.sh --help 2>&1)"
 missing=""
-for words in "./Scripts/dev config kitDependencies prints" "layer <Kit> <layer>" "wrapper <Module> <Kit>" \
+for words in "./Scripts/config.sh kitDependencies prints" "layer <Kit> <layer>" "wrapper <Module> <Kit>" \
   "test-only <Kit>" "exception <Target> <Kit>" "forbid <Kit> <Kit>" "starts with #"; do
   grep -qF -- "$words" <<< "$help" || missing="$missing \"$words\""
 done

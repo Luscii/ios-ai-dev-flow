@@ -26,30 +26,25 @@ public struct RunLog: Equatable {
     }
 
     if let nothing = review["nothing"].string {
-      return "nothing to log: \(nothing.replacing(/\.+$/, with: ""))"
+      return "nothing to log: \(nothing)"
     }
 
-    let notes = review["logged"].elements.compactMap(\.string).map { path in
-      "[[\(((path as NSString).lastPathComponent as NSString).deletingPathExtension)]]"
-    }
-    return "logged \(notes.joined(separator: ", "))"
+    return "logged \(review["logged"].elements.compactMap(\.string).map(Self.link).joined(separator: ", "))"
   }
 
   public var reviewed: Bool {
     entries.contains { $0["kind"] == "review" }
   }
 
-  /// A note's entry: what broke or needed a workaround, or a lesson a skill should carry, at the stage and time
-  /// given, as one line of the run's record, each of its lines trimmed and joined. An empty one is refused
+  /// A note's entry: what broke, needed a workaround or showed a skill gap, at the stage and time given, as one line
+  /// of the run's record, each of its lines trimmed and joined. An empty one is refused
   public static func note(_ text: String, stage: String, at: String) throws -> JSON {
     let line = text.split(whereSeparator: \.isNewline)
       .map { $0.trimmingCharacters(in: .whitespaces) }
       .filter { $0.isEmpty == false }
       .joined(separator: " ")
     guard line.isEmpty == false else {
-      throw TaskError(
-        "Say what broke or needed a workaround, or what a skill should have told you: dev task note \"<what happened>\""
-      )
+      throw TaskError("Say what broke, needed a workaround or showed a skill gap: task.sh note \"<what happened>\"")
     }
 
     return ["kind": "note", "text": .string(line), "stage": .string(stage), "at": .string(at)]
@@ -73,7 +68,7 @@ public struct RunLog: Equatable {
     }
     if logged.isEmpty == nothing.isEmpty {
       throw TaskError(
-        "Record the tickets the run's review logged, or that it logged none and what it looked at: dev task run-review --logged <note>, once for each note, or dev task run-review --nothing-to-log --reason <what it looked at>"
+        "Record the tickets the run's review logged, or that it logged none and what it looked at: task.sh run-review --logged <note>, once for each note, or task.sh run-review --nothing-to-log --reason <what it looked at>"
       )
     }
 
@@ -81,6 +76,13 @@ public struct RunLog: Equatable {
       "kind": "review", "logged": .array(logged.map(JSON.string)),
       "nothing": nothing.isEmpty ? .null : .string(nothing), "at": .string(at),
     ]
+  }
+
+  // MARK: Internal
+
+  /// A note as a wikilink gives it: its file's name without its extension
+  static func link(_ path: String) -> String {
+    "[[\(((path as NSString).lastPathComponent as NSString).deletingPathExtension)]]"
   }
 }
 
@@ -93,6 +95,28 @@ extension TaskState {
       stages.first { $0["status"].isIn("active", "blocked") } ?? stages.first { $0["status"] == "pending" }
       ?? stages.last
     return stage?["id"].string ?? ""
+  }
+
+  /// The open findings the developer accepted, of the code's review and the design's, as right but not fixed here,
+  /// which the run's review offers the developer to log
+  public var accepted: [JSON] {
+    (openFindings + openDesignFindings).filter { $0["decision"]["kind"] == "accept" }
+  }
+
+  /// The Low findings the run leaves open with no decision that settles them, of the code's review and the design's,
+  /// which the run's review offers the developer
+  public var waitingLows: [JSON] {
+    (openFindings + openDesignFindings).filter { $0["severity"].string == "Low" && Self.settled($0) == false }
+  }
+
+  /// The findings the run leaves, one line each, for the run's review: each accepted one with what the developer said,
+  /// and each waiting Low with its remedy
+  public func leftFindings() -> [String] {
+    let lead = { (finding: JSON) in
+      "\(finding["id"].string ?? "") \(finding["severity"].string ?? "") \(finding["part"].string ?? "") · \(finding["location"].string ?? "")"
+    }
+    return accepted.map { "\(lead($0)) · accepted by the developer: \($0["decision"]["reason"].string ?? "")" }
+      + waitingLows.map { "\(lead($0)) · left unfixed: \($0["remedy"].string ?? "")" }
   }
 
   /// The run's notes and the hook's denials from its log, with the anomalies the task's record shows, oldest first,
@@ -123,7 +147,7 @@ extension TaskState {
   /// What the task's record shows went wrong, or passed a gate by a reason, each with its time: the checks that
   /// didn't pass, the review runs that didn't answer, the steps that failed, the returns to S4 that fixed no finding,
   /// and every reason given to pass a gate. Read from the record as it is, so nothing is kept twice
-  var anomalies: [(at: String, what: String)] {
+  internal var anomalies: [(at: String, what: String)] {
     var found = [(at: String, what: String)]()
     func add(_ at: JSON, _ what: String) {
       found.append((at.string ?? "", what))
@@ -143,20 +167,17 @@ extension TaskState {
     for step in json["steps"].elements where step["status"] == "failed" {
       add(
         step["at"],
-        "Step \(step["name"].string ?? "") at \(step["stage"].string ?? "") exited with \(step["exit"].int ?? 0)",
+        "Step \(step["name"].string ?? "") at \(step["stage"].string ?? "") \(step["reason"].string ?? "exited with \(step["exit"].int ?? 0)")",
       )
     }
     for event in json["events"].elements {
       let reason = event["reason"].string ?? ""
-      if event["event"] == "back", event["stage"] == "S4", event["fixing"].elements.isEmpty {
-        add(event["at"], "Back to S4\(event["by"] == "developer" ? ", as the developer asked" : ""): \(reason)")
+      if event["event"] == "back", event["by"] == "developer" {
+        add(event["at"], "Back to \(event["stage"].string ?? ""), as the developer asked: \(reason)")
+      } else if event["event"] == "back", event["stage"] == "S4", event["fixing"].elements.isEmpty {
+        add(event["at"], "Back to S4: \(reason)")
       } else if event["event"] == "classify", let escape = Self.escapes(ofClassification: event).first {
         add(event["at"], escape)
-      } else if event["event"] == "ticket-stop" {
-        add(
-          event["at"],
-          "dev flow stopped at \(event["stage"].string ?? ""): the ticket's note changed (\(event["diff"].string ?? ""))",
-        )
       } else if event["event"] == "ticket" {
         add(
           event["at"],
@@ -165,7 +186,7 @@ extension TaskState {
       } else if event["event"] == "ticket-move" {
         add(
           event["at"],
-          "The ticket's note moved from \(event["from"].string ?? "") to \(event["to"].string ?? ""): \(reason)",
+          "The ticket's note moved from \(event["from"].string ?? "") to \(event["to"].string ?? "")",
         )
       }
     }
@@ -179,17 +200,10 @@ extension TaskState {
     for result in (try? stage("S7")).map({ $0["history"].elements + [$0] }) ?? [] where result["status"] == "skipped" {
       add(result["at"], "S7 skipped: \(result["reason"].string ?? "")")
     }
-    if let none = json["hook"]["none"].string {
-      add(json["created"], "Started with --no-hook: \(none)")
-    }
-    if ticket == "" {
-      let context = json["context"].elements.compactMap(\.string).joined(separator: ", ")
-      add(json["created"], "Started with --no-ticket, as a chore with no ticket's gates: \(context)")
-    }
     for approval in json["sizeApprovals"].elements {
       add(
         approval["at"],
-        "PR_SIZE_OVERRIDE approved \(approval["count"].int ?? 0) counted lines past the \(approval["limit"].int ?? 0)-line limit: \(approval["reason"].string ?? "")",
+        "pr-size.sh --up-to approved a size up to \(approval["count"].int ?? 0) lines, past the \(approval["limit"].int ?? 0)-line limit: \(approval["reason"].string ?? "")",
       )
     }
     for candidate in json["candidates"].elements {
@@ -209,7 +223,7 @@ extension TaskState {
 
   /// The reason a classification passed S4's risk gate with: the risks whose paths the changes touch with their logic
   /// unchanged
-  static func escapes(ofClassification classification: JSON) -> [String] {
+  internal static func escapes(ofClassification classification: JSON) -> [String] {
     let unchanged = classification["unchanged"].elements.compactMap(\.string)
     return unchanged.isEmpty
       ? []
@@ -219,36 +233,22 @@ extension TaskState {
   }
 
   /// The reasons an S4 completion passed its gates with
-  static func escapes(ofS4 result: JSON) -> [String] {
+  internal static func escapes(ofS4 result: JSON) -> [String] {
     var escapes: [String] = []
     if let none = result["tests"]["none"].string {
       let sources = result["tests"]["sources"].elements.compactMap(\.string).joined(separator: ", ")
       escapes.append("S4 completed with --no-tests for \(sources): \(none)")
     }
-    if let shared = result["sharedPR"]["reason"].string {
-      let paths = result["sharedPR"]["paths"].elements.compactMap(\.string).joined(separator: ", ")
-      escapes.append("S4 completed with --shared-pr for \(paths): \(shared)")
-    }
     return escapes
   }
 
   /// The reasons a candidate passed its gates with
-  static func escapes(ofCandidate candidate: JSON) -> [String] {
+  internal static func escapes(ofCandidate candidate: JSON) -> [String] {
     let id = candidate["id"].int ?? 0
     let ui = candidate["ui"]
     var escapes: [String] = []
     if let what = ui["override"].string {
       escapes.append("Candidate \(id) passed ui.detect with --no-ui-reason: \(what)")
-    }
-    if let why = ui["previews"]["reason"].string {
-      let uncovered = ui["previews"]["uncovered"].elements.compactMap(\.string).joined(separator: ", ")
-      escapes.append("Candidate \(id) passed with --no-preview for \(uncovered): \(why)")
-    }
-    if let why = candidate["changelog"]["reason"].string {
-      escapes.append("Candidate \(id) passed with --no-changelog-reason: \(why)")
-    }
-    if let why = candidate["pages"]["reason"].string {
-      escapes.append("Candidate \(id) passed with --no-pages-reason: \(why)")
     }
     return escapes
   }

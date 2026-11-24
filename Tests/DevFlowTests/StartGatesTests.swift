@@ -3,90 +3,47 @@ import Foundation
 import TaskEngine
 import Testing
 
-/// What task start refuses before a task is saved: the rules it applies without git, the branch's name, the
-/// session's family against the shell, the reviewer's command, and Xcode's permission for a folder. The checks on
-/// a real worktree are in Scripts/tests/test-task.sh.
+/// What task start refuses before a task is saved, and what wt.sh new and the doctor read: the branch's name, the
+/// reviewer's command, a release's checkout, and Xcode's permission for a folder. The checks on a real worktree are
+/// in Scripts/tests/test-task.sh.
 struct StartGatesTests {
   // MARK: Internal
 
   @Test func `a branch is a type of the list and a kebab-case slug`() {
     for type in StartGates.types {
-      #expect(StartGates.branchParts("\(type)/race-splits")?.slug == "race-splits")
+      #expect(StartGates.branchParts("\(type)/hike-splits")?.slug == "hike-splits")
     }
     #expect(StartGates.branchParts("fix/ios-26-crash")?.type == "fix")
     #expect(StartGates.branchParts("chore/dev-flow-1-3-0")?.slug == "dev-flow-1-3-0")
   }
 
   @Test(arguments: [
-    "feat/Race-splits", "feat/race_splits", "feat/race-splits-", "feat/-race", "feat/race--splits", "race-splits",
-    "feat/race/splits", "feat/", "/race-splits", "feature/race-splits", "Feat/race", "main", "",
+    "feat/Hike-splits", "feat/hike_splits", "feat/hike-splits-", "feat/-hike", "feat/hike--splits", "hike-splits",
+    "feat/hike/splits", "feat/", "/hike-splits", "feature/hike-splits", "Feat/hike", "main", "",
   ])
   func `any other name isn't a branch`(name: String) {
     #expect(StartGates.branchParts(name) == nil)
   }
 
-  @Test func `a model needs its own family's CLI running the shell, and no other's`() {
-    let (_, ctx) = AgentsTests.context(env: "DEV_FLOW_SHELL_OTHER=OTHER_CLI")
-    let families = AgentsTests.families
-    let claude = StartGates.familyProblem(model: "claude-opus-5-5", config: families, ctx: ctx)
-    #expect(
-      claude
-        == "CLAUDECODE isn't set, so the claude family's CLI doesn't run this session, but claude-opus-5-5 is a claude model: give the session's own model"
-    )
-    let codex = ctx.with(["CODEX_THREAD_ID": "thread-7"])
-    #expect(
-      StartGates.familyProblem(model: "claude-opus-5-5", config: families, ctx: codex)
-        == "CODEX_THREAD_ID is set, so the gpt family's CLI runs this session, but claude-opus-5-5 is a claude model: give the session's own model"
-    )
-    #expect(StartGates.familyProblem(model: "gpt-6.1-sol", config: families, ctx: codex) == nil)
-    #expect(StartGates.familyProblem(model: "other-2", config: families, ctx: ctx.with(["OTHER_CLI": "1"])) == nil)
-    #expect(
-      StartGates.familyProblem(model: "claude-opus-5-5", config: families, ctx: ctx.with(["CLAUDECODE": "1"])) == nil
-    )
-    // An empty variable is no CLI, as an empty CLAUDECODE is no Claude Code
-    #expect(
-      StartGates.familyProblem(model: "gpt-6.1-sol", config: families, ctx: ctx.with(["CODEX_THREAD_ID": ""])) != nil
-    )
-    // A model of no family is the engine's to name
-    #expect(StartGates.familyProblem(model: "gemini-3", config: families, ctx: ctx) == nil)
-  }
-
-  @Test func `a family this computer names no variable for can't start, naming the line that sets it`() {
-    let (_, ctx) = AgentsTests.context()
-    let problem = StartGates.familyProblem(model: "other-2", config: AgentsTests.families, ctx: ctx)
-    #expect(
-      problem
-        == "This computer names no variable the other family's CLI sets in its shell, so nothing shows it runs this session: set DEV_FLOW_SHELL_OTHER=<variable> in \(ctx.root)/.dev/.env"
-    )
-  }
-
-  @Test func `a release's start checks the family, by the config's prefix, and its main checkout at origin/main`() {
-    let (fixture, ctx) = AgentsTests.context(["CLAUDECODE": "1"])
-    // The main checkout at origin/main's head, as a fetch finds it
+  @Test func `a release's start runs in the main checkout, whatever its HEAD, and never in a linked worktree`() {
+    let (fixture, ctx) = AgentsTests.context()
     fixture.repository()
-    fixture.git(["checkout", "-q", "main"])
-    let origin = "\(fixture.root)/home/origin.git"
-    fixture.git(["init", "-q", "--bare", origin])
-    fixture.git(["--git-dir=\(origin)", "fetch", "-q", fixture.root, "main:main"])
-    fixture.git(["remote", "add", "origin", origin])
-    let config = JSON.object(["families": .object(["claude": .object(["modelPrefix": .string("anthropic-")])])])
-    #expect(StartGates.problems(model: "anthropic-opus", branch: nil, config: config, ctx: ctx).problems.isEmpty)
-    let refused = StartGates.problems(
-      model: "anthropic-opus", branch: nil, config: config, ctx: ctx.with(["CLAUDECODE": ""]),
-    )
-    #expect(refused.problems.count == 1)
-    #expect(refused.developer == false)
-    // A commit origin/main doesn't hold is no release's
     fixture.git(["commit", "-q", "--allow-empty", "-m", "Local"])
-    let ahead = StartGates.problems(model: "anthropic-opus", branch: nil, config: config, ctx: ctx).problems
-    #expect(ahead.count == 1 && ahead[0].contains("not origin/main's head") && ahead[0].contains("git merge --ff-only"))
+    #expect(StartGates.problems(branch: nil, config: [:], reviewer: nil, ctx: ctx).isEmpty)
+    let worktree = "\(fixture.root)/.worktrees/release"
+    fixture.git(["worktree", "add", "-q", "--detach", worktree])
+    let linked = Context(
+      root: worktree, scripts: "\(worktree)/Scripts", callerDirectory: worktree, environment: ctx.environment,
+    )
+    let problems = StartGates.problems(branch: nil, config: [:], reviewer: nil, ctx: linked)
+    #expect(problems.count == 1 && problems[0].contains("a release's task runs in the main checkout"))
   }
 
   @Test func `a ticket's reviewer needs a review command this computer can run`() throws {
     let (fixture, ctx) = AgentsTests.context(["CLAUDECODE": "1", "PATH": "/usr/bin:/bin"])
     let config = try JSON.read(file: URL(fileURLWithPath: "\(fixture.root)/\(Project.configFile)"))
     #expect(
-      StartGates.reviewProblem(model: "claude-opus-5-5", config: config, ctx: ctx)
+      StartGates.reviewProblem(StartGates.reviewer(model: "claude-opus-5-5", config: config, ctx: ctx), ctx: ctx)
         == "codex isn't installed or can't run here, so no gpt-6.1-sol review can run at S3 or S7"
     )
     fixture.write(".dev/.env", "DEV_FLOW_REVIEW_GPT=")
@@ -96,19 +53,23 @@ struct StartGatesTests {
       "modelPrefix": "other-", "efforts": ["high"], "reviewer": ["model": "claude-opus-5-5", "effort": "high"],
     ]
     #expect(
-      StartGates.reviewProblem(model: "claude-opus-5-5", config: other, ctx: ctx)
+      StartGates.reviewProblem(StartGates.reviewer(model: "claude-opus-5-5", config: other, ctx: ctx), ctx: ctx)
         == "No command reviews as other-2 on this computer: set DEV_FLOW_REVIEW_OTHER=<command> in \(ctx.root)/.dev/.env"
     )
     fixture.write(".dev/.env", "DEV_FLOW_REVIEW_OTHER=/bin/echo")
-    #expect(StartGates.reviewProblem(model: "claude-opus-5-5", config: other, ctx: ctx) == nil)
+    #expect(
+      StartGates.reviewProblem(StartGates.reviewer(model: "claude-opus-5-5", config: other, ctx: ctx), ctx: ctx) == nil
+    )
     // A config the engine can't resolve is the engine's to name
-    #expect(StartGates.reviewProblem(model: "gemini-3", config: config, ctx: ctx) == nil)
+    #expect(
+      StartGates.reviewProblem(StartGates.reviewer(model: "gemini-3", config: config, ctx: ctx), ctx: ctx) == nil
+    )
   }
 
   @Test func `Xcode permits a folder it lists, or one under it by whole components`() {
     let folders = ["/Users/summit/Code/summit-ios", "/Volumes/Work/"]
     #expect(StartGates.permits(folders, "/Users/summit/Code/summit-ios"))
-    #expect(StartGates.permits(folders, "/Users/summit/Code/summit-ios/.worktrees/race-splits"))
+    #expect(StartGates.permits(folders, "/Users/summit/Code/summit-ios/.worktrees/hike-splits"))
     #expect(StartGates.permits(folders, "/Volumes/Work"))
     #expect(StartGates.permits(folders, "/Volumes/Work/summit"))
     #expect(StartGates.permits(folders, "/Users/summit/Code/summit-ios-2") == false)

@@ -10,7 +10,7 @@ struct GenerateTests {
     fixture.write("Project.swift", "sources: [\"\\(kit)/Tests/\\(kit)Tests/**\"],")
     fixture.write("Summit/Sources/App.swift", "")
     fixture.write("Summit/Sources/Assets.xcassets/Contents.json", "{}")
-    fixture.write("RaceKit/Tests/RaceKitTests/RaceTests.swift", "")
+    fixture.write("HikeKit/Tests/HikeKitTests/HikeTests.swift", "")
     fixture.write(".gitignore", "Derived/\n")
     fixture.write("Derived/Bundle.swift", "")
     fixture.repository()
@@ -19,14 +19,14 @@ struct GenerateTests {
     #expect(
       before
         == [
-          ".dev/config.json", ".gitignore", "Project.swift", "RaceKit/Tests/RaceKitTests/RaceTests.swift",
+          ".dev/config.json", ".gitignore", "HikeKit/Tests/HikeKitTests/HikeTests.swift", "Project.swift",
           "Summit/Sources/App.swift", "Summit/Sources/Assets.xcassets/Contents.json",
         ].joined(separator: "\n")
     )
     // A file added under a glob a helper names by interpolation, before git tracks it
-    fixture.write("RaceKit/Tests/RaceKitTests/SplitsTests.swift", "")
+    fixture.write("HikeKit/Tests/HikeKitTests/SplitsTests.swift", "")
     let added = GenerateCommand.globbedSources(fixture.context)
-    #expect(added.contains("RaceKit/Tests/RaceKitTests/SplitsTests.swift") && added != before)
+    #expect(added.contains("HikeKit/Tests/HikeKitTests/SplitsTests.swift") && added != before)
     // An edit of a file's contents, which no workspace holds, changes nothing
     fixture.write("Summit/Sources/App.swift", "struct App {}")
     #expect(GenerateCommand.globbedSources(fixture.context) == added)

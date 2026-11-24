@@ -8,9 +8,7 @@ public enum GraphCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
+    try Usage.takeNone(arguments, usage)
     Log.step("Generating dependency graph...")
     let start = Date()
     let code = ctx.runTool("tuist", ["graph"])
@@ -24,7 +22,7 @@ public enum GraphCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev graph [OPTIONS]
+    Usage: graph.sh [OPTIONS]
 
     Generate and display dependency graph using Tuist
 
@@ -43,15 +41,14 @@ public enum LogsCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
+    let mac = arguments.first == "--mac"
+    try Usage.takeNone(arguments.dropFirst(mac ? 1 : 0), usage)
     let process = ctx.project.name
     var command = [
       "log", "stream", "--predicate", "process == \"\(process)\"", "--level", "debug", "--style", "compact",
     ]
     // An app on a simulator logs in the simulator, which a Mac-only app or --mac reads the Mac's log in place of
-    if arguments.contains("--mac") == false, ctx.project.isMacOnly == false {
+    if mac == false, ctx.project.isMacOnly == false {
       guard let simulator = try Simulators.resolveDefault(ctx), let udid = try Simulators.udid(of: simulator, ctx)
       else {
         throw Exit(1)
@@ -69,7 +66,7 @@ public enum LogsCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev logs [OPTIONS]
+    Usage: logs.sh [OPTIONS]
 
     Stream console logs for the app: from this checkout's simulator, or the Mac's for a Mac-only app or --mac
 
@@ -90,9 +87,7 @@ public enum LocalPipelineCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
+    try Usage.takeNone(arguments, usage)
     Log.step("Running full local pipeline...")
     let start = Date()
     try CleanCommand.run([], ctx: ctx)
@@ -109,10 +104,10 @@ public enum LocalPipelineCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev local-pipeline [OPTIONS]
+    Usage: local-pipeline.sh [OPTIONS]
 
-    Run dev clean, dev clean-packages, dev generate --auto, dev check --all, dev build, dev test and dev analyze in this
-    checkout, with its workspace closed in Xcode first (XcodeCloseWorkspace), since dev clean deletes its DerivedData.
+    Run clean.sh, clean-packages.sh, generate.sh --auto, check.sh --all, build.sh, test.sh and analyze.sh in this
+    checkout, with its workspace closed in Xcode first (XcodeCloseWorkspace), since clean.sh deletes its DerivedData.
 
     Options:
       -h, --help    Show this help message

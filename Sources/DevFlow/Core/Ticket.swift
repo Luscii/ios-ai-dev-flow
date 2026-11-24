@@ -4,7 +4,7 @@ import TaskEngine
 // MARK: - Ticket
 
 /// A ticket's note as the scope its task works to: the note less its Comments, where the session writes its
-/// progress, so flow.sh stops when the rest changes under a started task
+/// progress, so a change the task takes, at a classification or a return, is the rest's
 public enum Ticket {
   /// The note's text less its `## Comments` section, up to the next `## ` heading, with LF line ends
   public static func scope(of text: String) -> String {
@@ -28,34 +28,45 @@ extension Task {
     "\(directory)/ticket-scope/\(sha.prefix(16)).md"
   }
 
-  /// The ticket's scope now, or nil for a task with no ticket or no note at its path
-  func ticketScope(_ state: TaskState) -> String? {
-    guard let path = state.ticket, path.isEmpty == false else {
+  /// The whole note as it was when the task took the scope with that hash, Comments included, which a review reads
+  /// once the note is gone from its path: beside the scope's copy, so a take that's then refused selects neither
+  func ticketNote(_ sha: String) -> String {
+    "\(directory)/ticket-scope/\(sha.prefix(16)).note.md"
+  }
+
+  /// The ticket's note now, whole, or nil for a task with no ticket or no note at its path
+  func ticketText(_ state: TaskState) -> String? {
+    guard state.ticket.isEmpty == false else {
       return nil
     }
 
-    return (try? String(contentsOfFile: path, encoding: .utf8)).map(Ticket.scope(of:))
+    return try? String(contentsOfFile: state.ticket, encoding: .utf8)
   }
 
-  /// Keeps the scope as the task takes it, and records its hash, with the change's diff when it's a change
-  func takeTicket(_ scope: String, _ state: inout TaskState, change: (by: String, reason: String)?) throws {
+  /// Keeps the note as the task takes it, from the one read of it its caller made, so its scope, the scope's hash,
+  /// the change's diff and the whole note kept with them are the same text: the hash is recorded, with the diff when
+  /// it's a change
+  func takeTicket(_ note: String, _ state: inout TaskState, change: (by: String, reason: String)?) throws {
+    let scope = Ticket.scope(of: note)
     let recorded = state.json["ticketSha"].string ?? ""
     let diff = try change.map { _ in try ticketDiff(from: recorded, to: scope) }
     let sha = Shell.sha256(of: Data(scope.utf8))
     try FileManager.default.createDirectory(atPath: "\(directory)/ticket-scope", withIntermediateDirectories: true)
     try scope.write(toFile: ticketCopy(sha), atomically: true, encoding: .utf8)
+    try note.write(toFile: ticketNote(sha), atomically: true, encoding: .utf8)
     state.recordTicketScope(sha, change: change.map { ($0.by, $0.reason, diff ?? "") })
   }
 
-  /// Takes the ticket's note when it changed since the task last took it, and says whether it did
+  /// Takes the ticket's note when it changed since the task last took it, and says whether it did: a task that took
+  /// none, as one whose note the start couldn't read, has nothing to compare
   func takeTicketChange(_ state: inout TaskState, by: String, reason: String) throws -> Bool {
-    guard let recorded = state.json["ticketSha"].string, let scope = ticketScope(state),
-      Shell.sha256(of: Data(scope.utf8)) != recorded
+    guard let recorded = state.json["ticketSha"].string, let note = ticketText(state),
+      Shell.sha256(of: Data(Ticket.scope(of: note).utf8)) != recorded
     else {
       return false
     }
 
-    try takeTicket(scope, &state, change: (by, reason))
+    try takeTicket(note, &state, change: (by, reason))
     return true
   }
 

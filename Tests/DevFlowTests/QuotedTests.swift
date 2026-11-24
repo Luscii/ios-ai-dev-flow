@@ -5,8 +5,8 @@ import Testing
 struct QuotedTests {
   @Test func `a word the shell would split or expand is in single quotes, and a plain one stays as it is`() {
     #expect(
-      Shell.quoted("/Users/someone/Code/app/.worktrees/race/Scripts/install.sh")
-        == "/Users/someone/Code/app/.worktrees/race/Scripts/install.sh"
+      Shell.quoted("/Users/someone/Code/app/.worktrees/hike/Scripts/install.sh")
+        == "/Users/someone/Code/app/.worktrees/hike/Scripts/install.sh"
     )
     #expect(Shell.quoted("--auto") == "--auto")
     #expect(Shell.quoted("/Users/someone/My Code/app") == "'/Users/someone/My Code/app'")

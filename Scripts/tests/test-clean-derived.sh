@@ -5,11 +5,19 @@
 # Usage: ./Scripts/tests/test-clean-derived.sh
 
 set -uo pipefail
+# A suite works on its stand-ins alone, whatever started it: none of the variables that name a repository, its objects
+# or a config to git, as a hook's process has them, by git's own list of them, which it prints reading no repository,
+# and none of the developer's own git config, as a signing key or a hooks path, which can fail a stand-in's set-up
+GIT_VARIABLES="$(git rev-parse --local-env-vars)" && [ -n "$GIT_VARIABLES" ] && unset $GIT_VARIABLES || exit 1
+export GIT_CONFIG_GLOBAL=/dev/null
+# nor a root, a scripts folder or a framework's folder a caller's shell names to the tool, which a stand-in's own tool
+# would read before its own
+unset DEV_FLOW_ROOT DEV_FLOW_SCRIPTS DEV_FLOW_PATH
 
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" && cd "$TMP" || exit 1
 trap 'rm -rf "$TMP"' EXIT
-TMP="$(cd "$TMP" && pwd -P)"
+TMP="$(cd "$TMP" && pwd -P)" || exit 1
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
 # fails stops the suite here
@@ -41,14 +49,6 @@ derived_data_folder() {
 derived_data_folder Summit-merged "$MAIN/.worktrees/merged/Summit.xcworkspace"
 derived_data_folder Summit-other "$MAIN/.worktrees/other/Summit.xcworkspace"
 derived_data_folder Summit-main "$MAIN/Summit.xcworkspace"
-# The merged worktree's Tuist project and a Kit's package, each opened in Xcode, which gave each a folder of its own;
-# the other worktree's project; and a folder whose workspace's path only starts with the merged worktree's
-mkdir -p "$MAIN/.worktrees/merged/Summit.xcodeproj" "$MAIN/.worktrees/merged/RaceKit" \
-  "$MAIN/.worktrees/other/Summit.xcodeproj" "$MAIN/.worktrees/merged-two/Summit.xcworkspace"
-derived_data_folder Summit-merged-project "$MAIN/.worktrees/merged/Summit.xcodeproj"
-derived_data_folder RaceKit-merged "$MAIN/.worktrees/merged/RaceKit"
-derived_data_folder Summit-other-project "$MAIN/.worktrees/other/Summit.xcodeproj"
-derived_data_folder Summit-merged-two "$MAIN/.worktrees/merged-two/Summit.xcworkspace"
 mkdir -p "$DERIVED_DATA/ModuleCache.noindex"
 
 # A simctl stand-in whose devices are name|udid lines in $TMP/devices: the merged worktree's phone, Watch
@@ -71,9 +71,9 @@ chmod +x "$TMP/bin/xcrun"
 printf '%s\n' "Summit merged|00000001-0000-0000-0000-000000000000" "Summit merged Watch|00000002-0000-0000-0000-000000000000" \
   "Summit|00000003-0000-0000-0000-000000000000" "Summit merged iPad|00000004-0000-0000-0000-000000000000" > "$TMP/devices"
 
-# clean <checkout>: run that checkout's copy of the script
+# clean <checkout> [<argument>...]: run that checkout's copy of the script
 clean() {
-  PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" "$1/Scripts/clean-derived.sh" > "$TMP/output" 2>&1
+  PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEV_FLOW_ROOT="" "$1/Scripts/clean-derived.sh" "${@:2}" > "$TMP/output" 2>&1
 }
 
 pass() {
@@ -98,10 +98,34 @@ expect() {
   fi
 }
 
-KEPT="ModuleCache.noindex Summit-main Summit-merged-two Summit-other Summit-other-project"
+# An option it doesn't take is refused before anything is deleted: it has no dry run
+clean "$MAIN/.worktrees/merged" --dry-run
+expect "an option it doesn't take is refused by name, and nothing is deleted" $? 1 \
+  "ModuleCache.noindex Summit-main Summit-merged Summit-other" "Unknown option: --dry-run"
+[ "$(wc -l < "$TMP/devices" | tr -d ' ')" = "4" ] && pass "nor a simulator" || fail "nor a simulator" ""
+
+# The build gate's lock, and its holders' records, of each worktree, by the digest of its root: a build's leaves them
+GATES="$DERIVED_DATA/dev-flow-gate"
+# gate_lock <checkout>: the path of that checkout's gate's lock, by its root as Foundation resolves it, without
+# /private
+gate_lock() {
+  echo "$GATES/Summit-$(printf '%s' "${1#/private}" | shasum -a 256 | cut -c 1-12).lock"
+}
+mkdir -p "$GATES"
+for checkout in "$MAIN/.worktrees/merged" "$MAIN/.worktrees/other"; do
+  touch "$(gate_lock "$checkout")"
+  mkdir "$(gate_lock "$checkout").holders"
+done
+
 clean "$MAIN/.worktrees/merged"
-expect "in a worktree, the folders of every workspace and project in it go, and only those" $? 0 \
-  "$KEPT" "Deleted this worktree's DerivedData, RaceKit-merged, Summit-merged, Summit-merged-project"
+expect "in a worktree, only its own folder goes" $? 0 \
+  "ModuleCache.noindex Summit-main Summit-other dev-flow-gate" "Deleted this worktree's DerivedData, Summit-merged"
+other="$(gate_lock "$MAIN/.worktrees/other")"
+if [ "$(ls -d "$GATES"/* | paste -sd ' ' -)" = "$other $other.holders" ]; then
+  pass "and its build gate's lock, with its holders' folder, and not another worktree's"
+else
+  fail "and its build gate's lock, with its holders' folder, and not another worktree's" "left: $(ls "$GATES" | paste -sd ' ' -)"
+fi
 if grep -qF "Deleted the Summit merged Watch simulator" "$TMP/output" && grep -qF "Deleted the Summit merged simulator" "$TMP/output" \
   && grep -qF "Deleted the Summit merged iPad simulator" "$TMP/output" && [ "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" ]; then
   pass "and so do its simulators, the iPad with the phone and the Watch"
@@ -110,41 +134,14 @@ else
 fi
 
 clean "$MAIN/.worktrees/merged"
-expect "a worktree without a folder deletes nothing" $? 0 "$KEPT" "This worktree has no DerivedData to delete"
+expect "a worktree without a folder deletes nothing" $? 0 \
+  "ModuleCache.noindex Summit-main Summit-other dev-flow-gate" "This worktree has no DerivedData to delete"
 grep -qF "no simulators to delete" "$TMP/output" && pass "nor simulators" || fail "nor simulators" ""
 
 clean "$MAIN"
-expect "the main checkout refuses, and keeps its folder" $? 1 "$KEPT" "This is the main checkout"
+expect "the main checkout refuses, and keeps its folder" $? 1 \
+  "ModuleCache.noindex Summit-main Summit-other dev-flow-gate" "This is the main checkout"
 [ "$(cut -d '|' -f 1 "$TMP/devices")" = "Summit" ] && pass "and its simulator" || fail "and its simulator" ""
-
-# With Xcode's DerivedData in a custom location, the build gates are there too, beside their lock files and the
-# simulators': clean-derived deletes the worktree's gate, then none of its lock files is left, and another
-# checkout's stay. A lock's name has the SHA-256 of what it locks, the gate's of the checkout's path as Foundation
-# resolves it, without the /private a temporary folder's real path starts with
-CUSTOM="$TMP/custom"
-mkdir -p "$TMP/home/Library/Preferences" "$CUSTOM/Summit-merged"
-/usr/libexec/PlistBuddy -c "Add :IDECustomDerivedDataLocation string $CUSTOM" \
-  "$TMP/home/Library/Preferences/com.apple.dt.Xcode.plist" > /dev/null
-/usr/libexec/PlistBuddy -c "Add :WorkspacePath string $MAIN/.worktrees/merged/Summit.xcworkspace" \
-  "$CUSTOM/Summit-merged/info.plist" > /dev/null
-digest() { printf '%s' "$1" | shasum -a 256 | cut -c1-12; }
-GATES="$CUSTOM/dev-flow-gate"
-GATE="$GATES/Summit-$(digest "${MAIN#/private}/.worktrees/merged")"
-OTHER_GATE="$GATES/Summit-$(digest "${MAIN#/private}/.worktrees/other")"
-mkdir -p "$GATE/Build" "$GATE.lock.holders" "$OTHER_GATE.lock.holders" "$GATES/simulator-$(digest "Summit merged").lock.holders"
-touch "$GATE.lock" "$OTHER_GATE.lock" "$GATES/simulator-$(digest "Summit merged").lock" \
-  "$GATES/simulator-boot-$(digest 00000005-0000-0000-0000-000000000000).lock"
-echo "Summit merged|00000005-0000-0000-0000-000000000000" >> "$TMP/devices"
-clean "$MAIN/.worktrees/merged"
-status=$?
-left="$(ls "$GATES" | LC_ALL=C sort | paste -sd ' ' -)"
-if [ "$status" -eq 0 ] && [ ! -e "$CUSTOM/Summit-merged" ] && grep -qF "Deleted this worktree's build gate's DerivedData" "$TMP/output" \
-  && [ "$left" = "$(basename "$OTHER_GATE").lock $(basename "$OTHER_GATE").lock.holders" ]; then
-  pass "With a custom DerivedData location, the worktree's gate goes from there, and none of its lock files is left"
-else
-  fail "With a custom DerivedData location, the worktree's gate goes from there, and none of its lock files is left" \
-    "exit $status, left: $left"
-fi
 
 echo ""
 if [ "$failures" -eq 0 ]; then

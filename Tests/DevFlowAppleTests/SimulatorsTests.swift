@@ -3,9 +3,8 @@
 import Foundation
 import Testing
 
-/// What the scripts ask simctl of a simulator: whether an app is installed on it, and its boot when no listing
-/// shows it running. Scripts/tests/test-simulators.sh and test-xcode-project.sh run simulators.sh boot, run.sh and
-/// test.sh themselves
+/// What the simulators' core reads from simctl's listings. Scripts/tests/test-simulators.sh and
+/// test-xcode-project.sh run the boots themselves, through simulators.sh boot, run.sh and test.sh
 struct SimulatorsTests {
   @Test func `an app is installed when simctl listapps lists it, and a listing that fails or can't be read can't say`()
     throws
@@ -32,38 +31,42 @@ struct SimulatorsTests {
     #expect(garbled?.message == "Couldn't read the apps xcrun simctl listapps U lists")
   }
 
-  @Test func `boot boots only the simulators no listing shows running, and a run owns one from before its boot`()
-    throws
-  {
-    let fixture = Fixture()
-    fixture.write(
-      "devices",
-      "== Devices ==\n-- iOS 27.0 --\n    Lantern (A) (Shutdown) \n    Lantern Tests (B) (Booted) \n    Mini (C) (Booting) \n",
+  @Test func `a listing gives its booted and booting simulators, by name and UDID, and no other`() {
+    let listing = [
+      "Using Previews Device Set: '/Users/someone/Library/Developer/Xcode/UserData/Previews/Simulator Devices'",
+      "== Devices ==",
+      "-- iOS 27.2 --",
+      "    Summit (B81C59EE-A8F0-44F0-B1CC-1023FEAC68C6) (Booted) ",
+      "    Summit hike (AAAAAAAA-0000-4000-8000-000000000001) (Shutdown) ",
+      "    Summit hike (archive) (AAAAAAAA-0000-4000-8000-000000000002) (Booting) ",
+      "    Summit climb (AAAAAAAA-0000-4000-8000-000000000003) (Shutting Down) ",
+      "    Summit Tests (aaaaaaaa-0000-4000-8000-000000000004) (Booted)",
+      "-- Unavailable: com.apple.CoreSimulator.SimRuntime.iOS-26-0 --",
+      "    Old (AAAAAAAA-0000-4000-8000-000000000005) (Shutdown) (unavailable, runtime profile not found)",
+    ]
+    let running = Simulators.running(in: listing)
+    #expect(running.map(\.name) == ["Summit", "Summit hike (archive)", "Summit Tests"])
+    #expect(
+      running.map(\.udid) == [
+        "B81C59EE-A8F0-44F0-B1CC-1023FEAC68C6", "AAAAAAAA-0000-4000-8000-000000000002",
+        "aaaaaaaa-0000-4000-8000-000000000004",
+      ]
     )
-    fixture.fakeTool(
-      "xcrun",
-      """
-      case "$2" in
-        list) cat "\(fixture.root)/devices" ;;
-        boot)
-          echo "$3" >> "\(fixture.root)/boots"
-          [ ! -e "\(fixture.root)/fails" ] || exit 1
-          ;;
-      esac
-      """,
+  }
+
+  @Test func `a listing gives every simulator's name, in any state, one with parentheses of its own too`() {
+    let listing = [
+      "== Devices ==",
+      "-- iOS 27.2 --",
+      "    Summit hike (AAAAAAAA-0000-4000-8000-000000000001) (Shutdown) ",
+      "    Summit hike iPad Pro 11-inch (M5) (16GB) (AAAAAAAA-0000-4000-8000-000000000002) (Booted) ",
+      "-- Unavailable: com.apple.CoreSimulator.SimRuntime.iOS-26-0 --",
+      "    Summit hike iPad (A16) (AAAAAAAA-0000-4000-8000-000000000003) (Shutdown) (unavailable, runtime profile not found)",
+    ]
+    let listed = Simulators.listed(in: listing)
+    #expect(
+      listed.map(\.name) == ["Summit hike", "Summit hike iPad Pro 11-inch (M5) (16GB)", "Summit hike iPad (A16)"]
     )
-    let ctx = fixture.context
-    var started = 0
-    // Booted and booting simulators are left as they are, and the run owns none of them
-    #expect(try Simulators.boot(udids: ["B", "C"], ctx) { started += 1 } == [])
-    #expect(started == 0)
-    #expect(try Simulators.boot(udids: ["A", "B"], ctx) { started += 1 } == ["A"])
-    #expect(started == 1)
-    #expect(try String(contentsOfFile: "\(fixture.root)/boots", encoding: .utf8) == "A\n")
-    // A boot that fails may leave the simulator booting, so the run owns it from before the boot
-    fixture.write("fails", "")
-    let failed = #expect(throws: Failure.self) { try Simulators.boot(udids: ["A"], ctx) { started += 1 } }
-    #expect(failed?.message == "Couldn't boot the simulator A")
-    #expect(started == 2)
+    #expect(listed.map(\.udid).last == "AAAAAAAA-0000-4000-8000-000000000003")
   }
 }

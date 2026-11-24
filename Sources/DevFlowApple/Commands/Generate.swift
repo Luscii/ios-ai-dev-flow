@@ -6,17 +6,16 @@ public enum GenerateCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
+    let auto = arguments.first == "--auto"
+    try Usage.takeNone(arguments.dropFirst(auto ? 1 : 0), usage)
     // A package, such as the framework's own repository, has no Tuist manifest and no workspace to generate
-    if arguments.first == "--auto", ctx.fileExists("\(ctx.root)/Project.swift") == false {
+    if auto, ctx.fileExists("\(ctx.root)/Project.swift") == false {
       Log.info("No Project.swift here, so there's no workspace to generate")
       return
     }
     let workspace = "\(ctx.root)/\(Xcode.workspace(ctx))"
     let sources = globbedSources(ctx)
-    if arguments.first == "--auto" {
+    if auto {
       // Only generate if the workspace doesn't exist or is stale: a manifest newer than it, or a file added to or
       // removed from a globbed target since, which the workspace's targets don't have
       if ctx.directoryExists(workspace) {
@@ -48,7 +47,8 @@ public enum GenerateCommand {
     try? sources.write(toFile: "\(workspace)/\(sourcesStamp)", atomically: true, encoding: .utf8)
     Log.duration("Generation", since: start)
     Log.success("Workspace generated successfully")
-    // Xcode reloads an open workspace it regenerates on its first scheme, AllTests, which can't run previews
+    // Xcode reloads an open workspace it regenerates on its first scheme, which can be one that runs no preview,
+    // as the tests' is
     Log.info(
       "If Xcode has this workspace open, switch it back to the \(Xcode.appScheme(ctx)) scheme and the \(Simulators.checkoutName(ctx)) simulator before rendering previews"
     )
@@ -57,7 +57,7 @@ public enum GenerateCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev generate [OPTIONS]
+    Usage: generate.sh [OPTIONS]
 
     Generate Xcode workspace using Tuist
 
@@ -74,7 +74,7 @@ public enum GenerateCommand {
 
   /// The files git lists, tracked or untracked and not ignored, that exist, as one sorted list of paths. A target's
   /// glob, of its sources or its resources, is expanded when the workspace is generated, so a file added, removed or
-  /// renamed since isn't in it: #163's checks passed with three test files that never compiled. Every file counts,
+  /// renamed since isn't in it: checks have passed with three test files that never compiled. Every file counts,
   /// so a glob a helper builds with string interpolation is covered too, at the cost of a generation for a file no
   /// glob takes, and git lists a deleted file until its deletion is staged
   static func globbedSources(_ ctx: Context) -> String {

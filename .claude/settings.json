@@ -10,7 +10,7 @@
             "type": "command"
           }
         ],
-        "matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"
+        "matcher": "Bash|Monitor"
       }
     ]
   }

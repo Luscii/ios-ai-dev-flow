@@ -133,7 +133,7 @@ public struct Settings: Equatable {
 
 // MARK: - TaskState
 
-/// The task's saved state, as task.sh keeps it in .task/<task>.json, with the reading the commands share
+/// The task's saved state, as task.sh keeps it in .dev/tasks/<task>.json, with the reading the commands share
 public struct TaskState {
   // MARK: Lifecycle
 
@@ -144,18 +144,16 @@ public struct TaskState {
 
   // MARK: Public
 
-  /// The round cap's stop, and back's refusal at it: another round, which a fix takes, with an extend for a finding
-  /// beyond the ticket, or the developer's decision on each finding
-  public static let roundCap =
-    "another round, which a fix takes, dev task decide round --reason <the developer's words>, with dev task decide <id> extend --reason <the developer's words> for a finding beyond the ticket, or their decision on each finding, dev task decide <id> <accept|reject> --reason <the developer's words>"
-
-  /// S3's cap, at the stage the task is at: another round of revisions, or the developer's decision on each finding
-  public static let designRoundCap =
-    "another round, dev task decide round --reason <the developer's words>, or their decision on each finding, dev task decide <id> <accept|reject> --reason <the developer's words>"
+  /// What S7's round cap names before the developer's decision on each finding, which fixCapWays adds: another
+  /// round, which a fix takes
+  public static let roundCap = "another round, which a fix takes, task.sh decide round --reason <what they said>"
 
   public var json: JSON
   /// When this command runs, as every record it writes is stamped
   public let now: String
+  /// What each detector found in the changes, by its risk, for a refusal to name with the risk's title: the tool
+  /// sets it for the command it runs, and it's never saved with the task
+  public var found: [String: String] = [:]
 
   public var kind: String {
     json["kind"].string ?? "ticket"
@@ -188,34 +186,43 @@ public struct TaskState {
     json["designs"].elements.last ?? .null
   }
 
-  /// Where S2 last became active, as an index of the task's events: the design classification, a return to S2, or S2
-  /// set active
-  public var s2Activation: Int? {
-    json["events"].elements.lastIndex { event in
-      let kind = event["event"].string ?? ""
-      if kind == "classify" {
-        return event["as"] == "design"
-      }
-      return ["back", "stage"].contains(kind) && event["stage"] == "S2"
-        && (event["status"].string ?? "active") == "active"
-    }
-  }
-
   // MARK: Findings
 
   public var openFindings: [JSON] {
     json["findings"].elements.filter { $0["status"].string == "open" }
   }
 
-  /// The open findings that need a fix or the developer: a Low one waits as deferred, they accept the risk of a
-  /// Medium one, and the developer rejects any one as wrong
+  /// The open findings that need a fix or the developer: a Low one waits, unfixed, and one the developer rejected
+  /// or accepted gets no fix here
   public var needsAction: [JSON] {
-    openFindings.filter { $0["severity"].string != "Low" && $0["decision"]["kind"].isIn("accept", "reject") == false }
+    openFindings.filter { $0["severity"].string != "Low" && Self.settled($0) == false }
   }
 
-  /// The findings that block the candidate
+  /// The findings that block the candidate, of those that need action now
   public var blocking: [JSON] {
-    needsAction.filter { $0["severity"].isIn("Critical", "High") }
+    needsActionNow.filter { $0["severity"].isIn("Critical", "High") }
+  }
+
+  /// Whether the last candidate changes a screen whose captures no review has judged yet: they aren't recorded, or
+  /// the review S7 holds of it is its code's, on the diff before them
+  public var uiWaits: Bool {
+    let candidate = lastCandidate
+    guard candidate["ui"]["applies"].bool == true else {
+      return false
+    }
+
+    let review = (try? stage("S7"))?["review"] ?? .null
+    return Self.awaitsCaptures(candidate)
+      || review["commit"] == candidate["commit"] && review["ui"]["outcome"] == "pending"
+  }
+
+  /// The findings that need action now: a UI/UX one waits while the candidate's UI waits for its review
+  public var needsActionNow: [JSON] {
+    if uiWaits {
+      needsAction.filter { $0["part"] != "ui" }
+    } else {
+      needsAction
+    }
   }
 
   /// The design review's open findings, kept apart from the code review's, so no stage after S3 reads them
@@ -223,11 +230,10 @@ public struct TaskState {
     json["designFindings"].elements.filter { $0["status"].string == "open" }
   }
 
-  /// The open design findings that need a revision or the developer, as needsAction says of the code's
+  /// The open design findings the session revises the design by, which block nothing: a Low one waits, and one the
+  /// developer rejected or accepted gets no revision
   public var designNeedsAction: [JSON] {
-    openDesignFindings.filter {
-      $0["severity"].string != "Low" && $0["decision"]["kind"].isIn("accept", "reject") == false
-    }
+    openDesignFindings.filter { $0["severity"].string != "Low" && Self.settled($0) == false }
   }
 
   /// Each candidate reviewed after the first is a round of fixes, but one recorded again on the commit the review
@@ -238,45 +244,30 @@ public struct TaskState {
     return zip(commits, commits.dropFirst()).count { $0 != $1 }
   }
 
-  /// S7's rounds: two, and one for each the developer grants there
+  /// S7's rounds: two, or once the developer grants one, one past the count they granted it at, whatever the rechecks
+  /// that left nothing to fix had raised it to. A grant never resets the count
   public var allowedRounds: Int {
-    2 + json["grants"].elements.count(where: { $0["stage"] != "S3" })
+    json["grants"].elements.last?["rounds"].int.map { $0 + 1 } ?? 2
   }
 
-  /// Each design S3 reviewed after the first is a round of revisions, as each commit reviewed after the first is S7's
-  public var designRounds: Int {
-    let results = (try? stage("S3")).map { $0["history"].elements + [$0] } ?? []
-    return max(Set(results.compactMap { $0["review"]["design"].int }).count - 1, 0)
+  /// The ways on from S7's round cap, for its stop, back's refusal and review.sh's: roundCap's, or the developer's
+  /// decision on each finding
+  public var fixCapWays: String {
+    "\(Self.roundCap), or their decision on each finding, task.sh decide <id> \(Self.decisions) --reason <what they said>"
   }
 
-  /// Why the design S3 reviewed last waits on the developer, or nil: it needs a revision, for a Critical or High
-  /// finding or a Medium one, past the rounds they allow, two and one for each they grant at S3
-  public var designCap: String? {
-    guard isDesignTask, ["S2", "S3"].contains(currentStage), let s3 = try? stage("S3") else {
-      return nil
-    }
-
-    let last = s3["review"] != .null ? s3 : s3["history"].elements.last ?? .null
-    let todo = designNeedsAction
-    let revise =
-      todo.contains { $0["severity"].isIn("Critical", "High") }
-      || todo.contains { $0["severity"].string == "Medium" } && last["status"] != "completed"
-    guard revise, designRounds >= 2 + json["grants"].elements.count(where: { $0["stage"] == "S3" }) else {
-      return nil
-    }
-
-    return
-      "Design v\(last["review"]["design"].int ?? 0) still needs a revision after \(designRounds) rounds, the most without the developer"
-  }
-
-  /// Why the findings S7's reviews left wait on the developer, or nil: they need action past the rounds they allow,
-  /// as designCap says of S3's
+  /// Why the findings S7's reviews left wait on the developer, or nil: those that need action now, past the rounds
+  /// they allow
   public var fixCap: String? {
-    guard needsAction.isEmpty == false, rounds >= allowedRounds else {
+    let todo = needsActionNow
+    guard todo.isEmpty == false, rounds >= allowedRounds else {
       return nil
     }
 
-    return "\(Self.ids(needsAction)) still need action after \(rounds) rounds of fixes, the most without the developer"
+    // The developer granted the last round only while the count is the one their grant allows: a round past it, as
+    // one after a recheck with nothing to fix, ran without them
+    let granted = rounds == allowedRounds ? json["grants"].elements.count : 0
+    return "\(Self.need(todo)) after \(rounds) rounds of fixes, \(Self.most(granted))"
   }
 
   public var capped: Bool {
@@ -288,14 +279,18 @@ public struct TaskState {
     json["candidates"].elements.last ?? .null
   }
 
-  /// The developer's current approval of a size past the limit, the last one recorded, or null
+  /// The developer's current approval of a size past the limit, the last one recorded, or null when there's none
   public var sizeApproval: JSON {
     json["sizeApprovals"].elements.last ?? .null
   }
 
-  /// The steps approved.sh ran on the developer's yes, each with their words, the command, its stage and its status
-  public var approvedSteps: [JSON] {
-    json["approved"].elements
+  /// A decided finding's decision with the developer's answer, as the checklist and the PR's report give it whatever
+  /// a later review answers of it, or nil for one they neither rejected nor accepted
+  public static func decided(_ finding: JSON) -> String? {
+    let labels = ["accept": "Accepted by the developer", "reject": "Rejected by the developer"]
+    return labels[finding["decision"]["kind"].string ?? ""].map {
+      "\($0): \(finding["decision"]["reason"].string ?? "")"
+    }
   }
 
   // MARK: Settings
@@ -360,6 +355,11 @@ public struct TaskState {
     findings.compactMap { $0["id"].string }.joined(separator: ", ")
   }
 
+  /// Whether a candidate changes a screen and its captures aren't recorded yet: they follow its code's review
+  public static func awaitsCaptures(_ candidate: JSON) -> Bool {
+    candidate["ui"]["applies"].bool == true && candidate["ui"]["captures"] == .null
+  }
+
   /// Who works a stage: the session or the reviewer, with the settings the task saved, or the developer
   public func by(stage: JSON) -> JSON {
     switch stage["owner"].string {
@@ -406,7 +406,7 @@ public struct TaskState {
       return stage
     }
     var result: [String: JSON] = [:]
-    for key in ["status", "reason", "by", "candidate", "review", "tests", "sharedPR", "tree", "at"] {
+    for key in ["status", "reason", "by", "candidate", "review", "directed", "tests", "tree", "at"] {
       result[key] = stage[key]
     }
     result["invalidated"] = .string(why)
@@ -418,31 +418,24 @@ public struct TaskState {
     ]
   }
 
-  /// The changed paths outside those a detected risk's own PR may touch (its ownPR), with the risks that land
-  /// alone: none for a risk whose logic the changes keep. With two such risks, a path has to be under both lists.
-  public func strays(detected: [String], changed: [String]) -> (risks: [String], paths: [String]) {
-    let unchanged = json["classification"]["unchanged"].elements.compactMap(\.string)
-    let alone = detected.filter { config["risks"][$0]["ownPR"] != .null && unchanged.contains($0) == false }
-    let paths = changed.filter { path in
-      alone.contains { risk in
-        config["risks"][risk]["ownPR"].elements.compactMap(\.string).contains { path.hasPrefix($0) } == false
-      }
-    }
-    return (paths.isEmpty ? [] : alone, paths)
-  }
-
+  /// The risks' titles, each with what its detector found in the changes, when the command has it (`found`)
   public func titles(of risks: [String]) -> String {
-    risks.lazy.map { config["risks"][$0]["title"].string ?? $0 }.joined(separator: ", ")
+    risks.lazy
+      .map { risk in
+        let title = config["risks"][risk]["title"].string ?? risk
+        return found[risk].map { "\(title) (\($0))" } ?? title
+      }
+      .joined(separator: ", ")
   }
 
   /// The design, as long as its file still says what was recorded
   public func currentDesign(sha: String) throws {
     if design == .null {
-      throw TaskError("No design is recorded. Write it, then: dev task design <file>")
+      throw TaskError("No design is recorded. Write it, then: task.sh design <file>")
     }
     if design["sha"].string != sha {
       throw TaskError(
-        "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded, so no review covers it. Record it again from S2: dev task back S2 --reason <why>, then dev task design <file>"
+        "\(design["file"].string ?? "") changed after design v\(design["version"].int ?? 0) was recorded. Record it again: task.sh design <file>"
       )
     }
   }
@@ -484,7 +477,13 @@ public struct TaskState {
     let open = openFindings
     let unknown = named.filter { name in open.contains { $0["id"].string == name } == false }
     if unknown.isEmpty == false {
-      throw TaskError("No finding \(unknown.joined(separator: ", ")) is open: dev task status lists the findings")
+      // A design review's finding, which the checklist lists too, blocks nothing: the design's revision answers it
+      let designs = openDesignFindings.filter { unknown.contains($0["id"].string ?? "") }
+      throw TaskError(
+        designs.isEmpty
+          ? "No finding \(unknown.joined(separator: ", ")) is open: task.sh status lists the findings"
+          : "\(Self.ids(designs)) of the design's review can't be named by a fix of the code: they block nothing, and the session revises the design by them"
+      )
     }
     let chosen = needsAction + open.filter { named.contains($0["id"].string ?? "") }
     var seen = Set<String>()
@@ -494,7 +493,7 @@ public struct TaskState {
   }
 
   /// Whether returning to stage i, at S6 or before, to fix findings is allowed: past the rounds the developer
-  /// allows, a design finding after the design, or a fix beyond the ticket without the developer, are refused
+  /// allows, or a design finding after the design, are refused
   public func route(to i: Int, named: [String]) throws {
     let todo = try addressed(named: named)
     let designStage = isDesignTask ? "S2" : "S1"
@@ -507,19 +506,13 @@ public struct TaskState {
       return
     }
     if let cap = fixCap {
-      throw TaskError("\(cap). Ask the developer: \(Self.roundCap)")
+      throw TaskError("\(cap). Ask the developer: \(fixCapWays)")
     }
-    let designFindings = todo.filter { $0["route"].string == "design" }
+    let designFindings = todo.filter(Self.changesDesign)
     let designPosition = try position(designStage)
     if i > designPosition, designFindings.isEmpty == false {
       throw TaskError(
-        "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): dev task back \(designStage) --reason <why>\(designStage == "S1" ? ", then dev task classify design" : "")"
-      )
-    }
-    let beyond = todo.filter { $0["inScope"].bool == false && $0["decision"]["kind"].string != "extend" }
-    if beyond.isEmpty == false {
-      throw TaskError(
-        "Fixing \(Self.ids(beyond)) goes beyond the ticket. Ask the developer: dev task decide <id> <extend|accept|reject> --reason <the developer's words>"
+        "\(Self.ids(designFindings)) change the design, so the fix starts from \(designStage): task.sh back \(designStage) --reason <why>\(designStage == "S1" ? ", then task.sh classify design" : ""). \(Self.reroute)"
       )
     }
   }
@@ -540,26 +533,55 @@ public struct TaskState {
 
   // MARK: Internal
 
-  /// What the last review of the current design leaves to act on: the review, whether a Critical or High finding
-  /// blocks the design, and how many Medium ones wait on a revision or the developer, read from its findings as they
-  /// stand, so a decision made after it counts
-  var designVerdict: (review: JSON, blocked: Bool, medium: Int) {
-    // S3 goes on only from its own review: a return to S2 moves it to S3's history, and the next design is reviewed
-    let review = (try? stage("S3"))?["review"] ?? .null
-    guard review["findings"] == true, review["sha"] == design["sha"], review["design"] == design["version"] else {
-      return (.null, false, 0)
+  /// The decisions that settle a finding, so it gets no fix in this task, whatever its severity: rejected as wrong,
+  /// or accepted as right but not fixed here
+  static let settling = ["accept", "reject"]
+
+  /// The choices task.sh decide takes for a finding, as every stop and refusal names them
+  static let decisions = "<accept|reject>"
+
+  /// What a stop or refusal for findings' design route adds: the developer's decisions on a finding
+  static let reroute = "Or the developer decides each: task.sh decide <id> \(decisions) --reason <what they said>"
+
+  /// What the session revises the design by before it builds it, while no version is recorded since its review read
+  /// one: the review's findings, which block nothing, or nil
+  var designAdvice: String? {
+    let todo = designNeedsAction
+    let read = (try? stage("S3"))?["review"]["design"].int ?? 0
+    guard isDesignTask, todo.isEmpty == false, design["version"].int ?? 0 <= read else {
+      return nil
     }
 
-    let todo = designNeedsAction
-    return (
-      review, todo.contains { $0["severity"].isIn("Critical", "High") },
-      todo.count(where: { $0["severity"].string == "Medium" }),
-    )
+    return
+      "Revise the design by its review's findings, which block nothing, \(Self.ids(todo)), and record the revision: task.sh design <file>"
   }
 
-  /// S2's one rule: it completes on a design recorded since it last became active, so every return to S2, a design
-  /// finding's or a code finding's, gets a design and its review
-  var designRecordedSinceS2: Bool {
-    json["events"].elements[((s2Activation ?? -1) + 1)...].contains { $0["event"] == "design" }
+  /// A text as a sentence of a message that goes on: its own end kept, a question's too, or a full stop
+  static func sentence(_ text: String) -> String {
+    text.last.map { ".?!".contains($0) } == true ? text : text + "."
+  }
+
+  /// "F1 still needs action", or "F1, F2 still need action"
+  static func need(_ findings: [JSON]) -> String {
+    "\(ids(findings)) still need\(findings.count == 1 ? "s" : "") action"
+  }
+
+  /// What a cap's rounds are: the most that run without the developer, or the last of them the round they granted
+  static func most(_ granted: Int) -> String {
+    if granted > 0 {
+      "the last of them granted by the developer"
+    } else {
+      "the most without the developer"
+    }
+  }
+
+  /// Whether the developer settled a finding
+  static func settled(_ finding: JSON) -> Bool {
+    settling.contains(finding["decision"]["kind"].string ?? "")
+  }
+
+  /// Whether a finding's fix changes the design: the reviewer routed it there
+  static func changesDesign(_ finding: JSON) -> Bool {
+    finding["route"].string == "design"
   }
 }

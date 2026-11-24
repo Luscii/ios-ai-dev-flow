@@ -65,7 +65,7 @@ public enum EvidenceCommand {
       }
       guard caption.isEmpty == false else {
         throw Failure(
-          "Give what the images show: dev evidence add … --caption <text>, their label on the captures' page"
+          "Give what the images show: evidence.sh add … --caption <text>, their label on the captures' page"
         )
       }
 
@@ -94,7 +94,7 @@ public enum EvidenceCommand {
     case "list":
       guard ctx.fileExists(manifestPath) else {
         throw Failure(
-          "No captures are kept for \(branch). Keep them with: dev evidence add <preview|simulator> <image>... --caption <what it shows>"
+          "No captures are kept for \(branch). Keep them with: evidence.sh add <preview|simulator> <image>... --caption <what it shows>"
         )
       }
 
@@ -117,25 +117,9 @@ public enum EvidenceCommand {
       }
       Log.write("Captures for \(subject), in \(directory):")
       let manifest = try JSON.read(file: URL(fileURLWithPath: manifestPath))
-      // The task's last candidate, when it's of this source, has the captures kept before it was recorded: one kept
-      // since reaches the reviewer, and the PR, only on a new candidate: the next one while S6 is active, one recorded
-      // again with S6 made active before the review starts, as the engine's refusal of a return then says, and the
-      // return to S6 once S7 has begun
-      let state = try? Task.current(ctx).load()
-      let last = state?.lastCandidate ?? .null
-      let remedy =
-        switch (state?.stageStatus("S6"), state?.stageStatus("S7")) {
-        case ("active", _):
-          "dev task candidate records one with it"
-        case (_, "pending"):
-          "dev task stage S6 active, then dev task candidate, records one with it"
-        default:
-          "dev task back S6 --reason <why> records the candidate again with it"
-        }
-      let recorded = last["tree"].string == wanted ? last["ui"]["captures"].elements.map { $0["id"] } : nil
       var current = 0
       for capture in manifest.elements {
-        // A capture the session dropped is in no candidate recorded since, whatever source it shows
+        // A capture the session dropped is in no candidate's captures recorded since, whatever source it shows
         let dropped = capture["dropped"] != .null
         let isCurrent = dropped == false && shows(capture, tree: wanted, ctx: ctx)
         if isCurrent {
@@ -152,10 +136,6 @@ public enum EvidenceCommand {
         if dropped {
           line += "  (dropped, since \(capture["dropped"]["reason"].string ?? ""))"
         }
-        if isCurrent, let recorded, recorded.contains(capture["id"]) == false {
-          line +=
-            "  (kept after candidate \(last["id"].int ?? 0) was recorded, so not on it: \(remedy))"
-        }
         Log.write(line)
       }
       if current == 0 {
@@ -164,7 +144,7 @@ public enum EvidenceCommand {
 
     case "drop":
       guard positional.isEmpty == false, reason.isEmpty == false else {
-        throw Failure("Give the captures to drop, by id, and why: dev evidence drop <id>... --reason <why>")
+        throw Failure("Give the captures to drop, by id, and why: evidence.sh drop <id>... --reason <why>")
       }
 
       // Each keeps its entry and its image, so the ids stay, and dropping one again replaces its reason. Under the
@@ -175,25 +155,25 @@ public enum EvidenceCommand {
       var manifest = (try? JSON.read(file: URL(fileURLWithPath: manifestPath))) ?? .null
       for id in positional {
         guard let index = manifest.elements.firstIndex(where: { id == "\($0["id"].int ?? 0)" }) else {
-          throw Failure("No capture \(id) is kept for \(branch). See: dev evidence list")
+          throw Failure("No capture \(id) is kept for \(branch). See: evidence.sh list")
         }
 
         manifest[index]["dropped"] = ["reason": .string(reason), "at": .string(Shell.now())]
       }
       try manifest.text().write(toFile: manifestPath, atomically: true, encoding: .utf8)
       Log.write(
-        "Dropped capture \(positional.joined(separator: ", ")), since \(reason). No candidate recorded from now on has it, and the reviewer sees why; one recorded already keeps its own copy"
+        "Dropped capture \(positional.joined(separator: ", ")), since \(reason). No candidate's captures recorded from now on have it, and the reviewer sees why; those recorded already keep their own copies"
       )
 
     default:
-      throw Failure("Unknown command: \(command). See: dev evidence --help")
+      throw Failure("Unknown command: \(command). See: evidence.sh --help")
     }
   }
 
   // MARK: Internal
 
   static let usage = """
-    Usage: dev evidence <command> [options]
+    Usage: evidence.sh <command> [options]
 
     Keeps a task's UI captures in .dev/tasks/. Their rules are in Docs/development-process.md's Task progress.
 
@@ -202,7 +182,7 @@ public enum EvidenceCommand {
         --sources <path>...        The files or folders whose source renders them, from the worktree's root
       list                         List the captures, current or exploratory for the candidate, or dropped
         --candidate <commit>       The candidate's commit, the worktree as it is now by default
-      drop <id>... --reason <why>  Leave captures out of every candidate recorded from now on
+      drop <id>... --reason <why>  Leave captures out of every candidate's captures recorded from now on
 
     Options:
       -h, --help    Show this help message

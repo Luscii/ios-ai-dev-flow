@@ -5,9 +5,17 @@
 # Usage: ./Scripts/tests/test-changes.sh
 
 set -uo pipefail
+# A suite works on its stand-ins alone, whatever started it: none of the variables that name a repository, its objects
+# or a config to git, as a hook's process has them, by git's own list of them, which it prints reading no repository,
+# and none of the developer's own git config, as a signing key or a hooks path, which can fail a stand-in's set-up
+GIT_VARIABLES="$(git rev-parse --local-env-vars)" && [ -n "$GIT_VARIABLES" ] && unset $GIT_VARIABLES || exit 1
+export GIT_CONFIG_GLOBAL=/dev/null
+# nor a root, a scripts folder or a framework's folder a caller's shell names to the tool, which a stand-in's own tool
+# would read before its own
+unset DEV_FLOW_ROOT DEV_FLOW_SCRIPTS DEV_FLOW_PATH
 
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" && cd "$TMP" || exit 1
 trap 'chmod -R u+w "$TMP" 2> /dev/null; rm -rf "$TMP"' EXIT
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
@@ -45,7 +53,7 @@ g() {
 }
 
 # The framework's origin, and GitHub's side of it: a clone where PRs merge into main, then push
-git init --quiet --bare "$TMP/origin.git"
+git init --quiet --bare -b main "$TMP/origin.git"
 GH="$TMP/github"
 git init --quiet -b main "$GH"
 mkdir -p "$GH/Sources/DevFlow" "$GH/Docs"
@@ -104,7 +112,7 @@ expect "and leaves the worktree as it was" test $? -eq 0
 output="$("$REPO/Scripts/changes.sh" 2>&1)"
 status=$?
 expect "changes.sh with no subcommand names it" \
-  test "$status" -eq 1 -a -n "$(grep -F "dev changes release" <<< "$output")"
+  test "$status" -eq 1 -a -n "$(grep -F "changes.sh release" <<< "$output")"
 
 # A project's checkout keeps no changelog files
 PROJECT="$TMP/project"
@@ -120,8 +128,7 @@ expect "A project's checkout is refused, since it keeps no changelog" \
 # Zeta merges first, as a fast-forward, and the release's branch takes it in. Then mid and alpha merge, as merge
 # commits, both from main after zeta, so their files are added side by side: an order other than their names'.
 # Zeta's migration is all in nested bullets, which the release lists one level up, mid's is a bare none, and alpha's a
-# step before the bump with a command block: the release lists them after the entries, the steps before the bump
-# first, so alpha's goes before zeta's step after it.
+# step with a command block: the release lists them after the entries.
 # Both merges are signed, as GitHub signs its own, here with an SSH key
 zeta='Kind: minor\n\n- Zeta'"'"'s entry\n- Migration:\n  - before the bump, run y;\n  - After it, run z.\n\n## History\n\n- **2026-11-07**: zeta'"'"'s decision\n'
 pr feat/zeta ff "$zeta"
@@ -133,7 +140,7 @@ g "$GH" add -A
 g "$GH" commit --quiet -m "Add mid"
 g "$GH" checkout --quiet -b fix/alpha main
 mkdir -p "$GH/Changes"
-printf 'Kind: patch\n\n- Alpha'"'"'s fix\n  - Its detail\n- Migration: before the bump, run x:\n\n  ```sh\n  x\n  ```\n\n## History\n\n- **2026-11-07**: alpha'"'"'s decision\n' > "$GH/Changes/fix-alpha.md"
+printf 'Kind: patch\n\n- Alpha'"'"'s fix\n  - Its detail\n- Migration: run x after the bump:\n\n  ```sh\n  x\n  ```\n\n## History\n\n- **2026-11-07**: alpha'"'"'s decision\n' > "$GH/Changes/fix-alpha.md"
 g "$GH" add -A
 g "$GH" commit --quiet -m "Add alpha"
 g "$GH" checkout --quiet main
@@ -209,11 +216,11 @@ g "$REPO" config log.showSignature true
 output="$(release)"
 status=$?
 g "$REPO" config --unset log.showSignature
-expected_changelog="$(printf '# Changelog\n\nThe intro.\n\n## 1.3.0\n\n- Zeta'"'"'s entry\n- Mid'"'"'s entry\n- Alpha'"'"'s fix\n  - Its detail\n\n### Migration\n\n- Before the bump, run y;\n- Before the bump, run x:\n\n  ```sh\n  x\n  ```\n- After it, run z.\n\n## 1.2.0\n\n- First')"
+expected_changelog="$(printf '# Changelog\n\nThe intro.\n\n## 1.3.0\n\n- Zeta'"'"'s entry\n- Mid'"'"'s entry\n- Alpha'"'"'s fix\n  - Its detail\n\n### Migration\n\n- Before the bump, run y;\n- After it, run z.\n- Run x after the bump:\n\n  ```sh\n  x\n  ```\n\n## 1.2.0\n\n- First')"
 expected_history="$(printf '# History\n\nThe intro.\n\n- **2026-11-07**: alpha'"'"'s decision\n- **2026-11-07**: zeta'"'"'s decision\n- **2026-11-06**: mid'"'"'s decision\n  - Its part\n\n- **2026-11-01**: an old decision')"
 expect "The release names the version from the largest kind, and prints it, with log.showSignature set" \
   test "$status" -eq 0 -a "$(tail -1 <<< "$output")" = "1.3.0"
-expect "Its entries go under the version in the order their PRs merged into origin/main, not their names', with their migrations after them, those before the bump first, but a bare none" \
+expect "Its entries go under the version in the order their PRs merged into origin/main, not their names', with their migrations after them, but a bare none" \
   test "$(cat "$REPO/CHANGELOG.md")" = "$expected_changelog"
 expect "Its History entries go first in Docs/development-history.md, by date, newest first, then the later merge first" \
   test "$(cat "$REPO/Docs/development-history.md")" = "$expected_history"
@@ -241,8 +248,24 @@ expect "After the revert and the merge, one run gathers every file into one vers
   -a "$(grep -c '^## ' "$REPO/CHANGELOG.md")" = "2" -a "$(grep -c "^## 1.3.0" "$REPO/CHANGELOG.md")" = "0" \
   -a "$(grep -cF -- "- Zeta's entry" "$REPO/CHANGELOG.md")" = "1" \
   -a "$(sed -n '/^## 2.0.0/,/^## 1.2.0/p' "$REPO/CHANGELOG.md" | grep '^- ' | tr '\n' '|')" \
-  = "- Zeta's entry|- Mid's entry|- Alpha's fix|- Late's entry|- Before the bump, run y;|- Before the bump, run x:|- After it, run z.|" \
+  = "- Zeta's entry|- Mid's entry|- Alpha's fix|- Late's entry|- Before the bump, run y;|- After it, run z.|- Run x after the bump:|" \
   -a "$(grep -c "^- \*\*2026-11-0[67]\*\*" "$REPO/Docs/development-history.md")" = "3"
+
+# A PR that replaces a waiting entry with its own, a similar one, in its one squashed commit, which git's log reads
+# as a rename unless told not to: its file is gathered as any merged PR's
+g "$REPO" reset --quiet --hard
+g "$GH" rm --quiet Changes/feat-late.md
+printf 'Kind: major\n\n- Late'"'"'s entry\n- And later'"'"'s\n' > "$GH/Changes/fix-later.md"
+g "$GH" add -A
+g "$GH" commit --quiet -m "Replace late's entry with later's"
+g "$GH" push --quiet origin main
+g "$REPO" fetch --quiet origin
+g "$REPO" merge --quiet --no-edit origin/main
+output="$(release)"
+status=$?
+expect "A merged PR's file is gathered when its commit also deleted a similar entry, which a log reads as a rename" \
+  test "$status" -eq 0 -a "$(grep -cF -- "- And later's" "$REPO/CHANGELOG.md")" = "1" \
+  -a "$(git -C "$GH" log -1 --format= --name-status -M | cut -c1)" = "R"
 
 echo ""
 if [ "$failures" -gt 0 ]; then

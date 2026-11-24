@@ -81,7 +81,7 @@ struct FormatTests {
     fixture.write("Sample.swift", "long\n")
     let messages = try Self.format("Sample.swift", in: fixture)
     #expect(fixture.calls.count(where: { $0.hasPrefix("xcrun") }) == 3)
-    #expect(messages.contains("The formatters still changed 1 file(s) on pass 3. Run dev format again"))
+    #expect(messages.contains("The formatters still changed 1 file(s) on pass 3. Run format.sh again"))
   }
 
   @Test func `a file whose content ends as it started keeps its date, and a changed one gets a new date`() throws {

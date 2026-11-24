@@ -1,15 +1,6 @@
 import Foundation
 
 extension TaskState {
-  /// A step approved.sh ran on the developer's yes, as the checklist and the PR's report give it: its stage, the
-  /// command, its exit status, and the developer's words
-  public static func approvedLine(_ step: JSON) -> String {
-    let command = step["command"].elements.compactMap(\.string).joined(separator: " ")
-    let status = step["status"].int.map { "exit \($0)" } ?? "no exit status recorded"
-    return
-      "Ran on the developer's yes at \(step["stage"].string ?? "no stage"): `\(command)`, \(status): \(step["reason"].string ?? "")"
-  }
-
   /// The checklist: one line per stage, [x] completed, [>] active, [-] skipped, [!] blocked, [ ] pending, with
   /// who works it when that isn't the session on the settings the header gives, and the findings with what became
   /// of each
@@ -22,10 +13,9 @@ extension TaskState {
     let routine = classification["design"] == false ? "Routine: \(classification["reason"].string ?? "")" : nil
     lines.append("\(json["task"].string ?? "") (\(kind), started \(json["created"].string ?? ""))")
     let reason = json["reviewer"]["reason"].string.map { ", of the session's own family: \($0)" } ?? ""
-    lines.append("Session: \(session). Reviewer: \(reviewer)\(reason).")
-    if let none = json["hook"]["none"].string {
-      lines.append("Started without the agents' hook seeing it: \(none)")
-    }
+    // The command that reviews as it on this computer, which a line of .dev/.env can change
+    let through = json["reviewCommand"].string.map { ", through \($0)" } ?? ""
+    lines.append("Session: \(session). Reviewer: \(reviewer)\(through)\(reason).")
     if classification != .null {
       var line = "Classification: \(classification["design"].bool == true ? "design" : "routine")"
       let risks = classification["risks"].elements.compactMap(\.string)
@@ -42,7 +32,12 @@ extension TaskState {
       }
     }
     if design != .null {
-      lines.append("Design: v\(design["version"].int ?? 0), from \(design["file"].string ?? "")")
+      // A revision after its review, which no review reads but the code review's
+      let read = (try? stage("S3"))?["review"] ?? .null
+      let revised = read["design"].int.map { $0 < design["version"].int ?? 0 } == true
+      lines.append(
+        "Design: v\(design["version"].int ?? 0), from \(design["file"].string ?? "")\(revised ? ", revised since review \(read["id"].int ?? 0) read v\(read["design"].int ?? 0)" : "")"
+      )
     }
     if json["waiting"] != .null {
       lines.append("Waiting on the developer in the chat: \(json["waiting"]["reason"].string ?? "")")
@@ -52,10 +47,17 @@ extension TaskState {
     }
     if sizeApproval != .null {
       lines.append(
-        "Size: past the \(sizeApproval["limit"].int ?? 0)-line limit, approved by the developer up to \(sizeApproval["count"].int ?? 0) counted lines: \(sizeApproval["reason"].string ?? "")"
+        "Size: a size up to \(sizeApproval["count"].int ?? 0) counted lines, approved by the developer: \(sizeApproval["reason"].string ?? "")"
       )
     }
-    lines += approvedSteps.map(Self.approvedLine)
+    if json["directed"] != .null {
+      lines.append(
+        "Next candidate: the change the developer asked for, exactly as asked, which passes S7 without a review: \(json["directed"]["reason"].string ?? "")"
+      )
+    }
+    if let kept = keptCoverage {
+      lines.append("Next recheck's coverage: \(kept)")
+    }
     let marks = ["completed": "[x]", "active": "[>]", "skipped": "[-]", "blocked": "[!]", "pending": "[ ]"]
     for stage in stages {
       let id = stage["id"].string ?? ""
@@ -74,16 +76,18 @@ extension TaskState {
       if let none = stage["tests"]["none"].string {
         line += " · no tests: \(none)"
       }
-      if let shared = stage["sharedPR"]["reason"].string {
-        line += " · shared PR: \(shared)"
-      }
       let review = stage["review"]
+      // The command that ran it, from the review's own record, which a switch since leaves as it was
+      let ran = self.review(review["id"].int ?? 0)["cli"].string.map { ", through \($0)" } ?? ""
       if review["design"] != .null {
-        line +=
-          " · review \(review["id"].int ?? 0): \((review["outcome"].string ?? "").replacing("-", with: " ")), design v\(review["design"].int ?? 0)"
+        let outcome = (review["outcome"].string ?? "").replacing("-", with: " ")
+        line += " · review \(review["id"].int ?? 0)\(ran): \(outcome), design v\(review["design"].int ?? 0)"
       } else if review != .null {
         let outcome = { (part: String) in (review[part]["outcome"].string ?? "").replacing("-", with: " ") }
-        line += " · review \(review["id"].int ?? 0): code \(outcome("code")), UI/UX \(outcome("ui"))"
+        line += " · review \(review["id"].int ?? 0)\(ran): code \(outcome("code")), UI/UX \(outcome("ui"))"
+      } else if stage["directed"] != .null {
+        line +=
+          " · candidate \(stage["directed"]["candidate"].int ?? 0): the change the developer asked for, not independently reviewed"
       }
       // Only what a return really invalidated: a stage it found active or blocked held a result only if it has a
       // review, and the PR stage's result for the candidate it shows again still stands
@@ -100,21 +104,21 @@ extension TaskState {
     if findings.isEmpty == false {
       lines.append("Findings, after \(rounds) of \(allowedRounds) rounds of fixes:")
     }
-    // The design review's follow the code's, under their own rounds, which are revisions
-    let revisions = 2 + json["grants"].elements.count(where: { $0["stage"] == "S3" })
+    // The design review's follow the code's, which block nothing: the session revises the design by them
     for (index, finding) in (findings + json["designFindings"].elements).enumerated() {
       if index == findings.count {
-        lines.append("Design findings, after \(designRounds) of \(revisions) rounds of revisions:")
+        lines.append("Design findings, which block nothing:")
       }
       var line =
         "  \(finding["id"].string ?? "") \(finding["severity"].string ?? "") \(finding["part"].string ?? "") · \(finding["location"].string ?? "") · "
-      if finding["status"].string == "fixed" {
+      // The developer's decision first, whatever a later review answered of the finding, then that review's note
+      let fixed = finding["status"].string == "fixed"
+      if let decided = Self.decided(finding) {
+        line += decided + (fixed ? " · fixed: \(finding["notes"].elements.last?["note"].string ?? "")" : "")
+      } else if fixed {
         line += "fixed"
-      } else if finding["decision"] != .null {
-        line +=
-          "\(finding["decision"]["kind"].string ?? "") by the developer: \(finding["decision"]["reason"].string ?? "")"
       } else if finding["severity"].string == "Low" {
-        line += "deferred"
+        line += "unfixed"
       } else {
         line += "open"
       }

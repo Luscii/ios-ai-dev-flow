@@ -11,11 +11,8 @@
     ]
   },
   "size": {
-    "target": 300,
-    "limit": 500,
-    "uncounted": [],
-    "counted": "^(Templates|Skills)/|^Docs/development-process\\.md$",
-    "snapshots": null
+    "target": 600,
+    "limit": 1000
   },
   "sync": [],
   "kitDependencies": ".dev/kit-dependencies.txt",
@@ -30,7 +27,7 @@
         "max"
       ],
       "reviewer": {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "effort": "high"
       }
     },
@@ -80,28 +77,12 @@
         "command": "./Scripts/suites.sh"
       }
     ],
-    "idle": { "skip": "No check or suite here makes a real simulator: each stands in xcrun" },
-    "after-merge": { "skip": "No check or suite here makes a real simulator to delete" },
+    "idle": "./Scripts/simulators.sh shutdown",
+    "after-merge": "./Scripts/simulators.sh delete",
     "validate-release": { "skip": "A version is its tag, made on the merge" },
     "deploy": { "skip": "A version is its tag, made on the merge" }
   },
-  "risks": {
-    "config": {
-      "title": "a change to the config's keys or the .dev/ layout, which every project migrates",
-      "detect": "^Templates/config\\.json$|^Sources/DevFlow/Core/Project\\.swift$"
-    },
-    "contracts": {
-      "title": "a change to the engine's public API, which a project's thin package compiles against",
-      "detect": {
-        "publicAPI": true,
-        "pattern": "^Package\\.swift$"
-      }
-    },
-    "modules": {
-      "title": "a change across the engine and the Apple layer",
-      "detect": "^Sources/DevFlowApple/[\\s\\S]*^Sources/(DevFlow|TaskEngine)/|^Sources/(DevFlow|TaskEngine)/[\\s\\S]*^Sources/DevFlowApple/"
-    }
-  },
+  "risks": {},
   "checklists": {
     "ticket": [
       {

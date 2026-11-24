@@ -3,32 +3,30 @@ import Foundation
 
 // MARK: - LaunchOptions
 
-/// run.sh's launch options: --keep-data and --flag <name>
+/// run.sh's launch option: --flag <name>
 public struct LaunchOptions {
-  public var keepData = false
   public var flags: [String] = []
   /// Every other argument, for the target options
   public var rest: [String] = []
 
   /// The development flags, sorted: the cases of the enum the config's flags.type names, wherever this checkout's
-  /// Swift sources outside tests declare it, as publish's Flags rule reads them. git lists the sources, so no other
-  /// worktree's are read
+  /// Swift sources outside tests declare it. git lists the sources, so no other worktree's are read
   public static func flagNames(_ ctx: Context) throws -> [String] {
     let project = ctx.project
     guard let type = project.flagType else {
       throw Failure(
-        "--flag needs the project's development flags: name their enum and the call a gate reads one with in .dev/config.json, as \"flags\": {\"type\": <enum>, \"gate\": <call>}"
+        "--flag needs the project's development flags: name their enum in .dev/config.json, as \"flags\": {\"type\": <enum>}"
       )
     }
 
     let declaration = #"\benum\s+"# + NSRegularExpression.escapedPattern(for: type) + #"\b"#
     var names = Set<String>()
     for path in ctx.paths(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.swift"])
-    where CountedFiles.isTest(path, project: project) == false {
+    where project.isTest(path) == false {
       if let source = try? String(contentsOfFile: "\(ctx.root)/\(path)", encoding: .utf8),
         source.range(of: declaration, options: .regularExpression) != nil
       {
-        names.formUnion(PublishLint.flagCases(in: source, type: type))
+        names.formUnion(Project.flagCases(in: source, type: type))
       }
     }
     guard names.isEmpty == false else {
@@ -46,9 +44,6 @@ public struct LaunchOptions {
     var rest = arguments[...]
     while let argument = rest.popFirst() {
       switch argument {
-      case "--keep-data":
-        options.keepData = true
-
       case "--flag":
         let names = try flagNames(ctx)
         // Compare the whole name literally, never as a pattern
@@ -74,15 +69,14 @@ public enum RunCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    // The launch options come out before the shared target parser, which rejects unknown options. --keep-data
-    // installs over the simulator's app with no uninstall first. Each --flag <name> is passed in
-    // <PREFIX>_DEVELOPMENT_FLAGS, the prefix the project's.
+    // The launch options come out before the shared target parser, which rejects unknown options. Each --flag
+    // <name> is passed in <PREFIX>_DEVELOPMENT_FLAGS, and the app persists it. The prefix is the project's.
     let launch = try LaunchOptions.parse(arguments, ctx)
     let appName = ctx.project.name
     let bundleID = ctx.project.devBundleID
     let configuration = ctx.project.configuration
     let prefix = ctx.project.environmentPrefix
-    let target = try Simulators.Target.parse(launch.rest, script: "dev run", usage: usage, ctx)
+    let target = try Simulators.Target.parse(launch.rest, script: "run.sh", usage: usage, ctx)
     let flags = launch.flags.joined(separator: ",")
     let start = Date()
 
@@ -172,14 +166,17 @@ public enum RunCommand {
     try ctx.requireXcodeTool("simctl")
     // By its UDID from here on, which no simulator of the same name on another runtime shares
     let udid = try Simulators.simulatorUDID(simulator, ctx)
-    // Looked for before the boot, so a checkout with no app built boots nothing
+    // Looked for before the boot, so a checkout with no app built boots nothing, and under the gate's lock, shared,
+    // as the device's and the Mac's are, so a gate build that runs is waited for
     Log.step("Looking for \(appName).app in DerivedData...")
-    guard Xcode.app(named: appName, configuration: configuration, ctx) != nil else {
+    let found = try Xcode.withGateLock(ctx, shared: true) {
+      Xcode.app(named: appName, configuration: configuration, ctx)
+    }
+    guard found != nil else {
       throw Exit(1)
     }
 
     Log.info("Using simulator: \(simulator)")
-    // Unless it's booted already
     Log.step("Booting simulator...")
     if try Simulators.boot([(simulator, udid)], ctx).isEmpty {
       Log.debug("Simulator already booted")
@@ -189,9 +186,7 @@ public enum RunCommand {
     // Under the build gate's lock, shared, until the simulator has its own copy, so no gate build changes it, and
     // only then, so a build waits on no boot
     let bundle = try Xcode.withGateLock(ctx, shared: true) {
-      try install(
-        appName, configuration: configuration, bundleID: bundleID, on: udid, keepingData: launch.keepData, ctx,
-      )
+      try install(appName, configuration: configuration, bundleID: bundleID, on: udid, ctx)
     }
     try launchOnSimulator(udid, bundle: bundle, flags: flags, prefix: prefix, start: start, ctx)
   }
@@ -199,37 +194,40 @@ public enum RunCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev run [OPTIONS]
+    Usage: run.sh [OPTIONS]
 
-    Run the app on the iOS Simulator, a real device, or the Mac. A simulator that isn't booted is booted.
-    The app installs only once simctl bootstatus says the simulator finished booting, up to 3 minutes, and
-    5 s more after a boot dev run made, which another script on that simulator waits for too.
+    Run the app on the iOS Simulator, a real device, or the Mac: the app this checkout built last, with
+    build.sh, test.sh or Xcode. It builds nothing, and refuses an app built before a source of the checkout
+    changed, naming the file and both times, before it boots anything: any file git lists, tracked, or
+    untracked and not ignored, but a test and a Markdown file outside a Sources or Resources folder. A
+    build.sh that passes clears it, even with nothing to rebuild, but for a source dated ahead of the clock,
+    which stays newer than every build until the clock passes it: touch it, then build. A simulator that
+    isn't booted boots at once. The app installs only once simctl bootstatus says the simulator finished
+    booting, up to 3 minutes, and 5 s more after a boot run.sh made, which another script on that simulator
+    waits for too.
 
     Options:
       -h, --help               Show this help message
       -d, --device [UUID]      Run on a real device (auto-detect or specify UUID)
       -s, --simulator <name>   Run on a specific simulator
-      -m, --mac                Run the Mac build (dev build --mac first), the default for a Mac-only app
-          --keep-data          On a simulator, install over the app it has, keeping the app's data, where
-                               dev run uninstalls it first otherwise. A device's and the Mac's runs keep it anyway
-          --flag <name>        Turn on a development flag, a case of the config's flags.type (repeatable),
-                               passed to the app in <prefix>_DEVELOPMENT_FLAGS
+      -m, --mac                Run the Mac build (build.sh --mac first), the default for a Mac-only app
+          --flag <name>        Turn on a development flag, a case of the config's flags.type (repeatable).
+                               It stays on across relaunches until switched off in developer tools.
 
     Environment:
       DEBUG=1                  Enable verbose output
 
     Examples:
-      dev run                              # auto-detect simulator
-      dev run --device                     # auto-detect connected device
-      dev run --device 00001234-ABCDEF     # specific device
-      dev run --simulator "<simulator>"    # specific simulator
-      dev run --mac                        # the Mac build
+      run.sh                              # auto-detect simulator
+      run.sh --device                     # auto-detect connected device
+      run.sh --device 00001234-ABCDEF     # specific device
+      run.sh --simulator "iPhone 16"      # specific simulator
+      run.sh --mac                        # the Mac build
     """
 
-  /// Finds the app and installs it on the booted simulator with that UDID, giving its bundle identifier: over the app
-  /// the simulator has when it keeps its data, and once that app is uninstalled otherwise
+  /// Finds the app and installs it on the booted simulator with that UDID, giving its bundle identifier
   static func install(
-    _ appName: String, configuration: String, bundleID: String, on udid: String, keepingData: Bool, _ ctx: Context,
+    _ appName: String, configuration: String, bundleID: String, on udid: String, _ ctx: Context,
   ) throws -> String {
     guard let appPath = Xcode.app(named: appName, configuration: configuration, ctx) else {
       throw Exit(1)
@@ -242,9 +240,8 @@ public enum RunCommand {
 
     // It erases the app's data, so one that fails lets the install go on only once simctl lists no such app, as for
     // one that was never installed, which some Xcode versions fail
-    Log.debug(keepingData ? "Keeping the installed app's data" : "Uninstalling old version...")
-    if keepingData == false,
-      try Simulators.simctl(["uninstall", udid, bundle], ctx, errorOutput: FileHandle.nullDevice) != 0,
+    Log.debug("Uninstalling old version...")
+    if try Simulators.simctl(["uninstall", udid, bundle], ctx, errorOutput: FileHandle.nullDevice) != 0,
       try Simulators.installed(bundle, on: udid, ctx)
     {
       throw Failure("xcrun simctl uninstall \(udid) \(bundle) failed, and the app is still installed, with its data")
@@ -279,6 +276,6 @@ public enum RunCommand {
     Log.duration("App deployment", since: start)
     Log.success("App launched successfully")
     Log.write("")
-    Log.info("Use './Scripts/dev logs' to stream logs")
+    Log.info("Use './Scripts/logs.sh' to stream logs")
   }
 }

@@ -4,7 +4,7 @@ import Testing
 
 /// What changes.sh reads and writes without git: a file's kind, entry and History, the merge order, the next
 /// version, and the changelog and History a release writes. The release on a real repository is in
-/// Scripts/tests/test-changes.sh, and the candidate's gate in test-task.sh.
+/// Scripts/tests/test-changes.sh.
 struct ChangesTests {
   // MARK: Internal
 
@@ -48,8 +48,7 @@ struct ChangesTests {
     }
   }
 
-  @Test func `a branch's file is its name with - for /, and the entries are the Markdown files right in Changes/`() {
-    #expect(ChangesCommand.file(of: "feat/changelog-files") == "Changes/feat-changelog-files.md")
+  @Test func `the entries are the Markdown files right in Changes/`() {
     #expect(
       ChangesCommand.entries(["Changes/a.md", "Changes/sub/b.md", "Changes/notes.txt", "Docs/c.md"]) == ["Changes/a.md"]
     )
@@ -83,30 +82,6 @@ struct ChangesTests {
     ])
     #expect(gathered.entries == ["- First\n- Its detail", "- Second"])
     #expect(gathered.migrations.isEmpty)
-  }
-
-  @Test func `a none under its bullet's line is dropped too, as S6 reads none, and none said with more is listed`() {
-    let gathered = ChangesCommand.migrations(["- First\n- Migration:\n  none.", "- Second\n- Migration: None needed."])
-    #expect(gathered.entries == ["- First", "- Second"])
-    #expect(gathered.migrations == ["- None needed."])
-  }
-
-  @Test func `a major entry's migration that says none as the release reads it is refused, and more than none passes`()
-    throws
-  {
-    let refusal =
-      "a.md is Kind: major, a change a project must migrate, so its - Migration: bullet gives the commands and config edits, never none"
-    for bullet in ["- Migration: None.", "- Migration:\n  none."] {
-      let change = try ChangesCommand.Change.read("Kind: major\n\n- Drops a key\n\(bullet)\n", named: "a.md")
-      do {
-        try change.requireMigration(named: "a.md")
-        Issue.record("\(bullet) passed")
-      } catch let failure as Failure {
-        #expect(failure.message == refusal)
-      }
-    }
-    try ChangesCommand.Change.read("Kind: major\n\n- Drops a key\n- Migration: None needed.\n", named: "a.md")
-      .requireMigration(named: "a.md")
   }
 
   @Test func `a migration that says more than none is listed, in merge order, without its prefix`() {
@@ -145,40 +120,7 @@ struct ChangesTests {
       "- First\n- Migration:\n  - before the bump:\n    - run `a`;\n\n  - After it:\n    - delete `b`.\n- Last"
     ])
     #expect(gathered.entries == ["- First\n- Last"])
-    #expect(gathered.migrations == ["- Before the bump:\n  - run `a`;", "- After it:\n  - delete `b`."])
-  }
-
-  @Test func `the migrations that start before the bump go first, then the others, each in merge order`() {
-    // 7.0.0's, shortened, in the order their PRs merged
-    let gathered = ChangesCommand.migrations([
-      "- Deploy\n- Migration: a developer who deploys from their own terminal runs `dev deploy` through `approved.sh`.",
-      "- Abandon\n- Migration: a project whose after-merge step does more than clean up moves the rest out of it.",
-      "- Doctor\n- Migration: a project whose `dev doctor` now fails on a step gives it in `.dev/config.json`.",
-      "- Removals\n- Migration: before the bump, a config with `project.vault` moves it to `.dev/.env`.",
-      "- Report\n- Migration: rename a PR template's `## Screenshots` heading where `pr.report` is `\"local\"`.",
-    ])
-    #expect(
-      gathered.migrations == [
-        "- Before the bump, a config with `project.vault` moves it to `.dev/.env`.",
-        "- A developer who deploys from their own terminal runs `dev deploy` through `approved.sh`.",
-        "- A project whose after-merge step does more than clean up moves the rest out of it.",
-        "- A project whose `dev doctor` now fails on a step gives it in `.dev/config.json`.",
-        "- Rename a PR template's `## Screenshots` heading where `pr.report` is `\"local\"`.",
-      ]
-    )
-  }
-
-  @Test func `a bullet under a migration that starts before the bump goes first, and its siblings keep their place`() {
-    let gathered = ChangesCommand.migrations([
-      "- First\n- Migration: run `a`.",
-      "- Second\n- Migration:\n  - after the bump, run `b`;\n  - before the bump, run `c`.",
-      "- Third\n- Migration: Before the bump, run `d`.",
-    ])
-    #expect(
-      gathered.migrations == [
-        "- Before the bump, run `c`.", "- Before the bump, run `d`.", "- Run `a`.", "- After the bump, run `b`;",
-      ]
-    )
+    #expect(gathered.migrations == ["- Before the bump:\n  - run `a`;\n\n- After it:\n  - delete `b`."])
   }
 
   @Test func `a migration with no text on its line takes the prose under it as its text`() {

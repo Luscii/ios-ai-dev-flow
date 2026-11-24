@@ -90,11 +90,6 @@ final class Fixture: @unchecked Sendable {
     git(["checkout", "-q", "-b", branch])
   }
 
-  func commitAll(_ message: String) {
-    git(["add", "-A"])
-    git(["commit", "-q", "-m", message])
-  }
-
   // MARK: Private
 
   private nonisolated(unsafe) static var roots: [String] = []

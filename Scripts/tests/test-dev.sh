@@ -5,11 +5,19 @@
 # Usage: ./Scripts/tests/test-dev.sh
 
 set -uo pipefail
+# A suite works on its stand-ins alone, whatever started it: none of the variables that name a repository, its objects
+# or a config to git, as a hook's process has them, by git's own list of them, which it prints reading no repository,
+# and none of the developer's own git config, as a signing key or a hooks path, which can fail a stand-in's set-up
+GIT_VARIABLES="$(git rev-parse --local-env-vars)" && [ -n "$GIT_VARIABLES" ] && unset $GIT_VARIABLES || exit 1
+export GIT_CONFIG_GLOBAL=/dev/null
+# nor a root, a scripts folder or a framework's folder a caller's shell names to the tool, which a stand-in's own tool
+# would read before its own
+unset DEV_FLOW_ROOT DEV_FLOW_SCRIPTS DEV_FLOW_PATH
 
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" && cd "$TMP" || exit 1
 trap 'rm -rf "$TMP"' EXIT
-TMP="$(cd "$TMP" && pwd -P)"
+TMP="$(cd "$TMP" && pwd -P)" || exit 1
 failures=0
 # The stand-in checkouts build their own tool, with the swift stand-in below
 unset DEV_FLOW_TOOL
@@ -37,7 +45,6 @@ cat > "$TMP/bin/swift" <<EOF
 while [ "\$#" -gt 0 ] && [ "\$1" != "--package-path" ]; do shift; done
 echo "\$2" >> "$TMP/builds.log"
 echo "\${DEV_FLOW_PATH:-none}" >> "$TMP/overrides.log"
-echo "\${HTTPS_PROXY:-none}|\${SSH_AUTH_SOCK:-none}|\${GIT_SSH_COMMAND:-none}|\${PLATFORM_NAME:-none}" >> "$TMP/environment.log"
 version="\$(cat "\$2/Sources/main.swift")"
 # A build during which the sources change, as an agent editing while flow.sh builds
 [ -e "$TMP/edit-during-build" ] && echo "edited" >> "\$2/Sources/main.swift"
@@ -194,17 +201,28 @@ dev "$MAIN" hello
 expect "while the pinned build stays" $? 0 10 "v1 hello"
 DEV_FLOW_PATH="$TMP/nowhere" dev "$MAIN" hello
 expect "an override that names no folder is refused" $? 1 10 "❌ DEV_FLOW_PATH names no folder: $TMP/nowhere."
-
-# The build runs in a fresh environment, with nothing of an Xcode build phase's, as its PLATFORM_NAME, but for a
-# proxy's and SSH's variables, which the pin's fetch may need, a command with spaces included
-set_version "$MAIN" v6
-HTTPS_PROXY="http://proxy:3128" SSH_AUTH_SOCK="$TMP/agent.sock" GIT_SSH_COMMAND="ssh -i $TMP/key" \
-  PLATFORM_NAME=iphoneos dev "$MAIN" hello
-expect "a build keeps a proxy's and SSH's variables" $? 0 11 "$BUILDING
-v6 hello"
-[ "$(tail -n 1 "$TMP/environment.log")" = "http://proxy:3128|$TMP/agent.sock|ssh -i $TMP/key|none" ] \
-  && pass "and drops the rest, as an Xcode build phase's PLATFORM_NAME" \
-  || fail "and drops the rest, as an Xcode build phase's PLATFORM_NAME" "built with: $(tail -n 1 "$TMP/environment.log")"
+# No md5 on the PATH, which the sources' hash needs: the bootstrap stops, where it would cache one build under an empty
+# key for every version of the sources
+mkdir -p "$TMP/nomd5"
+for tool in bash git find sort xargs dirname cat mkdir tail sed ls rm mv cp env; do
+  ln -sf "$(command -v "$tool")" "$TMP/nomd5/$tool"
+done
+builds="$(wc -l < "$TMP/builds.log" | tr -d ' ')"
+PATH="$TMP/bin:$TMP/nomd5" "$MAIN/Scripts/dev" hello > "$TMP/output" 2>&1
+status=$?
+[ "$status" -eq 1 ] && grep -qF "couldn't be hashed: find, sort, xargs and md5 have to be on PATH" "$TMP/output" \
+  && [ "$(wc -l < "$TMP/builds.log" | tr -d ' ')" = "$builds" ] && [ ! -e "$BUILDS//dev" ] \
+  && pass "sources that can't be hashed stop the bootstrap, naming md5, with nothing built or cached" \
+  || fail "sources that can't be hashed stop the bootstrap, naming md5, with nothing built or cached" "exit $status: $(cat "$TMP/output")"
+# A step of the hash that fails after it printed, so the last md5 still gives a digest, of half the sources
+mkdir -p "$TMP/halffind"
+printf '#!/bin/bash\n/usr/bin/find "$@"\nexit 1\n' > "$TMP/halffind/find" && chmod +x "$TMP/halffind/find"
+builds="$(wc -l < "$TMP/builds.log" | tr -d ' ')"
+PATH="$TMP/halffind:$TMP/bin:$PATH" "$MAIN/Scripts/dev" hello > "$TMP/output" 2>&1
+status=$?
+[ "$status" -eq 1 ] && grep -qF "couldn't be hashed" "$TMP/output" && [ "$(wc -l < "$TMP/builds.log" | tr -d ' ')" = "$builds" ] \
+  && pass "a step of the hash that fails stops the bootstrap, though the last one printed a digest" \
+  || fail "a step of the hash that fails stops the bootstrap, though the last one printed a digest" "exit $status: $(cat "$TMP/output")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

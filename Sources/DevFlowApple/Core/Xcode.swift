@@ -37,8 +37,17 @@ public enum Xcode {
   }
 
   public static func checkScheme(_ scheme: String, _ ctx: Context) -> Bool {
+    // A listing that fails names no scheme, which is never the config misnaming one
+    let command = ["xcodebuild"] + containerOptions(ctx) + ["-list"]
+    let listing = ctx.capture(command, errorOutput: .capture)
+    guard listing.succeeded else {
+      let error = listing.stderr.split(separator: "\n").last.map(String.init) ?? "exit \(listing.status)"
+      Log.error("\(command.joined(separator: " ")) failed, so the schemes of \(container(ctx)) can't be read: \(error)")
+      return false
+    }
+
     // Only the Schemes section, as doctor reads it: an Xcode project lists its targets and configurations first
-    let lines = listing(ctx).map { $0.trimmingCharacters(in: .whitespaces) }
+    let lines = listing.lines.map { $0.trimmingCharacters(in: .whitespaces) }
     let schemes = lines.drop { $0 != "Schemes:" }.dropFirst().prefix { $0.isEmpty == false }
     guard schemes.contains(scheme) else {
       Log.error(
@@ -61,13 +70,9 @@ public enum Xcode {
     }
   }
 
-  /// run_xcodebuild: builds the scheme, through xcbeautify when it's installed, and fails with xcodebuild's code, or
-  /// on any warning the build leaves, since this project builds with none
-  public static func build(scheme: String, configuration: String, destination: String, _ ctx: Context) throws {
-    try build(scheme: scheme, configuration: configuration, destination: destination, derivedData: nil, ctx)
-  }
-
-  /// The build, into the DerivedData folder given, with its build settings, or into Xcode's own for the checkout
+  /// run_xcodebuild: builds the scheme, through xcbeautify when it's installed, into the DerivedData folder given,
+  /// with its build settings, or into Xcode's own for the checkout, and fails with xcodebuild's code, or on any
+  /// warning the build leaves, since this project builds with none
   public static func build(
     scheme: String, configuration: String, destination: String, derivedData: String?, settings: [String] = [],
     _ ctx: Context,
@@ -116,20 +121,31 @@ public enum Xcode {
   /// the project it belongs to
   public static func derivedDataDirectory(_ ctx: Context, quiet: Bool = false) -> String? {
     let workspacePath = "\(ctx.root)/\(container(ctx))"
+    let derivedData = derivedDataLocation(ctx)
+    // Every folder's info.plist, since Xcode writes a name's spaces as _, compared through their symlinks
+    let resolved = { (path: String) in URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
     let wanted = resolved(workspacePath)
-    if let found = derivedDataFolders(ctx).first(where: { $0.workspace == wanted }) {
-      return found.folder
+    let folders = ((try? FileManager.default.contentsOfDirectory(atPath: derivedData)) ?? []).sorted()
+    for folder in folders {
+      let directory = "\(derivedData)/\(folder)"
+      if let data = FileManager.default.contents(atPath: "\(directory)/info.plist"),
+        let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+        (plist["WorkspacePath"] as? String).map(resolved) == wanted
+      {
+        return directory
+      }
     }
     if quiet == false {
-      Log.error("No DerivedData folder for \(workspacePath) in \(derivedDataLocation(ctx))")
-      Log.info("Build this checkout first: ./Scripts/dev build", to: .stderr)
+      Log.error("No DerivedData folder for \(workspacePath) in \(derivedData)")
+      Log.info("Build this checkout first: ./Scripts/build.sh", to: .stderr)
     }
     return nil
   }
 
   /// The app this checkout built last: in its DerivedData folder, where Xcode and test.sh build, or in the build
   /// gate's, where build.sh does, whichever was built last. The gate's counts only once its build was verified, so
-  /// an unverified or half-written one is never taken. Run it under the gate's lock, shared (withGateLock)
+  /// an unverified or half-written one is never taken. One built before a source of the checkout changed is refused,
+  /// naming the file, as none is. Run it under the gate's lock, shared (withGateLock)
   public static func app(named name: String, configuration: String, sdk: String = "iphonesimulator", _ ctx: Context)
     -> String?
   {
@@ -140,12 +156,18 @@ public enum Xcode {
       folders.append(gate)
     }
     let found = folders.map { "\($0)/Build/Products/\(products)/\(name).app" }.filter { ctx.directoryExists($0) }
+    let option = ["macosx": " --mac", "iphoneos": " --device"][sdk] ?? ""
     guard let path = found.max(by: { built($0) < built($1) }) else {
       Log.error(
         "App '\(name).app' not found in this checkout's DerivedData or its build gate's (config=\(configuration), sdk=\(sdk))"
       )
-      let option = ["macosx": " --mac", "iphoneos": " --device"][sdk] ?? ""
-      Log.info("Build it first: ./Scripts/dev build\(option)", to: .stderr)
+      Log.info("Build it first: ./Scripts/build.sh\(option)", to: .stderr)
+      return nil
+    }
+
+    if let stale = stale("\(name).app", built: built(path), ctx) {
+      Log.error(stale)
+      Log.info("Build it first: ./Scripts/build.sh\(option)", to: .stderr)
       return nil
     }
 
@@ -175,39 +197,14 @@ public enum Xcode {
 
   /// The marker a gate build leaves in its folder until it's verified clean: a folder with it is deleted first
   static let gateMarker = ".dev-flow-gate-unverified"
+  /// The file a gate build that passed leaves in its folder, dated at its end, which dates the folder's app: a
+  /// build with nothing to rebuild writes no bundle
+  static let gateVerified = ".dev-flow-gate-verified"
 
-  /// The command this process runs, with its arguments, as "dev test --ui"
+  /// The script this process runs, with its arguments, as "test.sh --ui"
   static var caller: String {
-    (["dev"] + CommandLine.arguments.dropFirst()).joined(separator: " ")
-  }
-
-  /// Every DerivedData folder of a workspace or an Xcode project under the checkout: its container's, and those Xcode
-  /// made for another one opened there, such as a Tuist project's .xcodeproj or a Kit's package
-  static func derivedDataDirectories(_ ctx: Context) -> [String] {
-    let root = resolved(ctx.root)
-    return derivedDataFolders(ctx).filter { $0.workspace == root || $0.workspace.hasPrefix("\(root)/") }.map(\.folder)
-  }
-
-  /// Each folder of Xcode's DerivedData location, with the workspace or project its info.plist names, through its
-  /// symlinks: every folder's, since Xcode writes a name's spaces as _
-  static func derivedDataFolders(_ ctx: Context) -> [(folder: String, workspace: String)] {
-    let derivedData = derivedDataLocation(ctx)
-    return ((try? FileManager.default.contentsOfDirectory(atPath: derivedData)) ?? []).sorted().compactMap { folder in
-      let directory = "\(derivedData)/\(folder)"
-      guard let data = FileManager.default.contents(atPath: "\(directory)/info.plist"),
-        let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-        let workspace = plist["WorkspacePath"] as? String
-      else {
-        return nil
-      }
-
-      return (directory, resolved(workspace))
-    }
-  }
-
-  /// A path through its symlinks, as the DerivedData folders are compared
-  static func resolved(_ path: String) -> String {
-    URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    let script = CommandLine.arguments.dropFirst().first.map { "\($0).sh" } ?? "dev"
+    return ([script] + CommandLine.arguments.dropFirst(2)).joined(separator: " ")
   }
 
   /// Where Xcode keeps DerivedData: the custom location its settings name, IDECustomDerivedDataLocation, read
@@ -231,7 +228,7 @@ public enum Xcode {
     let root = URL(fileURLWithPath: ctx.root).resolvingSymlinksInPath().path
     let digest = SHA256.hash(data: Data(root.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
     let name = ctx.project.name.replacing(" ", with: "_")
-    return "\(derivedDataLocation(ctx))/dev-flow-gate/\(name)-\(digest)"
+    return "\(ctx.home)/Library/Developer/Xcode/DerivedData/dev-flow-gate/\(name)-\(digest)"
   }
 
   /// The gate's folder for an SDK's builds: its own for the app's default destination's, the Mac's for a Mac-only
@@ -256,41 +253,39 @@ public enum Xcode {
     return try body()
   }
 
-  /// A simulator's lock, by its name: exclusive, and held until it's released or the process ends. A script takes it
-  /// to find the simulator, or make it on first use, and pair a Watch, so two at once make one. A test run takes it
-  /// before it finds its simulator, and keeps it until the simulator is shut down again: no clone keeps two runs on
-  /// one simulator apart, and the first to end would shut it down under the other
-  static func holdSimulatorLock(_ simulator: String, _ ctx: Context) throws -> Hold {
-    try hold(
-      simulatorLock(simulator, ctx), shared: false, named: "the \(simulator) simulator's lock",
-      waiting: "another script on the \(simulator) simulator", ctx,
-    )
+  /// A test run's lock on its simulator, by the simulator's name, beside the gates' locks: exclusive, and held
+  /// until it's released or the process ends. A run takes it before it finds its simulator, or makes it
+  /// on first use, and keeps it until the simulator is shut down again: two runs started together would each make
+  /// one, no clone keeps two runs on one simulator apart, and the first to end would shut it down under the other
+  /// A script that makes a simulator on first use takes it too, while it does
+  static func holdTestLock(
+    _ simulator: String, _ ctx: Context, waiting: String = "another test run on this simulator",
+  ) throws -> Hold {
+    try hold(simulatorLock(simulator, ctx), shared: false, named: "the test simulator's lock", waiting: waiting, ctx)
   }
 
-  /// A boot's lock on its simulator, by its UDID: exclusive, held from the boot through simctl bootstatus and the
-  /// margin after a fresh boot, so another script on that simulator goes on only once its system has started.
-  /// test.sh takes it for its listing and its boot alone, after the simulator's lock
+  /// A boot's lock on its simulator, by its UDID, beside the gates' locks: exclusive, held from the boot through
+  /// simctl bootstatus and the margin after a fresh boot, so another script on that simulator goes on only once its
+  /// system has started
   static func holdBootLock(_ udid: String, _ ctx: Context) throws -> Hold {
     try hold(
-      simulatorLock(udid, boot: true, ctx), shared: false, named: "the simulator's boot lock",
+      simulatorLock(udid, kind: "boot-", ctx), shared: false, named: "the simulator's boot lock",
       waiting: "another script's boot of this simulator", ctx,
     )
   }
 
-  /// The lock file of a simulator, by its name, or of its boot, by its UDID, beside the gates' locks
-  static func simulatorLock(_ key: String, boot: Bool = false, _ ctx: Context) -> String {
+  /// A simulator's lock file, beside the gates' locks: by its name, or a boot's by its UDID
+  static func simulatorLock(_ key: String, kind: String = "", _ ctx: Context) -> String {
     let folder = (gateFolder(ctx) as NSString).deletingLastPathComponent
     let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
-    return "\(folder)/simulator-\(boot ? "boot-" : "")\(digest).lock"
+    return "\(folder)/simulator-\(kind)\(digest).lock"
   }
 
-  /// Deletes lock files of a worktree about to be removed, with their holders' records, such as its gate's and its
-  /// simulators', which would otherwise pile up beside the gates
-  static func removeLocks(_ locks: [String]) {
-    for lock in locks {
-      try? FileManager.default.removeItem(atPath: lock)
-      try? FileManager.default.removeItem(atPath: "\(lock).holders")
-    }
+  /// Removes a lock's file and its holders' records, once what it locks is going for good, a worktree or a
+  /// simulator: a script waiting on one that lives on would hold a file no longer at its path
+  static func removeLock(_ path: String) {
+    try? FileManager.default.removeItem(atPath: path)
+    try? FileManager.default.removeItem(atPath: "\(path).holders")
   }
 
   /// build.sh's build, the zero-warnings gate: into the gate's folder, or the folder given, under the gate's lock,
@@ -321,6 +316,9 @@ public enum Xcode {
         throw error
       }
       try FileManager.default.removeItem(atPath: marker)
+      guard FileManager.default.createFile(atPath: "\(gate)/\(gateVerified)", contents: nil) else {
+        throw Failure("Couldn't write the build gate's date, \(gate)/\(gateVerified)")
+      }
     }
   }
 
@@ -348,18 +346,21 @@ public enum Xcode {
     "\(gateFolder(ctx))-configurations"
   }
 
-  /// Deletes the checkout's gate folders, each SDK's, the Mac launches' copies, the UI test runs' result bundles and
-  /// the other configurations' builds, under the gate's lock, so no build or launch is using them. Whether there was
-  /// anything to delete
+  /// The checkout's gate folders: each SDK's, the Mac launches' copies, the UI test runs' result bundles and the
+  /// other configurations' builds
+  static func gateFolders(_ ctx: Context) -> [String] {
+    ["iphonesimulator", "iphoneos", "macosx"].map { gateFolder(ctx, sdk: $0) }
+      + ["\(gateFolder(ctx))-run", testResultsFolder(ctx), configurationsFolder(ctx)]
+  }
+
+  /// Deletes the checkout's gate folders, under the gate's lock, so no build or launch is using them. Whether there
+  /// was anything to delete
   @discardableResult
   static func removeGate(_ ctx: Context) throws -> Bool {
-    let gate = gateFolder(ctx)
-    let folders =
-      ["iphonesimulator", "iphoneos", "macosx"].map { gateFolder(ctx, sdk: $0) }
-      + ["\(gate)-run", testResultsFolder(ctx), configurationsFolder(ctx)]
+    let folders = gateFolders(ctx)
     // No lock and no folder: no gate build, launch or UI test run ever ran here. Otherwise the folders are looked
     // for under the lock, after any build or launch holding it made them
-    guard ctx.fileExists("\(gate).lock") || folders.contains(where: ctx.directoryExists) else {
+    guard ctx.fileExists("\(gateFolder(ctx)).lock") || folders.contains(where: ctx.directoryExists) else {
       return false
     }
 
@@ -373,28 +374,55 @@ public enum Xcode {
   }
 
   /// When a bundle was built: the latest of its own date and its executable's, plist's and signature's, which a
-  /// build rewrites in place without always touching the bundle's folder
+  /// build rewrites in place without always touching the bundle's folder, and, in a gate's folder, of the last
+  /// build that passed, four folders up from the bundle in Build/Products/<configuration>
   static func built(_ app: String) -> Date {
     let name = ((app as NSString).lastPathComponent as NSString).deletingPathExtension
     let paths = [
       app, "\(app)/\(name)", "\(app)/Info.plist", "\(app)/_CodeSignature/CodeResources",
       "\(app)/Contents/MacOS/\(name)",
       "\(app)/Contents/Info.plist", "\(app)/Contents/_CodeSignature/CodeResources",
+      "\(app)/../../../../\(gateVerified)",
     ]
-    return paths.compactMap { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }
-      .max() ?? .distantPast
+    return paths.compactMap(modified).max() ?? .distantPast
   }
 
-  /// xcodebuild's option for what this checkout builds, -workspace or -project, and its file
+  /// When a file last changed, or nil without it
+  static func modified(_ path: String) -> Date? {
+    (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+  }
+
+  /// The checkout's source that changed last, when that was after the date: of the files git lists, tracked or
+  /// untracked and not ignored, less the tests and the Markdown outside a Sources or Resources folder, which build
+  /// into no app. Any other file counts, one no target takes too, which the tool can't tell from a resource: a
+  /// build.sh that passes dates the gate's app after it. A deleted file has no date, and an ignored one isn't read
+  static func changed(since date: Date, _ ctx: Context) -> (path: String, date: Date)? {
+    let project = ctx.project
+    let bundled = #"/(Sources|Resources)/"#
+    return ctx.paths(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+      .filter { path in
+        project.isTest(path) == false
+          && (path.hasSuffix(".md") == false || ("/" + path).range(of: bundled, options: .regularExpression) != nil)
+      }
+      .compactMap { path in modified("\(ctx.root)/\(path)").map { (path: path, date: $0) } }
+      .filter { $0.date > date }
+      .max { $0.date < $1.date }
+  }
+
+  /// The refusal of a build older than the checkout's sources, naming the source and both times, or nil when none
+  /// changed after it: run.sh's of the app it would install, and build.sh --products' of the gate's folder
+  static func stale(_ build: String, built date: Date, _ ctx: Context) -> String? {
+    changed(since: date, ctx).map { source in
+      let time = { (date: Date) in date.formatted(date: .numeric, time: .standard) }
+      return
+        "\(build) was built at \(time(date)), before \(source.path) changed, at \(time(source.date)): an app older than the checkout's sources isn't installed"
+    }
+  }
+
   /// xcodebuild's option for what this checkout builds, -workspace or -project, and its file
   static func containerOptions(_ ctx: Context) -> [String] {
     let container = container(ctx)
     return [container.hasSuffix(".xcworkspace") ? "-workspace" : "-project", container]
-  }
-
-  /// The listing of the schemes of the workspace or the Xcode project, read whole
-  static func listing(_ ctx: Context) -> [String] {
-    ctx.capture(["xcodebuild"] + containerOptions(ctx) + ["-list"], errorOutput: .discard).lines
   }
 
   /// The warnings a build's result bundle holds, as Xcode's Issue Navigator lists them: each with its file and line,
@@ -601,7 +629,7 @@ public enum Xcode {
 
     let mode = shared ? LOCK_SH : LOCK_EX
     if flock(lock, mode | LOCK_NB) != 0 {
-      // On stderr, so a script whose output is read, as simulators.sh phone --udid, prints only its answer
+      // On stderr, so a command whose stdout a snippet reads, as --products or simulators.sh phone, prints that alone
       Log.info("Waiting for \(waiting) to finish\(holders(of: path))...", to: .stderr)
       guard flock(lock, mode) == 0 else {
         close(lock)

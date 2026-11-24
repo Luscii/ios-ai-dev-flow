@@ -5,6 +5,7 @@ disabled_rules:
   - line_length # The formatters wrap at 120 columns but keep a string whole, so a grep finds a refusal by its words
   - trailing_comma # swift-format writes one in a multi-line literal or argument list, the formatters' own style
   - opening_brace # swift-format puts a multi-line condition's { on a line of its own
+  - function_name_whitespace # The formatters break the line after func when a test's raw name is too long for it
   - identifier_name # The code's short names on purpose (pr, s7, i, at, to, fd), and Swift Testing's raw test names
   # The length and complexity metrics: a command is one function read top to bottom, and a gate one switch over the
   # stages, which the code's conventions keep in shape. Splitting them to fit a number is what the size rule forbids

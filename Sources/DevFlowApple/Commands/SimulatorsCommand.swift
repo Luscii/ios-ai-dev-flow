@@ -1,6 +1,8 @@
 import DevFlow
 import Foundation
 
+// MARK: - SimulatorsCommand
+
 /// simulators.sh: this checkout's simulators, the iPhone it runs on and takes screenshots with, its Watch pair, and
 /// its iPad, each created on first use and deleted with the worktree. Tests: Scripts/tests/test-simulators.sh
 public enum SimulatorsCommand {
@@ -13,7 +15,7 @@ public enum SimulatorsCommand {
 
     var rest = arguments.dropFirst()[...]
     var wantsUDID = false
-    if rest.first == "--udid" {
+    if rest.first == "--udid", ["phone", "watch", "ipad"].contains(command) {
       wantsUDID = true
       rest.removeFirst()
     }
@@ -22,15 +24,17 @@ public enum SimulatorsCommand {
       boots = option
       rest.removeFirst()
     }
-    if let extra = rest.first {
-      throw Failure("Unknown option: \(extra)")
+    // The iPad a ticket names, for the two commands that give the iPad
+    var device: String?
+    if command == "ipad" || boots == "--ipad", rest.first == "--device" {
+      rest.removeFirst()
+      guard let named = rest.popFirst(), named.isEmpty == false else {
+        throw Failure("--device needs an iPad, such as \"iPad Pro 11-inch\"")
+      }
+
+      device = named
     }
-    // shutdown and delete make none, and run as every Apple project's idle and after-merge steps
-    if ctx.project.isMacOnly, ["phone", "watch", "ipad", "boot"].contains(command) {
-      throw Failure(
-        "\(ctx.project.name) ships only on the Mac (project.platforms), so it has no simulators: run it, test it and render its previews on the Mac."
-      )
-    }
+    try Usage.takeNone(rest, usage)
 
     switch command {
     case "phone":
@@ -50,32 +54,45 @@ public enum SimulatorsCommand {
 
     case "watch",
       "boot" where boots == "--watch":
-      guard let phone = try Simulators.resolveDefault(ctx), let phoneUDID = try Simulators.udid(of: phone, ctx) else {
+      guard let phone = try Simulators.resolveDefault(ctx) else {
         throw Exit(1)
       }
 
-      let name = "\(phone) Watch"
-      // Made and paired under its lock, so two scripts at once make one and pair it once: simctl refuses to pair a
-      // watch twice. A Watch made before a listing failed is found and paired by the next run
-      let watchUDID = try Simulators.locked(name, ctx) {
-        if try Simulators.exists(name, ctx) == false {
-          guard let (type, runtime) = try watchDeviceType(ctx) else {
-            throw Failure(
-              "No watchOS runtime with an Apple Watch Series simulator. Install one in Xcode → Settings → Components."
-            )
-          }
-
-          try Simulators.create(name, type: type, runtime: runtime, ctx)
-        }
-        guard let watchUDID = try Simulators.udid(of: name, ctx) else {
-          throw Exit(1)
+      // After the checkout, as its iPad is, whichever iPhone a main checkout without its own runs on
+      let name = "\(Simulators.checkoutName(ctx)) Watch"
+      _ = try Simulators.made(name, ctx) {
+        guard let (type, runtime) = try watchDeviceType(ctx) else {
+          throw Failure(
+            "No watchOS runtime with an Apple Watch Series simulator. Install one in Xcode → Settings → Components."
+          )
         }
 
-        if try isPaired(watch: watchUDID, phone: phoneUDID, ctx) == false {
-          Log.step("Pairing \(name) with \(phone)...", to: .stderr)
-          _ = try Simulators.listing(["pair", watchUDID, phoneUDID], ctx)
+        try Simulators.create(name, type: type, runtime: runtime, ctx)
+        return true
+      }
+      guard let watchUDID = try Simulators.udid(of: name, ctx), let phoneUDID = try Simulators.udid(of: phone, ctx)
+      else {
+        throw Exit(1)
+      }
+
+      // Paired once: simctl refuses to pair a watch twice, so a pair that fails counts once the listing has it, as
+      // another run's made meanwhile, and otherwise is named with simctl's error and the remedy for a Watch paired
+      // with an iPhone the checkout ran on before. A listing that fails after the pair is an error of its own,
+      // printed after simctl's, and the pair counts as failed, with the same remedy.
+      // A Watch made before a listing failed is found and paired by the next run
+      if try isPaired(watch: watchUDID, phone: phoneUDID, ctx) == false {
+        Log.step("Pairing \(name) with \(phone)...", to: .stderr)
+        var paired = try Simulators.simctl(["pair", watchUDID, phoneUDID], ctx, output: FileHandle.nullDevice) == 0
+        do {
+          paired = try paired || isPaired(watch: watchUDID, phone: phoneUDID, ctx)
+        } catch let error as Failure {
+          Log.error(error.message)
         }
-        return watchUDID
+        guard paired else {
+          throw Failure(
+            "\(name) didn't pair with \(phone): simctl's error above says why. simctl pairs no Watch paired already, as with an iPhone this checkout ran on before: for that, delete it, xcrun simctl delete \(watchUDID), and the next run makes a new one and pairs it"
+          )
+        }
       }
       if command == "boot" {
         try boot([(phone, phoneUDID), (name, watchUDID)], ctx)
@@ -84,7 +101,7 @@ public enum SimulatorsCommand {
       Log.write(wantsUDID ? watchUDID : name)
 
     case "ipad":
-      let name = try iPad(ctx)
+      let name = try iPad(ctx, device: device)
       guard let udid = try Simulators.udid(of: name, ctx) else {
         throw Exit(1)
       }
@@ -92,7 +109,7 @@ public enum SimulatorsCommand {
       Log.write(wantsUDID ? udid : name)
 
     case "boot":
-      guard let name = try boots == "--ipad" ? iPad(ctx) : Simulators.resolveDefault(ctx),
+      guard let name = try boots == "--ipad" ? iPad(ctx, device: device) : Simulators.resolveDefault(ctx),
         let udid = try Simulators.udid(of: name, ctx)
       else {
         throw Exit(1)
@@ -108,43 +125,38 @@ public enum SimulatorsCommand {
         )
       }
 
-      // One listing, before any is deleted, so one that fails changes nothing
-      let listing = try Simulators.available(ctx)
-      let simulators = checkoutSimulators(ctx)
+      // One listing, before any is deleted, so one that fails changes nothing: every simulator's, since one whose
+      // runtime is gone goes too
+      let listing = try Simulators.listing(["list", "devices"], ctx).lines
       var deleted = 0
-      for simulator in simulators {
-        guard let udid = Simulators.named(simulator, in: listing)?.udid else {
-          continue
-        }
+      for simulator in checkoutSimulators(ctx, in: listing) {
+        for udid in Simulators.everyNamed(simulator, in: listing).map(\.udid) {
+          _ = try Simulators.simctl(["shutdown", udid], ctx, errorOutput: FileHandle.nullDevice)
+          guard try Simulators.simctl(["delete", udid], ctx) == 0 else {
+            throw Exit(1)
+          }
 
-        _ = Simulators.shutDown(udid: udid, ctx)
-        guard try Simulators.simctl(["delete", udid], ctx) == 0 else {
-          throw Exit(1)
+          Xcode.removeLock(Xcode.simulatorLock(udid, kind: "boot-", ctx))
+          Log.success("Deleted the \(simulator) simulator")
+          deleted += 1
         }
-
-        Log.success("Deleted the \(simulator) simulator")
-        // Its boot's lock, by its UDID, at once: a run after a later delete failed no longer lists it
-        Xcode.removeLocks([Xcode.simulatorLock(udid, boot: true, ctx)])
-        deleted += 1
+        Xcode.removeLock(Xcode.simulatorLock(simulator, ctx))
       }
       if deleted == 0 {
         Log.success("This worktree has no simulators to delete")
       }
-      Xcode.removeLocks(simulators.map { Xcode.simulatorLock($0, ctx) } + ["\(Xcode.gateFolder(ctx)).lock"])
 
     case "shutdown":
-      // From one listing, before any is shut down, so one that fails changes nothing. Each booted one is tried at
-      // once, so one that's stuck, however long its stop takes, keeps neither the others up nor the idle step past
-      // its limit
+      // Every booted one of each name, from one listing, before any is shut down, so one that fails changes nothing
       let listing = try Simulators.available(ctx)
-      let running = checkoutSimulators(ctx).compactMap { name in
-        Simulators.running(name, in: listing).map { (name: name, udid: $0) }
+      let running = checkoutSimulators(ctx, in: listing).flatMap { name in
+        Simulators.running(in: listing).filter { $0.name == name }
       }
-      let stopped = Simulators.shutDown(udids: running.map(\.udid), ctx)
-      for (simulator, done) in zip(running, stopped) where done {
+      let down = shutDown(running.map(\.udid), ctx)
+      for (simulator, down) in zip(running, down) where down {
         Log.success("Shut down the \(simulator.name) simulator")
       }
-      let left = zip(running, stopped).filter { $0.1 == false }.map(\.0.name)
+      let left = zip(running, down).filter { $0.1 == false }.map(\.0.name)
       if left.isEmpty == false {
         throw Failure("Couldn't shut down \(left.joined(separator: ", ")): still booted")
       }
@@ -153,39 +165,43 @@ public enum SimulatorsCommand {
       }
 
     default:
-      throw Failure("Unknown command: \(command). See: dev simulators --help")
+      throw Failure("Unknown command: \(command). See: simulators.sh --help")
     }
   }
 
   // MARK: Internal
 
   static let usage = """
-    Usage: dev simulators phone [--udid]
-           dev simulators watch [--udid]
-           dev simulators ipad [--udid]
-           dev simulators boot [--ipad | --watch]
-           dev simulators shutdown
-           dev simulators delete
+    Usage: simulators.sh phone [--udid]
+           simulators.sh watch [--udid]
+           simulators.sh ipad [--udid] [--device <iPad>]
+           simulators.sh boot [--ipad [--device <iPad>] | --watch]
+           simulators.sh shutdown
+           simulators.sh delete
 
     phone prints this checkout's iPhone simulator, "<name>" in the main checkout and "<name> <worktree>"
-    in a worktree, created on first use: a worktree's with the device type and runtime of "<name>", and
-    otherwise, or without "<name>", like the first iPhone, by its device type, of the newest iOS runtime
-    that has one, or with no iPhone on the Mac as the newest runtime's newest iPhone. Each simulator is
-    found or created under its lock, so two scripts at once make one. watch prints its Watch simulator,
-    "<phone> Watch", created on first use with the newest Apple Watch Series the newest watchOS runtime
-    supports, and paired with the phone. ipad prints its
+    in a worktree, created on first use with the device type and runtime of "<name>". Without "<name>",
+    it's the first iPhone, by its device type, of the newest iOS runtime that has one, which a worktree's
+    is created like, and with no iPhone on the Mac the checkout's own, created as the newest runtime's
+    newest iPhone. watch prints its Watch simulator, "<name> Watch" or "<name> <worktree> Watch", created on
+    first use with the newest Apple Watch Series the newest watchOS runtime supports, and paired with the
+    phone. Each is made under its name's lock, so two first uses at once make one. ipad prints its
     iPad simulator, "<name> iPad" or "<name> <worktree> iPad", created on first use as the newest iOS
-    runtime's newest iPad Pro. --udid prints the UDID instead of the name, for simctl. boot boots the phone,
-    with --ipad the iPad, or with --watch the phone and its Watch, made as watch makes it, each created on
-    first use as above. It leaves one booted already as it is,
-    and returns once simctl bootstatus says each finished booting, and 5 s more after its own boot: no
-    simulator boots with simctl boot. shutdown shuts down
-    this checkout's simulators that are booted, at once, its tests' and its Watch UI tests' too, and creates none: a
-    project's idle step, which the flow runs once a task's candidate is recorded and at each stop of dev flow
-    for the developer, not at a wait recorded in the chat with dev task wait start. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, then
-    the lock files of its simulators and its build gate, and refuses to run in the main checkout. Both read
-    one listing first, and fail, changing nothing, when simctl can't list. A Mac-only app has no simulators:
-    phone, watch, ipad and boot refuse, and shutdown and delete find none.
+    runtime's newest iPad Pro. With --device <iPad>, the iPad a ticket names, as "iPad Pro 11-inch", it prints
+    the checkout's simulator for that one, "<name> iPad Pro 11-inch (M5) (16GB)", created on first use on the
+    newest iOS runtime that has it: the iPad it lists with that name, whatever its case, or else its first
+    with that name before a parenthesis, and a name none has is refused with the iPads to name.
+    --udid prints the UDID instead of the name, for simctl. boot boots the phone, with --ipad the iPad, the
+    one --device names with it, or with --watch the phone and its Watch, made as watch makes it, each created on
+    first use as above, at once, as run.sh does. It leaves one booted already as it is,
+    and returns once simctl bootstatus says each finished booting, and 5 s more after its own boot, which
+    simctl boot alone doesn't wait for. shutdown shuts down
+    this checkout's simulators that are booted, its tests' and its Watch UI tests' too, and creates none: a
+    project's idle step, which the flow runs once a task's candidate is recorded and at each stop of flow.sh
+    for the developer, not at a question asked in the chat. delete removes this worktree's simulators, its tests' and its Watch UI tests' too, and refuses
+    to run in the main checkout. Both read one listing first, and fail, changing nothing, when simctl can't list,
+    and act on every simulator of a name, the iPads made with --device too. delete's is of every simulator, so
+    one whose runtime is gone goes too.
 
     Options:
       -h, --help    Show this help message
@@ -202,27 +218,83 @@ public enum SimulatorsCommand {
     }
   }
 
+  /// Shuts the simulators down at once, each on a thread of its own, as the captures' readers are, and says which
+  /// are shut down now, in their order. So one that won't shut down, or whose check's listing stalls, takes none of
+  /// the others' time, and however many there are, the last ends within one shutdown's limit and one listing's,
+  /// inside the two minutes the idle step has
+  static func shutDown(_ udids: [String], _ ctx: Context) -> [Bool] {
+    let results = Shutdowns(count: udids.count)
+    let threads = DispatchGroup()
+    for (index, udid) in udids.enumerated() {
+      threads.enter()
+      Thread.detachNewThread {
+        results.set(index, Simulators.shutDown(udid: udid, ctx))
+        threads.leave()
+      }
+    }
+    threads.wait()
+    return results.down
+  }
+
   /// This checkout's iPad simulator, for a check a ticket's criteria give the iPad, the checkout's own like its phone,
-  /// found, or created on first use as the newest iOS runtime's newest iPad Pro, under its lock
+  /// created on first use as the newest iOS runtime's newest iPad Pro
   static func iPad(_ ctx: Context) throws -> String {
     let name = "\(Simulators.checkoutName(ctx)) iPad"
-    try Simulators.locked(name, ctx) {
-      if try Simulators.exists(name, ctx) == false {
-        guard let (type, runtime) = try Simulators.newestType("iPad-Pro", ctx) else {
-          throw Failure("No iOS runtime with an iPad Pro simulator. Install one in Xcode → Settings → Components.")
-        }
-
-        try Simulators.create(name, type: type, runtime: runtime, ctx)
+    _ = try Simulators.made(name, ctx) {
+      guard let (type, runtime) = try Simulators.newestType("iPad-Pro", ctx) else {
+        throw Failure("No iOS runtime with an iPad Pro simulator. Install one in Xcode → Settings → Components.")
       }
+
+      try Simulators.create(name, type: type, runtime: runtime, ctx)
+      return true
     }
     return name
   }
 
-  /// This checkout's simulators by name, whether or not each exists: its Watch, its iPad, its iPhone, the Watch its
-  /// Watch UI tests run on, and the one its tests run on
-  static func checkoutSimulators(_ ctx: Context) -> [String] {
+  /// This checkout's simulator for the iPad a ticket names, as "iPad Pro 11-inch", or its iPad without one:
+  /// "<checkout> <the device type's name>", created on first use on the newest iOS runtime that has the device.
+  /// The words are a device type's whole name, whatever their case, or else its name up to a parenthesis, its
+  /// generation or its memory: "iPad Pro 11-inch" is "iPad Pro 11-inch (M5) (16GB)", and "iPad Pro" is neither
+  static func iPad(_ ctx: Context, device: String?) throws -> String {
+    guard let device else {
+      return try iPad(ctx)
+    }
+
+    let runtimes = try Simulators.deviceTypes(ctx).map { runtime, types in
+      (runtime, types.filter { $0.identifier.contains("SimDeviceType.iPad") })
+    }
+    let wanted = device.lowercased()
+    for (runtime, iPads) in runtimes {
+      let whole = iPads.first { $0.name.lowercased() == wanted }
+      if let type = whole ?? iPads.first(where: { $0.name.lowercased().hasPrefix("\(wanted) (") }) {
+        let name = "\(Simulators.checkoutName(ctx)) \(type.name)"
+        _ = try Simulators.made(name, ctx) {
+          try Simulators.create(name, type: type.identifier, runtime: runtime, ctx)
+          return true
+        }
+        return name
+      }
+    }
+    let known = runtimes.flatMap { $0.1.map(\.name) }.reduce(into: [String]()) { names, name in
+      if names.contains(name) == false {
+        names.append(name)
+      }
+    }
+    throw Failure(
+      known.isEmpty
+        ? "No iOS runtime with an iPad simulator. Install one in Xcode → Settings → Components."
+        : "No iOS runtime here has an iPad named \"\(device)\". The iPads to name: \(known.joined(separator: ", "))"
+    )
+  }
+
+  /// This checkout's simulators by name, whether or not each exists: its Watch, its iPad, the iPads the listing has
+  /// that it made for a device a ticket names, "<checkout> iPad …" as every iPad's name starts, its iPhone, the Watch
+  /// its Watch UI tests run on, and the one its tests run on
+  static func checkoutSimulators(_ ctx: Context, in listing: [String]) -> [String] {
     let name = Simulators.checkoutName(ctx)
-    return ["\(name) Watch", "\(name) iPad", name, Simulators.testWatchName(ctx), Simulators.testName(ctx)]
+    let named = Simulators.listed(in: listing).map(\.name).filter { $0.hasPrefix("\(name) iPad ") }
+    return ["\(name) Watch", "\(name) iPad"] + Set(named).sorted()
+      + [name, Simulators.testWatchName(ctx), Simulators.testName(ctx)]
   }
 
   /// The newest Apple Watch Series the newest watchOS runtime supports, and that runtime
@@ -274,4 +346,30 @@ public enum SimulatorsCommand {
         && (pair["phone"] as? [String: Any])?["udid"] as? String == phone
     }
   }
+}
+
+// MARK: - Shutdowns
+
+/// Whether each of the simulators shut down at once is down, which each one's thread sets at its place
+private final class Shutdowns: @unchecked Sendable {
+  // MARK: Lifecycle
+
+  init(count: Int) {
+    values = Array(repeating: false, count: count)
+  }
+
+  // MARK: Internal
+
+  var down: [Bool] {
+    lock.withLock { values }
+  }
+
+  func set(_ index: Int, _ down: Bool) {
+    lock.withLock { values[index] = down }
+  }
+
+  // MARK: Private
+
+  private let lock: NSLock = .init()
+  private var values: [Bool]
 }
