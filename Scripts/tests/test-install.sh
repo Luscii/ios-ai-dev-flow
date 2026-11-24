@@ -1194,17 +1194,19 @@ expect "and nothing once it allows none, with the rest as the flow's" '[ "$statu
 expect "Its S5 checks the names right after format, and the size after lint, before the build: a size past the limit waits for the developer there" \
   '[ "$(self config checks | sed -n 2p)" = "names: bash Scripts/tests/test-names.sh" ] && [ "$(self config checks | sed -n 4p)" = "size: ./Scripts/pr-size.sh" ]'
 # Its agents' hooks run the main checkout's tool: from a linked worktree whose own tool lets every command
-# through, as a broken build would, Claude's command and Codex's each deny a merge
+# through, as a broken build would, Claude's command and Codex's each deny a merge made in a project's checkout,
+# the one call the framework's own checkout is still read for
 git -C "$SELF" worktree add --quiet -b chore/hooks "$SELF/.worktrees/hooks"
 printf '#!/bin/bash\nexit 0\n' > "$SELF/.worktrees/hooks/Scripts/dev"
 merge='{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}}'
+elsewhere="$(jq -c --arg project "$PROJECT" '.tool_input.command = "cd \($project) && gh pr merge 1"' <<< "$merge")"
 hook="$(jq -r '.hooks.PreToolUse[-1].hooks[0].command' "$SELF/.claude/settings.json")"
-output="$(cd "$SELF/.worktrees/hooks" && CLAUDE_PROJECT_DIR="$SELF/.worktrees/hooks" bash -c "$hook" <<< "$merge" 2>&1)"
+output="$(cd "$SELF/.worktrees/hooks" && CLAUDE_PROJECT_DIR="$SELF/.worktrees/hooks" bash -c "$hook" <<< "$elsewhere" 2>&1)"
 status=$?
-expect "Claude's hook there runs the main checkout's tool, which denies a merge" \
+expect "Claude's hook there runs the main checkout's tool, which denies a merge in a project's checkout" \
   '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
 hook="$(sed -n "s/^command = '\(.*\)'$/\1/p" "$SELF/.codex/config.toml")"
-output="$(cd "$SELF/.worktrees/hooks" && bash -c "$hook" <<< "$merge" 2>&1)"
+output="$(cd "$SELF/.worktrees/hooks" && bash -c "$hook" <<< "$elsewhere" 2>&1)"
 status=$?
 expect "and so does Codex's" '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
 # A project's agents' hooks run the main checkout's tool too, so a worktree whose own tool lets every command through,

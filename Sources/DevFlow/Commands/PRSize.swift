@@ -381,6 +381,10 @@ public enum PrePushCommand {
   // MARK: Public
 
   public static func run(_: [String], ctx: Context) throws {
+    // dev-flow-work's own checkout runs no guard: only the projects on the flow are held to it
+    if ctx.isFramework {
+      return
+    }
     while let line = readLine() {
       let fields = line.split(separator: " ").map(String.init)
       guard fields.count >= 4 else {

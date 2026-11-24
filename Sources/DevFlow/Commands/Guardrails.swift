@@ -16,6 +16,21 @@ public enum PreToolUseCommand {
   public static func run(_: [String], ctx: Context) throws {
     let call = try? JSONDecoder().decode(JSON.self, from: FileHandle.standardInput.readDataToEndOfFile())
     let cwd = call?["cwd"].string ?? ctx.callerDirectory
+    // A start the hook lets through is stamped, which the start asks for in every checkout
+    func stamp(_ command: String) {
+      for start in starts(in: command, cwd: cwd, home: ctx.home) {
+        HookStamp.write(start.call, session: call?["session_id"].string ?? "", root: start.root)
+      }
+    }
+    // dev-flow-work's own checkout runs no guard, so a call in it passes, unless it names a project's checkout too
+    if inFramework(cwd),
+      places(of: call, cwd: cwd, home: ctx.home).allSatisfy({ inFramework($0) || root(of: $0) == nil })
+    {
+      if call?["tool_name"].string != "apply_patch", let command = call?["tool_input"]["command"].string {
+        stamp(command)
+      }
+      return
+    }
     // Each denial goes on the run's log of the task of each worktree the call runs in or names, for the run's review
     func denied(_ reason: String, _ what: String, _ places: [String] = []) -> Exit {
       logDenial(what, reason: reason, places: [cwd] + places, ctx: ctx)
@@ -94,9 +109,7 @@ public enum PreToolUseCommand {
     ) ?? DevelopersWords.denial(of: commands, transcript: call?["transcript_path"].string, turn: turn) {
       throw denied(reason, command, places(of: command, cwd: cwd, home: ctx.home))
     }
-    for start in starts(in: command, cwd: cwd, home: ctx.home) {
-      HookStamp.write(start.call, session: call?["session_id"].string ?? "", root: start.root)
-    }
+    stamp(command)
   }
 
   // MARK: Internal
@@ -234,7 +247,9 @@ public enum PreToolUseCommand {
 
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
   /// commands runs in, from the one it starts in and each cd or pushd before it, each word read from there as a path,
-  /// as git -C reads a folder's bare name, and the files its redirections write
+  /// as git -C reads a folder's bare name, and the files its redirections write. A word's value after its = is a path
+  /// too, as git --git-dir=<path> and GIT_DIR=<path> give one, and each word and value is also read from every folder
+  /// the command's -C options give, each -C from the one before it, wherever in the command they stand
   static func places(of command: String, cwd: String, home: String) -> [String] {
     let shell = ShellCommands(command)
     var folder = cwd
@@ -246,9 +261,44 @@ public enum PreToolUseCommand {
       {
         folder = resolve(target, from: folder, home: home)
       }
-      places += [folder] + words.map { resolve($0, from: folder, home: home) }
+      // Every folder the command's -C options give, each from the one before it, whatever comes before or after them
+      var folders = [folder]
+      let attached = { (word: String) in word.hasPrefix("-C") && word.count > 2 ? String(word.dropFirst(2)) : nil }
+      for (index, word) in words.enumerated() {
+        if let next = index > 0 && words[index - 1] == "-C" ? word : attached(word) {
+          folders.append(resolve(next, from: folders[folders.count - 1], home: home))
+        }
+      }
+      places += folders
+      for word in words {
+        let value = word.split(separator: "=", maxSplits: 1).dropFirst().first.map(String.init)
+        for path in [word, value, attached(word)].compactMap(\.self) {
+          places += folders.map { resolve(path, from: $0, home: home) }
+        }
+      }
     }
     return places
+  }
+
+  /// The places a call names, whichever tool makes it: a file tool's path, a patch's files, or a shell command's
+  static func places(of call: JSON?, cwd: String, home: String) -> [String] {
+    let input = call?["tool_input"] ?? .null
+    if let path = input["file_path"].string ?? input["notebook_path"].string {
+      return [resolve(path, from: cwd, home: home)]
+    }
+    guard let command = input["command"].string ?? input.string else {
+      return []
+    }
+
+    return call?["tool_name"].string == "apply_patch"
+      ? patchPaths(command).map { resolve($0, from: cwd, home: home) }
+      : places(of: command, cwd: cwd, home: home)
+  }
+
+  /// Whether a path is in dev-flow-work's own checkout, its main one or a worktree of it, which no guard holds: only
+  /// the projects on the flow are held to it
+  static func inFramework(_ path: String) -> Bool {
+    root(of: path).map { FileManager.default.fileExists(atPath: "\($0)/Sources/DevFlow/Tool.swift") } ?? false
   }
 
   /// Logs a denial on the run's log of the task of each checkout a place is in, its nearest folder with the flow's
@@ -1219,7 +1269,9 @@ enum HookStamp {
 /// passes
 public enum PreCommitCommand {
   public static func run(_: [String], ctx: Context) throws {
-    guard let branch = ctx.git(["symbolic-ref", "--short", "-q", "HEAD"]), PrePushCommand.protected.contains(branch)
+    // dev-flow-work's own checkout runs no guard: only the projects on the flow are held to it
+    guard ctx.isFramework == false, let branch = ctx.git(["symbolic-ref", "--short", "-q", "HEAD"]),
+      PrePushCommand.protected.contains(branch)
     else {
       return
     }

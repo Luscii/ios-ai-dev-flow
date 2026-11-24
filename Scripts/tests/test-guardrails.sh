@@ -251,6 +251,17 @@ check "pre-push lets a branch's deletion through" 0 - push origin --delete feat/
 git -C "$REPO" tag v1
 check "pre-push lets a tag through" 0 - push origin v1
 
+# dev-flow-work's own checkout, the one with its tool's sources, runs no git hook's check: only the projects on the
+# flow are held to them
+mkdir -p "$REPO/Sources/DevFlow" && touch "$REPO/Sources/DevFlow/Tool.swift"
+git -C "$REPO" checkout --quiet main
+check "In dev-flow-work's own checkout, pre-commit passes a commit on main" 0 - commit
+git -C "$REPO" checkout --quiet feat/race-screen
+check "and pre-push a branch push publish didn't make" 0 - push origin HEAD:refs/heads/feat/own
+rm -r "$REPO/Sources"
+check "A project's checkout still has that push refused" 1 "A branch push goes through ./Scripts/dev publish" \
+  push origin HEAD:refs/heads/feat/project
+
 # In every checkout, a worktree's hooks run the main checkout's tool on the worktree, with DEV_FLOW_ROOT at its top,
 # and never the worktree's own: dev-flow-work's, as the stand-in is, with no Scripts/Tool/Package.swift, and a project's,
 # with its own. Each tool says here which ran, and where
@@ -505,6 +516,47 @@ check "and from a worktree, whose own config skips it" 2 "$deploy" from_worktree
 check "The step's setup passes" 0 - claude "export DEPLOY_ENV=production"
 cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
 check "A project that skips its deploy has none denied" 0 - claude "./Scripts/deploy.sh"
+
+# dev-flow-work's own checkout, its config and its tool's sources, runs no guard: only the projects on the flow are
+# held to it. A call there that names a project's checkout is read as any other
+FRAMEWORK="$TMP/dev-flow-work"
+mkdir -p "$FRAMEWORK/.dev" "$FRAMEWORK/Sources/DevFlow" && echo "{}" > "$FRAMEWORK/.dev/config.json"
+touch "$FRAMEWORK/Sources/DevFlow/Tool.swift"
+check "In dev-flow-work's own checkout, a merge passes" 0 - claude "gh pr merge 13 --squash" "$FRAMEWORK"
+check "and so do an agent's push, a PR outside publish, a ready mark, and a task's records' and a worktree's removal" \
+  0 - codex "git push -u origin feat/x && gh pr create --fill && gh pr ready 13 && rm -rf .dev/tasks \
+    && git worktree remove .worktrees/x" "$FRAMEWORK"
+check "and a file tool's write of a task's record" 0 - given "$(jq -nc --arg root "$FRAMEWORK" \
+  '{tool_name: "Write", cwd: $root, tool_input: {file_path: "\($root)/.dev/tasks/chore-x.json", content: "{}"}}')"
+check "but not a push it makes in a project's checkout" 2 "An agent runs no git push" \
+  claude "git -C $REPO push origin feat/x" "$FRAMEWORK"
+check "nor a merge in a project's checkout, made from dev-flow-work's" 2 "Only the developer merges a PR" \
+  claude "cd $REPO && gh pr merge 13" "$FRAMEWORK"
+# A project's checkout named any way git takes a path keeps the guard, for both families: an option's value, an
+# assignment's, chained -C options, each read from the one before, and a path read from the folder they give
+for family in claude codex; do
+  check "nor $family's push of a project's checkout an option's value names" 2 "An agent runs no git push" \
+    "$family" "git --git-dir=$REPO/.git push origin HEAD" "$FRAMEWORK"
+  check "nor one an assignment names" 2 "Denied by the flow's guardrails" \
+    "$family" "GIT_DIR=$REPO/.git git push origin HEAD" "$FRAMEWORK"
+  check "nor one chained -C options name" 2 "An agent runs no git push" \
+    "$family" "git -C $TMP -C app push origin HEAD" "$FRAMEWORK"
+  check "nor one a -C with its folder attached names" 2 "Denied by the flow's guardrails" \
+    "$family" "git -C$REPO push origin HEAD" "$FRAMEWORK"
+  check "nor one an option's relative value names, read from -C's folder" 2 "An agent runs no git push" \
+    "$family" "git -C $TMP --git-dir=app/.git push origin HEAD" "$FRAMEWORK"
+  check "nor one a separate word names, read from -C's folder" 2 "An agent runs no git push" \
+    "$family" "git -C $TMP --git-dir app/.git push origin HEAD" "$FRAMEWORK"
+  check "nor one a relative value names before the -C it's read from" 2 "An agent runs no git push" \
+    "$family" "git --git-dir=app/.git -C $TMP push origin HEAD" "$FRAMEWORK"
+  check "nor one a separate word names before its -C" 2 "An agent runs no git push" \
+    "$family" "git --git-dir app/.git -C $TMP push origin HEAD" "$FRAMEWORK"
+done
+check "An option's value that names dev-flow-work's own checkout still passes" 0 - \
+  claude "git --git-dir=$FRAMEWORK/.git push origin HEAD" "$FRAMEWORK"
+check "nor a file tool's write of a project's task record" 2 "Denied by the flow's guardrails" given "$(jq -nc \
+  --arg root "$FRAMEWORK" --arg repo "$REPO" \
+  '{tool_name: "Write", cwd: $root, tool_input: {file_path: "\($repo)/.dev/tasks/chore-x.json", content: "{}"}}')"
 
 check "No case logs a denial on a task of the checkout running the suite" 0 - test "$(logs)" = "$LOGS"
 
