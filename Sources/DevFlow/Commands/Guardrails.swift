@@ -68,7 +68,7 @@ public enum PreToolUseCommand {
   }
 
   /// Logs a denial on the run's log of the task of each checkout a place is in, its nearest folder with the flow's
-  /// config: the task of the checkout's branch, which a detached HEAD, main, or a release doesn't have. Best effort and
+  /// config: the task of the checkout's branch, which a detached HEAD or main doesn't have. Best effort and
   /// silent, so the denial stands as it is
   static func logDenial(_ call: String, reason: String, places: [String], ctx: Context) {
     var roots: [String] = []

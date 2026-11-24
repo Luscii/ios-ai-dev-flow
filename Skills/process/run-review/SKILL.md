@@ -1,6 +1,6 @@
 ---
 name: run-review
-description: Review how the flow itself went on a task's run, and the skill gaps it showed, and log the findings and gaps the developer picks as needs-triage tickets where each fix belongs. Use when the developer says a PR merged (before merged.sh), after a release's S12, or for "review the run". A problem or a gap mid-run needs only task.sh note, and triaging the tickets it logs is writing-tickets'.
+description: Review how the flow itself went on a task's run, and the skill gaps it showed, and log the findings and gaps the developer picks as needs-triage tickets where each fix belongs. Use when the developer says a PR merged (before merged.sh), or for "review the run". A problem or a gap mid-run needs only task.sh note, and triaging the tickets it logs is writing-tickets'.
 ---
 
 # Reviewing a Run
@@ -16,10 +16,7 @@ When `.dev/skills/run-review.md` exists, read it too: the project's own addition
 
 ## When to run it
 
-Run it while the task's record exists:
-
-- **A ticket's run**: when the developer says the PR merged, before `./Scripts/merged.sh` removes the worktree.
-- **A release's run**: after its S12, completed or skipped. It's its own task in the main checkout: give each `task.sh` command below its `--release <version>`, the note and the outcome included.
+Run it while the task's record exists: when the developer says the PR merged, before `./Scripts/merged.sh` removes the worktree.
 
 It's never a gate. When the developer would rather skip it, run `merged.sh`, which records the run as "not reviewed".
 
@@ -43,8 +40,7 @@ The task records its anomalies by itself:
 ## 2. Read the run
 
 ```bash
-./Scripts/task.sh run-review                      # a ticket's, in its worktree
-./Scripts/task.sh run-review --release <version>  # a release's, after its S12, completed or skipped
+./Scripts/task.sh run-review  # in the ticket's worktree
 ```
 
 Read the run from four places:
@@ -156,12 +152,11 @@ source-project: <folder>
 ```bash
 ./Scripts/task.sh run-review --logged <note> [--logged <note>]...
 ./Scripts/task.sh run-review --nothing-to-log --reason "<what it looked at, and why it logged none>"
-# A release's run, from the main checkout: add --release <version> to either
 ```
 
 - Give each note its own `--logged`, by its whole path: each ticket written, and each one whose Comments took the evidence.
-- Record the review once, when the run is over, the PR merged or a release's S12 ended: an outcome recorded mid-run would stand over what came after.
-- For a ticket, run `./Scripts/merged.sh` next, which writes the outcome into the ticket's note. A release's record keeps its own.
+- Record the review once, when the run is over and the PR merged: an outcome recorded mid-run would stand over what came after.
+- Run `./Scripts/merged.sh` next, which writes the outcome into the ticket's note.
 
 ## For whoever edits this skill
 

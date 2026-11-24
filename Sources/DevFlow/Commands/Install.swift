@@ -109,9 +109,9 @@ struct Setup {
 
       return content
     }
-    // No shim for deploy, which is the project's own step by convention, or for the hooks' commands, nor in a
-    // project for changes, since only the framework's own checkout keeps changelog files
-    let unshimmed = ["deploy", "pre-commit", "pre-push", "pre-tool-use"] + (isFramework ? [] : ["changes"])
+    // No shim for the hooks' commands, nor in a project for changes, since only the framework's own checkout keeps
+    // changelog files
+    let unshimmed = ["pre-commit", "pre-push", "pre-tool-use"] + (isFramework ? [] : ["changes"])
     let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
     // The framework's own checkout has its sources in their place: the bootstrap, the git hooks and the doc
     var items: [Item] = [.file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\n")]
@@ -565,13 +565,13 @@ struct Setup {
       : "\(Project.configFile)'s project.skills isn't a list of skill sets, such as [\"process\"]. Fix it: nothing was changed"
   }
 
-  /// What a ticket's or a release's start would refuse in a config, by the start's own validation, and a session's of
+  /// What a start would refuse in a config, by the start's own validation, and a session's of
   /// each family, by the start's resolution of its settings and its reviewer's, for a model its prefix names. A start
   /// resolves only its own session's family
   static func startRefusals(_ config: JSON) -> [String] {
     let families = config["families"].fields.keys.sorted()
     let starts: [() throws -> Void] =
-      ["ticket", "release"].map { kind in { _ = try TaskState.validate(config: config, kind: kind) } }
+      [{ _ = try TaskState.validate(config: config) }]
       + families.map { family in
         {
           guard let prefix = config["families"][family]["modelPrefix"].string, prefix.isEmpty == false else {

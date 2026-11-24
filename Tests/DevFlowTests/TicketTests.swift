@@ -19,7 +19,7 @@ struct TicketTests {
 
   @Test func `a note gone from its path is read as the revision the task recorded, never as the path's copy`() {
     let fixture = Fixture()
-    let task = Task(ctx: fixture.context, kind: "ticket", name: "feat-test", branch: "feat/test", configPath: "")
+    let task = Task(ctx: fixture.context, name: "feat-test", branch: "feat/test", configPath: "")
     let note = "\(fixture.root)/vault/hike-01.md"
     let scopes = ".dev/tasks/feat-test/ticket-scope"
     var state = TaskState(json: ["ticket": .string(note)], now: "2026-11-18T00:00:00Z")
@@ -55,7 +55,7 @@ struct TicketTests {
 
   @Test func `a take keeps the scope and the whole note from the one text it was given`() throws {
     let fixture = Fixture()
-    let task = Task(ctx: fixture.context, kind: "ticket", name: "feat-test", branch: "feat/test", configPath: "")
+    let task = Task(ctx: fixture.context, name: "feat-test", branch: "feat/test", configPath: "")
     // The note's file changed after the take's read of it, as an edit in the vault meanwhile
     fixture.write("vault/hike-01.md", "# Hike, edited since\n\n## Comments\nlater\n")
     var state = TaskState(json: ["ticket": .string("\(fixture.root)/vault/hike-01.md")], now: "2026-11-18T00:00:00Z")

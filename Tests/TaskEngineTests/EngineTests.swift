@@ -45,7 +45,7 @@ private let config: JSON = [
 
 private func started(effort: String? = "high") throws -> TaskState {
   try TaskState.start(
-    task: "chore-hike-screen", kind: "ticket", branch: "chore/hike-screen", model: "claude-opus-5-5", effort: effort,
+    task: "chore-hike-screen", branch: "chore/hike-screen", model: "claude-opus-5-5", effort: effort,
     config: config, now: "2026-10-26T10:00:00Z",
   )
 }
@@ -102,7 +102,7 @@ struct SettingsTests {
     #expect(reviewer.reason == "Only Claude is set up for this project")
     #expect(reviewer.json["reason"] == "Only Claude is set up for this project")
     let state = try TaskState.start(
-      task: "chore-hike-screen", kind: "ticket", branch: "chore/hike-screen", model: "claude-opus-5-5", effort: "max",
+      task: "chore-hike-screen", branch: "chore/hike-screen", model: "claude-opus-5-5", effort: "max",
       config: own, now: "2026-11-06T10:00:00Z",
     )
     #expect(try state.savedReviewer() == reviewer.json)
@@ -530,7 +530,7 @@ struct CandidateGateTests {
     invalid["ui"] = ["detect": "Text("]
     #expect(throws: TaskError("ui.detect in .dev/config.json isn't a pattern the gate can match: Text(")) {
       try TaskState.start(
-        task: "chore-hike-screen", kind: "ticket", branch: "chore/hike-screen", model: "claude-opus-5-5",
+        task: "chore-hike-screen", branch: "chore/hike-screen", model: "claude-opus-5-5",
         effort: "high", config: invalid, now: "2026-10-26T10:00:00Z",
       )
     }
@@ -543,7 +543,7 @@ struct CandidateGateTests {
       throws: TaskError("tests in .dev/config.json isn't a pattern the tests gate can match: ^Test(Support")
     ) {
       try TaskState.start(
-        task: "chore-hike-screen", kind: "ticket", branch: "chore/hike-screen", model: "claude-opus-5-5",
+        task: "chore-hike-screen", branch: "chore/hike-screen", model: "claude-opus-5-5",
         effort: "high", config: invalid, now: "2026-10-26T10:00:00Z",
       )
     }
@@ -963,22 +963,6 @@ struct TimingsTests {
     )
   }
 
-  @Test func `a release's time goes under its own stages, and the stage its checklist gives the developer waits`()
-    throws
-  {
-    var state = try ReleaseTests.release()
-    state.json["events"] = [
-      ["at": "2026-10-26T10:00:00Z", "event": "start"],
-      ["at": "2026-10-26T10:10:00Z", "event": "stage", "stage": "S11", "status": "completed"],
-      ["at": "2026-10-26T10:10:00Z", "event": "stage", "stage": "S12", "status": "active"],
-    ]
-    let timings = try state.timings(end: #require(Timings.seconds("2026-10-26T11:10:00Z")))
-    #expect(timings.spent["S11"] == 600 && timings.spent["S1"] == nil)
-    #expect(timings.spent["S12"] == 3600 && timings.waiting == 3600)
-    let text = try state.timingsText(end: #require(Timings.seconds("2026-10-26T11:10:00Z")), summary: true)
-    #expect(text.hasPrefix("S11 10m, S12 1h 0m;"))
-  }
-
   @Test
   func `the developer's review counts from the publish that completes the PR stage, and a partial one's from none`()
     throws
@@ -1033,55 +1017,6 @@ struct TicketTests {
     let taken = state.json["events"].elements.last ?? .null
     #expect(taken["event"] == "ticket" && taken["stage"] == "S1" && taken["by"] == "classify")
     #expect(taken["reason"] == "A fix on a pattern" && taken["diff"] == "/tmp/1.diff")
-  }
-}
-
-// MARK: - ReleaseTests
-
-/// A release's own checklist, S11–S12, apart from its tickets
-struct ReleaseTests {
-  static func release() throws -> TaskState {
-    var withRelease = config
-    withRelease["checklists"]["release"] = [
-      ["id": "S11", "title": "Release validation", "owner": "session"],
-      ["id": "S12", "title": "Deploy and monitor", "owner": "developer"],
-    ]
-    return try TaskState.start(
-      task: "release-1.0.0", kind: "release", branch: nil, model: "claude-opus-5-5", effort: "high",
-      config: withRelease, now: "2026-10-26T10:00:00Z",
-    )
-  }
-
-  @Test func `a release's stages go in order, and its validation isn't skipped`() throws {
-    var state = try Self.release()
-    let set = { (state: inout TaskState, id: String, status: String) in
-      try state.setStage(id, status, reason: "No time", designSha: "", detected: [], head: "", material: [])
-    }
-    #expect(throws: TaskError.self) { try set(&state, "S11", "skipped") }
-    #expect(throws: TaskError.self) { try set(&state, "S12", "completed") }
-    #expect(throws: TaskError.self) { try set(&state, "S12", "skipped") }
-    // Each refusal names a release's command, which task.sh finds by its version
-    #expect(throws: TaskError("No later stage has a result. Use: task.sh stage S11 active --release <version>")) {
-      try state.back(to: "S11", reason: "Validate again", fixes: [], by: "")
-    }
-    try set(&state, "S11", "active")
-    #expect(
-      throws: TaskError(
-        "S11 is active, before S12, so the task hasn't reached S12 to return to it: task.sh stage S11 completed --release <version>"
-      )
-    ) {
-      try state.back(to: "S12", reason: "Deploy again", fixes: [], by: "")
-    }
-    try set(&state, "S11", "completed")
-    try set(&state, "S12", "completed")
-    #expect(state.stageStatus("S12") == "completed")
-    #expect(
-      throws: TaskError(
-        "Later stages have results. Return to S11 with: task.sh back S11 --reason <why> --release <version>"
-      )
-    ) {
-      try set(&state, "S11", "active")
-    }
   }
 }
 
@@ -1152,7 +1087,7 @@ struct SizeApprovalTests {
 /// findings open, F1 and on, and S3 active
 private func reviewed(_ risk: String, config: JSON = config, medium: Int = 0) throws -> TaskState {
   var state = try TaskState.start(
-    task: "chore-hike-screen", kind: "ticket", branch: "chore/hike-screen", model: "claude-opus-5-5", effort: "high",
+    task: "chore-hike-screen", branch: "chore/hike-screen", model: "claude-opus-5-5", effort: "high",
     config: config, now: "2026-10-26T10:00:00Z",
   )
   try state.classify(as: "design", risks: [risk], reason: "A design", detected: [])
@@ -1357,7 +1292,7 @@ struct AnswerTests {
 struct DetectConfigTests {
   static func start(_ config: JSON) throws {
     _ = try TaskState.start(
-      task: "chore-hike-screen", kind: "ticket", branch: "chore/hike-screen", model: "claude-opus-5-5", effort: "high",
+      task: "chore-hike-screen", branch: "chore/hike-screen", model: "claude-opus-5-5", effort: "high",
       config: config, now: "2026-10-26T10:00:00Z",
     )
   }
@@ -1433,26 +1368,6 @@ struct DetectConfigTests {
       .deletingLastPathComponent()
       .appendingPathComponent("Templates/config.json")
     try Self.start(JSON.read(file: template))
-  }
-
-  @Test func `the template's config skips the release's steps, so a fresh project's first release completes s 11`()
-    throws
-  {
-    let template = try JSON.read(
-      file: URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .appendingPathComponent("Templates/config.json")
-    )
-    for step in ["validate-release", "deploy"] {
-      guard case .skipped(let reason) = Steps.entry(step, in: template) else {
-        Issue.record("The template's \(step) isn't skipped")
-        continue
-      }
-
-      #expect(reason.contains("replace this skip"))
-    }
   }
 
   @Test func `idle is a step, optional, which the template gives an app as its simulators' shutdown`() throws {
@@ -1587,25 +1502,14 @@ struct AuditFixTests {
       )
     ) {
       try TaskState.start(
-        task: "chore-hike-screen", kind: "ticket", branch: "chore/hike-screen", model: "claude-opus-5-5",
+        task: "chore-hike-screen", branch: "chore/hike-screen", model: "claude-opus-5-5",
         effort: "high", config: bare, now: "2026-10-26T10:00:00Z",
       )
     }
   }
 
-  @Test func `validate reads a config as the start of each kind does, with no session, and returns its checklist`()
-    throws
-  {
-    var both = config
-    both["checklists"]["release"] = [
-      ["id": "S11", "title": "Release validation", "owner": "session"],
-      ["id": "S12", "title": "Deploy and monitor", "owner": "developer"],
-    ]
-    #expect(try TaskState.validate(config: both, kind: "release").elements.map { $0["id"].string } == ["S11", "S12"])
-    _ = try TaskState.validate(config: config, kind: "ticket")
-    #expect(throws: TaskError(".dev/config.json has no release checklist")) {
-      try TaskState.validate(config: config, kind: "release")
-    }
+  @Test func `validate reads a config as a start does, with no session, and returns its checklist`() throws {
+    #expect(try TaskState.validate(config: config).elements.map { $0["id"].string } == TaskState.stageIDs)
     var bare = config
     bare["risks"] = .null
     #expect(
@@ -1613,8 +1517,25 @@ struct AuditFixTests {
         ".dev/config.json needs risks, the risks a ticket is classified by, as an object: {} when the project has none"
       )
     ) {
-      try TaskState.validate(config: bare, kind: "ticket")
+      try TaskState.validate(config: bare)
     }
+  }
+
+  @Test func `a config that still names the release's checklist and steps starts a ticket as one that names neither`()
+    throws
+  {
+    var old = config
+    old["checklists"]["release"] = [
+      ["id": "S11", "title": "Release validation", "owner": "session"],
+      ["id": "S12", "title": "Deploy and monitor", "owner": "developer"],
+    ]
+    old["steps"]["validate-release"] = ["skip": "The team's process"]
+    old["steps"]["deploy"] = "./Scripts/deploy.sh"
+    let state = try TaskState.start(
+      task: "chore-hike-screen", branch: "chore/hike-screen", model: "claude-opus-5-5", effort: "high", config: old,
+      now: "2026-10-26T10:00:00Z",
+    )
+    #expect(state.stages.map { $0["id"].string } == TaskState.stageIDs)
   }
 
   @Test func `s 4's completion replaces an earlier completion's escapes`() throws {

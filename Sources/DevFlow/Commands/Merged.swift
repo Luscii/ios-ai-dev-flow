@@ -19,9 +19,11 @@ public enum MergedCommand {
     defer { close(lock) }
     let task = try Task.current(ctx)
     let state = try task.load()
-    guard let number = state.json["pr"]["number"].int, let branch = task.branch else {
+    guard let number = state.json["pr"]["number"].int else {
       throw Failure("This task has no PR, so there's no merge to record")
     }
+
+    let branch = task.branch
 
     // Every problem at once, before anything changes
     let view = ctx.capture(

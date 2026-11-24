@@ -90,10 +90,6 @@ extension TaskState {
     let open = "publish.sh --title <title> --body <the filled-in PR template> [--screenshot <capture id>]..."
     let opening = turn("session", "PR", "Open the PR: \(open)")
 
-    guard isTicket else {
-      return turn("session", nil, "A release works its S11–S12 with task.sh --release <version>, not flow.sh")
-    }
-
     // A stage is blocked only on a review's questions, which the developer's recorded answer lifts
     if let blocked, let review = blocked["asks"]["review"].int {
       let id = blocked["id"].string ?? ""

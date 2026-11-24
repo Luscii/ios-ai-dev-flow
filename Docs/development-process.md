@@ -329,7 +329,6 @@ The `run-review` skill has the steps.
   - A note taken at once isn't lost to a compaction or a resumed session.
   - The task records the anomalies by itself ("The run's record" in [The task](#the-task)).
 - **The review before the merge's cleanup.** When the developer says the PR merged, the session's agent reviews the run before it runs `merged.sh`, which removes the worktree and the task's record with it.
-  - A release's run is reviewed after its S12, completed or skipped.
   - The review reads the notes and anomalies for problems in dev-flow-work and in the project's own process. The `run-review` skill tells the two apart.
   - A gate that caught the task's own mistake is the flow working, not a finding about the flow. The knowledge the mistake lacked can still be a skill gap.
 - **Skill gaps.** One occurrence in the run is enough to propose a gap.
@@ -365,17 +364,9 @@ The `run-review` skill has the steps.
 ## Releases
 
 - **Releases come from `main`.** A release is a clean `main` commit tagged with its version.
-  - The project's `deploy` step ships it only when the developer asks (`dev deploy`).
+  - A release runs no checklist: dev-flow-work has two flows, implementing a ticket and reviewing a peer's PR.
   - The Apple rules of an app's AGENTS.md block have the App Store's steps.
 - **A hotfix** is a normal PR to `main`, followed by a patch release from `main`: there are no release branches.
-- **A release's checklist** is its own, apart from its tickets, and its task runs in the main checkout: `./Scripts/task.sh start --release <version> --model <id> [--effort <level>]`.
-  - S11, release validation, covers everything the release ships, on the build that's archived.
-  - S12, deploying and monitoring, is the developer's: the deploy, and watching the release once it's out.
-  - The session records S12. It completes S12 once the developer says the release is out, or skips it on their word that this one isn't deployed: `task.sh stage S12 skipped --release <version> --reason <what they said>`.
-  - Either ends the checklist with the run's review: `task.sh run-review --release <version>`.
-  - Move each stage with `task.sh stage <id> <status> --release <version>`, in order: S12 waits for S11, which isn't skipped.
-  - S11's validate-release step runs once nothing else keeps S11 from completing.
-  - Nothing deploys or merges on its own.
 - **The framework's releases** come at most once a month, with the month's batch of flow work before each.
   - In between, dev-flow-work fixes only a defect that stops a product task from reaching its PR with no workaround.
   - Its release gathers its PRs' changelog files, one per PR in `Changes/`, with `./Scripts/changes.sh release`, which names the version from their kinds.
@@ -431,10 +422,7 @@ Every `task.sh` command answers `--help`, which lists the risks.
   - An edit of `.dev/config.json` that HEAD doesn't commit is warned of and left out, so no branch's edit gates its own task.
   - A committed edit applies to the tasks started after it. The stages' titles are the exception: a started task shows them from the config as it is now.
   - The start reports a missing Xcode preview bridge or gh `--attach`, so the session says which check stood in.
-- **`task.sh start --release <version>`** starts a release's checklist.
-  - It has the same refusals but a ticket's, and the same read of the session's effort.
-  - It refuses a linked worktree, whose record `merged.sh` removes with it.
-  - `task.sh start` without `--release` refuses, naming `flow.sh start`.
+- **`task.sh start`** refuses, naming `flow.sh start`.
 - **The task's state.** The task is the worktree's branch. Its state, `.dev/tasks/<task>.json`, is git-ignored, and `task.sh path` prints it.
 - **What the start leaves to the session**, as rules of the AGENTS.md block that no script checks:
   - A ticket's task starts in a worktree `wt.sh new` made, on a branch named `<type>/<kebab-slug>`.
@@ -443,7 +431,6 @@ Every `task.sh` command answers `--help`, which lists the risks.
   - It starts on the session's own exact model, of the family whose CLI runs it.
   - It starts from a ticket estimated before its start, with its `estimate:` in the note's frontmatter.
   - Where the agents use Xcode's MCP server, Xcode permitting the main checkout is the computer's one-time setup (see [Xcode](#xcode)).
-  - A release's task starts in the main checkout at `origin/main`'s head, since the release validates and ships it.
 - **`.dev/config.json`** holds the review settings: each family's reviewer (see [Reviews](#reviews)); the efforts each family takes; and the checklists' stages, each owned by the session, the reviewer or the developer. No stage names a model.
 - **The checklist.** `task.sh status` shows each stage's status (pending, active, completed, skipped, blocked), who works it, and why one was skipped or blocked.
   - **`task.sh stage <id> <active|completed> [--reason <why>]`** moves one stage at a time, in order.
@@ -459,7 +446,6 @@ Every `task.sh` command answers `--help`, which lists the risks.
   - The reviewer follows the new family.
   - A model given without `--effort` keeps the saved effort when its family takes it.
   - An effort the task started without is the session's own read, not a change: `flow.sh --effort <level>` records it, and ends no wait.
-  - A release's task, which `flow.sh` doesn't run, records that effort with `task.sh switch --release <version> --model <id> --effort <level> --reason <why>`.
 - **Waits on the developer.** `flow.sh` records a wait at each stop for the developer's answer, its stop on a model or effort the task didn't save included.
   - It records none when the stage is blocked or theirs, as S9–S10 are: that time counts as theirs already.
   - The command that records the answer ends the wait: `task.sh decide`, `answer`, `approve`, `switch` or `back`, the skip of S7, and a size approval, `pr-size.sh --up-to <count> --reason <what they said>`.
@@ -467,7 +453,7 @@ Every `task.sh` command answers `--help`, which lists the risks.
   - A return the flow makes on its own, `flow.sh`'s after a late commit, ends no wait.
   - A question asked in the chat outside a `flow.sh` stop isn't counted as a wait.
 - **`task.sh timings [--summary]`** replays where the time went, waits included. `publish.sh` puts the summary in the PR's report.
-- **The run's record.** The task keeps what happened on the run, for the run's review. A release's task keeps a record of its own.
+- **The run's record.** The task keeps what happened on the run, for the run's review.
   - **`task.sh note "<what happened>"`** records a breakage, a workaround or a skill gap the moment it happens, with its stage and time.
     - An empty note is refused.
     - A text that starts with a dash goes after `--`, which ends any `task.sh` command's options, as in POSIX tools: `task.sh note -- "--coverage was dropped at S6"`.
@@ -549,7 +535,7 @@ Every `task.sh` command answers `--help`, which lists the risks.
   - **What S5 refuses**:
     - uncommitted changes;
     - a `.dev/config.json` that doesn't parse, or whose `project.skills` isn't a list;
-    - a `.dev/config.json` that a ticket's or a release's start would refuse, for a session of any of its families, so no ticket merges a config that refuses every later start;
+    - a `.dev/config.json` that a start would refuse, for a session of any of its families, so no ticket merges a config that refuses every later start;
     - a commit that doesn't hold what `dev install` writes, naming the files and `./Scripts/dev install`. A project's AGENTS.md block after a check was added is such a file, and in dev-flow-work's own checkout a shim after its command's summary changed.
   - A check that changes the sources doesn't pass: commit the change if it's right, and the new commit is checked.
   - One run at a time takes the worktree's lock, as `flow.sh` does. So a check run during a background `flow.sh` is refused, naming it.
@@ -801,14 +787,12 @@ Every `task.sh` command answers `--help`, which lists the risks.
   - **`task.sh ticket --path <note>`** points the task at a note moved or renamed in the vault.
   - Every review lists the changes taken, with their diffs.
   - A review of a note gone from its path reads the copy the task kept, and warns.
-- **The steps.** What differs between projects is how each builds, tests, cleans up and ships. Those are the scripts the flow calls under `steps` in `.dev/config.json`, or, for each step but `check`, `Scripts/<step>.sh` by convention.
+- **The steps.** What differs between projects is how each builds, tests and cleans up. Those are the scripts the flow calls under `steps` in `.dev/config.json`, or, for each step but `check`, `Scripts/<step>.sh` by convention.
   - **`check`**, a non-empty list of `{name, command}`, runs at S5, and S8 reads its results.
   - **`idle`** runs in a ticket's worktree, never in the main checkout: once its candidate is recorded, once its captures are, and at each stop of `flow.sh` for the developer.
     - An app's `idle` is `./Scripts/simulators.sh shutdown`.
     - It's the one step no stage needs, and nothing waits on it. One that fails, or runs past two minutes, warns and is recorded as a failed step.
   - **`after-merge`** runs at S10.
-  - **`validate-release`** runs before S11 completes.
-  - **`deploy`** runs through `dev deploy`, only when the developer asks.
   - Each step but `check` may be `{"skip": "<why>"}`.
   - A stage that needs a step the project neither gives nor skips refuses, naming the fix. A started task keeps its config's steps, so its fix is the convention script.
   - `dev doctor` checks that each step can run. It fails a project with no `after-merge` step, which every ticket's merge runs, and warns an app with no `idle`.
@@ -878,7 +862,6 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - It passes a `gh` command's help: `--help` or `-h` right after the command.
   - **The run log**: each call the hook denies in a ticket's worktree goes on that task's run log, for the run's review.
     - A call is in a worktree by the folder it runs in, or by a path among its words.
-    - A release, in the main checkout, gets no such entry.
 - **Failing open.** A call the hook can't read runs, since a spelling no agent runs by mistake isn't a defect.
   - A call whose input the hook can't parse runs.
   - A move runs when grammar the hook doesn't read hides it: a variable (`X=gh; $X pr merge 1`), `eval`, a shell's `-c`, the words `xargs` reads from its input, or gh's options in an order other than the plain one.
@@ -904,10 +887,10 @@ Agents only run locally, on the developer's computer: no project on the flow use
 
 Each session works its ticket, and every subagent it starts, on the model and effort the developer selected: design, implementation, fixes and UI validation. No repository setting fixes an effort, and no stage switches either: only reviews run on the reviewer's model and effort, from `.dev/config.json`.
 
-- Claude Code gives a Claude session's effort in `CLAUDE_EFFORT`, which a start reads when `--effort` isn't given, a ticket's or a release's.
+- Claude Code gives a Claude session's effort in `CLAUDE_EFFORT`, which a start reads when `--effort` isn't given.
 - A Codex session reads its model and effort from its config.
 - Never take them from a settings file, which can say something else.
-- A session that can't read its effort starts without it, and records it once it can: `flow.sh --effort <level>`, or for a release `task.sh switch --release <version> --model <id> --effort <level> --reason <why>`.
+- A session that can't read its effort starts without it, and records it once it can: `flow.sh --effort <level>`.
 - A start refused for a level it read from `CLAUDE_EFFORT` says so, and takes `--effort`.
 - Claude's Agent tool sets a subagent's effort only when told: leave `model` unset, which inherits the session's, and pass `effort` when you know it.
 
@@ -915,7 +898,7 @@ Each session works its ticket, and every subagent it starts, on the model and ef
 
 Each task runs in its own worktree, `.worktrees/<branch-slug>`, one branch to a worktree.
 
-- Agents never work in the main checkout, which stays on `main` for review and merging. A release's task is the one that runs there (see [Releases](#releases)).
+- Agents never work in the main checkout, which stays on `main` for review and merging.
 - Two kinds of agent work in another's worktree:
   - a reviewing agent, in the PR's worktree, changing nothing (see [Review material](#review-material));
   - a `validate-ui` subagent, in its session's worktree, so it builds and captures the ticket's changes as they are, uncommitted ones included.
