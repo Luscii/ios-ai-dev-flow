@@ -35,7 +35,7 @@ Three roles share the work: the **session** (the agent working the ticket), the 
 | S9 | The developer reviews the PR. A change sends the task back, which marks the PR a draft until `publish.sh` updates it, so it can't merge at what the task went back from | developer |
 | S10 | The developer merges. The session reviews the run for the flow's own problems and for what a skill could have told it, then `merged.sh` records the merge, closes the ticket and cleans up | developer |
 
-That is one of dev-flow-work's two flows, implementing a ticket. The other is reviewing a peer's PR, which starts when the developer asks for a review of an open PR. dev-flow-work's own work runs under none of the flow's restrictions, its hooks letting everything through in its own checkout, and its release runs no checklist: its version is its tag, which the agent pushes on the merge, at most once a month.
+That is one of dev-flow-work's two flows, implementing a ticket. The other is reviewing a peer's PR: the developer names a colleague's PR, and a session reads it in a detached worktree at its head, checks a changed screen in the simulator, and shows each comment worded as the developer's own. One command posts the ones they pick as a single review, and a recheck reads only the commits pushed since (`reviewing-pr` skill). dev-flow-work's own work runs under none of the flow's restrictions, its hooks letting everything through in its own checkout, and its release runs no checklist: its version is its tag, which the agent pushes on the merge, at most once a month.
 
 In a session, a ticket looks like this:
 
@@ -48,6 +48,14 @@ In a session, a ticket looks like this:
 ```
 
 `./Scripts/task.sh status` prints the checklist at any time, and `./Scripts/task.sh --help` lists every command a stage needs.
+
+And a peer's PR like this, with no task:
+
+```bash
+./Scripts/peer-review.sh start 57                    # the PR's worktree, .worktrees/pr-57, detached at its head; it prints its path
+./Scripts/peer-review.sh post 57 --comments <file>   # the comments the developer picked, as one review under their account
+./Scripts/peer-review.sh start 57                    # once the peer pushed again: the commits since that review
+```
 
 ## What it guards
 
@@ -63,7 +71,7 @@ The hooks catch an agent's mistake, not an agent set on getting around them. The
 ## What's in this repository
 
 - `Sources/TaskEngine`: the task's state, stages, gates, findings and timings. It is the only writer of a task's state.
-- `Sources/DevFlow`: the flow's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `merged`, `changes` (dev-flow-work's own releases), `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `suites`, `wt`, `sync-worktrees`, `install`, `doctor`, `config`.
+- `Sources/DevFlow`: the flow's commands, which read only git, `gh`, the task's state and the project's config: `task`, `flow`, `review`, `evidence`, `publish`, `peer-review`, `merged`, `changes` (dev-flow-work's own releases), `pr-size`, `pre-commit`, `pre-push`, `pre-tool-use`, `suites`, `wt`, `sync-worktrees`, `install`, `doctor`, `config`.
 - `Sources/DevFlowApple`: the commands for Apple projects: `build`, `test`, `run`, `generate`, `simulators`, `clean`, `clean-packages`, `clean-derived`, `logs`, `sourcery`, `swiftgen`, `format`, `lint`, `analyze`, `check`, `kit-deps`, `graph`, `local-pipeline`.
 - `Sources/dev`: the executable, with both sets of commands, for this repository's own flow.
 - `Scripts/`: the `dev` bootstrap, which builds the tool once per version of its sources; the shims, where `./Scripts/<command>.sh` runs `dev <command>`; the git hooks; and the bash suites in `tests/`.

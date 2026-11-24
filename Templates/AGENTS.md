@@ -2,7 +2,7 @@
 
 Trunk-based: `main` is always releasable. These are the hard rules; `Docs/development-process.md` has each one's details and reasons.
 
-dev-flow-work has two flows. Implementing a ticket starts in the ticket's own worktree, with `flow.sh start` (Starting a ticket). Reviewing a peer's PR starts when the developer asks for a review of an open PR (Review and the PR).
+dev-flow-work has two flows. Implementing a ticket starts in the ticket's own worktree, with `flow.sh start` (Starting a ticket). Reviewing a peer's PR starts when the developer names a colleague's PR to review, with `peer-review.sh start <PR>` (Reviewing a peer's PR).
 
 ### Starting a ticket
 
@@ -72,7 +72,15 @@ dev-flow-work has two flows. Implementing a ticket starts in the ticket's own wo
 - A change the developer asks for at S9, exactly as asked, goes back with `task.sh back S4 --by developer --reason <what they said>`. For one asked for in the PR's comments, the reason is what they said in the chat. The checks run, a visual change gets new captures, and S7 passes without the reviewer.
 - A change that goes further, such as a fix of what a PR review they asked for found, takes `task.sh back S4 --reason <why>` and a `targeted` recheck.
 - Either return marks the PR a draft, which GitHub doesn't merge, and is refused when GitHub doesn't take the draft. {{ready}}
-- When asked to review an open PR, work in its worktree and change and push nothing. Read its `.dev/review/<PR number>/` first, check the diff against the project's vision and a visual change against its design guidelines, and {{findings}}.
+
+### Reviewing a peer's PR
+
+- When the developer names a colleague's PR to review, follow the `reviewing-pr` skill. It runs no task, stage or reviewer.
+- Make the PR's worktree with `./Scripts/peer-review.sh start <PR>`, detached at the PR's head, and change and push nothing there.
+- Read the diff, the linked issue and the code around the change, against the project's vision and standards. When `start` says `ui.detect` matches the changes, build the PR and check each screen it changes in the simulator, with captures that stay on this computer.
+- Show the developer each comment as it would read on GitHub, with its file and line, worded as their own: it names no flow, model or finding's id.
+- Post only the comments they pick, as one review: `./Scripts/peer-review.sh post <PR> --comments <file>`. Never comment on a PR or review one any other way, and never approve or request changes: the verdict is the developer's.
+- When the peer pushes again, run `peer-review.sh start <PR>` again, read only the commits it names, and tell the developer which comments they address.
 
 ### After the merge
 

@@ -8,7 +8,7 @@ struct UsageTests {
       Tool.usage(Tool.commands), TaskCommand.usage, FlowCommand.usage, ReviewCommand.usage, EvidenceCommand.usage,
       PublishCommand.usage, MergedCommand.usage, PRSizeCommand.usage, ChangesCommand.usage,
       InstallCommand.usage, DoctorCommand.usage, WorktreeCommand.usage, ConfigCommand.usage,
-      SuitesCommand.usage, SyncWorktreesCommand.usage,
+      SuitesCommand.usage, SyncWorktreesCommand.usage, PeerReviewCommand.usage,
     ]
     for usage in usages {
       // A line indented past a command's own options continues the line before it

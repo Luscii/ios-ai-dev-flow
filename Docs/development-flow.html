@@ -441,6 +441,19 @@
     </ul>
   </section>
 
+  <section aria-labelledby="peer-h">
+    <h2 id="peer-h">The other flow: reviewing a peer's PR</h2>
+    <p>When a colleague asks you for a review, you name their PR to a session. This flow has no ticket, task, stage or reviewer: the session reads, you decide what is said, and one command posts it under your account. Your colleague needn't use the flow, and nothing of it shows on their PR.</p>
+    <div class="whys">
+      <div class="why"><h3>1. A worktree at the PR's head</h3><p><code>peer-review.sh start &lt;PR&gt;</code> makes <code>.worktrees/pr-&lt;PR&gt;</code>, detached at the PR's head and set up as a ticket's worktree is.</p><p class="eg">The session changes and pushes nothing there. A fix it would make is a comment.</p></div>
+      <div class="why"><h3>2. The session reads it</h3><p>The description, the issue it links, the whole diff and the code around each change, against the project's vision and standards.</p><p class="eg">It leaves out what CI already reports, such as formatting and lint.</p></div>
+      <div class="why"><h3>3. A changed screen is run</h3><p>When the config's <code>ui.detect</code> matches the PR's changes, the session builds the PR and checks each screen it changes in the simulator.</p><p class="eg">The captures stay on your computer, in <code>.dev/peer-reviews/&lt;PR&gt;/captures/</code>.</p></div>
+      <div class="why"><h3>4. You pick the comments</h3><p>Each comment is shown as it would read on GitHub, with its file and line, worded as your own. It names no flow, model or finding's id.</p><p class="eg">You say which to post, and reword any of them.</p></div>
+      <div class="why"><h3>5. One review, under your account</h3><p><code>peer-review.sh post</code> posts the ones you picked as a single comment review. It never approves and never requests changes: the verdict stays yours.</p><p class="eg">A text that matches the config's <code>pr.attribution</code> posts nothing.</p></div>
+      <div class="why"><h3>6. A recheck when they push</h3><p>Each review posted is kept in <code>.dev/peer-reviews/&lt;PR&gt;/</code> with its commit. <code>start</code> again brings the worktree to the new head and names the commits pushed since.</p><p class="eg">The session reads only those, and says which comments they address.</p></div>
+    </div>
+  </section>
+
   <section aria-labelledby="guard-h">
     <h2 id="guard-h">The guards on the track</h2>
     <p>Two kinds of hooks refuse the moves that would damage <code>main</code> or skip the review. The git hooks run in every terminal, on the main checkout's tool, built from <code>main</code>, in every checkout. The agents' hook runs inside Claude Code and Codex before each shell command, reading the command the way the shell would without running it. These are real commands and what the hooks answered.</p>
@@ -454,6 +467,8 @@
       <div class="verdict"><span class="v ok">Allowed</span><code>eval "gh pr merge 42"</code><p>A command the hook can't read runs: it guards against an agent's mistakes, not an adversary, and no agent merges through <code>eval</code> by mistake.</p></div>
       <div class="verdict"><span class="v ok">Allowed</span><code>git commit -m "Say gh pr merge is the developer's"</code><p>A message that only names a move is just text.</p></div>
       <div class="verdict"><span class="v ok">Allowed</span><code>./Scripts/publish.sh --title "Keep event names as typed" --body body.md</code><p>The one way a PR opens, once the final gate passes.</p></div>
+      <div class="verdict"><span class="v no">Denied</span><code>gh pr review 57 --comment -b "Looks off"</code><p>With the config's <code>pr.noTrace</code>: "This project's agents leave no trace on GitHub (pr.noTrace): only the developer comments on a PR or an issue, reviews a PR or opens an issue, and gh api runs only as a read. Tell the developer what you'd have written, and read a PR with gh pr view &lt;number&gt; --json &lt;fields&gt;. A peer's PR gets the comments the developer picked through ./Scripts/peer-review.sh post (reviewing-pr skill)."</p></div>
+      <div class="verdict"><span class="v ok">Allowed</span><code>./Scripts/peer-review.sh post 57 --comments comments.json</code><p>The one way a comment reaches a peer's PR: the ones you picked, as one review under your account.</p></div>
       <div class="verdict"><span class="v ok">Allowed</span><code>git push origin --delete feat/old</code><p>A step that's yours, once you said yes in the chat: the agent runs it, and the pre-push hook lets a branch's removal through.</p></div>
       <div class="verdict"><span class="v ok">Allowed</span><code>./Scripts/pr-size.sh --up-to 1200 --reason "Yes, up to 1,200 lines"</code><p>A size past the limit, once you said yes in the chat: the task records the count with your answer, its later checks and pushes pass up to it, and the PR's report shows both.</p></div>
     </div>
@@ -506,6 +521,7 @@
       <div><dt>Round</dt><dd>One fix and its recheck. Two run without the developer; a third needs them.</dd></div>
       <div><dt>Size</dt><dd>The PR's added lines, every file's, tests and docs included. Deleted lines, and the unchanged lines of a moved file, don't count.</dd></div>
       <div><dt>Step</dt><dd>A script the project supplies that the flow calls at a fixed stage: <code>check</code>, <code>idle</code> or <code>after-merge</code>.</dd></div>
+      <div><dt>Peer's PR</dt><dd>A colleague's pull request you were asked to review. It gets a worktree at its head and a record of what you posted, and no task.</dd></div>
       <div><dt>Vault</dt><dd>The folder of the project's notes: tickets, specs and the backlog. Each computer sets it in the main checkout's <code>.dev/.env</code>.</dd></div>
     </dl>
   </section>

@@ -8,7 +8,7 @@ Kind: minor
   - `size.command`: a project's command gives the count for `pr-size.sh`, `publish.sh`, the `pre-push` hook and `merged.sh`.
   - A `NAME=value` in `DEV_FLOW_REVIEWER_ENV` gives a reviewer that value whatever the session has.
   - `DEV_FLOW_FRAMEWORK_VAULT` in a clone's `.dev/.env` wins over the computer's settings file.
-- The flow's rules that install writes follow the options: with `pr.draft` they say only the developer marks a PR ready, and with `pr.noTrace` that a review of an open PR gives its findings in the chat.
+- The flow's rules that install writes follow `pr.draft`: with it, they say only the developer marks a PR ready.
 - In a private layer, the flow's rules say a rule the developer gives goes in the main checkout's `AGENTS.local.md` or its `.dev/skills/` notes. They named the repository's `AGENTS.md`, which there is the team's file.
 - These differ from 8.0.0's in what two audits had added to them, which isn't back:
   - `pr.noTrace` reads a command's plain words, as the hook's other denials do. A call it can't read runs, such as one wrapped in `bash -c` or one that names `gh` through a variable.

@@ -208,8 +208,8 @@ expect "The block has the Apple rules, since the project's skills list apple, an
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 expect "Each row of the block's commands table has a space before its #, the longest names' included" \
   '[ "$(grep -c "^\./Scripts/[a-z-]*\.sh  *# " "$PROJECT/AGENTS.md")" -gt 20 ] && ! grep -qE "^\./Scripts/[^ ]+#" "$PROJECT/AGENTS.md"'
-expect "The runtime state, the framework link and the clone's vault file are ignored" \
-  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\nframework\n.env")" ] \
+expect "The runtime state, a peer's reviews, the framework link and the clone's vault file are ignored" \
+  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\npeer-reviews/\nframework\n.env")" ] \
   && git -C "$PROJECT" check-ignore --quiet .dev/.env'
 
 # A second run changes nothing
@@ -227,20 +227,22 @@ status=$?
 expect "The block gives the config's size target and limit" '[ "$status" -eq 0 ] \
   && grep -qF "estimated at 150–250 added lines" "$PROJECT/AGENTS.md" && grep -qF "to 400, the hard limit. Over 250" "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
-expect "Without the PR options, the block says publish.sh marks a PR ready, a PR review's findings go on the PR, and a rule goes in the repository" \
+expect "Without the PR options, the block says publish.sh marks a PR ready, and a rule goes in the repository, and it names the reviewing flow's commands" \
   'grep -qF "\`publish.sh\` marks it ready with the next candidate, as it does every PR it updates." "$PROJECT/AGENTS.md" \
-  && grep -qF "and post your findings as one review with the \`COMMENT\` event." "$PROJECT/AGENTS.md" \
+  && grep -qF "Make the PR'"'"'s worktree with \`./Scripts/peer-review.sh start <PR>\`" "$PROJECT/AGENTS.md" \
+  && grep -qF "as one review: \`./Scripts/peer-review.sh post <PR> --comments <file>\`." "$PROJECT/AGENTS.md" \
   && grep -qF "Put a rule the developer gives in the repository (AGENTS.md, a skill or a script), or in dev-flow-work" "$PROJECT/AGENTS.md"'
 git -C "$PROJECT" checkout --quiet .
-# The block follows the options its rules depend on: who marks a returned PR ready, and where a PR review's findings go
+# The block follows the option its rules depend on, who marks a returned PR ready. A peer's review is posted the same
+# way with pr.noTrace, by the command the hook lets through
 jq '.pr = {draft: true, noTrace: true}' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
   && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev install)"
 status=$?
-expect "With pr.draft and pr.noTrace, the block says only the developer marks a PR ready, and a PR review's findings go in the chat" \
+expect "With pr.draft and pr.noTrace, the block says only the developer marks a PR ready, and a peer's review is posted the same way" \
   '[ "$status" -eq 0 ] && grep -qF "Only the developer marks it ready: with the config'"'"'s \`pr.draft\`, \`publish.sh\` opens a PR as a draft and marks none ready." "$PROJECT/AGENTS.md" \
-  && grep -qF "and give the developer your findings in the chat, since the config'"'"'s \`pr.noTrace\` keeps them off the PR." "$PROJECT/AGENTS.md" \
-  && ! grep -qF "marks it ready with the next candidate" "$PROJECT/AGENTS.md" && ! grep -qF "COMMENT" "$PROJECT/AGENTS.md" \
+  && grep -qF "as one review: \`./Scripts/peer-review.sh post <PR> --comments <file>\`." "$PROJECT/AGENTS.md" \
+  && ! grep -qF "marks it ready with the next candidate" "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 git -C "$PROJECT" checkout --quiet .
 
@@ -1547,6 +1549,22 @@ output="$(cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/sync-worktrees.sh miles 2>
 status=$?
 expect "A sync leaves a worktree's own config, once it has one, as it is" \
   '[ "$status" -eq 0 ] && [ "$(jq -r .project.name "$TEAM/.worktrees/miles/.dev/config.json")" = "Edited" ]'
+
+# peer-review.sh start there: a peer's PR, whose head the origin keeps as GitHub does and whose branch has nothing of
+# the layer, gets a detached worktree set up as wt.sh new sets one up. gh answers with the PR's base and title
+git -C "$TMP/team.git" update-ref refs/pull/7/head "$(git -C "$TMP/team.git" rev-parse main)"
+mkdir -p "$TMP/peer-gh"
+printf '#!/bin/bash\necho "{\\"baseRefName\\": \\"main\\", \\"title\\": \\"Race\\"}"\n' > "$TMP/peer-gh/gh"
+chmod +x "$TMP/peer-gh/gh"
+: > "$TMP/generate.log"
+output="$(cd "$TEAM" && PATH="$TMP/peer-gh:$PATH" DEV_FLOW_PATH="$FW" ./Scripts/peer-review.sh start 7 2>&1)"
+status=$?
+PEER="$TEAM/.worktrees/pr-7"
+expect "peer-review.sh start sets a peer's PR's worktree up as a private layer's, detached, with no tracked change" \
+  '[ "$status" -eq 0 ] && [ -z "$(git -C "$PEER" branch --show-current)" ] && cmp -s "$TEAM/.dev/config.json" "$PEER/.dev/config.json" \
+  && [ -x "$PEER/Scripts/flow.sh" ] && [ "$("$PEER/Scripts/build.sh")" = "The team builds" ] \
+  && [ -z "$(git -C "$PEER" status --porcelain)" ] && [ "$(cat "$TMP/generate.log")" = "generated in $PEER" ] \
+  && [ "$(tail -n 1 <<< "$output")" = "$PEER" ]'
 
 
 echo

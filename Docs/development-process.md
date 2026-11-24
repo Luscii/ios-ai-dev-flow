@@ -24,7 +24,8 @@ Where to look, by what you want to know. A name in quotes is a bold lead of the 
 | Which reviewer and which review command run | "A review command" in [Reviews](#reviews) |
 | Which simulator a checkout uses, and how one boots | [Simulators](#simulators) |
 | What an app's `check.sh`, `build.sh` and `test.sh` do | [Gates](#gates) |
-| What a reviewer of an open PR reads | [Review material](#review-material) |
+| How a colleague's PR is reviewed, and how its comments are posted | [Reviewing a peer's PR](#reviewing-a-peers-pr) |
+| What `publish.sh` leaves in the worktree beside an open PR | [Review material](#review-material) |
 
 ## Vision and design
 
@@ -257,10 +258,7 @@ Every change is reviewed by the reviewer before its PR opens.
   - The PR's report lists a finding they decided with their reason, and the run's review offers an accepted one to log as a ticket.
 - **Two rounds at most**: the agents run two rounds of fixes on their own. If the third review still has findings that need action, the agent stops and shows the developer what's left ("Two rounds of fixes" in [The reviews and their findings](#the-reviews-and-their-findings)).
 - **The developer's review (S9)**: the developer reviews the PR, its screenshots and its review report together. A change they ask for goes back through the checks, without the reviewer when it's exactly what they asked ("The developer's change at S9" in [The reviews and their findings](#the-reviews-and-their-findings)).
-- **A PR review on request**: an agent the developer asks to review an open PR changes and pushes nothing.
-  - It reads the PR's [review material](#review-material) first.
-  - It posts its findings on the PR as one review with the `COMMENT` event.
-  - The implementing agent fixes what it finds, and replies to each comment.
+- **A colleague's PR** is the flow's other flow, which runs no reviewer: the session reads it, and the developer picks what is posted (see [Reviewing a peer's PR](#reviewing-a-peers-pr)).
 - **A review command**: reviews run on the developer's computer, as every agent does (see [Parallel agents](#parallel-agents)), and what reviews as a family's model is each computer's.
   - **The built-in adapters**: `claude -p` reviews as a `claude` model, and `codex exec` as a `gpt` one.
     - Each runs with only read access and no MCP server.
@@ -360,6 +358,33 @@ The `run-review` skill has the steps.
   - each Low that reached the merge unfixed, of the code's review or the design's.
 
   Those the developer picks become tickets of the project's backlog.
+
+## Reviewing a peer's PR
+
+The flow's second flow: the developer was asked to review a colleague's PR, and names it to a session. It runs no task, stage, timing or reviewer, and the colleague needn't use the flow (`reviewing-pr` skill).
+
+- **The PR's worktree**: `./Scripts/peer-review.sh start <PR>` makes `.worktrees/pr-<PR>` in the main checkout, detached at the PR's head.
+  - It fetches the PR's base and its head from origin, the head from `refs/pull/<PR>/head`, where GitHub keeps a fork's too.
+  - It sets the worktree up as `wt.sh new` sets a ticket's up: the files the config syncs, its install and its generate, in a private layer too.
+  - It makes no branch and starts no task. The session changes and pushes nothing there.
+  - Run again, it brings the worktree to the PR's head as it is now, and sets it up again when the head moved. A worktree whose files changed stays where it is, and `start` says to put them back.
+- **What the session reads**: the PR's description and conversation, the issue it links, the whole diff from where the PR left its base, and the code around each change, against the project's vision and standards.
+- **A changed screen**: `start` matches the config's `ui.detect` against the PR's changes, as the candidate's gate does a ticket's, and prints the lines it matches.
+  - With a match, the session builds the PR and checks each screen it changes in the simulator.
+  - Its captures go in the main checkout's `.dev/peer-reviews/<PR>/captures/`, and stay on the developer's computer.
+- **The developer picks**: the session shows each comment as it would read on GitHub, with its file and line.
+  - Each is worded as the developer's own, and names no flow, model or finding's id.
+  - Only the comments the developer picks are posted.
+- **The post**: `./Scripts/peer-review.sh post <PR> --comments <file>` posts them as one review with the `COMMENT` event, under the developer's account, on the commit the worktree is at.
+  - The file gives the review's own text, its comments, or both, each comment with its path, its line and its text.
+  - It never approves and never requests changes, whether an option or the file asks: the verdict is the developer's.
+  - It posts nothing when a text matches one of the config's `pr.attribution` patterns, and names the comment and the match, as `publish.sh` does for a PR's body.
+  - With the config's `pr.noTrace`, it's the one way an agent's words reach a PR. Its `gh` call is the tool's own, as `publish.sh`'s is, and the hook goes on denying an agent's own comment or review (see [Guardrails](#guardrails)).
+- **The record**: each review posted is kept in the main checkout's `.dev/peer-reviews/<PR>/`, which Git ignores, as `1.json`, `2.json` and so on, with its commit, its time, its URL and its comments. It outlives the worktree.
+- **A recheck**: when the peer pushes again, `start` names the last review's record and the commits pushed since, or says the branch was rewritten.
+  - The session reads only those commits, and tells the developer which comments they address.
+  - A new comment is shown, picked and posted as the first ones were.
+- **Once the PR is merged or closed**, the session removes the worktree, and the record stays.
 
 ## Releases
 
@@ -854,7 +879,7 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - a GraphQL mutation that merges, queues or approves.
 
     A REST write is a call with a method other than `GET`, or with a field or an input that makes gh send one. A field is read by its value, so a key such as `allow_merge_commit` names no merge, and a body's text names nothing.
-  - **A project's `pr.noTrace`** has the hook deny an agent's comment, review, issue and any `gh api` write too (`options.md`).
+  - **A project's `pr.noTrace`** has the hook deny an agent's comment, review, issue and any `gh api` write too (`options.md`). A peer's review still reaches its PR through `peer-review.sh post`, whose `gh` call is the tool's own.
   - **How the hook reads a command**: as the shell splits it, without running it, a line at a time whatever its line ending.
     - Quoted words stay whole, and a substitution's commands are read wherever it runs.
     - Single quotes and a quoted heredoc are literal. So a commit message, a review body or a heredoc that only names a move passes.
@@ -871,7 +896,7 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - When the tool can't start, or times out, the command runs too.
 - **Codex's trust.** Codex runs a project's hook once each developer trusts it, with `/hooks`, and again after its entry changes. The rules live in the tool, so a version that changes them keeps the trust.
 - **What stays a rule.** What the hook doesn't deny is the agent's to keep, as the AGENTS.md block and the skills say:
-  - A request for changes is the developer's, and an agent posts its findings as a `COMMENT` review.
+  - A request for changes is the developer's, and a peer's review is posted as comments, by `peer-review.sh post`.
   - Agents only run locally, so no `@claude` or `@codex` mention goes on GitHub, nor an Artifact's link.
   - A tag, a GitHub release, the repository's settings and a branch's removal are the developer's steps, asked first.
   - A simulator boots through `run.sh` or `./Scripts/simulators.sh boot`.
@@ -899,9 +924,8 @@ Each session works its ticket, and every subagent it starts, on the model and ef
 Each task runs in its own worktree, `.worktrees/<branch-slug>`, one branch to a worktree.
 
 - Agents never work in the main checkout, which stays on `main` for review and merging.
-- Two kinds of agent work in another's worktree:
-  - a reviewing agent, in the PR's worktree, changing nothing (see [Review material](#review-material));
-  - a `validate-ui` subagent, in its session's worktree, so it builds and captures the ticket's changes as they are, uncommitted ones included.
+- A `validate-ui` subagent works in its session's worktree, so it builds and captures the ticket's changes as they are, uncommitted ones included.
+- A peer's PR has a worktree of its own, `.worktrees/pr-<PR>`, detached at the PR's head, where the reviewing session changes nothing (see [Reviewing a peer's PR](#reviewing-a-peers-pr)).
 
 **`./Scripts/wt.sh new <type>/<kebab-slug>`**, from any checkout, makes a ticket's worktree, in these steps:
 
@@ -1069,15 +1093,9 @@ When the project has datasets, a simulator check's test data comes from them.
 
 ## Review material
 
-When `publish.sh` opens or updates a PR, it leaves what the PR doesn't carry in the worktree's `.dev/review/<PR number>/`, which Git ignores. It's for a reviewer of the open PR, who can't open Claude artifacts or read the vault:
+When `publish.sh` opens or updates a PR, it leaves what the PR doesn't carry in the worktree's `.dev/review/<PR number>/`, which Git ignores. It's for the developer's review of the open PR, beside what GitHub shows:
 
 - `ticket.md`: a copy of the ticket note, so the reviewer sees the acceptance criteria and the decisions in its comments. A chore has none: its `context/` holds the task's copies of its `--context` notes, which stand for its ticket.
 - For a visual change, the captures' page (`index.html`), with each image a file of its own under `captures/` and its caption as label and alt text, so a model can read the page and open the images.
-
-The reviewing agent:
-
-- works in the PR's own worktree, the one on the PR's branch in `git worktree list`. `ls -d .worktrees/*/.dev/review/<PR number>` finds it from the main checkout too;
-- reads `.dev/review/<PR number>/` first;
-- reviews what's pushed (`gh pr diff <PR number>`).
 
 The folder goes away with the worktree after the merge.
