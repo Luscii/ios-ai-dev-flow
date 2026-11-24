@@ -174,10 +174,11 @@ public enum PreToolUseCommand {
           continue
         }
         // A comment, a review, an issue opened and a gh api write are an agent's traces on GitHub, which a project
-        // shared with people who don't use the flow turns off (Docs/options.md)
+        // shared with people who don't use the flow turns off (Docs/options.md). peer-review.sh post, whose gh call
+        // is the tool's own, is the one way through
         if noTrace, api?.writes ?? action.map({ traces.contains([words[group], words[$0]]) }) == true {
           return
-            "This project's agents leave no trace on GitHub (pr.noTrace): only the developer comments on a PR or an issue, reviews a PR or opens an issue, and gh api runs only as a read. Tell the developer what you'd have written, and read a PR with gh pr view <number> --json <fields>."
+            "This project's agents leave no trace on GitHub (pr.noTrace): only the developer comments on a PR or an issue, reviews a PR or opens an issue, and gh api runs only as a read. Tell the developer what you'd have written, and read a PR with gh pr view <number> --json <fields>. A peer's PR gets the comments the developer picked through ./Scripts/peer-review.sh post (reviewing-pr skill)."
         }
         guard words[group] == "pr", let action else {
           continue

@@ -114,7 +114,7 @@ struct Setup {
     let unshimmed = ["pre-commit", "pre-push", "pre-tool-use"] + (isFramework ? [] : ["changes"])
     let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
     // The framework's own checkout has its sources in their place: the bootstrap, the git hooks and the doc
-    var items: [Item] = [.file(".dev/.gitignore", content: "tasks/\nreview/\nframework\n.env\n")]
+    var items: [Item] = [.file(".dev/.gitignore", content: "tasks/\nreview/\npeer-reviews/\nframework\n.env\n")]
     try items +=
       isFramework
       ? []
@@ -187,8 +187,7 @@ struct Setup {
     let checks = ((try? Steps.checks(config)) ?? []).compactMap { check in
       check["command"].string.map { "\(check["name"].string ?? "") (`\($0)`)" }
     }
-    // Where a developer's rule goes, who marks a returned PR ready, and where a PR review's findings go, follow the
-    // options (Docs/options.md)
+    // Where a developer's rule goes, and who marks a returned PR ready, follow the options (Docs/options.md)
     let place =
       isPrivate
       ? "the main checkout's `AGENTS.local.md` outside this block, or a note in its `.dev/skills/`, which git doesn't track here, so a worktree's copy goes with it"
@@ -197,17 +196,12 @@ struct Setup {
       ctx.project.prDraft
       ? "Only the developer marks it ready: with the config's `pr.draft`, `publish.sh` opens a PR as a draft and marks none ready."
       : "`publish.sh` marks it ready with the next candidate, as it does every PR it updates."
-    let findings =
-      ctx.project.prNoTrace
-      ? "give the developer your findings in the chat, since the config's `pr.noTrace` keeps them off the PR"
-      : "post your findings as one review with the `COMMENT` event"
     let rules = try read("Templates/AGENTS.md")
       .replacing("{{commands}}", with: table.joined(separator: "\n"))
       .replacing("{{apple}}\n", with: appleRules)
       .replacing("{{checks}}", with: checks.joined(separator: ", "))
       .replacing("{{rules}}", with: place)
       .replacing("{{ready}}", with: ready)
-      .replacing("{{findings}}", with: findings)
       .replacing("{{target}}", with: "\(ctx.project.sizeTarget)")
       .replacing("{{limit}}", with: "\(ctx.project.sizeLimit)")
     block = "\(Self.opening) \(version) -->\n\(rules)\(Self.closing)"

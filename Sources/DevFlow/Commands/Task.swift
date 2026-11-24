@@ -164,22 +164,11 @@ public struct Task {
   /// ui.detect: what tells the gate a screen may show the changes. Files under Scripts/ and .dev/ are the flow's
   /// tooling, which no screen shows, so it reads the changes outside them, where a deleted line still counts
   public func detectedUI(_ state: TaskState) throws -> [String] {
-    guard let pattern = state.config["ui"]["detect"].string, pattern.isEmpty == false,
-      let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
-    else {
+    guard let pattern = state.config["ui"]["detect"].string, pattern.isEmpty == false else {
       return []
     }
 
-    let changes = try changes(outside: ["Scripts/", ".dev/"]) as NSString
-    var lines: [String] = []
-    for match in regex.matches(in: changes as String, range: NSRange(location: 0, length: changes.length)) {
-      let line = changes.substring(with: changes.lineRange(for: NSRange(location: match.range.location, length: 0)))
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      if line.isEmpty == false, lines.contains(line) == false {
-        lines.append(line)
-      }
-    }
-    return lines
+    return try Self.detectedUI(pattern, in: changes(outside: Self.tooling))
   }
 
   /// The Swift files outside tests that the changes since origin/main touch, deletions included, when no test was
@@ -370,6 +359,9 @@ public struct Task {
 
   // MARK: Internal
 
+  /// The flow's tooling, which no screen shows
+  static let tooling = ["Scripts/", ".dev/"]
+
   /// The task's locks this process holds, each with how many times it took it
   nonisolated(unsafe) static var locks: [String: (file: Int32, depth: Int)] = [:]
 
@@ -377,6 +369,24 @@ public struct Task {
   /// a copy of the state it loaded earlier writes over it: the notes, the hook's denials and the review's outcome
   var runLogPath: String {
     "\(directory)/run.jsonl"
+  }
+
+  /// The lines of the changes that a ui.detect pattern matches, each once: none for one that isn't a pattern
+  static func detectedUI(_ pattern: String, in changes: String) -> [String] {
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else {
+      return []
+    }
+
+    let changes = changes as NSString
+    var lines: [String] = []
+    for match in regex.matches(in: changes as String, range: NSRange(location: 0, length: changes.length)) {
+      let line = changes.substring(with: changes.lineRange(for: NSRange(location: match.range.location, length: 0)))
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if line.isEmpty == false, lines.contains(line) == false {
+        lines.append(line)
+      }
+    }
+    return lines
   }
 
   /// What a pattern's match shows of the changes: the line it starts on, and the line it ends on when that's
@@ -399,6 +409,47 @@ public struct Task {
   /// A merged PR's refusal, which a return and publish.sh both give: what's left is the merge's record
   static func merged(_ number: Int, _ nothing: String) -> String {
     "PR #\(number) is merged, so \(nothing): review the run, then record the merge with ./Scripts/merged.sh"
+  }
+
+  /// changedLines(outside:) of a checkout since a commit: a ticket's since its merge base with origin/main, and a
+  /// peer's PR's since its merge base with the PR's base
+  static func changedLines(since base: String, outside folders: [String], _ ctx: Context)
+    -> [(text: String, path: String)]
+  {
+    // Pathspecs that only exclude leave out their folders from everything, as no pathspec would list it
+    let excluded = folders.map { ":(exclude)\($0)" }
+    let sources = ["*.swift", ":(exclude)*Tests/*"] + excluded
+    let empty = [(text: "", path: "")]
+    let tracked = ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, "--"] + excluded)
+    let others = ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + excluded)
+    var changes =
+      (tracked.isEmpty ? empty : tracked.map { ($0, $0) }) + (others.isEmpty ? empty : others.map { ($0, $0) })
+    let diff = ctx.git(["diff", "--no-ext-diff", "--no-renames", base, "--"] + sources) ?? ""
+    // The changed lines, without the headers that name each file's two sides, quoted for a path git quotes. A
+    // file's headers come between its diff line and its first hunk, and name the file its lines are of: the side
+    // that isn't /dev/null, without the tab git ends a path with a space on
+    let headers = ["+++ b/", "--- a/", "+++ \"b/", "--- \"a/", "+++ /dev/null", "--- /dev/null"]
+    var file = ""
+    var heading = false
+    var lines: [(text: String, path: String)] = []
+    for line in diff.split(separator: "\n") {
+      heading = line.hasPrefix("diff --git ") || (heading && line.hasPrefix("@@") == false)
+      let header = headers.first { line.hasPrefix($0) }
+      if heading, let header, header.hasSuffix("/") {
+        let name = line.dropFirst(header.count).trimmingCharacters(in: ["\t"])
+        file = header.contains("\"") ? "\"" + name : name
+      }
+      if line.hasPrefix("+") || line.hasPrefix("-"), header == nil {
+        lines.append((String(line), file))
+      }
+    }
+    changes += lines.isEmpty ? empty : lines
+    for untracked in ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + sources) {
+      if let content = try? String(contentsOfFile: "\(ctx.root)/\(untracked)", encoding: .utf8) {
+        changes += content.split(separator: "\n", omittingEmptySubsequences: false).map { ("+" + $0, untracked) }
+      }
+    }
+    return changes
   }
 
   /// flow.sh's own return to S4 after a late commit, completed on the commit the worktree holds. What S4's
@@ -749,40 +800,7 @@ public struct Task {
       throw Failure("This branch has no common commit with origin/main. Fetch it first: git fetch origin main")
     }
 
-    // Pathspecs that only exclude leave out their folders from everything, as no pathspec would list it
-    let excluded = folders.map { ":(exclude)\($0)" }
-    let sources = ["*.swift", ":(exclude)*Tests/*"] + excluded
-    let empty = [(text: "", path: "")]
-    let tracked = ctx.paths(["diff", "--name-only", "-z", "--no-renames", base, "--"] + excluded)
-    let others = ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + excluded)
-    var changes =
-      (tracked.isEmpty ? empty : tracked.map { ($0, $0) }) + (others.isEmpty ? empty : others.map { ($0, $0) })
-    let diff = ctx.git(["diff", "--no-ext-diff", "--no-renames", base, "--"] + sources) ?? ""
-    // The changed lines, without the headers that name each file's two sides, quoted for a path git quotes. A
-    // file's headers come between its diff line and its first hunk, and name the file its lines are of: the side
-    // that isn't /dev/null, without the tab git ends a path with a space on
-    let headers = ["+++ b/", "--- a/", "+++ \"b/", "--- \"a/", "+++ /dev/null", "--- /dev/null"]
-    var file = ""
-    var heading = false
-    var lines: [(text: String, path: String)] = []
-    for line in diff.split(separator: "\n") {
-      heading = line.hasPrefix("diff --git ") || (heading && line.hasPrefix("@@") == false)
-      let header = headers.first { line.hasPrefix($0) }
-      if heading, let header, header.hasSuffix("/") {
-        let name = line.dropFirst(header.count).trimmingCharacters(in: ["\t"])
-        file = header.contains("\"") ? "\"" + name : name
-      }
-      if line.hasPrefix("+") || line.hasPrefix("-"), header == nil {
-        lines.append((String(line), file))
-      }
-    }
-    changes += lines.isEmpty ? empty : lines
-    for untracked in ctx.paths(["ls-files", "-z", "-o", "--exclude-standard", "--"] + sources) {
-      if let content = try? String(contentsOfFile: "\(ctx.root)/\(untracked)", encoding: .utf8) {
-        changes += content.split(separator: "\n", omittingEmptySubsequences: false).map { ("+" + $0, untracked) }
-      }
-    }
-    return changes
+    return Self.changedLines(since: base, outside: folders, ctx)
   }
 
   /// The checklist's text with a stage's status set, for the commands that print it

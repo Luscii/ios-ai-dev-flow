@@ -43,6 +43,11 @@ public enum Tool {
       name: "publish", summary: "Open or update the PR once the final local gate passes", run: PublishCommand.run,
     ),
     Command(
+      name: "peer-review",
+      summary: "Review a peer's PR: its worktree at its head (start), and the picked comments as one review (post)",
+      run: PeerReviewCommand.run,
+    ),
+    Command(
       name: "merged", summary: "Record a merged PR: S10, its ticket done in the vault, its worktree and branch removed",
       run: MergedCommand.run,
     ),

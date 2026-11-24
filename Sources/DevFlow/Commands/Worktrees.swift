@@ -78,9 +78,7 @@ public enum WorktreeCommand {
       DEV_FLOW_SESSION=<command>  The session's command instead of claude --name <name>, run with bash -c and the name in DEV_FLOW_SESSION_NAME
     """
 
-  /// wt.sh new <type>/<slug>: a ticket's worktree, fresh from origin/main, set up as its own checkout: the files
-  /// its config syncs, its framework installed on its own pin, and its workspace generated. What fails after the
-  /// worktree is added leaves it, with the step that finishes the setup.
+  /// wt.sh new <type>/<slug>: a ticket's worktree, fresh from origin/main, set up as its own checkout (setUp)
   static func create(_ arguments: [String], _ ctx: Context) throws {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
@@ -118,9 +116,18 @@ public enum WorktreeCommand {
       throw Failure("Couldn't add the worktree \(path) on \(branch)")
     }
 
-    // Its own config, pin and root: the scripts' bootstrap sets the root from the worktree's own Scripts folder
-    let worktree = Context(root: path, scripts: "\(path)/Scripts", callerDirectory: path, environment: ctx.environment)
-      .with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
+    let worktree = try setUp(path, main: main, ctx)
+    Log.success(
+      "Worktree \(path) on \(branch), from origin/main at \(worktree.git(["rev-parse", "--short", "HEAD"]) ?? "")"
+    )
+    Log.write(path)
+  }
+
+  /// Sets a worktree up as its own checkout, and gives its context: the files its config syncs, its framework
+  /// installed on its own pin, and its workspace generated. What fails leaves the worktree, with the step that
+  /// finishes the setup
+  static func setUp(_ path: String, main: String, _ ctx: Context) throws -> Context {
+    let worktree = context(of: path, ctx)
     // What's left once a step fails, as one command line: each step by the worktree's path, with its options. A
     // private layer's worktree has no shim before its install, so its sync is the main checkout's bootstrap's
     let sync =
@@ -131,7 +138,7 @@ public enum WorktreeCommand {
       steps[first...].lazy.map { $0.command.map(Shell.quoted).joined(separator: " ") }.joined(separator: " && ")
     }
     do {
-      try SyncWorktreesCommand.run([name.slug], ctx: worktree)
+      try SyncWorktreesCommand.run([(path as NSString).lastPathComponent], ctx: worktree)
     } catch {
       throw Failure("The worktree is at \(path), but its files didn't sync. Once fixed, run: \(left(0))")
     }
@@ -140,10 +147,14 @@ public enum WorktreeCommand {
         throw Failure("The worktree is at \(path), but its \(step.step) failed. Once fixed, run: \(left(index))")
       }
     }
-    Log.success(
-      "Worktree \(path) on \(branch), from origin/main at \(worktree.git(["rev-parse", "--short", "HEAD"]) ?? "")"
-    )
-    Log.write(path)
+    return worktree
+  }
+
+  /// A worktree's own context, with its own config, pin and root: the scripts' bootstrap sets the root from the
+  /// worktree's own Scripts folder
+  static func context(of path: String, _ ctx: Context) -> Context {
+    Context(root: path, scripts: "\(path)/Scripts", callerDirectory: path, environment: ctx.environment)
+      .with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
   }
 
   /// The commands that finish a worktree's setup once its files are synced, each by the worktree's path: its

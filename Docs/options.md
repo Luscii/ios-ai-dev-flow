@@ -128,6 +128,8 @@ With `"local"`, the PR's body carries no local review report, and neither of its
 
 `publish.sh` refuses to push when a pattern matches the outgoing body or the message of any commit the branch adds, ignoring case. It names the commit or the body, the pattern, and the text that matched. A pattern that isn't a regular expression is refused too, since it would check nothing.
 
+`peer-review.sh post` checks a peer's review the same way: it posts nothing when a pattern matches the review's own text or one of its comments, and names which. It reads the patterns from the main checkout's config.
+
 ### `pr.noTrace`
 
 The agents' hook, for both families, also denies:
@@ -135,11 +137,11 @@ The agents' hook, for both families, also denies:
 - `gh pr comment`, `gh pr review` in any form, `gh issue comment` and `gh issue create`;
 - a `gh api` write: one with a method other than `GET`, or with a field or an input and no method. A GraphQL call sends its query as a field, so a GraphQL read is denied too.
 
-An agent reads a PR with `gh pr view` and with `gh api` GETs, whose fields are a query when the call gives `-X GET`. With the option, the flow's rules tell an agent asked to review an open PR to give its findings in the chat.
+An agent reads a PR with `gh pr view` and with `gh api` GETs, whose fields are a query when the call gives `-X GET`. A review of a peer's PR still reaches it, through `./Scripts/peer-review.sh post`, which posts the comments the developer picked as one review with the `COMMENT` event (`reviewing-pr` skill).
 
 - **The option is the main checkout's.** A worktree whose own config leaves it out or turns it off doesn't loosen it.
 - **The hook reads a command's plain words**, as for its other denials. A call it can't read runs, such as one wrapped in `bash -c` or one that names `gh` through a variable: it guards against an agent's mistake, not an adversary.
-- **The flow's own calls aren't an agent's.** `publish.sh` opens and updates the PR, and a return marks it a draft.
+- **The flow's own calls aren't an agent's.** `publish.sh` opens and updates the PR, a return marks it a draft, and `peer-review.sh post` posts a peer's review.
 
 ## A clone's own settings
 

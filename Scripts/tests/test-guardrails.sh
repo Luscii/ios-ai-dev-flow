@@ -310,6 +310,13 @@ check "A comment through gh api is denied" 2 "$trace" codex "gh api repos/o/r/is
 check "and a review through it" 2 "$trace" claude "gh api -X POST repos/o/r/pulls/13/reviews"
 check "and a GraphQL call, which sends its query as a write does" 2 "$trace" \
   codex "gh api graphql -f query='query { viewer { login } }'"
+# The one way through: the flow's own command for a peer's review, which posts the comments the developer picked. Its
+# gh call is the tool's, never the agent's, as publish.sh's is, and the denial names it
+check "The posting command of a peer's review passes, for Claude" 0 - \
+  claude "./Scripts/peer-review.sh post 13 --comments /tmp/comments.json"
+check "and for Codex, by the bootstrap" 0 - codex "./Scripts/dev peer-review post 13 --comments comments.json"
+check "A review's denial names that command" 2 "through ./Scripts/peer-review.sh post (reviewing-pr skill)" \
+  claude "gh pr review 13 --comment -b ok"
 check "A merge keeps its own denial" 2 "Only the developer merges a PR" claude "gh pr merge 13"
 check "and so does one through gh api" 2 "Through gh api too" codex "gh api -X PUT repos/o/r/pulls/5/merge"
 check "Reading a PR still passes" 0 - codex "gh pr view 13 --json state,title"
