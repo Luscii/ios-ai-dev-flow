@@ -102,7 +102,12 @@ public enum MergedCommand {
     let review = Merged.review(log, record: final.runRecord(log))
     if let note, let backlog {
       let size = try PRSizeCommand.count(ctx, commit: head, base: "\(merge)^1")
-      try markDone(note, backlog: backlog, pr: number, merge: merge, date: date, size: size, review: review)
+      // A report kept off the PR goes in the note, built from the task's state, which the worktree's removal deletes
+      let report =
+        Project(json: final.config).prLocalReport ? try PublishCommand.report(final, images: "", size: size) : []
+      try markDone(
+        note, backlog: backlog, pr: number, merge: merge, date: date, size: size, review: review, report: report,
+      )
     } else {
       Log.info("No ticket to mark done: the task started without one")
     }
@@ -327,6 +332,7 @@ public enum MergedCommand {
   /// A note saved with "\r\n" line endings reads as one saved with "\n", and keeps its own
   private static func markDone(
     _ note: String, backlog: String, pr number: Int, merge: String, date: String, size: Int, review: String,
+    report: [String],
   ) throws {
     let saved = try contents(of: note)
     let text = saved.replacing("\r\n", with: "\n")
@@ -337,7 +343,8 @@ public enum MergedCommand {
       Merged.estimate(text).map { " against the estimate of \($0)." }
       ?? ". The ticket gives no estimate (`estimate:` in its frontmatter)."
     let marker = "PR #\(number), merged as"
-    let comment = "### \(date) — Merged\n\n\(marker) `\(merge.prefix(7))`: \(size) counted lines\(against)"
+    let comment =
+      "### \(date) — Merged\n\n\(marker) `\(merge.prefix(7))`: \(size) counted lines\(against)" + Merged.quoted(report)
     let done = Merged.done(text, comment: comment, marker: marker, review: review)
     try save(saved.contains("\r\n") ? done.replacing("\n", with: "\r\n") : done, over: saved, to: note)
   }
@@ -492,6 +499,16 @@ enum Merged {
       lines.insert(contentsOf: [""] + block.dropLast(), at: merged + 1)
     }
     return lines.joined(separator: "\n")
+  }
+
+  /// The local review's report for the merge's comment, without its heading, every line quoted, so none of the
+  /// review's words it holds reads as the note's structure, a comment's heading or the run's review. Empty for none
+  static func quoted(_ report: [String]) -> String {
+    let lines = report.dropFirst(2).flatMap { $0.components(separatedBy: "\n") }
+    return report.isEmpty
+      ? ""
+      : "\n\nThe local review's report, kept off the PR:\n\n"
+        + lines.lazy.map { $0.isEmpty ? ">" : "> \($0)" }.joined(separator: "\n")
   }
 
   /// The run's review in the merge's comment: its outcome, and an unreviewed run's notes and anomalies, which the

@@ -82,7 +82,7 @@ A trivial chore has no ticket:
 
 ## Size limit
 
-A PR's size is the lines it adds, every file's, counted against the merge base with `origin/main`.
+A PR's size is the lines it adds, every file's, counted against the merge base with `origin/main`. A project's `size.command` gives the count in its place (`options.md`).
 
 - Tests, fixtures, generated files, docs and the development process count as code does.
 - `pr-size.sh` fetches `origin/main` first, and warns when it can't.
@@ -286,7 +286,7 @@ Every change is reviewed by the reviewer before its PR opens.
   - **A clean environment**: every review command, an adapter's or a script's, runs with only these variables:
     - `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`;
     - `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, the config folders claude and codex sign in under, so a reviewer signs in to the session's accounts;
-    - each variable the main checkout's `.dev/.env` names in `DEV_FLOW_REVIEWER_ENV`, separated by spaces or commas, such as a proxy's or a token's (`DEV_FLOW_REVIEWER_ENV="HTTPS_PROXY NO_PROXY"`). Each has its value in the session's shell, when the shell sets one.
+    - each variable the main checkout's `.dev/.env` names in `DEV_FLOW_REVIEWER_ENV`, separated by spaces or commas, such as a proxy's or a token's (`DEV_FLOW_REVIEWER_ENV="HTTPS_PROXY NO_PROXY"`). Each has its value in the session's shell, when the shell sets one, or the value a `NAME=value` gives it (`options.md`).
   - **The sign-in and the model**: `dev doctor` checks the reviewers' sign-in in that environment, and nothing of the model.
     - A ticket's start asks the reviewer for one word in that environment, by the same command a review runs, a script's included. A script gets that prompt and a one-field schema as it gets a review's.
     - So a model the account can't run stops the start, and not S7.
@@ -351,7 +351,7 @@ The `run-review` skill has the steps.
   - Each one chosen becomes a ticket with `status: needs-triage`, with what happened and its evidence.
   - A gap's ticket also names the skill to change or add, and says in a few plain lines what it should say, with no drafted edit.
   - The ticket goes in the backlog that owns its fix: dev-flow-work's, the folder `config.sh frameworkVault` prints, or the project's.
-  - On a computer that names no folder for dev-flow-work's notes, the project's backlog takes a dev-flow-work finding or gap, marked as dev-flow-work's.
+  - On a computer that names no folder for dev-flow-work's notes, the project's backlog takes a dev-flow-work finding or gap, marked as dev-flow-work's. So it does in a clone whose `.dev/.env` gives the line an empty value (`options.md`).
   - One that an open ticket covers adds its evidence to that ticket's Comments instead.
   - No agent starts a `needs-triage` ticket. The developer triages it into `ready-for-agent`, alone or combined with others into one ticket, or drops it (the `writing-tickets` skill).
   - A run with none of the three asks nothing, and records what the review looked at.
@@ -722,6 +722,7 @@ Every `task.sh` command answers `--help`, which lists the risks.
   - **The lock**: it opens or updates the PR, marks it ready and records the publication under the task's lock, which a return holds too.
     - So a return and a publish at once run one after the other.
     - A return that came first leaves `publish.sh` refusing, with nothing opened or marked.
+  - **A project's options** change what it opens and writes (`options.md`): `pr.draft` opens a draft that only the developer marks ready, `pr.report` keeps the "Local review" section off the PR, and `pr.attribution` refuses a body or a commit's message that a pattern matches.
   - **The body**:
     - It writes `pr-size.sh`'s count in the Size of a body it keeps. A body given with `--body` goes as written, so its Size is the session's to give.
     - It adds the "Local review" section before the body's closing attribution, and replaces it on each update.
@@ -869,6 +870,7 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - a GraphQL mutation that merges, queues or approves.
 
     A REST write is a call with a method other than `GET`, or with a field or an input that makes gh send one. A field is read by its value, so a key such as `allow_merge_commit` names no merge, and a body's text names nothing.
+  - **A project's `pr.noTrace`** has the hook deny an agent's comment, review, issue and any `gh api` write too (`options.md`).
   - **How the hook reads a command**: as the shell splits it, without running it, a line at a time whatever its line ending.
     - Quoted words stay whole, and a substitution's commands are read wherever it runs.
     - Single quotes and a quoted heredoc are literal. So a commit message, a review body or a heredoc that only names a move passes.

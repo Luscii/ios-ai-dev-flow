@@ -25,6 +25,73 @@ struct PublishBodyTests {
   }
 }
 
+// MARK: - PublishOptionsTests
+
+/// The PR options a project shared with people who don't use the flow sets (Docs/options.md).
+/// Scripts/tests/test-publish.sh publishes with each
+struct PublishOptionsTests {
+  @Test func `a config without the PR options publishes the default way`() {
+    let project = Project(json: ["pr": ["report": "body"], "size": ["target": 300, "command": ""]])
+    #expect(project.prDraft == false)
+    #expect(project.prLocalReport == false)
+    #expect(project.prAttribution == [])
+    #expect(project.prNoTrace == false)
+    #expect(project.sizeCommand == nil)
+  }
+
+  @Test func `the PR options are read from pr and size`() {
+    let project = Project(
+      json: [
+        "pr": ["draft": true, "report": "local", "attribution": ["co-authored-by:"], "noTrace": true],
+        "size": ["command": "./Scripts/ci-size.sh"],
+      ]
+    )
+    #expect(project.prDraft)
+    #expect(project.prLocalReport)
+    #expect(project.prAttribution == ["co-authored-by:"])
+    #expect(project.prNoTrace)
+    #expect(project.sizeCommand == "./Scripts/ci-size.sh")
+  }
+
+  @Test func `an attribution pattern is matched ignoring case, and names what matched`() {
+    let message = "Sort the hikes\n\nCo-Authored-By: An Agent <agent@example.com>\n"
+    #expect(
+      PublishCommand.attribution(message, patterns: ["co-authored-by:", "generated with"], what: "The body")
+        == [#"The body matches the attribution pattern "co-authored-by:": "Co-Authored-By:""#]
+    )
+    #expect(PublishCommand.attribution("Sort the hikes", patterns: ["co-authored-by:"], what: "The body") == [])
+  }
+
+  @Test func `a pattern that isn't a regular expression is a problem, since it would check nothing`() {
+    #expect(
+      PublishCommand.attribution("Sort the hikes", patterns: ["("], what: "The body")
+        == [#"pr.attribution's "(" isn't a regular expression, so it checks nothing"#]
+    )
+  }
+
+  @Test func `with a local report, publish's two sections are its own, up to the next heading or the attribution`() {
+    let body = """
+      ## Why
+
+      The splits.
+
+      ## Screenshots
+
+      ![The hike screen](screenshot-1.png)
+
+      ## Follow-ups
+
+      - `HikeScreen.swift:1`: The splits re-sort. Sort them on load.
+
+      🤖 Generated with a tool
+      """
+    let local = PublishCommand.split(body, local: true)
+    #expect(local.kept == ["## Why", "", "The splits.", "", "🤖 Generated with a tool"])
+    #expect(local.owned.contains("![The hike screen](screenshot-1.png)"))
+    #expect(PublishCommand.split(body, local: false).owned == [])
+  }
+}
+
 // MARK: - FlagCasesTests
 
 struct FlagCasesTests {

@@ -104,9 +104,9 @@ Write each finding and gap chosen as a ticket with `status: needs-triage`, which
 
 **The folder** is that of the backlog that owns the fix:
 
-- **dev-flow-work's**: the folder `./Scripts/config.sh frameworkVault` prints.
-  - When it exits 1, this computer names none. Ask the developer for the folder of dev-flow-work's notes, write `DEV_FLOW_FRAMEWORK_VAULT=<that folder>` in `~/.config/dev-flow/settings` yourself, and write the ticket there.
-  - When this computer has no folder of dev-flow-work's notes, write the ticket in the project's backlog, marked as dev-flow-work's.
+- **dev-flow-work's**: the folder `./Scripts/config.sh frameworkVault` prints. It reads `DEV_FLOW_FRAMEWORK_VAULT` in the main checkout's `.dev/.env` when that has the line, even an empty one, and `~/.config/dev-flow/settings` otherwise.
+  - When it exits 1 naming the settings file, neither names a folder. Ask the developer for the folder of dev-flow-work's notes, write `DEV_FLOW_FRAMEWORK_VAULT=<that folder>` in `~/.config/dev-flow/settings` yourself, and write the ticket there.
+  - When it names `.dev/.env`, whose line names no folder, or this computer has no folder of dev-flow-work's notes, write the ticket in the project's backlog, marked as dev-flow-work's.
 - **The project's**: the folder `./Scripts/config.sh vault` prints.
 
 **The note** goes in that folder's `issues/`, named as its other tickets are: `<folder>-NN-<slug>.md` with the next number, `<folder>` being the folder's last component. A filename must be unique across the vault, since wikilinks resolve by name.

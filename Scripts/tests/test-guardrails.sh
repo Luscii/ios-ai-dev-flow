@@ -293,6 +293,52 @@ check "but not a push past the git hooks it makes in a project's checkout" 2 "--
 check "nor a merge in a project's checkout, made from dev-flow-work's" 2 "Only the developer merges a PR" \
   claude "cd $REPO && gh pr merge 13" "$FRAMEWORK"
 
+# A project's pr.noTrace (Docs/options.md): the hook also denies commenting, reviewing, opening an issue and a gh api
+# write, for both families. Without it, each passes
+trace="This project's agents leave no trace on GitHub (pr.noTrace)"
+check "Without pr.noTrace, a comment on a PR passes" 0 - codex "gh pr comment 13 --body ok"
+check "and an issue opened" 0 - claude "gh issue create --title x --body ok"
+check "and a comment through gh api" 0 - claude "gh api repos/o/r/issues/13/comments -f body=ok"
+jq '.pr.noTrace = true' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
+check "With pr.noTrace, Claude's issue opened is denied" 2 "$trace" claude "gh issue create --title x --body ok"
+check "and Codex's" 2 "$trace" codex "gh issue new -t x -b ok"
+check "A comment on a PR is denied" 2 "$trace" codex "gh pr comment 13 --body ok"
+check "as an issue's too, which a PR takes" 2 "$trace" claude "gh issue comment 13 --body ok"
+check "A review is denied, whatever its kind" 2 "$trace" claude "gh pr review 13 --comment -b ok"
+check "and a request for changes" 2 "$trace" codex "gh pr review 13 --request-changes -b ok"
+check "A comment through gh api is denied" 2 "$trace" codex "gh api repos/o/r/issues/13/comments -f body=ok"
+check "and a review through it" 2 "$trace" claude "gh api -X POST repos/o/r/pulls/13/reviews"
+check "and a GraphQL call, which sends its query as a write does" 2 "$trace" \
+  codex "gh api graphql -f query='query { viewer { login } }'"
+check "A merge keeps its own denial" 2 "Only the developer merges a PR" claude "gh pr merge 13"
+check "and so does one through gh api" 2 "Through gh api too" codex "gh api -X PUT repos/o/r/pulls/5/merge"
+check "Reading a PR still passes" 0 - codex "gh pr view 13 --json state,title"
+check "and so does a read through gh api" 0 - claude "gh api repos/o/r/pulls/13/comments --jq '.[].body'"
+check "and one with its fields as the query of a GET" 0 - codex "gh api -X GET repos/o/r/issues -f state=open"
+check "and gh's help for a denied command" 0 - claude "gh pr comment --help"
+check "A command the hook can't read runs: gh named by a variable" 0 - claude 'GH=gh; "$GH" pr comment 13 --body ok'
+check "and a call wrapped in a shell's own" 0 - codex "bash -c 'gh pr comment 13 --body ok'"
+# Every checkout's hook runs the main checkout's tool. A worktree's own reads the option from the main checkout too,
+# which a worktree whose own config leaves it out, or turns it off, doesn't loosen
+git -C "$REPO" -c user.name=test -c user.email=test@example.com commit --quiet --allow-empty -m base
+git -C "$REPO" worktree add --quiet -b feat/trace "$TMP/worktree"
+mkdir -p "$TMP/worktree/Scripts" "$TMP/worktree/.dev"
+cp "$REPO/Scripts/dev" "$TMP/worktree/Scripts/"
+# from_worktree <command>: Claude Code's call as the worktree's own hook gets it
+from_worktree() {
+  jq -nc --arg command "$1" --arg cwd "$TMP/worktree" \
+    '{session_id: "s1", cwd: $cwd, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}}' \
+    | (cd "$TMP/worktree" && ./Scripts/dev pre-tool-use)
+}
+check "A worktree with no config of its own follows the main checkout's pr.noTrace" 2 "$trace" \
+  from_worktree "gh issue comment 13 -b ok"
+jq '.pr.noTrace = false' "$SCRIPTS/tests/config.json" > "$TMP/worktree/.dev/config.json"
+check "and so does one whose config turns it off" 2 "$trace" from_worktree "gh pr review 13 --comment -b ok"
+jq '.pr.noTrace = true' "$SCRIPTS/tests/config.json" > "$TMP/worktree/.dev/config.json"
+cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
+check "A worktree's own pr.noTrace doesn't turn it on either: the main checkout's is the project's" 0 - \
+  from_worktree "gh pr comment 13 -b ok"
+
 check "No case logs a denial on a task of the checkout running the suite" 0 - test "$(logs)" = "$LOGS"
 
 echo ""

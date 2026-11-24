@@ -171,6 +171,33 @@ struct GuardrailsTests {
     #expect(PreToolUseCommand.denial(of: command) == nil)
   }
 
+  @Test(arguments: [
+    "gh pr comment 13 --body ok",
+    "gh pr review 13 --comment -b ok",
+    "gh -R o/r issue comment 13 --body ok",
+    "gh issue create --title x --body ok",
+    "gh api repos/o/r/issues/13/comments -f body=ok",
+    "gh api -X DELETE repos/o/r/issues/comments/7",
+    "gh api graphql -f query='query { viewer { login } }'",
+  ])
+  func `with pr.noTrace, an agent's trace on GitHub is denied, and passes without it`(command: String) {
+    #expect(PreToolUseCommand.denial(of: command, noTrace: true)?.contains("(pr.noTrace)") == true)
+    #expect(PreToolUseCommand.denial(of: command) == nil)
+  }
+
+  @Test(arguments: [
+    "gh pr view 13 --json state,title",
+    "gh pr comment --help",
+    "gh issue list --label bug",
+    "gh api repos/o/r/pulls/13/comments",
+    "gh api -X GET repos/o/r/issues -f state=open",
+    "bash -c 'gh pr comment 13 --body ok'",
+    "\"$GH\" issue create --title x",
+  ])
+  func `with pr.noTrace, a read passes, and so does a command the reader can't read`(command: String) {
+    #expect(PreToolUseCommand.denial(of: command, noTrace: true) == nil)
+  }
+
   @Test func `each reason says whose move it is`() {
     #expect(PreToolUseCommand.denial(of: "gh pr merge 1")?.hasPrefix("Only the developer merges a PR") == true)
     #expect(PreToolUseCommand.denial(of: "gh pr review 1 -a")?.hasPrefix("Only the developer approves") == true)

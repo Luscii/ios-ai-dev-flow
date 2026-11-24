@@ -72,3 +72,91 @@ A step that fails leaves the worktree, with the steps left as one command line, 
 ### The pin's fetch
 
 The bootstrap builds the tool in a fresh environment, in every project. It keeps a proxy's and SSH's variables, so a pin by an SSH URL resolves: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, in either case, `SSH_AUTH_SOCK`, `GIT_SSH` and `GIT_SSH_COMMAND`.
+
+## A PR on the team's side
+
+A project's PRs can read like any colleague's, with no sign of the flow on GitHub. `publish.sh`, `pr-size.sh`, the `pre-push` hook and `merged.sh` read these keys from the config the task started with, or the checkout's where there's no task. The agents' hook reads `pr.noTrace` from the main checkout's.
+
+| Key | Value | Left out |
+|---|---|---|
+| `size.command` | A shell command that prints the size's count | The built-in count |
+| `pr.draft` | `true` | The PR opens as ready |
+| `pr.report` | `"local"` | The local review's report goes in the PR's body |
+| `pr.attribution` | A list of regular expressions | Nothing is checked |
+| `pr.noTrace` | `true` | The hook denies none of the calls below |
+
+```json
+"size": { "target": 400, "limit": 500, "command": "./Scripts/ci-size.sh" },
+"pr": {
+  "draft": true,
+  "report": "local",
+  "attribution": ["co-authored-by:", "generated with"],
+  "noTrace": true
+}
+```
+
+### `size.command`
+
+The command gives the count that `pr-size.sh`, `publish.sh`, the `pre-push` hook and `merged.sh` use, in place of the built-in one. It can leave out what the built-in count takes, such as tests, to match a size check in CI.
+
+- It runs with `bash -c` from the checkout's root.
+- `DEV_FLOW_SIZE_COMMIT` is the commit to count, or empty for the whole working tree.
+- `DEV_FLOW_SIZE_BASE` is what to count from: `origin/main`, or a merged PR's first parent.
+- It prints the count and nothing else on its standard output. What it writes to its standard error shows in the terminal.
+- When it exits with an error, or prints anything but a whole number, the size check fails. No count is guessed.
+
+The target, the limit and a count the developer approves with `--up-to` work on its count as they do on the built-in one. `size.target` and `size.limit` are still the config's.
+
+### `pr.draft`
+
+`publish.sh` opens a new PR as a draft, and leaves a PR it updates a draft or ready as it finds it: only the developer marks one ready. Without the option, `publish.sh` marks ready every PR it updates.
+
+A return, `task.sh back`, still marks the PR a draft, so a PR the developer had marked ready can't merge at the candidate the task went back from. They mark it ready again once the next candidate is published. The flow's rules that install writes say so, from the checkout's config.
+
+### `pr.report`
+
+With `"local"`, the PR's body carries no local review report, and neither of its two markers.
+
+- **On the PR**, `publish.sh` writes two sections of its own after the body's, each only when it has something to show:
+  - `## Screenshots`: the captures chosen with `--screenshot`.
+  - `## Follow-ups`: each finding of the code review and of the design review that was neither fixed nor decided by the developer, with its place, what was found and its remedy. It names no reviewer, model, severity or finding's id.
+- **What a body writes under either heading** is taken for publish's own, and replaced on every publish.
+- **For the developer's review**, the full report is in `.dev/review/<PR>/report.md` in the worktree. If it can't be written, `publish.sh` says so, and running it again writes it.
+- **After the merge**, `merged.sh` puts the full report in the ticket's note, quoted under the merge's comment. It builds it from the task's record, so the note has it even when the file is missing. A task with no ticket has no note, and its report goes with the worktree.
+
+### `pr.attribution`
+
+`publish.sh` refuses to push when a pattern matches the outgoing body or the message of any commit the branch adds, ignoring case. It names the commit or the body, the pattern, and the text that matched. A pattern that isn't a regular expression is refused too, since it would check nothing.
+
+### `pr.noTrace`
+
+The agents' hook, for both families, also denies:
+
+- `gh pr comment`, `gh pr review` in any form, `gh issue comment` and `gh issue create`;
+- a `gh api` write: one with a method other than `GET`, or with a field or an input and no method. A GraphQL call sends its query as a field, so a GraphQL read is denied too.
+
+An agent reads a PR with `gh pr view` and with `gh api` GETs, whose fields are a query when the call gives `-X GET`. With the option, the flow's rules tell an agent asked to review an open PR to give its findings in the chat.
+
+- **The option is the main checkout's.** A worktree whose own config leaves it out or turns it off doesn't loosen it.
+- **The hook reads a command's plain words**, as for its other denials. A call it can't read runs, such as one wrapped in `bash -c` or one that names `gh` through a variable: it guards against an agent's mistake, not an adversary.
+- **The flow's own calls aren't an agent's.** `publish.sh` opens and updates the PR, and a return marks it a draft.
+
+## A clone's own settings
+
+The main checkout's `.dev/.env`, which git ignores, takes two lines beyond the ones the [process doc](development-process.md) gives it.
+
+### A value in `DEV_FLOW_REVIEWER_ENV`
+
+A reviewer runs in a fresh environment, with each variable this line names, separated by spaces or commas:
+
+- `NAME` gives the reviewer the session's value, and nothing when the session doesn't set it.
+- `NAME=value` gives it that value, whatever the session has. A leading `~/` is read from `HOME`.
+
+A value works for the folders the CLIs sign in under too, so a reviewer can sign in to another account than the session's: `DEV_FLOW_REVIEWER_ENV="CODEX_HOME=~/.codex-work HTTPS_PROXY"`.
+
+### `DEV_FLOW_FRAMEWORK_VAULT`
+
+A run's review logs dev-flow-work's findings in the folder `./Scripts/config.sh frameworkVault` prints, which `~/.config/dev-flow/settings` names for the whole computer. The same line in the clone's `.dev/.env` wins, whatever its value:
+
+- A folder there is this clone's, so its findings never go to the computer's.
+- An empty value names none, so `config.sh frameworkVault` exits 1 naming that file, and the findings go in the project's backlog, marked as dev-flow-work's.

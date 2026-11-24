@@ -41,6 +41,9 @@ public enum PublishCommand {
     try ctx.requireCommand("gh")
     let task = try Task.current(ctx)
     var state = try task.load()
+    // The project's PR options, from the config the task started with, as every gate reads it (Docs/options.md)
+    let options = Project(json: state.config)
+    let local = options.prLocalReport
     let candidate = state.lastCandidate
     let candidateID = candidate["id"].int ?? 0
     let commit = candidate["commit"].string ?? ""
@@ -189,16 +192,7 @@ public enum PublishCommand {
     }
     if keeps {
       // The report's image lines, as gh rewrote them to the uploaded files
-      var report = false
-      for line in current.split(separator: "\n").map(String.init) {
-        if line == reportStart {
-          report = true
-        } else if line == reportEnd {
-          report = false
-        } else if report, line.hasPrefix("![") {
-          images += line + "\n\n"
-        }
-      }
+      images += split(current, local: local).owned.filter { $0.hasPrefix("![") }.map { $0 + "\n\n" }.joined()
       if images.isEmpty {
         throw Failure(
           "PR #\(pr) shows no screenshots of candidate \(candidateID). Choose them: publish.sh --screenshot <capture id>. See: evidence.sh list --candidate \(commit)"
@@ -207,21 +201,10 @@ public enum PublishCommand {
       Log.info("PR #\(pr) keeps the screenshots it shows of candidate \(candidateID)")
     }
 
-    var kept: [String] = []
-    var skipping = false
-    for line in base.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-      if line == reportStart {
-        skipping = true
-      }
-      if skipping == false {
-        kept.append(line)
-      }
-      if line == reportEnd {
-        skipping = false
-      }
-    }
-    // The report quotes the review's words, neutralized, so they put on the PR nothing that never goes on one
-    let report = try report(state, images: images, size: size).map(neutralize)
+    let kept = split(base, local: local).kept
+    // The report quotes the review's words, neutralized, so they put on the PR nothing that never goes on one. A
+    // local one holds no images
+    let report = try report(state, images: local ? "" : images, size: size).map(neutralize)
     // The body's closing attribution stays its end, after the report: its "🤖 Generated with" line, and the blank
     // lines and links after it, such as the session's link Claude Code gives on a line of its own
     var sections = trim(kept)
@@ -234,8 +217,27 @@ public enum PublishCommand {
       attribution = [""] + sections[start...]
       sections = trim(sections[..<start])
     }
-    let text =
-      (sections + [""] + [reportStart] + trim(report) + [reportEnd] + attribution).joined(separator: "\n") + "\n"
+    let block = local ? localSections(state, images: images) : [reportStart] + trim(report) + [reportEnd]
+    let text = (sections + (block.isEmpty ? [] : [""] + block) + attribution).joined(separator: "\n") + "\n"
+    // The project's attribution patterns, over the body and the message of each commit the branch adds
+    let commits = options.prAttribution.isEmpty ? [] : ctx.gitOutput(["rev-list", "origin/main..\(commit)"]).lines
+    let attributed =
+      Self.attribution(text, patterns: options.prAttribution, what: "The body")
+      + commits.filter { $0.isEmpty == false }.flatMap { sha in
+        Self.attribution(
+          ctx.git(["show", "-s", "--format=%B", sha]) ?? "", patterns: options.prAttribution,
+          what: "Commit \(sha.prefix(7))'s message",
+        )
+      }
+    if attributed.isEmpty == false {
+      throw Failure(
+        "Nothing was pushed or published:\n"
+          + (NSOrderedSet(array: attributed).array as? [String] ?? attributed)
+          .lazy
+          .map { "- \($0)." }
+          .joined(separator: "\n")
+      )
+    }
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
     // The PR stage's start, saved right before the push, the first thing that changes
     try task.update(startPR)
@@ -275,6 +277,7 @@ public enum PublishCommand {
       arguments = [
         "gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body-file", "body.md",
       ]
+      arguments += options.prDraft ? ["--draft"] : []
     } else {
       arguments = ["gh", "pr", "edit", pr]
       if title.isEmpty == false {
@@ -289,6 +292,7 @@ public enum PublishCommand {
     var link = ""
     var uploaded = false
     var draft: String?
+    var reported = true
     try task.update { current in
       guard current.stageStatus("PR") == "active", current.lastCandidate["id"] == candidate["id"] else {
         throw Failure(
@@ -307,17 +311,26 @@ public enum PublishCommand {
       if errors.isEmpty == false {
         Log.write(errors, to: .stderr)
       }
-      // A PR it updated is marked ready, whoever made it a draft, a return or the developer. One just opened is ready
-      if pr.isEmpty == false {
+      // A PR it updated is marked ready, whoever made it a draft, a return or the developer. One just opened is
+      // ready. With pr.draft it opens a draft, which only the developer marks ready, so an update leaves it as it is
+      if pr.isEmpty == false, options.prDraft == false {
         let ready = ctx.capture(["gh", "pr", "ready", pr], errorOutput: .merge)
         draft = ready.succeeded ? nil : ready.text
       }
       (link, uploaded) = (url, published.succeeded)
       pr = String(url.split(separator: "/").last ?? "")
+      // A local report is kept for the developer's review. One that can't be written leaves the publication
+      // incomplete, as a failed attachment does
+      if local {
+        let folder = "\(ctx.root)/\(Project.folder)/review/\(pr)"
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let file = trim(report).joined(separator: "\n") + "\n"
+        reported = (try? file.write(toFile: "\(folder)/report.md", atomically: true, encoding: .utf8)) != nil
+      }
       // A PR whose attachments partly failed, or that GitHub didn't mark ready, is still saved, so the next run
       // updates it rather than opening another, and gets the same housekeeping, since the candidate is pushed
       // either way
-      try current.published(number: Int(pr) ?? 0, url: url, complete: uploaded && draft == nil)
+      try current.published(number: Int(pr) ?? 0, url: url, complete: uploaded && draft == nil && reported)
       if uploaded {
         current.uploadedScreenshots()
       }
@@ -363,6 +376,11 @@ public enum PublishCommand {
         "PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it\(options.isEmpty ? "" : ", with the same --screenshot options: \(options)")."
       )
     }
+    if reported == false {
+      throw Failure(
+        "PR #\(pr) is published, but its report couldn't be written to \(review)/report.md. Run this again to update it."
+      )
+    }
     Log.success("Candidate \(candidateID) is PR #\(pr): \(url). Run flow.sh: the developer reviews it next (S9).")
     if page.isEmpty == false {
       Log.info(
@@ -376,6 +394,8 @@ public enum PublishCommand {
   /// The report's place in the PR's body, so an update replaces it and keeps the rest
   static let reportStart = "<!-- local-review:start -->"
   static let reportEnd = "<!-- local-review:end -->"
+  /// With a local report, the sections publish writes after the body's own
+  static let localHeadings = (screenshots: "## Screenshots", followUps: "## Follow-ups")
 
   static let usage = """
     Usage: publish.sh [--title <title>] [--body <file>] [--screenshot <capture id>[#<alt text>]]...
@@ -447,13 +467,6 @@ public enum PublishCommand {
         "pending, its captures unreviewed"
       default:
         "null"
-      }
-    }
-    func sentence(_ text: String) -> String {
-      if text.isEmpty {
-        text
-      } else {
-        (text.hasSuffix(".") ? String(text.dropLast()) : text) + "."
       }
     }
     // The reviewer that ran the review: a later switch of the session leaves it as it was
@@ -623,6 +636,73 @@ public enum PublishCommand {
       lines += images.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
     return lines
+  }
+
+  /// A body's own lines, and publish's: the report between its markers, and with a local report the sections under
+  /// publish's two headings, each up to the next heading or the body's closing attribution
+  static func split(_ body: String, local: Bool) -> (kept: [String], owned: [String]) {
+    var kept: [String] = []
+    var owned: [String] = []
+    var report = false
+    var section = false
+    for line in body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+      if line.hasPrefix("## ") || line.hasPrefix("🤖 Generated with") {
+        section = local && [localHeadings.screenshots, localHeadings.followUps].contains(line)
+      }
+      report = report || line == reportStart
+      if report || section {
+        owned.append(line)
+      } else {
+        kept.append(line)
+      }
+      report = report && line != reportEnd
+    }
+    return (kept, owned)
+  }
+
+  /// With a local report, what publish writes after the body's sections: the chosen screenshots, and each finding
+  /// neither fixed nor decided as a follow-up, in plain words that name no reviewer, model, severity or finding's id
+  static func localSections(_ state: TaskState, images: String) -> [String] {
+    var lines: [String] = []
+    if images.isEmpty == false {
+      lines += [localHeadings.screenshots, ""]
+      lines += trim(images.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
+    }
+    let left = (state.json["findings"].elements + state.json["designFindings"].elements).filter {
+      $0["status"].string != "fixed" && TaskState.decided($0) == nil
+    }
+    if left.isEmpty == false {
+      lines += (lines.isEmpty ? [] : [""]) + [localHeadings.followUps, ""]
+      lines += left.map {
+        let line =
+          "- `\($0["location"].string ?? "")`: \(sentence($0["evidence"].string ?? "")) \(sentence($0["remedy"].string ?? ""))"
+        return neutralize(line.replacing("\n", with: " "))
+      }
+    }
+    return lines
+  }
+
+  /// The text ending with one period, or empty as it is
+  static func sentence(_ text: String) -> String {
+    if text.isEmpty {
+      text
+    } else {
+      (text.hasSuffix(".") ? String(text.dropLast()) : text) + "."
+    }
+  }
+
+  /// A problem for each of the project's pr.attribution patterns the text matches, ignoring case, with what
+  /// matched, and for each that isn't a regular expression, which would check nothing
+  static func attribution(_ text: String, patterns: [String], what: String) -> [String] {
+    patterns.compactMap { pattern in
+      guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else {
+        return "pr.attribution's \"\(pattern)\" isn't a regular expression, so it checks nothing"
+      }
+
+      return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+        .flatMap { Range($0.range, in: text) }
+        .map { "\(what) matches the attribution pattern \"\(pattern)\": \"\(text[$0])\"" }
+    }
   }
 
   /// The lines without their trailing blank ones

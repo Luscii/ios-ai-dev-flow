@@ -1314,6 +1314,131 @@ expect "A gh that opens no PR is refused, with gh's own error as the cause" test
   -a -n "$(grep -F "gh didn't publish the candidate: pull request create failed: Head ref must be a branch" <<< "$output")" \
   -a "$(state '(.stages[] | select(.id == "PR")) | .status')" != "completed"
 
+# The PR options, from the config a task starts with (Docs/options.md): every case above runs without them. A PR as a
+# team that doesn't use the flow sees it: a draft, with no report and no attribution
+cp "$REPO/.dev/config.json" "$TMP/config.plain"
+jq '.pr = {draft: true, report: "local", attribution: ["co-authored-by:", "generated with"]}' "$TMP/config.plain" \
+  > "$REPO/.dev/config.json"
+OPTIONS="$(git -C "$REPO" rev-parse HEAD)"
+reset
+to_s8 "[$(finding Low)]"
+CAPTURE="$(state '.candidates[0].ui.captures[0].id')"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md" --screenshot "$CAPTURE")"
+status=$?
+expect "With pr.draft, the PR opens as a draft" test "$status" -eq 0 \
+  -a "$(grep -c "^pr create .* --draft" "$TMP/calls.log")" = "1"
+expect "With a local report, the body carries no report and neither of its markers" \
+  test -z "$(grep -F -e "local-review" -e "## Local review" -e "Independent review" -e "Local checks" "$TMP/fake/body.md")"
+expect "The screenshots go under a heading of publish's own" has "## Screenshots" "$TMP/fake/body.md" \
+  && has "![The hike screen after, in dark mode](screenshot-$CAPTURE.png)" "$TMP/fake/body.md"
+expect "A finding left unfixed is a follow-up in plain words" has "## Follow-ups" "$TMP/fake/body.md" \
+  && has "- \`HikeScreen.swift:1\`: The splits re-sort on every render. Sort them on load." "$TMP/fake/body.md"
+expect "which names no finding's id, severity, reviewer or model" \
+  test -z "$(grep -E "F1|Low|gpt-|claude-|Unfixed|codex" "$TMP/fake/body.md")"
+REPORT="$REPO/.dev/review/151/report.md"
+expect "The full report is kept for the developer's review, without image lines" has "## Local review" "$REPORT" \
+  && has "- F1 Low, code, \`HikeScreen.swift:1\`: The splits re-sort on every render. Unfixed: Sort them on load." "$REPORT" \
+  && has "**Independent review** by" "$REPORT" && test -z "$(grep '^!\[' "$REPORT")"
+expect "The publication is complete" \
+  test "$(state '"\(.publications | last | .complete) \(.stages[] | select(.id == "PR") | .status)"')" = "true completed"
+# An update keeps the screenshots the PR shows, read from publish's heading, and writes its sections once
+output="$(publish --body "$TMP/rewritten.md")"
+status=$?
+expect "An update without --screenshot keeps the screenshots under publish's heading" test "$status" -eq 0 \
+  -a "$(wc -l < "$TMP/attached.log" | tr -d ' ')" = "1" -a -n "$(grep -F "keeps the screenshots it shows of candidate 1" <<< "$output")" \
+  && has "![The hike screen after, in dark mode](screenshot-$CAPTURE.png)" "$TMP/fake/body.md" \
+  && has "The body, rewritten." "$TMP/fake/body.md"
+output="$(publish)"
+status=$?
+expect "An update that keeps the PR's body writes publish's sections once, not again under the old ones" \
+  test "$status" -eq 0 -a "$(grep -c '^## Screenshots$' "$TMP/fake/body.md")" = "1" \
+  -a "$(grep -c '^## Follow-ups$' "$TMP/fake/body.md")" = "1" -a "$(grep -c '^!\[' "$TMP/fake/body.md")" = "1" \
+  -a "$(grep -c '^- `HikeScreen.swift:1`' "$TMP/fake/body.md")" = "1"
+# A report file that can't be written leaves the publication incomplete, with the PR recorded, as a failed upload does
+rm "$REPORT" && mkdir "$REPORT"
+output="$(publish)"
+status=$?
+expect "An update whose report can't be written says so, and its publication stays incomplete" test "$status" -eq 1 \
+  -a -n "$(grep -F "PR #151 is published, but its report couldn't be written to $REPORT" <<< "$output")" \
+  -a "$(state '"\(.publications | last | .complete) \(.stages[] | select(.id == "PR") | .status)"')" = "false active"
+rmdir "$REPORT"
+output="$(publish --screenshot "$CAPTURE")"
+status=$?
+expect "and the next run writes the report and completes it" test "$status" -eq 0 \
+  -a "$(state '"\(.publications | last | .complete) \(.stages[] | select(.id == "PR") | .status)"')" = "true completed" \
+  && has "## Local review" "$REPORT"
+# With pr.draft, only the developer marks the PR ready: an update leaves it as it is, a return marks it a draft, as
+# without the option, and the update that follows leaves it one
+expect "With pr.draft, an update marks nothing ready" test -z "$(grep "^pr ready" "$TMP/calls.log")"
+reset
+to_s8 "[]" "[]" --no-ui
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "With no finding left and no screenshot, the body gets no section of publish's" test "$status" -eq 0 \
+  -a -z "$(grep -E '^## (Screenshots|Follow-ups)$' "$TMP/fake/body.md")"
+task stage S9 active > /dev/null
+output="$(task back S4 --reason "The developer's PR review found a gap")"
+status=$?
+expect "a return still marks the PR a draft" test "$status" -eq 0 \
+  -a "$(grep -c "^pr ready 151 --undo$" "$TMP/calls.log")" = "1"
+to_s8 "[]" "[]" --no-ui
+# A design finding left as it was found is a follow-up too, as a code finding is, and one the developer decided isn't
+jq '.designFindings = [
+  {id: "F8", severity: "Low", part: "design", location: "design.md:9", status: "open",
+    evidence: "The cache has no size limit.", remedy: "Cap it."},
+  {id: "F9", severity: "Medium", part: "design", location: "design.md:3", status: "open",
+    evidence: "It shares one cache across hikes.", remedy: "Split it.",
+    decision: {kind: "accept", reason: "The developer accepts the shared cache"}}]' \
+  "$REPO/.dev/tasks/chore-hike-screen.json" > "$TMP/next.json" && mv "$TMP/next.json" "$REPO/.dev/tasks/chore-hike-screen.json"
+output="$(publish)"
+status=$?
+expect "and the update that follows leaves it a draft, for the developer to mark ready" test "$status" -eq 0 \
+  -a "$(grep -c "^pr ready" "$TMP/calls.log")" = "1" -a "$(state '.publications | last | .complete')" = "true"
+expect "With a local report, a design finding left as it was found is a follow-up" \
+  has "- \`design.md:9\`: The cache has no size limit. Cap it." "$TMP/fake/body.md"
+expect "and one the developer decided isn't" test -z "$(grep -F "design.md:3" "$TMP/fake/body.md")"
+# pr.attribution: a pattern that matches a commit's message or the body refuses the publication, naming what matched
+reset
+echo "// attributed" >> "$REPO/HikeScreen.swift"
+git -C "$REPO" add -A
+git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --quiet -m "Change" \
+  -m "Co-Authored-By: An Agent <agent@example.com>"
+ATTRIBUTED="$(git -C "$REPO" rev-parse --short=7 HEAD)"
+to_s8 "[]" "[]" --no-ui
+PUSHED="$(git -C "$TMP/origin.git" rev-parse --verify --quiet chore/hike-screen || echo none)"
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "A commit whose message matches an attribution pattern is neither pushed nor published, naming it" \
+  test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a "$(git -C "$TMP/origin.git" rev-parse --verify --quiet chore/hike-screen || echo none)" = "$PUSHED" \
+  -a -n "$(grep -F "Commit $ATTRIBUTED's message matches the attribution pattern \"co-authored-by:\": \"Co-Authored-By:\"" <<< "$output")"
+git -C "$REPO" reset --quiet --hard "$OPTIONS"
+reset
+to_s8 "[]" "[]" --no-ui
+body "$TMP/attributed.md" "The developer reviews a finished candidate."
+printf '\n🤖 Generated with a tool\n' >> "$TMP/attributed.md"
+output="$(publish --title "Publish the review package" --body "$TMP/attributed.md")"
+status=$?
+expect "A body that matches an attribution pattern is refused too" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "The body matches the attribution pattern \"generated with\": \"Generated with\"" <<< "$output")"
+# size.command: the count publish writes in the Size of a body it keeps, and the limit it refuses past
+jq '.size.command = "echo 7"' "$TMP/config.plain" > "$REPO/.dev/config.json"
+reset
+to_s8 "[]" "[]" --no-ui
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "With size.command, the size publish checks is the command's count" test "$status" -eq 0 \
+  -a -n "$(grep -F "PR size: 7 / 300 lines counted by size.command" <<< "$output")"
+jq '.size.command = "echo 501"' "$TMP/config.plain" > "$REPO/.dev/config.json"
+reset
+to_s8 "[]" "[]" --no-ui
+output="$(publish --title "Publish the review package" --body "$TMP/template.md")"
+status=$?
+expect "and a count of its past the limit is neither pushed nor published" test "$status" -eq 1 -a ! -e "$TMP/calls.log" \
+  -a -n "$(grep -F "PR size: 501 / 300 lines counted by size.command, over the 500-line limit" <<< "$output")"
+cp "$TMP/config.plain" "$REPO/.dev/config.json"
+git -C "$REPO" reset --quiet --hard "$OPTIONS"
+
 # A branch that conflicts with origin/main, as publish fetches it, is neither pushed nor published
 reset
 to_s8 "[]" "[]" --no-ui

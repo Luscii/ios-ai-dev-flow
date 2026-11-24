@@ -227,6 +227,21 @@ status=$?
 expect "The block gives the config's size target and limit" '[ "$status" -eq 0 ] \
   && grep -qF "estimated at 150–250 added lines" "$PROJECT/AGENTS.md" && grep -qF "to 400, the hard limit. Over 250" "$PROJECT/AGENTS.md" \
   && ! grep -q "{{" "$PROJECT/AGENTS.md"'
+expect "Without the PR options, the block says publish.sh marks a PR ready, a PR review's findings go on the PR, and a rule goes in the repository" \
+  'grep -qF "\`publish.sh\` marks it ready with the next candidate, as it does every PR it updates." "$PROJECT/AGENTS.md" \
+  && grep -qF "and post your findings as one review with the \`COMMENT\` event." "$PROJECT/AGENTS.md" \
+  && grep -qF "Put a rule the developer gives in the repository (AGENTS.md, a skill or a script), or in dev-flow-work" "$PROJECT/AGENTS.md"'
+git -C "$PROJECT" checkout --quiet .
+# The block follows the options its rules depend on: who marks a returned PR ready, and where a PR review's findings go
+jq '.pr = {draft: true, noTrace: true}' "$PROJECT/.dev/config.json" > "$TMP/config.json" \
+  && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
+output="$(dev install)"
+status=$?
+expect "With pr.draft and pr.noTrace, the block says only the developer marks a PR ready, and a PR review's findings go in the chat" \
+  '[ "$status" -eq 0 ] && grep -qF "Only the developer marks it ready: with the config'"'"'s \`pr.draft\`, \`publish.sh\` opens a PR as a draft and marks none ready." "$PROJECT/AGENTS.md" \
+  && grep -qF "and give the developer your findings in the chat, since the config'"'"'s \`pr.noTrace\` keeps them off the PR." "$PROJECT/AGENTS.md" \
+  && ! grep -qF "marks it ready with the next candidate" "$PROJECT/AGENTS.md" && ! grep -qF "COMMENT" "$PROJECT/AGENTS.md" \
+  && ! grep -q "{{" "$PROJECT/AGENTS.md"'
 git -C "$PROJECT" checkout --quiet .
 
 # The doctor on the set-up project: nothing wrong, the override reported, and the later tag named
@@ -297,6 +312,14 @@ status=$?
 unset_line="No dev-flow-work vault is set for this computer, so a run's review logs dev-flow-work's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow-work's notes, from / or ~/> in $HOME/.config/dev-flow/settings"
 expect "doctor notes it's unset, and passes" '[ "$status" -eq 0 ] && grep -qF "$unset_line" <<< "$output"'
 mv "$TMP/settings.kept" "$HOME/.config/dev-flow/settings"
+# The clone's .dev/.env line wins over the computer's, so doctor names that file
+cp "$PROJECT/.dev/.env" "$TMP/env.kept"
+echo "DEV_FLOW_FRAMEWORK_VAULT=~/Notes/clone" >> "$PROJECT/.dev/.env"
+output="$(dev doctor)"
+status=$?
+expect "doctor names the clone's .dev/.env for a dev-flow-work vault its line gives" '[ "$status" -eq 0 ] \
+  && grep -qF "The dev-flow-work vault folder $HOME/Notes/clone doesn'"'"'t exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in $PROJECT/.dev/.env" <<< "$output"'
+mv "$TMP/env.kept" "$PROJECT/.dev/.env"
 
 # The hooks install wrote run: the set-up project's pre-commit refuses a commit on main
 output="$(git -C "$PROJECT" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m "On main" 2>&1)"
@@ -1102,6 +1125,16 @@ output="$(dev config frameworkVault)"
 status=$?
 expect "config exits 1 without it, naming the line and the file" '[ "$status" -eq 1 ] && grep -qF "$unset_line" <<< "$output"'
 mv "$TMP/settings.kept" "$HOME/.config/dev-flow/settings"
+# The clone's own line wins over the computer's, whatever its value, an empty one included
+cp "$PROJECT/.dev/.env" "$TMP/env.kept"
+echo "DEV_FLOW_FRAMEWORK_VAULT=~/Notes/clone" >> "$PROJECT/.dev/.env"
+expect "config prints the vault the clone's .dev/.env names, over the computer's" '[ "$(dev config frameworkVault)" = "$HOME/Notes/clone" ]'
+echo "DEV_FLOW_FRAMEWORK_VAULT=" >> "$PROJECT/.dev/.env"
+output="$(dev config frameworkVault)"
+status=$?
+expect "and with the clone's empty line, exits 1 naming that file" '[ "$status" -eq 1 ] \
+  && grep -qF "DEV_FLOW_FRAMEWORK_VAULT in $PROJECT/.dev/.env names no folder, and wins over $HOME/.config/dev-flow/settings" <<< "$output"'
+mv "$TMP/env.kept" "$PROJECT/.dev/.env"
 # The size's target and limit and the sync list a config leaves out print as the engine reads them, as the skills
 # call them
 jq 'del(.size, .sync)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
@@ -1367,6 +1400,9 @@ expect "The flow's rules go in AGENTS.local.md, and name by the bootstrap a comm
   '[ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$TEAM/AGENTS.local.md")" = 1 ] && ! grep -q "dev-flow" "$TEAM/AGENTS.md" \
   && grep -q "^\./Scripts/dev build  *# " "$TEAM/AGENTS.local.md" && grep -q "^\./Scripts/dev generate  *# " "$TEAM/AGENTS.local.md" \
   && grep -q "^\./Scripts/task\.sh  *# " "$TEAM/AGENTS.local.md" && ! grep -q "^\./Scripts/build\.sh " "$TEAM/AGENTS.local.md"'
+expect "and say a rule the developer gives goes in the main checkout's AGENTS.local.md, not the team's AGENTS.md" \
+  'grep -qF "Put a rule the developer gives in the main checkout'"'"'s \`AGENTS.local.md\` outside this block" "$TEAM/AGENTS.local.md" \
+  && ! grep -qF "in the repository (AGENTS.md" "$TEAM/AGENTS.local.md"'
 excluded() {
   for path in "$@"; do
     grep -qxF "$path" "$TEAM/.git/info/exclude" || return 1
