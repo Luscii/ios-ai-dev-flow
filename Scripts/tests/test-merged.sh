@@ -1288,6 +1288,21 @@ expect "A PR rebased onto main is recorded, saying the merge isn't the flow's sq
   && says "PR #171 was merged by a rebase of its commits, not squashed as the flow merges: its merge is recorded all the same" \
   && ticked hike-splits-01-screen && gone'
 
+# A private layer's merges are its team's, whatever their method (Docs/options.md): a rebase there is recorded with
+# no warning of it, the main checkout's config being the one that makes the layer private
+clean
+ready hike-layer hike-splits-01-screen 172
+echo "// The layer" > "$WT/Summit/Layer.swift"
+git -C "$WT" add -A
+git -C "$WT" -c user.name=Test -c user.email=test@example.com commit --quiet -m "The layer"
+merge rebase
+mkdir -p "$MAIN/.dev" && jq '.install.private = true' "$TMP/config.json" > "$MAIN/.dev/config.json"
+output="$(merged)"
+status=$?
+rm "$MAIN/.dev/config.json"
+expect "A private layer's rebased PR is recorded with no warning of its method, which is its team's" \
+  '[ "$status" -eq 0 ] && ! says "not squashed as the flow merges" && ticked hike-splits-01-screen && gone'
+
 echo
 if [ "$failures" -eq 0 ]; then
   echo "All merged tests passed."

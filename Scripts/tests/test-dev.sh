@@ -45,6 +45,7 @@ cat > "$TMP/bin/swift" <<EOF
 while [ "\$#" -gt 0 ] && [ "\$1" != "--package-path" ]; do shift; done
 echo "\$2" >> "$TMP/builds.log"
 echo "\${DEV_FLOW_PATH:-none}" >> "$TMP/overrides.log"
+echo "\${HTTPS_PROXY:-none}|\${SSH_AUTH_SOCK:-none}|\${GIT_SSH_COMMAND:-none}|\${PLATFORM_NAME:-none}" >> "$TMP/environment.log"
 version="\$(cat "\$2/Sources/main.swift")"
 # A build during which the sources change, as an agent editing while flow.sh builds
 [ -e "$TMP/edit-during-build" ] && echo "edited" >> "\$2/Sources/main.swift"
@@ -223,6 +224,17 @@ status=$?
 [ "$status" -eq 1 ] && grep -qF "couldn't be hashed" "$TMP/output" && [ "$(wc -l < "$TMP/builds.log" | tr -d ' ')" = "$builds" ] \
   && pass "a step of the hash that fails stops the bootstrap, though the last one printed a digest" \
   || fail "a step of the hash that fails stops the bootstrap, though the last one printed a digest" "exit $status: $(cat "$TMP/output")"
+
+# The build runs in a fresh environment, with nothing of an Xcode build phase's, as its PLATFORM_NAME, but for a
+# proxy's and SSH's variables, which the pin's fetch may need, a command with spaces included
+set_version "$MAIN" v6
+HTTPS_PROXY="http://proxy:3128" SSH_AUTH_SOCK="$TMP/agent.sock" GIT_SSH_COMMAND="ssh -i $TMP/key" \
+  PLATFORM_NAME=iphoneos dev "$MAIN" hello
+status=$?
+[ "$status" -eq 0 ] && [ "$(tail -n 1 "$TMP/environment.log")" = "http://proxy:3128|$TMP/agent.sock|ssh -i $TMP/key|none" ] \
+  && pass "a build keeps a proxy's and SSH's variables, and drops the rest, as an Xcode build phase's PLATFORM_NAME" \
+  || fail "a build keeps a proxy's and SSH's variables, and drops the rest, as an Xcode build phase's PLATFORM_NAME" \
+    "exit $status, built with: $(tail -n 1 "$TMP/environment.log")"
 
 echo ""
 if [ "$failures" -eq 0 ]; then

@@ -184,8 +184,12 @@ public enum MergedCommand {
 
   /// Warns of a merge that isn't a squash, the flow's method, which is recorded all the same: one with a merge
   /// commit, or a rebase, where the merge's first parent is a copy of one of the PR's commits, which git cherry marks
-  /// "-" as a patch the head holds
+  /// "-" as a patch the head holds. Not in a private layer, whose method is its team's (Docs/options.md)
   static func warnUnlessSquashed(_ merge: String, head: String, pr number: Int, _ ctx: Context) {
+    guard Setup.isPrivate(ctx) == false else {
+      return
+    }
+
     let copies = Set(
       ctx.gitOutput(["cherry", head, merge]).lines.filter { $0.hasPrefix("- ") }.map { $0.dropFirst(2) }
     )
