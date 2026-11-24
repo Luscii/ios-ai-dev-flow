@@ -29,6 +29,11 @@ public struct Project: Sendable {
     tests = json["tests"].string
     flagType = json["flags"]["type"].string.flatMap { $0.isEmpty ? nil : $0 }
     syncPaths = json["sync"].elements.compactMap(\.string)
+    let install = json["install"]
+    installPrivate = install["private"].bool ?? false
+    installHooks = install["hooks"].string.flatMap { $0.isEmpty ? nil : $0 }
+    installSkipSkills = install["skipSkills"].elements.compactMap(\.string)
+    worktreeGenerate = json["worktree"]["generate"].string.flatMap { $0.isEmpty ? nil : $0 }
     kitRules = json["kitDependencies"].string ?? ".dev/kit-dependencies.txt"
   }
 
@@ -75,6 +80,15 @@ public struct Project: Sendable {
   /// The files git doesn't track that every worktree needs, relative to the main checkout, globs allowed, none
   /// unless the config lists them
   public let syncPaths: [String]
+  /// install.private: install writes no file git tracks and keeps what it writes out of git status, read from the
+  /// main checkout's config. False unless the config says (Docs/options.md, as for the next three)
+  public let installPrivate: Bool
+  /// install.hooks, the folder of the project's own git hooks, from the root, which install chains after the flow's
+  public let installHooks: String?
+  /// install.skipSkills, the skills of the configured sets install doesn't link, which the project's own replace
+  public let installSkipSkills: [String]
+  /// worktree.generate, the command wt.sh new runs in a new worktree in place of Scripts/generate.sh --auto
+  public let worktreeGenerate: String?
   /// The Kit layer rules, relative to the root
   public let kitRules: String
 

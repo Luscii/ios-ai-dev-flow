@@ -121,13 +121,14 @@ public enum WorktreeCommand {
     // Its own config, pin and root: the scripts' bootstrap sets the root from the worktree's own Scripts folder
     let worktree = Context(root: path, scripts: "\(path)/Scripts", callerDirectory: path, environment: ctx.environment)
       .with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
-    // What's left once a step fails, as one command line: each step by the worktree's path, with its options
-    let steps = [(step: "sync-worktrees", options: [path])] + setupSteps(worktree)
+    // What's left once a step fails, as one command line: each step by the worktree's path, with its options. A
+    // private layer's worktree has no shim before its install, so its sync is the main checkout's bootstrap's
+    let sync =
+      Setup.isPrivate(worktree)
+      ? ["\(main)/Scripts/dev", "sync-worktrees", path] : ["\(path)/Scripts/sync-worktrees.sh", path]
+    let steps = [(step: "sync-worktrees", command: sync)] + setupSteps(worktree)
     let left = { (first: Int) in
-      steps[first...]
-        .lazy
-        .map { (["\(path)/Scripts/\($0.step).sh"] + $0.options).map(Shell.quoted).joined(separator: " ") }
-        .joined(separator: " && ")
+      steps[first...].lazy.map { $0.command.map(Shell.quoted).joined(separator: " ") }.joined(separator: " && ")
     }
     do {
       try SyncWorktreesCommand.run([name.slug], ctx: worktree)
@@ -135,7 +136,7 @@ public enum WorktreeCommand {
       throw Failure("The worktree is at \(path), but its files didn't sync. Once fixed, run: \(left(0))")
     }
     for (index, step) in steps.enumerated().dropFirst() {
-      guard worktree.run(["\(path)/Scripts/\(step.step).sh"] + step.options, in: path) == 0 else {
+      guard worktree.run(step.command, in: path) == 0 else {
         throw Failure("The worktree is at \(path), but its \(step.step) failed. Once fixed, run: \(left(index))")
       }
     }
@@ -145,10 +146,27 @@ public enum WorktreeCommand {
     Log.write(path)
   }
 
-  /// The scripts that finish a worktree's setup once its files are synced, of those it has
-  static func setupSteps(_ ctx: Context) -> [(step: String, options: [String])] {
-    let steps: [(step: String, options: [String])] = [("install", []), ("generate", ["--auto"])]
-    return steps.filter { FileManager.default.isExecutableFile(atPath: "\(ctx.root)/Scripts/\($0.step).sh") }
+  /// The commands that finish a worktree's setup once its files are synced, each by the worktree's path: its
+  /// install.sh and its generate.sh --auto, of those it has. A private layer's worktree has no shim before its
+  /// install, which runs by the bootstrap its sync brings. worktree.generate, the project's own command, runs in the
+  /// worktree in place of generate.sh, read from the main checkout's config before the sync brings the worktree's
+  static func setupSteps(_ ctx: Context) -> [(step: String, command: [String])] {
+    let script = { (step: String) in "\(ctx.root)/Scripts/\(step).sh" }
+    let has = { (step: String) in FileManager.default.isExecutableFile(atPath: script(step)) }
+    var steps: [(step: String, command: [String])] = []
+    if Setup.isPrivate(ctx) {
+      steps.append(("install", ["\(ctx.root)/Scripts/dev", "install"]))
+    } else if has("install") {
+      steps.append(("install", [script("install")]))
+    }
+    let configured = ctx.fileExists("\(ctx.root)/\(Project.configFile)")
+    let project = configured ? ctx.project : Project.load(root: (try? mainCheckout(ctx)) ?? ctx.root)
+    if let generate = project.worktreeGenerate {
+      steps.append(("generate", ["bash", "-c", "cd \(Shell.quoted(ctx.root)) && \(generate)"]))
+    } else if has("generate") {
+      steps.append(("generate", [script("generate"), "--auto"]))
+    }
+    return steps
   }
 
   /// The main checkout, the primary worktree, from the shared git directory, whichever worktree this runs in
@@ -211,7 +229,7 @@ public enum SyncWorktreesCommand {
 
     // The paths, expanded against the main checkout, dropping any that don't exist there
     var existing: [String] = []
-    for pattern in paths(ctx) {
+    for pattern in paths(ctx, main: main) {
       let matched = glob(pattern, in: main)
       if matched.isEmpty {
         Log.write("  skip (not present in main): \(pattern)")
@@ -220,13 +238,21 @@ public enum SyncWorktreesCommand {
     }
     // What git tracks comes with the worktree's own checkout, whose edit of it a copy would undo
     existing = try untracked(existing, in: main, ctx)
+    // A worktree with no config or bootstrap of its own, as a private layer's, whose files git doesn't track, gets the
+    // main checkout's first
+    let copies = targets.map { destination in
+      let own = [Project.configFile, "Scripts/dev"].filter {
+        exists("\(main)/\($0)") && exists("\(destination)/\($0)") == false
+      }
+      return (destination, own + existing.filter { own.contains($0) == false })
+    }
     // rsync given only a destination lists it
-    if existing.isEmpty {
+    if copies.allSatisfy(\.1.isEmpty) {
       Log.write("Nothing to sync: the main checkout has none of the files the config's sync lists")
       return
     }
 
-    for destination in targets {
+    for (destination, existing) in copies where existing.isEmpty == false {
       guard ctx.directoryExists(destination) else {
         Log.write("!! no such worktree at \(destination) — skipping")
         continue
@@ -247,17 +273,19 @@ public enum SyncWorktreesCommand {
     Usage: sync-worktrees.sh [<worktree>...]
 
     Copies the files the config's sync lists, which git doesn't track, from the main checkout into every worktree under
-    .worktrees/, or into those named, each by its folder there or its path.
+    .worktrees/, or into those named, each by its folder there or its path. One with no config or bootstrap of its own,
+    as a private layer's, gets the main checkout's first.
 
     Environment:
       DRY_RUN=1  Preview the copy without copying anything
     """
 
-  /// The paths to sync, relative to the main checkout, globs allowed, from the project's config. Build and
-  /// generated artifacts (.build, .swiftpm, Derived, the workspace, DerivedData) are deliberately left out: each
-  /// worktree generates its own.
-  static func paths(_ ctx: Context) -> [String] {
-    ctx.project.syncPaths
+  /// The paths to sync, relative to the main checkout, globs allowed, from the project's config, or the main
+  /// checkout's in a checkout with none, as a private layer's worktree before its first sync. Build and generated
+  /// artifacts (.build, .swiftpm, Derived, the workspace, DerivedData) are deliberately left out: each worktree
+  /// generates its own.
+  static func paths(_ ctx: Context, main: String) -> [String] {
+    Project.load(root: exists("\(ctx.root)/\(Project.configFile)") ? ctx.root : main).syncPaths
   }
 
   /// Of the main checkout's paths given, what rsync copies: nothing git tracks there, and in place of a folder that

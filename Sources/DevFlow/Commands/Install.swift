@@ -99,6 +99,7 @@ struct Setup {
     self.framework = framework
     version = try Framework.version(at: framework)
     isFramework = ctx.isFramework
+    isPrivate = Self.isPrivate(ctx)
     // The Apple set: the block's Apple rules, and Xcode's MCP server for both agents
     let apple = ctx.project.skills.contains("apple")
     let read = { (file: String) throws -> String in
@@ -126,6 +127,12 @@ struct Setup {
           "Scripts/hooks/pre-merge-commit", content: read("Scripts/hooks/pre-merge-commit"), executable: true,
         ),
       ]
+    // install.hooks: each of them chained with the project's own, and the project's others passed through
+    if isFramework == false, let folder = ctx.project.installHooks {
+      let flow = items.map(\.path).filter { $0.hasPrefix("\(Self.hooks)/") }
+      items.removeAll { flow.contains($0.path) }
+      items += try Self.chained(flow.map { ($0 as NSString).lastPathComponent }, folder: folder, ctx)
+    }
     for command in commands {
       let shim = """
         #!/bin/bash
@@ -141,7 +148,9 @@ struct Setup {
         throw Failure("The framework at \(framework) has no skill set \(set) (Skills/\(set)/)")
       }
 
-      for skill in skills.sorted() where ctx.directoryExists("\(folder)/\(skill)") {
+      // install.skipSkills: a skill the project's own replaces is no link, so its folder there isn't refused
+      let linked = skills.sorted().filter { ctx.project.installSkipSkills.contains($0) == false }
+      for skill in linked where ctx.directoryExists("\(folder)/\(skill)") {
         for home in [".agents/skills", ".claude/skills"] {
           items.append(.link("\(home)/\(skill)", target: "\(Self.skillsTarget(isFramework))/\(set)/\(skill)"))
         }
@@ -151,15 +160,25 @@ struct Setup {
       items.append(.link("Docs/development-process.md", target: "../.dev/framework/Docs/development-process.md"))
     }
     try items.append(.file(".github/pull_request_template.md", content: read("Templates/pull_request_template.md")))
+    // The private layer: no PR template, and no shim over a script git tracks, which stays the team's
+    let left = isPrivate ? Self.tracked(commands.map { "Scripts/\($0.name).sh" }, ctx) : []
+    if isPrivate {
+      items.removeAll { left.contains($0.path) || $0.path == ".github/pull_request_template.md" }
+    }
+    kept = left
     self.items = items
     let servers = apple ? try read("Templates/mcp-apple.json") : "{}"
     mcpServers = try JSONDecoder().decode(JSON.self, from: Data(servers.utf8))["mcpServers"].fields
     codexXcode = apple ? try read("Templates/codex-apple.toml") : ""
     codexHook = try read("Templates/codex-config.toml")
-    // Each path padded past the longest, ./Scripts/ and .sh included, so every # has a space before it
-    let width = commands.map(\.name.count).max() ?? 0
-    let table = commands.map {
-      "./Scripts/\($0.name).sh".padding(toLength: width + 14, withPad: " ", startingAt: 0) + "# \($0.summary)"
+    // Each command by its shim, or by the bootstrap where a private layer left the team's script of that name, and
+    // each call padded past the longest, so every # has a space before it
+    let calls = commands.map {
+      left.contains("Scripts/\($0.name).sh") ? "./Scripts/dev \($0.name)" : "./Scripts/\($0.name).sh"
+    }
+    let width = calls.map(\.count).max() ?? 0
+    let table = zip(calls, commands).map {
+      $0.padding(toLength: width + 1, withPad: " ", startingAt: 0) + "# \($1.summary)"
     }
     // The Apple rules go to a project with the Apple set; the checks are the project's own
     let appleRules = apple ? try read("Templates/AGENTS-apple.md") : ""
@@ -201,6 +220,8 @@ struct Setup {
   static let hooks = "Scripts/hooks"
   static let mcpFile = ".mcp.json"
   static let codexFile = ".codex/config.toml"
+  /// The line every chain hook carries, which tells one install generated from the framework's own and a project's
+  static let chainMarker = "# dev-flow chains this hook with the project's own: install.hooks in .dev/config.json"
   /// The agents' guardrails, as Claude Code runs them before each shell command and Monitor command, in every checkout: the main checkout's tool, the common git folder's parent's, built from main, so a branch's
   /// edits, or a build of its own that fails, never decide its own session's guard
   static let guardCommand =
@@ -216,6 +237,11 @@ struct Setup {
   /// Whether the checkout is the framework's own, whose bootstrap, git hooks, doc, templates and AGENTS.md are its
   /// sources
   let isFramework: Bool
+  /// install.private in the main checkout's config, which decides it for every worktree of the clone: install
+  /// writes and removes no file git tracks, and keeps what it writes out of git status
+  let isPrivate: Bool
+  /// The team's own scripts a private layer leaves where a command's shim goes, since git tracks them
+  let kept: [String]
   let items: [Item]
   /// The block of AGENTS.md, markers included: the hard rules and the commands table of this version
   let block: String
@@ -224,6 +250,20 @@ struct Setup {
   /// Codex's block, in two pieces: Xcode's tables for the Apple set, empty otherwise, and the guardrails' hook
   let codexXcode: String
   let codexHook: String
+
+  /// The file the flow's block goes in: AGENTS.md, or the private layer's AGENTS.local.md, which git doesn't track
+  var agentsFile: String {
+    if isPrivate {
+      "AGENTS.local.md"
+    } else {
+      "AGENTS.md"
+    }
+  }
+
+  /// The files install merges the flow's entries into
+  var merges: [String] {
+    (isFramework ? [] : [agentsFile]) + [Self.settingsFile, Self.codexFile] + (mcpServers.isEmpty ? [] : [Self.mcpFile])
+  }
 
   /// The block of .codex/config.toml, its markers AGENTS.md's inside a TOML comment
   var codexBlock: String {
@@ -279,6 +319,67 @@ struct Setup {
     return guarded
   }
 
+  /// Whether the checkout is a private layer's: install.private in the main checkout's config, which a worktree has
+  /// before its own is synced, and never the framework's own
+  static func isPrivate(_ ctx: Context) -> Bool {
+    ctx.isFramework == false
+      && Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root).installPrivate
+  }
+
+  /// The paths among these that git tracks, as a file or as a folder with tracked files. When git can't say, each
+  /// one counts as tracked, so nothing is written over it
+  static func tracked(_ paths: [String], _ ctx: Context) -> [String] {
+    guard paths.isEmpty == false else {
+      return []
+    }
+
+    let output = ctx.gitOutput(["ls-files", "-z", "--"] + paths)
+    guard output.succeeded else {
+      return paths
+    }
+
+    let listed = output.stdout.split(separator: "\0").map(String.init)
+    return paths.filter { path in listed.contains { $0 == path || $0.hasPrefix("\(path)/") } }
+  }
+
+  /// install.hooks' hooks: the flow's, each chained with the project's own of its name, and a pass-through for each
+  /// other executable hook in the project's folder. The folder goes into a script, so it's a plain path from the
+  /// root, and not the folder the chain hooks are in, which would run each one in a loop
+  static func chained(_ flow: [String], folder: String, _ ctx: Context) throws -> [Item] {
+    let parts = folder.split(separator: "/", omittingEmptySubsequences: false)
+    guard folder.wholeMatch(of: /[A-Za-z0-9._\/-]+/) != nil, folder.lowercased() != hooks.lowercased(),
+      parts.allSatisfy({ $0.isEmpty == false && $0 != "." && $0 != ".." })
+    else {
+      throw Failure(
+        "\(Project.configFile)'s install.hooks, \(folder), isn't a folder from the root, of letters, digits, ., _, - and /, other than \(hooks)"
+      )
+    }
+
+    let own = ((try? FileManager.default.contentsOfDirectory(atPath: "\(ctx.root)/\(folder)")) ?? []).filter {
+      $0.wholeMatch(of: /[a-z0-9-]+/) != nil && flow.contains($0) == false
+        && ctx.fileExists("\(ctx.root)/\(folder)/\($0)")
+        && FileManager.default.isExecutableFile(atPath: "\(ctx.root)/\(folder)/\($0)")
+    }
+    return (flow + own.sorted()).map { name in
+      .file("\(hooks)/\(name)", content: chainHook(name, folder: folder, flow: flow.contains(name)), executable: true)
+    }
+  }
+
+  /// A chain hook: the flow's hook, the framework's own file, when it has one of the name, then the project's, whose
+  /// status is the hook's. The flow's refusal stops it. Only pre-push reads its input, which both then get
+  static func chainHook(_ name: String, folder: String, flow: Bool) -> String {
+    let input = name == "pre-push" ? " <<< \"$input\"" : ""
+    let lines =
+      [
+        "#!/bin/bash", chainMarker,
+        "# \(name): \(flow ? "the flow's hook, then " : "")the project's own, \(folder)/\(name)",
+        "root=\"$(git rev-parse --show-toplevel)\"",
+      ] + (input.isEmpty ? [] : ["input=\"$(cat)\""])
+      + (flow ? ["\"$root/.dev/framework/\(hooks)/\(name)\" \"$@\"\(input) || exit $?"] : [])
+      + ["[ -x \"$root/\(folder)/\(name)\" ] || exit 0", "exec \"$root/\(folder)/\(name)\" \"$@\"\(input)"]
+    return lines.joined(separator: "\n") + "\n"
+  }
+
   /// Where a skill link points: the framework's Skills/ through the framework link, or in the framework's own
   /// checkout its Skills/. Static, since init calls it before every property is set
   static func skillsTarget(_ isFramework: Bool) -> String {
@@ -326,11 +427,15 @@ struct Setup {
   /// the flow's would stop, as git-lfs's pre-push or a linter's pre-commit, so they're the developer's to move. One
   /// set to another folder, compared as the folders they are, is the project's own, or this computer's when its scope
   /// is past the repository's, where unsetting it would stop them in every other one. And an executable hook in the
-  /// repository's own hooks folder, which is no sample of git's, runs until core.hooksPath names the flow's
+  /// repository's own hooks folder, which is no sample of git's, runs until core.hooksPath names the flow's. Not the
+  /// folder install.hooks names, as a team's own setup leaves it, whose hooks the chain hooks go on running
   static func hooksPathProblem(_ ctx: Context) -> String? {
     let set = (ctx.git(["config", "--show-scope", "core.hooksPath"]) ?? "").split(separator: "\t").map(String.init)
-    let flow = WorktreeCommand.physical("\(ctx.root)/\(hooks)")
-    if set.count == 2, WorktreeCommand.physical(set[1].hasPrefix("/") ? set[1] : "\(ctx.root)/\(set[1])") != flow {
+    let taken = [hooks] + [ctx.project.installHooks].compactMap(\.self)
+    let flow = taken.map { WorktreeCommand.physical("\(ctx.root)/\($0)") }
+    if set.count == 2,
+      flow.contains(WorktreeCommand.physical(set[1].hasPrefix("/") ? set[1] : "\(ctx.root)/\(set[1])")) == false
+    {
       return ["local", "worktree"].contains(set[0])
         ? "core.hooksPath is \(set[1]), whose git hooks are the project's own, and the flow's in \(hooks) would stop them: ask the developer to move what they run, and to unset it, then install again. Nothing was changed"
         : "core.hooksPath is \(set[1]) in git's \(set[0]) config, whose git hooks run in every repository on this computer, and the flow's in \(hooks) would stop them in this one: ask the developer to move what they run here, and to set this repository's own core.hooksPath to \(hooks), then install again. Nothing was changed"
@@ -472,6 +577,52 @@ struct Setup {
     return refusals
   }
 
+  /// What git tracks where the private layer's install writes or removes: an item, a file it merges into, a link or
+  /// a shim it would remove, and the thin package's folder, which resolving the pin writes in. None outside it
+  func tracked() -> [String] {
+    if isPrivate {
+      Self.tracked(items.map(\.path) + merges + staleSkills() + staleShims() + ["Scripts/Tool"], ctx)
+    } else {
+      []
+    }
+  }
+
+  /// The private layer's paths that git doesn't ignore yet: the config's and the worktrees' folders and the thin
+  /// package's whole, the items outside .dev, and the files it merges into
+  func unignored() -> [String] {
+    guard isPrivate else {
+      return []
+    }
+
+    let paths =
+      [Project.folder, ".worktrees", "Scripts/Tool"]
+      + items.map(\.path).filter { $0.hasPrefix("\(Project.folder)/") == false } + merges
+    let ignored = ctx.gitOutput(["check-ignore"] + paths).lines
+    return paths.filter { ignored.contains($0) == false }
+  }
+
+  /// Adds the private layer's paths git doesn't ignore yet to the clone's .git/info/exclude, which its worktrees
+  /// share, each anchored at the root, and says so. Before anything is written, so nothing shows in git status
+  func exclude() throws -> String? {
+    let paths = unignored()
+    guard paths.isEmpty == false else {
+      return nil
+    }
+    guard let file = ctx.git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]) else {
+      throw Failure("Not a git repository, so the private layer has no .git/info/exclude to keep its files out of")
+    }
+
+    let existing = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
+    try FileManager.default.createDirectory(
+      atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    let separator = existing.isEmpty || existing.hasSuffix("\n") ? "" : "\n"
+    try (existing + separator + paths.map { "/\($0)\n" }.joined()).write(
+      toFile: file, atomically: true, encoding: .utf8,
+    )
+    return ".git/info/exclude (\(paths.count) of the private layer's paths)"
+  }
+
   /// Writes an item when what's there differs, and says so. A project's own file where a link goes was refused
   /// before anything was written (owned())
   func write(_ item: Item) throws -> String? {
@@ -542,8 +693,9 @@ struct Setup {
       let mark =
         item.path.hasSuffix(".sh")
         ? Self.shimMark : item.path.hasPrefix("Scripts/hooks/") ? #"/Scripts/dev" pre-"# : nil
+      // A chain hook an earlier install generated for install.hooks is the flow's too, by its marker
       if case .file = item, let mark, let existing = Self.text(at: path) {
-        return existing.contains(mark) ? nil : item.path
+        return existing.contains(mark) || existing.contains(Self.chainMarker) ? nil : item.path
       }
       guard case .link = item, FileManager.default.fileExists(atPath: path),
         (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == nil
@@ -556,9 +708,10 @@ struct Setup {
   }
 
   /// The framework's shims the project has of a command the tool no longer has, as a later version removed or renamed
-  /// it, told by their exec line of their own name's command, so a script of the project's that runs the tool stays
+  /// it, told by their exec line of their own name's command, so a script of the project's that runs the tool stays.
+  /// Never a script a private layer keeps as its team's, which is no item either
   func staleShims() -> [String] {
-    let current = Set(items.map(\.path))
+    let current = Set(items.map(\.path) + kept)
     let names = (try? FileManager.default.contentsOfDirectory(atPath: "\(ctx.root)/Scripts")) ?? []
     return names.sorted()
       .filter { name in
@@ -657,10 +810,10 @@ struct Setup {
 
   /// What's wrong with the project's block, or nil. Markers install can't merge between throw, as install refuses them
   func blockProblem() throws -> String? {
-    _ = try merged("AGENTS.md", block)
-    let existing = (try? String(contentsOfFile: "\(ctx.root)/AGENTS.md", encoding: .utf8)) ?? ""
+    _ = try merged(agentsFile, block)
+    let existing = (try? String(contentsOfFile: "\(ctx.root)/\(agentsFile)", encoding: .utf8)) ?? ""
     guard let range = blockRange(in: existing) else {
-      return "AGENTS.md has no dev-flow-work block (\(Self.opening) \(version) --> … \(Self.closing))"
+      return "\(agentsFile) has no dev-flow-work block (\(Self.opening) \(version) --> … \(Self.closing))"
     }
 
     let found = existing[range]
@@ -670,8 +823,8 @@ struct Setup {
     let marker = found.split(separator: "\n").first.map(String.init) ?? ""
     let other = marker.replacing("\(Self.opening) ", with: "").replacing(" -->", with: "")
     return other == version
-      ? "AGENTS.md's dev-flow-work block differs from version \(version)'s"
-      : "AGENTS.md's dev-flow-work block is version \(other), not \(version)"
+      ? "\(agentsFile)'s dev-flow-work block differs from version \(version)'s"
+      : "\(agentsFile)'s dev-flow-work block is version \(other), not \(version)"
   }
 
   /// The project's Claude settings as install merges the flow's entries into them, or none when the file is missing.
@@ -737,8 +890,13 @@ struct Setup {
       }
       + staleShims().map { "\($0) runs a command version \(version) doesn't have: ./Scripts/dev install removes it" }
       + leftovers().map { "\($0) is a file nothing reads at \(version): ./Scripts/dev install removes it" }
+      + unignored().map {
+        "\($0) isn't ignored, so the private layer would show in git status: run ./Scripts/dev install"
+      }
     var fixable = items.filter { owned.contains($0.path) == false }.compactMap(problem) + stale
-    var refused = owned.map { "\($0) is the project's own, where the framework's link, shim or git hook goes: move it" }
+    var refused =
+      owned.map { "\($0) is the project's own, where the framework's link, shim or git hook goes: move it" }
+      + tracked().map { "\($0) is tracked by git, and the private layer never writes or removes a tracked file" }
     let checks: [() throws -> [String]] = [
       { try isFramework ? [] : [blockProblem()].compactMap(\.self) },
       settingsProblems,
@@ -792,13 +950,25 @@ public enum InstallCommand {
     if let refusal = Setup.placeProblem(ctx) ?? Setup.unreadableConfig(ctx) ?? Setup.hooksPathProblem(ctx) {
       throw Failure(refusal)
     }
+    // The private layer's thin package is untracked: resolving the pin writes in its folder
+    if Setup.isPrivate(ctx), Setup.tracked(["Scripts/Tool"], ctx).isEmpty == false {
+      throw Failure(
+        "git tracks files under Scripts/Tool, where the private layer resolves its pin, and it never writes a tracked file: untrack them. Nothing was resolved or written"
+      )
+    }
     let setup = try Setup(ctx, framework: framework(ctx))
     // Read before anything is written, so a file it can't merge into, or a project's own file where a link goes,
     // leaves the project as it was
     let settings = try setup.settings()
     let merges = try [(Setup.mcpFile, setup.mcp()), (Setup.codexFile, setup.codexConfig())]
     // The framework's own AGENTS.md is hand-written
-    let agents = setup.isFramework ? nil : try setup.merged("AGENTS.md", setup.block)
+    let agents = setup.isFramework ? nil : try setup.merged(setup.agentsFile, setup.block)
+    let tracked = setup.tracked()
+    if tracked.isEmpty == false {
+      throw Failure(
+        "git tracks \(tracked.joined(separator: ", ")), and the private layer never writes or removes a tracked file: untrack or move each, then install again. Nothing was written"
+      )
+    }
     let owned = setup.owned()
     if let last = owned.last {
       let paths = owned.count == 1 ? last : owned.dropLast().joined(separator: ", ") + " and \(last)"
@@ -809,6 +979,9 @@ public enum InstallCommand {
       )
     }
     var written: [String] = []
+    if let excluded = try setup.exclude() {
+      written.append(excluded)
+    }
     for item in setup.items {
       if let path = try setup.write(item) {
         written.append(path)
@@ -836,8 +1009,8 @@ public enum InstallCommand {
       written.append("core.hooksPath = \(Setup.hooks)")
     }
     if let agents, agents.changed {
-      try Setup.save(agents.text, to: "\(ctx.root)/AGENTS.md")
-      written.append("AGENTS.md (the dev-flow-work \(setup.version) block)")
+      try Setup.save(agents.text, to: "\(ctx.root)/\(setup.agentsFile)")
+      written.append("\(setup.agentsFile) (the dev-flow-work \(setup.version) block)")
     }
     if settings.changed {
       try Setup.save(settings.text, to: "\(ctx.root)/\(Setup.settingsFile)")
@@ -1098,8 +1271,13 @@ public enum DoctorCommand {
   }
 
   /// The folders git doesn't ignore that it must, as git check-ignore reads them: the worktrees', which git add -A in
-  /// the main checkout would add as embedded repositories, and the thin package's build. Install writes no ignores
+  /// the main checkout would add as embedded repositories, and the thin package's build. Install writes no ignores,
+  /// but a private layer's, in .git/info/exclude, which its own check covers (Setup.unignored)
   static func ignoreProblems(_ ctx: Context) -> [String] {
+    guard Setup.isPrivate(ctx) == false else {
+      return []
+    }
+
     let folders =
       [".worktrees/"] + (ctx.fileExists("\(ctx.root)/Scripts/Tool/Package.swift") ? ["Scripts/Tool/.build/"] : [])
     return folders.filter { ctx.gitOutput(["check-ignore", "-q", $0]).succeeded == false }.map {
@@ -1108,8 +1286,13 @@ public enum DoctorCommand {
   }
 
   /// How the project's GitHub repository merges otherwise than the flow, which squashes a PR into one commit of its
-  /// title and description and deletes its branch. Nil when it matches, or gh can't read it, which the gh warning names
+  /// title and description and deletes its branch. Nil when it matches, in a private layer, whose repository is its
+  /// team's to set, or when gh can't read it, which the gh warning names
   static func mergeSettings(_ ctx: Context) -> String? {
+    guard Setup.isPrivate(ctx) == false else {
+      return nil
+    }
+
     let read = ctx.capture(["gh", "api", "repos/{owner}/{repo}"], in: ctx.root, errorOutput: .discard)
     guard read.succeeded, let repo = try? JSONDecoder().decode(JSON.self, from: Data(read.stdout.utf8)) else {
       return nil

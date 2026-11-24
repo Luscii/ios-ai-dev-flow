@@ -1293,6 +1293,232 @@ output="$(cd "$PROJECT/.worktrees/hooks" && bash -c "$hook" <<< "$merge" 2>&1)"
 status=$?
 expect "and so does its Codex hook" '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
 
+# The private layer (Docs/options.md): a stand-in team's repository, which tracks its own build and generate
+# scripts, PR template, AGENTS.md, git hooks and .gitignore, with an origin. The layer's config, bootstrap, thin
+# package and own skill are files git doesn't track there
+TEAM="$TMP/team"
+git init --quiet -b main "$TEAM"
+mkdir -p "$TEAM/Scripts/Tool" "$TEAM/.github" "$TEAM/hooks" "$TEAM/.dev" "$TEAM/.agents/skills/opening-pr"
+printf '#!/bin/bash\necho "The team builds"\n' > "$TEAM/Scripts/build.sh"
+printf '#!/bin/bash\n[ $# -eq 0 ] || { echo "unknown option $1" >&2; exit 1; }\n' > "$TEAM/Scripts/generate.sh"
+echo "## Description" > "$TEAM/.github/PULL_REQUEST_TEMPLATE.md"
+printf '# Team\n\n@AGENTS.local.md\n' > "$TEAM/AGENTS.md"
+printf '.agents/\n.claude/\nAGENTS.local.md\n' > "$TEAM/.gitignore"
+# Each of the team's hooks logs its call, and fails when a file named fail-<hook> says so
+for hook in pre-commit post-checkout post-merge; do
+  printf '#!/bin/bash\necho "%s" >> "%s/team-hooks.log"\n[ ! -e "%s/fail-%s" ]\n' "$hook" "$TMP" "$TMP" "$hook" > "$TEAM/hooks/$hook"
+done
+chmod +x "$TEAM/Scripts/build.sh" "$TEAM/Scripts/generate.sh" "$TEAM/hooks/"*
+team_git() {
+  git -C "$TEAM" -c user.name=Test -c user.email=test@example.com "$@" 2>&1
+}
+team_commit() {
+  team_git commit --quiet --no-verify -m "$1"
+}
+git -C "$TEAM" add -A
+team_commit "The team's app"
+git init --quiet --bare "$TMP/team.git"
+git -C "$TEAM" remote add origin "$TMP/team.git"
+git -C "$TEAM" push --quiet origin main
+cp "$SCRIPTS/dev" "$TEAM/Scripts/"
+jq --arg log "$TMP/generate.log" '.install = {private: true, hooks: "hooks", skipSkills: ["opening-pr"]}
+  | .worktree = {generate: "echo \"generated in $(pwd -P)\" >> \"\($log)\""} | .sync = ["Scripts/Tool/Package.swift"]' \
+  "$SCRIPTS/tests/config.json" > "$TEAM/.dev/config.json"
+cp "$TEAM/.dev/config.json" "$TMP/team-config.json"
+echo "DEV_FLOW_VAULT=$TMP/vaults/summit" > "$TEAM/.dev/.env"
+echo "# The team's own" > "$TEAM/.agents/skills/opening-pr/SKILL.md"
+cp "$PROJECT/Scripts/Tool/Package.swift" "$TEAM/Scripts/Tool/"
+# team <command>...: the layer's bootstrap, on the stand-in framework as a path override
+team() {
+  (cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/dev "$@" 2>&1)
+}
+# unwritten: nothing of an install is there
+unwritten() {
+  [ ! -e "$TEAM/.dev/framework" ] && [ ! -e "$TEAM/AGENTS.local.md" ] && [ ! -e "$TEAM/Scripts/flow.sh" ] \
+    && ! grep -q "^/" "$TEAM/.git/info/exclude" 2> /dev/null
+}
+
+# A tracked file where the layer writes anything but a shim is refused before anything is written
+git -C "$TEAM" add -f Scripts/dev
+team_commit "Track the bootstrap"
+output="$(team install)"
+status=$?
+expect "A private layer refuses a tracked bootstrap, with nothing written" '[ "$status" -eq 1 ] && unwritten \
+  && grep -qF "git tracks Scripts/dev, and the private layer never writes or removes a tracked file" <<< "$output"'
+git -C "$TEAM" rm --quiet --cached Scripts/dev
+team_commit "Untrack it"
+git -C "$TEAM" add -f Scripts/Tool/Package.swift
+team_commit "Track the thin package"
+output="$(team install)"
+status=$?
+expect "and a tracked thin package, where resolving the pin writes" '[ "$status" -eq 1 ] && unwritten \
+  && grep -qF "git tracks files under Scripts/Tool" <<< "$output"'
+git -C "$TEAM" rm --quiet --cached Scripts/Tool/Package.swift
+team_commit "Untrack it"
+
+# Install: the team's tracked files stay as they are, the rules go in AGENTS.local.md, and git status stays clean
+output="$(team install)"
+status=$?
+expect "install on a private layer changes no tracked file, writes no PR template, and leaves git status clean" \
+  '[ "$status" -eq 0 ] && [ -z "$(git -C "$TEAM" status --porcelain)" ] && [ "$("$TEAM/Scripts/build.sh")" = "The team builds" ] \
+  && [ "$(cat "$TEAM/.github/PULL_REQUEST_TEMPLATE.md")" = "## Description" ] && [ -x "$TEAM/Scripts/task.sh" ] \
+  && [ "$(ls "$TEAM/.github")" = "PULL_REQUEST_TEMPLATE.md" ]'
+expect "The flow's rules go in AGENTS.local.md, and name by the bootstrap a command whose shim the team's script left out" \
+  '[ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$TEAM/AGENTS.local.md")" = 1 ] && ! grep -q "dev-flow" "$TEAM/AGENTS.md" \
+  && grep -q "^\./Scripts/dev build  *# " "$TEAM/AGENTS.local.md" && grep -q "^\./Scripts/dev generate  *# " "$TEAM/AGENTS.local.md" \
+  && grep -q "^\./Scripts/task\.sh  *# " "$TEAM/AGENTS.local.md" && ! grep -q "^\./Scripts/build\.sh " "$TEAM/AGENTS.local.md"'
+excluded() {
+  for path in "$@"; do
+    grep -qxF "$path" "$TEAM/.git/info/exclude" || return 1
+  done
+}
+expect ".git/info/exclude lists what install wrote that the team's .gitignore doesn't cover" \
+  'excluded /.dev /.worktrees /Scripts/Tool /Scripts/dev /Scripts/task.sh /Scripts/hooks/pre-commit \
+    /Scripts/hooks/post-merge /Docs/development-process.md /.codex/config.toml /.mcp.json \
+  && ! grep -qE "AGENTS|\.claude|\.agents|build\.sh|generate\.sh|\.github" "$TEAM/.git/info/exclude"'
+expect "A skipped skill isn't linked, and the project's own folder of its name isn't refused" \
+  '[ "$(cat "$TEAM/.agents/skills/opening-pr/SKILL.md")" = "# The team'"'"'s own" ] && [ ! -L "$TEAM/.agents/skills/opening-pr" ] \
+  && [ ! -e "$TEAM/.claude/skills/opening-pr" ] && [ -L "$TEAM/.agents/skills/bump-version" ]'
+output="$(team install)"
+status=$?
+expect "A second install there changes nothing" '[ "$status" -eq 0 ] && grep -q "nothing to change" <<< "$output" \
+  && [ -z "$(git -C "$TEAM" status --porcelain)" ]'
+# The team's repository merges as the team decides: doctor checks none of its GitHub settings
+printf '{"full_name": "team/app", "html_url": "https://github.com/team/app", "allow_merge_commit": true, "allow_rebase_merge": true, "allow_squash_merge": true, "squash_merge_commit_title": "COMMIT_OR_PR_TITLE", "squash_merge_commit_message": "COMMIT_MESSAGES", "delete_branch_on_merge": false}\n' \
+  > "$TMP/cli/gh.api"
+output="$(team doctor)"
+status=$?
+rm "$TMP/cli/gh.api"
+expect "doctor reports no problem on a private layer, and checks none of the team repository's GitHub settings" \
+  '[ "$status" -eq 0 ] && ! grep -q "GitHub allows" <<< "$output"'
+grep -vxF "/Scripts/dev" "$TEAM/.git/info/exclude" > "$TMP/exclude" && cp "$TMP/exclude" "$TEAM/.git/info/exclude"
+output="$(team doctor)"
+status=$?
+expect "doctor names a path of the layer that git no longer ignores" '[ "$status" -eq 1 ] \
+  && grep -qF "Scripts/dev isn'"'"'t ignored, so the private layer would show in git status" <<< "$output"'
+output="$(team install)"
+status=$?
+expect "and install ignores it again" '[ "$status" -eq 0 ] && [ -z "$(git -C "$TEAM" status --porcelain)" ] \
+  && grep -qF ".git/info/exclude (1 of the private layer'"'"'s paths)" <<< "$output"'
+
+# The team's hooks run after the flow's, by real checkouts, commits and merges
+: > "$TMP/team-hooks.log"
+team_git checkout --quiet -b feat/layer
+echo "# Team" > "$TEAM/README.md"
+team_git add README.md
+output="$(team_git commit -m "Add the readme")"
+status=$?
+expect "The team's post-checkout and pre-commit run, after the flow's pre-commit lets a branch's commit through" \
+  '[ "$status" -eq 0 ] && [ "$(cat "$TMP/team-hooks.log")" = "$(printf "post-checkout\npre-commit")" ]'
+touch "$TMP/fail-pre-commit"
+echo "More" >> "$TEAM/README.md"
+output="$(team_git commit -a -m "More")"
+status=$?
+expect "A team hook that fails refuses the commit" '[ "$status" -ne 0 ] && [ -n "$(git -C "$TEAM" status --porcelain)" ]'
+rm "$TMP/fail-pre-commit"
+team_git commit --quiet -a -m "More"
+team_git checkout --quiet -b feat/other HEAD~1
+echo "Notes" > "$TEAM/NOTES.md"
+team_git add NOTES.md
+team_git commit --quiet -m "Add the notes"
+team_git checkout --quiet feat/layer
+: > "$TMP/team-hooks.log"
+output="$(team_git merge --no-ff -m "Merge the notes" feat/other)"
+status=$?
+expect "The team's post-merge, a hook the flow has none of, runs after a merge" \
+  '[ "$status" -eq 0 ] && grep -qx "post-merge" "$TMP/team-hooks.log"'
+team_git checkout --quiet main
+: > "$TMP/team-hooks.log"
+echo "Notes" > "$TEAM/NOTES.md"
+team_git add NOTES.md
+MAIN_HEAD="$(git -C "$TEAM" rev-parse main)"
+output="$(team_git commit -m "On main")"
+status=$?
+expect "The flow's pre-commit refuses a commit on main, and the team's hook never runs" \
+  '[ "$status" -ne 0 ] && [ ! -s "$TMP/team-hooks.log" ] && [ "$(git -C "$TEAM" rev-parse main)" = "$MAIN_HEAD" ]'
+team_git reset --quiet
+rm "$TEAM/NOTES.md"
+
+# A core.hooksPath of the folder install.hooks names, as a team's own setup leaves it: install takes it over, since its
+# chain hooks go on running the folder's, and finds the chain hooks an earlier install wrote its own
+git -C "$TEAM" config core.hooksPath hooks
+output="$(team doctor)"
+status=$?
+expect "doctor names a core.hooksPath of the folder install.hooks names as one install fixes" '[ "$status" -eq 1 ] \
+  && grep -qF "core.hooksPath isn'"'"'t Scripts/hooks" <<< "$output" && ! grep -qF "core.hooksPath is hooks" <<< "$output"'
+output="$(team install)"
+status=$?
+expect "and install sets it to the chain hooks, which it finds its own" '[ "$status" -eq 0 ] \
+  && grep -qF "core.hooksPath = Scripts/hooks" <<< "$output" && grep -q ": 1 changed" <<< "$output" \
+  && [ "$(git -C "$TEAM" config core.hooksPath)" = "Scripts/hooks" ]'
+
+# A shim git tracks of a command the tool doesn't have, which install would remove, stops it before anything is
+# written: the layer removes no tracked file either
+printf '#!/bin/bash\nexec "$(dirname "$0")/dev" retired "$@"\n' > "$TEAM/Scripts/retired.sh"
+chmod +x "$TEAM/Scripts/retired.sh"
+git -C "$TEAM" add -f Scripts/retired.sh
+team_commit "A shim of a command the tool no longer has"
+output="$(team install)"
+status=$?
+expect "A private layer refuses to remove a tracked shim of a command the tool lacks, naming it" '[ "$status" -eq 1 ] \
+  && grep -qF "git tracks Scripts/retired.sh, and the private layer never writes or removes a tracked file" <<< "$output" \
+  && [ -x "$TEAM/Scripts/retired.sh" ] && [ -z "$(git -C "$TEAM" status --porcelain)" ]'
+git -C "$TEAM" rm --quiet -f Scripts/retired.sh
+team_commit "Drop it"
+git -C "$TEAM" push --quiet --no-verify origin main
+
+# wt.sh new there: the worktree has no config, bootstrap or shim of its own, since git tracks none of them. It syncs
+# from the main checkout's config, the config and the bootstrap included, installs by the bootstrap, and runs the
+# project's generate command, not the team's generate.sh --auto, which refuses the option
+output="$(cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/wt.sh new feat/race 2>&1)"
+status=$?
+RACE="$TEAM/.worktrees/race"
+expect "wt.sh new sets a private layer's worktree up from the main checkout's config, with its generate command" \
+  '[ "$status" -eq 0 ] && cmp -s "$TEAM/.dev/config.json" "$RACE/.dev/config.json" && [ -f "$RACE/Scripts/Tool/Package.swift" ] \
+  && [ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$RACE/AGENTS.local.md")" = 1 ] && [ -x "$RACE/Scripts/flow.sh" ] \
+  && [ "$("$RACE/Scripts/build.sh")" = "The team builds" ] && [ -z "$(git -C "$RACE" status --porcelain)" ] \
+  && [ "$(cat "$TMP/generate.log")" = "generated in $RACE" ]'
+# The main checkout's config decides the layer: a worktree whose own copy leaves the option out still installs as one
+jq 'del(.install.private)' "$TEAM/.dev/config.json" > "$RACE/.dev/config.json"
+rm "$RACE/AGENTS.local.md"
+output="$(cd "$RACE" && DEV_FLOW_PATH="$FW" ./Scripts/dev install 2>&1)"
+status=$?
+expect "A worktree whose own config leaves the option out still installs as private" '[ "$status" -eq 0 ] \
+  && [ "$("$RACE/Scripts/build.sh")" = "The team builds" ] && [ -z "$(git -C "$RACE" status --porcelain)" ] \
+  && [ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$RACE/AGENTS.local.md")" = 1 ]'
+jq '.worktree.generate = "exit 3"' "$TMP/team-config.json" > "$TEAM/.dev/config.json"
+output="$(cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/wt.sh new feat/pace 2>&1)"
+status=$?
+expect "A generate command that fails leaves the worktree, naming the command, run in the worktree" '[ "$status" -eq 1 ] \
+  && [ -d "$TEAM/.worktrees/pace" ] \
+  && grep -qF "its generate failed. Once fixed, run: bash -c '"'"'cd $TEAM/.worktrees/pace && exit 3'"'"'" <<< "$output"'
+cp "$TMP/team-config.json" "$TEAM/.dev/config.json"
+# A sync that fails leaves the worktree with none of the layer, naming what's left to run, the sync by the main
+# checkout's bootstrap, which the worktree has no shim for yet
+mkdir -p "$TMP/failing"
+printf '#!/bin/bash\nexit 23\n' > "$TMP/failing/rsync"
+chmod +x "$TMP/failing/rsync"
+: > "$TMP/generate.log"
+output="$(cd "$TEAM" && PATH="$TMP/failing:$PATH" DEV_FLOW_PATH="$FW" ./Scripts/wt.sh new feat/miles 2>&1)"
+status=$?
+again="$(grep -o "Once fixed, run: .*" <<< "$output" | sed 's/^Once fixed, run: //')"
+expect "A sync that fails in a private layer's worktree leaves it with no config, naming the sync by the main checkout's bootstrap" \
+  '[ "$status" -eq 1 ] && [ ! -e "$TEAM/.worktrees/miles/.dev/config.json" ] \
+  && [[ "$again" == "$TEAM/Scripts/dev sync-worktrees $TEAM/.worktrees/miles && $TEAM/.worktrees/miles/Scripts/dev install && bash -c "* ]]'
+output="$(cd "$TMP" && DEV_FLOW_PATH="$FW" bash -c "$again" 2>&1)"
+status=$?
+expect "and what it names, run from elsewhere, brings the config and finishes the setup" '[ "$status" -eq 0 ] \
+  && cmp -s "$TEAM/.dev/config.json" "$TEAM/.worktrees/miles/.dev/config.json" \
+  && [ -x "$TEAM/.worktrees/miles/Scripts/flow.sh" ] && [ -z "$(git -C "$TEAM/.worktrees/miles" status --porcelain)" ] \
+  && [ "$(cat "$TMP/generate.log")" = "generated in $TEAM/.worktrees/miles" ]'
+# A worktree's own config, once it has one, stays as it is
+jq '.project.name = "Edited"' "$TEAM/.dev/config.json" > "$TEAM/.worktrees/miles/.dev/config.json"
+output="$(cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/sync-worktrees.sh miles 2>&1)"
+status=$?
+expect "A sync leaves a worktree's own config, once it has one, as it is" \
+  '[ "$status" -eq 0 ] && [ "$(jq -r .project.name "$TEAM/.worktrees/miles/.dev/config.json")" = "Edited" ]'
+
+
 echo
 if [ "$failures" -eq 0 ]; then
   echo "All install tests passed"

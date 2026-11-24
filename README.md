@@ -89,6 +89,8 @@ The project keeps `.dev/` and `Scripts/` at its repository's top, where git runs
 
 From then on, `dev config <key>` gives the skills the project's values, and `dev doctor` names whatever is missing or behind. Each clone sets its vault, the folder of the project's notes, in its main checkout's `.dev/.env`, which every worktree reads there. A task's state lives in `.dev/tasks/`, a PR's review material in `.dev/review/`, and the link to the framework's files at `.dev/framework`; git ignores all of them, and `.dev/.env`.
 
+A project that shares its repository with people who don't use the flow can run it as a private layer, with none of it tracked and the team's own git hooks kept: [Docs/options.md](Docs/options.md) has each option, off when left out.
+
 To try a change to dev-flow-work in a project before it's tagged, set `DEV_FLOW_PATH=<folder of this repository>`: the thin package then builds against that folder instead of the tag.
 
 ## A new computer

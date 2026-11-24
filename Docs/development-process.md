@@ -2,6 +2,8 @@
 
 How changes reach `main` in a project on dev-flow-work, for the developer and for coding agents alike. [AGENTS.md](../AGENTS.md) carries the hard rules; this document explains them. Both come from dev-flow-work, the framework every project pins by version, so a rule here is the same in every project. The rules come first, from [Vision and design](#vision-and-design) to [Releases](#releases), and the reference after them, from [Task progress](#task-progress) to [Review material](#review-material). The dated decisions behind the rules are in dev-flow-work's own `Docs/development-history.md`.
 
+dev-flow-work has options for a project that shares its repository with people who don't use the flow, each off when left out: `Docs/options.md` in the framework's files, `.dev/framework/Docs/options.md` from a project.
+
 Where to look, by what you want to know. A name in quotes is a bold lead of the section it's in:
 
 | What you want to know | Where it is |
