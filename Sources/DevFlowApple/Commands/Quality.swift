@@ -8,9 +8,7 @@ public enum LintCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
+    try Usage.takeNone(arguments, usage)
     let config = ".swiftlint.yml"
     // Test code gets its own, smaller set of rules.
     let testsConfig = ".swiftlint-tests.yml"
@@ -19,7 +17,7 @@ public enum LintCommand {
     // walk would take in hidden folders and Generated/, so its defaults lint the files format.sh formats
     var passes = [["--config", config, "--strict", "--quiet"]]
     if ctx.fileExists("\(ctx.root)/\(config)") == false {
-      Log.warning("No \(config) found, so SwiftLint's defaults lint the files dev format formats")
+      Log.warning("No \(config) found, so SwiftLint's defaults lint the files format.sh formats")
       passes = [["--strict", "--quiet"] + FormatCommand.swiftFiles(ctx)]
     }
     if ctx.fileExists("\(ctx.root)/\(testsConfig)") {
@@ -30,7 +28,7 @@ public enum LintCommand {
     guard passes.allSatisfy({ ctx.runTool("swiftlint", $0) == 0 }) else {
       Log.duration("Linting", since: start)
       Log.warning("SwiftLint found violations")
-      Log.info("Run './Scripts/dev format' to automatically fix some issues")
+      Log.info("Run './Scripts/format.sh' to automatically fix some issues")
       throw Exit(1)
     }
 
@@ -41,7 +39,7 @@ public enum LintCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev lint [OPTIONS]
+    Usage: lint.sh [OPTIONS]
 
     Lint Swift code using SwiftLint in strict mode
 
@@ -77,9 +75,8 @@ public enum FormatCommand {
   }
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
+    // Files, and no option: one would be taken for a file that isn't Swift, formatting nothing
+    try Usage.takeNone(arguments.filter { $0.hasPrefix("-") }, usage)
     let start = Date()
     // SwiftFormat formats the whole checkout, or only the files given
     var formatPaths = ["."]
@@ -169,7 +166,7 @@ public enum FormatCommand {
       if pass < 3 {
         Log.info("The formatters changed \(changed) file(s). Formatting again, until a pass changes none")
       } else {
-        Log.warning("The formatters still changed \(changed) file(s) on pass \(pass). Run dev format again")
+        Log.warning("The formatters still changed \(changed) file(s) on pass \(pass). Run format.sh again")
       }
     }
     // The formatters rewrite a file even when its content ends as it started, so it keeps its date, or Xcode
@@ -186,10 +183,10 @@ public enum FormatCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev format [OPTIONS] [FILE...]
+    Usage: format.sh [OPTIONS] [FILE...]
 
     Format Swift code using SwiftFormat and Apple swift-format. With files, formats
-    only those, skipping any that dev format never formats, such as generated code.
+    only those, skipping any that format.sh never formats, such as generated code.
     Runs the pair until a pass changes no file, three passes at most, since each
     rewraps what the other wrapped. When Apple swift-format fails, every file is
     put back as the run found it.
@@ -203,8 +200,8 @@ public enum FormatCommand {
 
   static let swiftFormatConfig = ".swiftformat"
   static let appleConfig = "swift-format.json"
-  static let excludePatterns = "**/SourceryTemplates/**,**/Generated/**,**/.build/**,**/cli-build/**,**/build/**"
-  static let excludedFolders = ["/SourceryTemplates/", "/Generated/", "/.build/", "/cli-build/", "/build/"]
+  static let excludePatterns = "**/SourceryTemplates/**,**/Generated/**,**/.build/**,**/build/**"
+  static let excludedFolders = ["/SourceryTemplates/", "/Generated/", "/.build/", "/build/"]
   static let tuistManifests = ["Project.swift", "Tuist.swift"]
 
   /// Whether the checkout is a Tuist app, whose manifests neither formatter formats: a Project.swift at the root, as
@@ -276,7 +273,7 @@ public enum SourceryCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev sourcery [OPTIONS] [KIT...]
+    Usage: sourcery.sh [OPTIONS] [KIT...]
 
     Run Sourcery code generation for all packages, or only the Kits given
 
@@ -319,9 +316,7 @@ public enum SwiftGenCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
+    try Usage.takeNone(arguments, usage)
     // SwiftGen's convention is a config at the root, and a Kit-based app keeps one in its localization Kit
     let folders = ((try? FileManager.default.contentsOfDirectory(atPath: ctx.root)) ?? []).sorted()
     let configured = (["."] + folders).filter { ctx.fileExists("\(ctx.root)/\($0)/swiftgen.yml") }
@@ -344,7 +339,7 @@ public enum SwiftGenCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev swiftgen
+    Usage: swiftgen.sh
 
     Run SwiftGen for each swiftgen.yml, at the root or in a top-level folder, in its folder
 
@@ -356,7 +351,9 @@ public enum SwiftGenCommand {
 // MARK: - AnalyzeCommand
 
 /// analyze.sh: SwiftLint's analyzer rules (unused_import, typesafe_array_init) on a clean
-/// build. The analyzer needs the compiler invocations of a full build. Xcode passes each target's sources to
+/// build. The analyzer needs the compiler invocations of a full build, which goes into a DerivedData of the
+/// command's own, so the checkout's, which test.sh and Xcode's previews build into, stays built. Xcode passes each
+/// target's sources to
 /// swiftc through an @<target>.SwiftFileList argument, which SwiftLint doesn't read, so the lists are expanded in
 /// the build log first. Without that, the analyzer checks 0 files. An import the analyzer attributes elsewhere
 /// goes in `.swiftlint.yml`'s `always_keep_imports`, with the reason. --changed analyzes only the branch's changed
@@ -368,7 +365,7 @@ public enum AnalyzeCommand {
   public static func run(_ arguments: [String], ctx: Context) throws {
     let changedOnly = arguments.contains("--changed")
     let target = try Simulators.Target.parse(
-      arguments.filter { $0 != "--changed" }, script: "dev analyze", usage: usage, ctx,
+      arguments.filter { $0 != "--changed" }, script: "analyze.sh", usage: usage, ctx,
     )
     // Without its config SwiftLint turns on no analyzer rule, so a clean build would check nothing
     guard ctx.fileExists("\(ctx.root)/.swiftlint.yml") else {
@@ -389,32 +386,34 @@ public enum AnalyzeCommand {
     try GenerateCommand.run(["--auto"], ctx: ctx)
     try Xcode.requireContainer(ctx)
 
-    let workDir = NSTemporaryDirectory() + "dev-flow-analyze-\(getpid())"
+    // A folder no run before this one built into, so its build is a full one
+    let workDir = NSTemporaryDirectory() + "dev-flow-analyze-\(UUID().uuidString)"
+    let derivedData = "\(workDir)/DerivedData"
     try FileManager.default.createDirectory(atPath: workDir, withIntermediateDirectories: true)
     if ctx.debug {
       Log.debug("Keeping build logs in \(workDir)")
     }
-    // The logs go with the command however it ends, an interruption included
+    // The build goes with the command however it ends, an interruption included, since a DerivedData folder is
+    // large, and so do the logs, unless DEBUG=1 keeps them
+    let removed = ctx.debug ? derivedData : workDir
     let cleanup = Interrupts.shared.push {
-      if ctx.debug == false {
-        try? FileManager.default.removeItem(atPath: workDir)
-      }
+      try? FileManager.default.removeItem(atPath: removed)
     }
     defer {
       Interrupts.shared.pop(cleanup)
-      if ctx.debug == false {
-        try? FileManager.default.removeItem(atPath: workDir)
-      }
+      try? FileManager.default.removeItem(atPath: removed)
     }
 
-    Log.step("Clean-building \(Xcode.appScheme(ctx)) (\(ctx.project.configuration)) for the analyzer...")
+    Log.step(
+      "Clean-building \(Xcode.appScheme(ctx)) (\(ctx.project.configuration)) for the analyzer, into a DerivedData of its own..."
+    )
     var start = Date()
     // The raw log, not xcbeautify's: the analyzer reads the swiftc command lines.
     let buildLog = "\(workDir)/build.log"
     let build = Shell.logged(
       ["xcodebuild"] + Xcode.containerOptions(ctx) + [
         "-scheme", Xcode.appScheme(ctx), "-configuration", ctx.project.configuration, "-destination", destination,
-        "clean", "build",
+        "-derivedDataPath", derivedData, "build",
       ],
       in: ctx.root, environment: ctx.environment, to: buildLog,
     )
@@ -472,9 +471,10 @@ public enum AnalyzeCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev analyze [OPTIONS]
+    Usage: analyze.sh [OPTIONS]
 
-    Clean-build the app and run SwiftLint's analyzer rules on it (strict: any finding fails)
+    Clean-build the app, into a DerivedData folder of the command's own, which it removes, and run SwiftLint's
+    analyzer rules on it (strict: any finding fails)
 
     Options:
       -h, --help               Show this help message
@@ -495,6 +495,7 @@ public enum AnalyzeCommand {
       return nil
     }
 
+    // From the project's own folder, which can be a subfolder of its repository
     let paths = changes.changedPaths()
     if paths.contains(where: { ["mise.toml", ".swiftlint.yml"].contains($0) }) {
       Log.info("mise.toml or .swiftlint.yml changed, so this is a full pass")
@@ -503,8 +504,9 @@ public enum AnalyzeCommand {
 
     // The folder as git resolves it, since the build log's paths have no symlink left in them to match
     let top = ctx.git(["rev-parse", "--show-toplevel"]) ?? ctx.root
+    let prefix = ctx.git(["rev-parse", "--show-prefix"]) ?? ""
     return paths.filter { $0.hasSuffix(".swift") && ctx.fileExists("\(ctx.root)/\($0)") }
-      .map { "\(top)/\($0)" }
+      .map { "\(top)/\(prefix)\($0)" }
   }
 
   /// SwiftLint on files it's given by name, whether it passed. SwiftLint finds a file's compiler arguments by its
@@ -530,7 +532,6 @@ public enum AnalyzeCommand {
     return status == 0
   }
 
-  /// A swiftc line with its @....SwiftFileList arguments replaced by the files they list, escaped for the shell
   /// Reads a text file a line at a time, each without its newline
   static func forEachLine(of path: String, _ body: (String) throws -> Void) throws {
     guard let file = fopen(path, "r") else {
@@ -550,6 +551,7 @@ public enum AnalyzeCommand {
     }
   }
 
+  /// A swiftc line with its @....SwiftFileList arguments replaced by the files they list, escaped for the shell
   static func expand(_ line: Substring) -> String {
     guard line.contains("bin/swiftc ") else {
       return String(line)

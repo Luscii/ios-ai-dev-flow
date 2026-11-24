@@ -106,6 +106,8 @@ extension Context {
 
 /// The options every script took: -h, DEBUG, and the text its --help printed
 public enum Usage {
+  // MARK: Public
+
   /// Prints the usage and exits 0, as every script did on -h or --help
   public static func show(_ text: String) -> Exit {
     Log.write(text)
@@ -115,5 +117,24 @@ public enum Usage {
   /// Whether the first argument asks for the usage
   public static func asked(_ arguments: [String]) -> Bool {
     arguments.first == "-h" || arguments.first == "--help"
+  }
+
+  /// The one rule for arguments a command doesn't take: the usage for -h or --help, and the first other one refused
+  /// by name, before the command changes anything
+  public static func takeNone(_ arguments: some Collection<String>, _ usage: String) throws {
+    if asked(Array(arguments.prefix(1))) {
+      throw show(usage)
+    }
+    if let extra = arguments.first {
+      throw Failure("Unknown \(extra.hasPrefix("-") ? "option" : "argument"): \(extra). See --help for what it takes")
+    }
+  }
+
+  // MARK: Internal
+
+  /// The same rule for a command that takes one operand at most: an option wherever it stands, and a word past the
+  /// first
+  static func takeOne(_ arguments: [String], _ usage: String) throws {
+    try takeNone(arguments.indices.filter { $0 > 0 || arguments[$0].hasPrefix("-") }.map { arguments[$0] }, usage)
   }
 }

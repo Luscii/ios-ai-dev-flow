@@ -6,53 +6,44 @@ import Testing
 
 // MARK: - LaunchOptionsTests
 
-/// run's launch options: --keep-data and --flag <name>, against a checkout whose sources declare the config's
-/// DevelopmentFlag with two flags
+/// run's launch option, --flag <name>, against a checkout whose sources declare the config's
+/// SummitFlag with two flags
 struct LaunchOptionsTests {
   static let source = """
     /// Local flags. A comment mentioning case notAFlag must not count.
-    public enum DevelopmentFlag: String, CaseIterable, Sendable {
-      /// Hyrox race logging.
-      case hyrox
-      case raceForm
+    public enum SummitFlag: String, CaseIterable, Sendable {
+      /// Alpine hike logging.
+      case alpine
+      case hikeForm
 
       var defaultsKey: String {
-        "developmentFlag.\\(rawValue)"
+        "summitFlag.\\(rawValue)"
       }
     }
     """
 
   static func context() -> (Fixture, Context) {
     let fixture = Fixture()
-    fixture.write("App/Sources/DevelopmentFlag.swift", source)
+    fixture.write("App/Sources/SummitFlag.swift", source)
     fixture.repository()
     return (fixture, fixture.context)
   }
 
   @Test func `a known flag is accepted`() throws {
     let (_, ctx) = Self.context()
-    let options = try LaunchOptions.parse(["--flag", "hyrox"], ctx)
-    #expect(options.keepData == false)
-    #expect(options.flags == ["hyrox"])
+    let options = try LaunchOptions.parse(["--flag", "alpine"], ctx)
+    #expect(options.flags == ["alpine"])
     #expect(options.rest == [])
   }
 
-  @Test func `repeated flags combine with --keep-data and keep the target options`() throws {
+  @Test func `repeated flags combine and keep the target options`() throws {
     let (_, ctx) = Self.context()
-    let options = try LaunchOptions.parse(
-      ["--simulator", "Summit race", "--flag", "hyrox", "--keep-data", "--flag", "raceForm"], ctx,
-    )
-    #expect(options.keepData == true)
-    #expect(options.flags == ["hyrox", "raceForm"])
-    #expect(options.rest == ["--simulator", "Summit race"])
+    let options = try LaunchOptions.parse(["--simulator", "iPhone 16", "--flag", "alpine", "--flag", "hikeForm"], ctx)
+    #expect(options.flags == ["alpine", "hikeForm"])
+    #expect(options.rest == ["--simulator", "iPhone 16"])
   }
 
-  @Test func `--no-icloud is no launch option, so it goes to the target options, which refuse it`() throws {
-    let (_, ctx) = Self.context()
-    #expect(try LaunchOptions.parse(["--no-icloud"], ctx).rest == ["--no-icloud"])
-  }
-
-  @Test(arguments: [["hyr.x"], [".*"], ["hyro"], ["hyrox2"], ["notAFlag"], ["unknown"], [], ["--keep-data"]])
+  @Test(arguments: [["alp.ne"], [".*"], ["alpin"], ["alpine2"], ["notAFlag"], ["unknown"], [], ["--mac"]])
   func `anything but a whole flag name is rejected`(value: [String]) {
     let (_, ctx) = Self.context()
     #expect(throws: Failure.self) {
@@ -62,7 +53,7 @@ struct LaunchOptionsTests {
       _ = try LaunchOptions.parse(["--flag"] + value, ctx)
     } catch let failure as Failure {
       #expect(failure.message.hasPrefix("Unknown development flag"))
-      #expect(failure.message.hasSuffix("The flags are: hyrox, raceForm."))
+      #expect(failure.message.hasSuffix("The flags are: alpine, hikeForm."))
     } catch {
       Issue.record("A Failure was expected, not \(error)")
     }
@@ -72,11 +63,11 @@ struct LaunchOptionsTests {
     let (fixture, ctx) = Self.context()
     fixture.write(Project.configFile, "{}\n")
     do {
-      _ = try LaunchOptions.parse(["--flag", "hyrox"], ctx)
+      _ = try LaunchOptions.parse(["--flag", "alpine"], ctx)
       Issue.record("--flag was accepted without flags in the config")
     } catch let failure as Failure {
       #expect(failure.message.hasPrefix("--flag needs the project's development flags"))
-      #expect(failure.message.hasSuffix(#"as "flags": {"type": <enum>, "gate": <call>}"#))
+      #expect(failure.message.hasSuffix(#"name their enum in .dev/config.json, as "flags": {"type": <enum>}"#))
     } catch {
       Issue.record("A Failure was expected, not \(error)")
     }
@@ -85,29 +76,15 @@ struct LaunchOptionsTests {
 
 // MARK: - TestOptionsTests
 
-/// test's --kit option and its default simulator, against a Project.swift with two Kits in AllTests and a test
-/// target outside it
+/// test's options and its default simulator
 struct TestOptionsTests {
-  static let project = """
-    let allTestTargets: [TestableTarget] = [
-      "DesignKitTests",
-      "ModelKitTests",
-    ]
-
-    let otherTargets = [
-      "WidgetKitTests",
-    ]
-    """
-
   static let summit = "8060F782-48FB-4E66-90DE-3367E7556669"
   static let olderPhone = "11111111-1111-4111-8111-111111111111"
   static let newerPhone = "22222222-2222-4222-8222-222222222222"
 
   static func context() -> (Fixture, Context) {
     let fixture = Fixture()
-    fixture.write("Project.swift", project)
-    // simctl lists devices.txt and devices.json, and every call is logged. Summit's create lists made.txt and
-    // made.json from then on, when they exist
+    // simctl lists devices.txt and devices.json, and every call is logged
     fixture.fakeTool(
       "xcrun",
       """
@@ -115,14 +92,10 @@ struct TestOptionsTests {
       case "$*" in
         "simctl list devices available") cat "\(fixture.root)/devices.txt" ;;
         "simctl list devices"*"--json") cat "\(fixture.root)/devices.json" ;;
-        "simctl create Summit "*)
-          [ ! -e "\(fixture.root)/made.txt" ] || mv "\(fixture.root)/made.txt" "\(fixture.root)/devices.txt"
-          [ ! -e "\(fixture.root)/made.json" ] || mv "\(fixture.root)/made.json" "\(fixture.root)/devices.json"
-          ;;
       esac
       """,
     )
-    return (fixture, fixture.context.with(["TEST_TARGET_SOURCE": "\(fixture.root)/Project.swift"]))
+    return (fixture, fixture.context)
   }
 
   /// The simulators simctl lists, all with these device types and runtimes, in its JSON those the listing names
@@ -144,63 +117,47 @@ struct TestOptionsTests {
     fixture.remove("calls.log")
   }
 
-  @Test func `a Kit's tests run on their own`() throws {
-    let (_, ctx) = Self.context()
-    let options = try TestOptions.parse(["--kit", "ModelKit"], ctx)
-    #expect(options.kits == ["ModelKit"])
-    #expect(options.onlyTesting == ["-only-testing:ModelKitTests"])
+  @Test func `a Kit's tests run on their own, as its tests' target, which no manifest is read for`() throws {
+    let options = try TestOptions.parse(["--kit", "LampKit"])
+    #expect(options.kits == ["LampKit"])
+    #expect(options.onlyTesting == ["-only-testing:LampKitTests"])
     #expect(options.rest == [])
   }
 
   @Test func `repeated Kits combine and keep the target options`() throws {
-    let (_, ctx) = Self.context()
-    let options = try TestOptions.parse(["--kit", "ModelKit", "--simulator", "iPhone 16", "--kit", "DesignKit"], ctx)
-    #expect(options.kits == ["ModelKit", "DesignKit"])
-    #expect(options.onlyTesting == ["-only-testing:ModelKitTests", "-only-testing:DesignKitTests"])
+    let options = try TestOptions.parse(["--kit", "LampKit", "--simulator", "iPhone 16", "--kit", "CoreKit"])
+    #expect(options.kits == ["LampKit", "CoreKit"])
+    #expect(options.onlyTesting == ["-only-testing:LampKitTests", "-only-testing:CoreKitTests"])
     #expect(options.rest == ["--simulator", "iPhone 16"])
   }
 
   @Test func `the UI tests' options read, each test to run or leave out repeatable, and keep the target options`()
     throws
   {
-    let (_, ctx) = Self.context()
-    let options = try TestOptions.parse(
-      [
-        "--ui", "--only", "AppUITests/Workout", "--simulator", "iPhone 16", "--skip", "AppUITests/Sweep", "--watch",
-        "--only", "AppUITests/Races/testLog",
-      ],
-      ctx,
-    )
+    let options = try TestOptions.parse([
+      "--ui", "--only", "AppUITests/Climb", "--simulator", "iPhone 16", "--skip", "AppUITests/Sweep", "--watch",
+      "--only", "AppUITests/Hikes/testLog",
+    ])
     #expect(options.ui && options.watch)
-    #expect(options.onlyTesting == ["-only-testing:AppUITests/Workout", "-only-testing:AppUITests/Races/testLog"])
+    #expect(options.onlyTesting == ["-only-testing:AppUITests/Climb", "-only-testing:AppUITests/Hikes/testLog"])
     #expect(options.skipTesting == ["-skip-testing:AppUITests/Sweep"])
     #expect(options.rest == ["--simulator", "iPhone 16"])
   }
 
   @Test(arguments: [["--only"], ["--skip"], ["--only", ""], ["--skip", "--ui"], ["--only", "-d"]])
   func `--only and --skip need a test`(arguments: [String]) {
-    let (_, ctx) = Self.context()
-    #expect(throws: Failure.self) { try TestOptions.parse(arguments, ctx) }
+    #expect(throws: Failure.self) { try TestOptions.parse(arguments) }
   }
 
   @Test func `without --kit every test runs`() throws {
-    let (_, ctx) = Self.context()
-    let options = try TestOptions.parse(["--device"], ctx)
+    let options = try TestOptions.parse(["--device"])
     #expect(options.kits.isEmpty)
     #expect(options.rest == ["--device"])
   }
 
-  @Test(arguments: [["Model"], ["ModelKitTests"], ["Model.*"], ["WidgetKit"], [], ["--device"]])
-  func `anything but a whole Kit with tests in AllTests is rejected`(value: [String]) {
-    let (_, ctx) = Self.context()
-    do {
-      _ = try TestOptions.parse(["--kit"] + value, ctx)
-      Issue.record("\(value) was accepted")
-    } catch let failure as Failure {
-      #expect(failure.message.contains("The Kits with tests are: DesignKit, ModelKit."))
-    } catch {
-      Issue.record("A Failure was expected, not \(error)")
-    }
+  @Test(arguments: [[], [""], ["--device"]])
+  func `--kit needs a Kit`(value: [String]) {
+    #expect(throws: Failure.self) { try TestOptions.parse(["--kit"] + value) }
   }
 
   @Test func `an existing test simulator is used as it is`() throws {
@@ -228,22 +185,18 @@ struct TestOptionsTests {
     )
   }
 
-  @Test func `without Summit it's made first, like the newest iPhone, and the test simulator like it`() throws {
+  @Test func `without Summit it's created like the newest iPhone`() throws {
     let (fixture, ctx) = Self.context()
-    let phones =
-      "-- iOS 26.0 --\n    iPhone 16 (\(Self.olderPhone)) (Shutdown)\n-- iOS 27.0 --\n    iPhone 17 Pro (\(Self.newerPhone)) (Shutdown)"
-    // The listings once Summit is made
-    Self.devices(fixture, phones + "\n    Summit (\(Self.summit)) (Shutdown)")
-    try FileManager.default.moveItem(atPath: "\(fixture.root)/devices.txt", toPath: "\(fixture.root)/made.txt")
-    try FileManager.default.moveItem(atPath: "\(fixture.root)/devices.json", toPath: "\(fixture.root)/made.json")
-    Self.devices(fixture, phones)
-    #expect(try TestOptions.resolveTestSimulator(ctx) == "Summit Tests")
-    let creates = fixture.calls.filter { $0.contains("simctl create") }
-    #expect(
-      creates.first
-        == "xcrun simctl create Summit com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+    Self.devices(
+      fixture,
+      "-- iOS 26.0 --\n    iPhone 16 (\(Self.olderPhone)) (Shutdown)\n-- iOS 27.0 --\n    iPhone 17 Pro (\(Self.newerPhone)) (Shutdown)",
     )
-    #expect(creates.count == 2 && creates[1].hasPrefix("xcrun simctl create Summit Tests "))
+    #expect(try TestOptions.resolveTestSimulator(ctx) == "Summit Tests")
+    #expect(
+      fixture.calls.contains(
+        "xcrun simctl create Summit Tests com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+      )
+    )
   }
 
   @Test func `a simulator missing from the JSON listing is reported, not guessed`() throws {
@@ -350,7 +303,7 @@ struct TestRunsTests {
     watchAlone.watch = true
     #expect(Self.refusal(watchAlone) == "--watch runs the Watch's UI tests: give it with --ui")
     var kits = Self.options()
-    kits.kits = ["ModelKit"]
+    kits.kits = ["GuideKit"]
     #expect(Self.refusal(kits) == "--kit is for the unit tests' Kits: give a UI test with --only")
     #expect(
       Self.refusal(Self.options(watch: true), Self.target { $0.simulator = "Summit iPad" }).contains(
@@ -378,8 +331,8 @@ struct TestRunsTests {
     let notes = task.runLog().entries.filter { $0["kind"] == "note" }
     #expect(
       notes.map { $0["text"].string } == [
-        "dev test --ui: LampUITests/testLights(), of LanternUITests, passed only on its retry",
-        "dev test --ui: LampUITests/testDims(), of LanternUITests, passed only on its retry",
+        "test.sh --ui: LampUITests/testLights(), of LanternUITests, passed only on its retry",
+        "test.sh --ui: LampUITests/testDims(), of LanternUITests, passed only on its retry",
       ]
     )
     #expect(notes.allSatisfy { $0["stage"] == "S1" })

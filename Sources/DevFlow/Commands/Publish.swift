@@ -41,9 +41,6 @@ public enum PublishCommand {
     try ctx.requireCommand("gh")
     let task = try Task.current(ctx)
     var state = try task.load()
-    // The project's PR options, from the config the task started with, as every gate reads it (Docs/options.md)
-    let options = Project(json: state.config)
-    let local = options.prLocalReport
     let candidate = state.lastCandidate
     let candidateID = candidate["id"].int ?? 0
     let commit = candidate["commit"].string ?? ""
@@ -65,37 +62,49 @@ public enum PublishCommand {
       }
     }
 
+    // A merged PR has nothing to publish, as it has nothing to go back to: its state is read before anything is
+    // pushed, and one GitHub didn't give pushes nothing either
+    if let number = state.json["pr"]["number"].int {
+      let known = task.prState(number)
+      if known == "MERGED" {
+        throw Failure(Task.merged(number, "nothing is left to publish, and nothing was pushed"))
+      }
+      guard ["OPEN", "CLOSED"].contains(known) else {
+        throw Failure(
+          "Couldn't read PR #\(number)'s state from GitHub, so nothing was pushed or changed. Run this again."
+        )
+      }
+    }
     if pr.isEmpty, title.isEmpty || body.isEmpty {
       throw Failure(
-        "A new PR needs its title and its body, the filled-in PR template: dev publish --title <title> --body <file>"
+        "A new PR needs its title and its body, the filled-in PR template: publish.sh --title <title> --body <file>"
       )
     }
     if body.isEmpty == false, ctx.fileExists(body) == false {
       throw Failure("No body file \(body)")
     }
-    // The ticket is the one the task started with, and the title is checked before anything changes, an adopted PR's
-    // own included
-    let ticket = state.ticket ?? ""
-    var problems = PublishLint.title(title, pattern: options.prTitle)
-    if title.isEmpty, pr.isEmpty == false {
-      let current = ctx.capture(["gh", "pr", "view", pr, "--json", "title", "--jq", ".title"], errorOutput: .terminal)
-      guard current.succeeded else {
-        throw Failure("Couldn't read PR #\(pr)'s title from GitHub, so nothing was pushed or changed. Run this again.")
+    // The ticket is the one the task started with
+    let ticket = state.ticket
+    // A branch that doesn't merge cleanly into origin/main is neither pushed nor published
+    try ctx.requireMergeable()
+    // An update once the developer's review started returns the task to the PR stage itself, as task.sh back PR would
+    let startPR = { (started: inout TaskState) in
+      if started.stageStatus("S9") != "pending", started.stageStatus("S10") == "pending" {
+        try started.back(
+          to: "PR", reason: "publish.sh updates PR #\(pr) with candidate \(candidateID)", fixes: [], by: "",
+        )
       }
-
-      problems += PublishLint.title(
-        current.stdout.trimmingCharacters(in: .whitespacesAndNewlines), pattern: options.prTitle,
+      // The PR stage starts only while S8 still passes the candidate the worktree holds
+      try started.setStage(
+        "PR", "active", reason: "", designSha: task.designSha(started), detected: [], head: task.headCommit(),
+        material: task.material(started),
       )
     }
-    try refuse(problems)
-    // A branch that doesn't merge cleanly into origin/main is neither pushed nor published, nor is a release whose
-    // merge with it holds a changelog file the release didn't gather
-    try ctx.requireMergeable()
-    if ctx.isFramework {
-      try ChangesCommand.requireGathered(ctx)
-    }
-    // Nor is a size past the limit the developer hasn't approved. Their own run with PR_SIZE_OVERRIDE records the
-    // approval on the task, so the state is read again, for the report to show it
+    // A stage that refuses the PR says so before the size's line, which counts the last candidate, not the worktree
+    var trial = state
+    try startPR(&trial)
+    // Nor is a size past the limit the developer hasn't approved, which the task records, read again for the report
+    // to show it
     let size = try PRSizeCommand.check(ctx, commit: commit)
     state = try task.load()
 
@@ -109,32 +118,20 @@ public enum PublishCommand {
     let shown = state.json["publications"].elements.last
     let keeps =
       pr.isEmpty == false && screenshots.isEmpty && candidate["ui"]["applies"].bool == true
-      && shown?["candidate"] == candidate["id"] && shown?["complete"].bool == true
-    let captures = candidate["ui"]["captures"].elements.map { "\($0["id"].int ?? 0) \($0["caption"].string ?? "")" }
-    let listed = captures.isEmpty ? "none" : captures.joined(separator: "; ")
+      && shown?["candidate"] == candidate["id"] && (shown?["complete"] == true || shown?["uploaded"] == true)
     if candidate["ui"]["applies"].bool == true, screenshots.isEmpty, keeps == false {
+      let captures = candidate["ui"]["captures"].elements.map { "\($0["id"].int ?? 0) \($0["caption"].string ?? "")" }
       throw Failure(
-        "Candidate \(candidateID) changes what a screen shows. Choose its screenshots: dev publish --screenshot <capture id>. Its captures: \(listed)"
+        "Candidate \(candidateID) changes what a screen shows. Choose its screenshots: publish.sh --screenshot <capture id>. Its captures: \(captures.joined(separator: "; "))"
       )
     }
     for screenshot in screenshots {
       let id =
         screenshot.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
       guard let capture = candidate["ui"]["captures"].elements.first(where: { id == "\($0["id"].int ?? -1)" }) else {
-        // One kept since the candidate was recorded, of the source it shows, reaches the PR only on a new candidate,
-        // which the reviewer reads, as the PR shows only captures the reviewer judged
-        let manifest = try EvidenceCommand.paths(ctx).2
-        let kept = (try? JSON.read(file: URL(fileURLWithPath: manifest)))?.elements.first {
-          id == "\($0["id"].int ?? -1)"
-        }
-        if let kept, kept["dropped"] == .null,
-          EvidenceCommand.shows(kept, tree: candidate["tree"].string ?? "", ctx: ctx)
-        {
-          throw Failure(
-            "Capture \(id) shows candidate \(candidateID)'s source, but was kept after the candidate was recorded, so the reviewer hasn't judged it. A new candidate of the commit has it, for the reviewer to read, with no check run again: dev task back S6 --reason <why>. Candidate \(candidateID)'s captures: \(listed)"
-          )
-        }
-        throw Failure("Capture \(id) isn't one of candidate \(candidateID)'s captures: \(listed)")
+        throw Failure(
+          "Capture \(id) doesn't show candidate \(candidateID). See: evidence.sh list --candidate \(commit)"
+        )
       }
 
       var alt = capture["caption"].string ?? ""
@@ -143,7 +140,7 @@ public enum PublishCommand {
       }
       alt = alt.filter { $0 != "[" && $0 != "]" && $0 != "\n" }
       if alt.isEmpty {
-        throw Failure("Capture \(id) has no caption. Give its alt text: dev publish --screenshot \(id)#<what it shows>")
+        throw Failure("Capture \(id) has no caption. Give its alt text: publish.sh --screenshot \(id)#<what it shows>")
       }
       let source = capture["copy"].string ?? ""
       // Names without spaces, so the body's references match the attachments gh uploads
@@ -164,19 +161,6 @@ public enum PublishCommand {
       }
     }
 
-    // An update once the developer's review started returns the task to the PR stage itself, as task.sh back PR would
-    let startPR = { (started: inout TaskState) in
-      if started.stageStatus("S9") != "pending", started.stageStatus("S10") == "pending" {
-        try started.back(
-          to: "PR", reason: "dev publish updates PR #\(pr) with candidate \(candidateID)", fixes: [], by: "",
-        )
-      }
-      // The PR stage starts only while S8 still passes the candidate the worktree holds
-      try started.setStage(
-        "PR", "active", reason: "", designSha: task.designSha(started), detected: [], head: task.headCommit(),
-        material: task.material(started),
-      )
-    }
     // Both on a copy of the state, and once every refusal below has passed, on the state as it's saved then, so a
     // refused publish changes nothing
     try startPR(&state)
@@ -198,25 +182,46 @@ public enum PublishCommand {
       base = ((try? String(contentsOfFile: body, encoding: .utf8)) ?? "").replacing("\r\n", with: "\n")
     } else {
       // The body GitHub has, with any edit the developer made there, takes pr-size's count as its Size
-      base = PublishLint.sized(current, count: size)
+      base = sized(current, count: size)
       if base != current {
         Log.info("PR #\(pr) keeps its body, with its Size at pr-size's count, \(size)")
       }
     }
     if keeps {
       // The report's image lines, as gh rewrote them to the uploaded files
-      images += split(current, local: local).owned.filter { $0.hasPrefix("![") }.map { $0 + "\n\n" }.joined()
+      var report = false
+      for line in current.split(separator: "\n").map(String.init) {
+        if line == reportStart {
+          report = true
+        } else if line == reportEnd {
+          report = false
+        } else if report, line.hasPrefix("![") {
+          images += line + "\n\n"
+        }
+      }
       if images.isEmpty {
         throw Failure(
-          "PR #\(pr) shows no screenshots of candidate \(candidateID). Choose them: dev publish --screenshot <capture id>. See: dev evidence list --candidate \(commit)"
+          "PR #\(pr) shows no screenshots of candidate \(candidateID). Choose them: publish.sh --screenshot <capture id>. See: evidence.sh list --candidate \(commit)"
         )
       }
       Log.info("PR #\(pr) keeps the screenshots it shows of candidate \(candidateID)")
     }
 
-    let kept = split(base, local: local).kept
-    // The report quotes the review's words, which mustn't break the body's rules either. A local one holds no images
-    let report = try report(state, images: local ? "" : images, size: size).map(PublishLint.neutralize)
+    var kept: [String] = []
+    var skipping = false
+    for line in base.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+      if line == reportStart {
+        skipping = true
+      }
+      if skipping == false {
+        kept.append(line)
+      }
+      if line == reportEnd {
+        skipping = false
+      }
+    }
+    // The report quotes the review's words, neutralized, so they put on the PR nothing that never goes on one
+    let report = try report(state, images: images, size: size).map(neutralize)
     // The body's closing attribution stays its end, after the report: its "🤖 Generated with" line, and the blank
     // lines and links after it, such as the session's link Claude Code gives on a line of its own
     var sections = trim(kept)
@@ -229,52 +234,38 @@ public enum PublishCommand {
       attribution = [""] + sections[start...]
       sections = trim(sections[..<start])
     }
-    let block = local ? localSections(state, images: images) : [reportStart] + trim(report) + [reportEnd]
-    let text = (sections + (block.isEmpty ? [] : [""] + block) + attribution).joined(separator: "\n") + "\n"
-    // The body as GitHub will get it: its sections against the template and the candidate, and all of it against
-    // what never goes on a PR. The Flags rule reads the flags the task's config names, as the gates read theirs
-    let flags = try flagChanges(ctx, config: state.config, commit: commit)
-    let facts = PublishLint.Facts(
-      size: size, ticket: state.ticket.map { $0.isEmpty ? "" : noteName($0) } ?? "",
-      schema: state.classifiedRisks.contains("schema"), flags: flags,
-    )
-    // The project's attribution patterns, over the body and each commit's message since origin/main
-    let commits = options.prAttribution.isEmpty ? [] : ctx.gitOutput(["rev-list", "origin/main..\(commit)"]).lines
-    let attributed =
-      PublishLint.attribution(text, patterns: options.prAttribution, what: "The body")
-      + commits.filter { $0.isEmpty == false }.flatMap { sha in
-        PublishLint.attribution(
-          ctx.git(["show", "-s", "--format=%B", sha]) ?? "", patterns: options.prAttribution,
-          what: "Commit \(sha.prefix(7))'s message",
-        )
-      }
-    try refuse(
-      PublishLint.body(sections.joined(separator: "\n"), template: template(ctx), facts: facts)
-        + PublishLint.forbidden(text, template: template(ctx))
-        + (NSOrderedSet(array: attributed).array as? [String] ?? attributed)
-    )
+    let text =
+      (sections + [""] + [reportStart] + trim(report) + [reportEnd] + attribution).joined(separator: "\n") + "\n"
     try text.write(toFile: "\(directory)/body.md", atomically: true, encoding: .utf8)
-    // The ticket's note as the task took it, compared right before the push, as flow.sh compares it before every step,
-    // so an edit made while publish prepared the PR stops it too
-    var warned = false
-    if let stop = try FlowCommand.checkTicket(task, warned: &warned) {
-      throw Failure("\(stop) Nothing was pushed.")
-    }
     // The PR stage's start, saved right before the push, the first thing that changes
     try task.update(startPR)
 
     Log.step("Pushing candidate \(candidateID) (\(commit.prefix(7)))")
     // With a lease: a candidate rebased on main replaces the PR's branch, as long as the branch is where this
     // worktree last saw it, with no commit this worktree never took in, as one the developer added on GitHub and a
-    // fetch brought here. The marker tells the pre-push hook the push is publish's
+    // fetch brought here. The marker tells the pre-push hook the push is publish's. Origin's tracking refs whose
+    // branch is gone go first, or the lease would expect one there: a name a merged PR's branch had, or the PR's
+    // branch deleted on GitHub, is pushed as the new branch it is
+    let pruned = ctx.gitOutput(["remote", "prune", "origin"])
     let pushed = ctx.with([PrePushCommand.marker: "1"]).run([
       "git", "push", "-u", "--force-with-lease", "--force-if-includes", "origin", "HEAD",
     ])
     if pushed != 0 {
       // So flow.sh's next stop names the push's remedy, which another run of publish.sh isn't
-      try? task.update { $0.record(event: ["event": "push-refused", "candidate": .int(candidateID)]) }
+      try? task.update {
+        $0.record(event: ["event": "push-refused", "candidate": .int(candidateID), "pruned": .bool(pruned.succeeded)])
+      }
+    }
+    if pushed != 0, pruned.succeeded == false {
       throw Failure(
-        "git push exited with \(pushed), so nothing was published. A push refused as stale, or as updated since, means origin's \(branch) has commits this worktree doesn't, such as one the developer added on GitHub: ask the developer, then take them in (git pull --rebase origin \(branch)) and go through the flow again."
+        "git push exited with \(pushed), so nothing was published. Before it, git remote prune origin failed, so the push may have been refused for a tracking ref of a branch origin no longer has: \(pruned.stderr.split(whereSeparator: \.isNewline).first ?? ""). Once git remote prune origin passes, run ./Scripts/publish.sh again."
+      )
+    }
+    if pushed != 0 {
+      throw Failure(
+        pr.isEmpty
+          ? "git push exited with \(pushed), so nothing was published. A first push refused as stale, or as updated since, means origin already has a branch named \(branch), with commits this worktree never had, as an earlier PR's branch left there. Never pull them in: ask the developer, whose step removing origin's branch is, then run this again."
+          : "git push exited with \(pushed), so nothing was published. A push refused as stale, or as updated since, means origin's \(branch) has commits this worktree doesn't, such as one the developer added on GitHub: ask the developer, then take them in (git pull --rebase origin \(branch)) and go through the flow again."
       )
     }
 
@@ -284,7 +275,6 @@ public enum PublishCommand {
       arguments = [
         "gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body-file", "body.md",
       ]
-      arguments += options.prDraft ? ["--draft"] : []
     } else {
       arguments = ["gh", "pr", "edit", pr]
       if title.isEmpty == false {
@@ -299,12 +289,10 @@ public enum PublishCommand {
     var link = ""
     var uploaded = false
     var draft: String?
-    var review = ""
-    var reported = true
     try task.update { current in
       guard current.stageStatus("PR") == "active", current.lastCandidate["id"] == candidate["id"] else {
         throw Failure(
-          "The task went back while dev publish ran, so candidate \(candidateID) isn't published: go through the flow again."
+          "The task went back while publish.sh ran, so candidate \(candidateID) isn't published: go through the flow again."
         )
       }
 
@@ -319,46 +307,36 @@ public enum PublishCommand {
       if errors.isEmpty == false {
         Log.write(errors, to: .stderr)
       }
-      // A PR it updated is marked ready, whoever made it a draft, a return or the developer. One just opened is
-      // ready. With pr.draft it opens a draft, which only the developer marks ready, so an update leaves it as it is
-      if pr.isEmpty == false, options.prDraft == false {
+      // A PR it updated is marked ready, whoever made it a draft, a return or the developer. One just opened is ready
+      if pr.isEmpty == false {
         let ready = ctx.capture(["gh", "pr", "ready", pr], errorOutput: .merge)
         draft = ready.succeeded ? nil : ready.text
       }
       (link, uploaded) = (url, published.succeeded)
       pr = String(url.split(separator: "/").last ?? "")
-      review = "\(ctx.root)/\(Project.folder)/review/\(pr)"
-      // A local report is kept for the developer's review. One that can't be written leaves the publication
-      // incomplete, as a failed attachment does
-      if local {
-        try? FileManager.default.createDirectory(atPath: review, withIntermediateDirectories: true)
-        let file = trim(report).joined(separator: "\n") + "\n"
-        reported = (try? file.write(toFile: "\(review)/report.md", atomically: true, encoding: .utf8)) != nil
-      }
       // A PR whose attachments partly failed, or that GitHub didn't mark ready, is still saved, so the next run
       // updates it rather than opening another, and gets the same housekeeping, since the candidate is pushed
       // either way
-      try current.published(number: Int(pr) ?? 0, url: url, complete: uploaded && draft == nil && reported)
+      try current.published(number: Int(pr) ?? 0, url: url, complete: uploaded && draft == nil)
+      if uploaded {
+        current.uploadedScreenshots()
+      }
     }
     let url = link
 
-    // GitHub can be slow to show the push, which mark-viewed waits for: its failure is reported once the review
-    // material is written, since the PR is published either way. A project can turn the ticks off
-    var unviewed: Error?
-    do {
-      try options.prViewed ? MarkViewedCommand.run([pr], ctx: ctx) : ()
-    } catch {
-      unviewed = error
-    }
     // The captures' page is the candidate's: an earlier candidate's goes, and only one that changes a screen gets
     // its own, for the developer and the PR's reviewer
+    let review = "\(ctx.root)/\(Project.folder)/review/\(pr)"
     try? FileManager.default.removeItem(atPath: "\(review)/index.html")
     try? FileManager.default.removeItem(atPath: "\(review)/captures")
     let visual = candidate["ui"]["applies"].bool == true
-    if ticket.isEmpty == false || visual {
-      try FileManager.default.createDirectory(atPath: review, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(atPath: review, withIntermediateDirectories: true)
+    // A chore's context notes stand for its ticket in every local review, so the PR's reviewer gets the task's copies
+    if ticket.isEmpty {
+      try? FileManager.default.removeItem(atPath: "\(review)/context")
+      try? FileManager.default.copyItem(atPath: "\(task.directory)/context", toPath: "\(review)/context")
     }
-    // A note gone from its path, which the compare warned of before the push, has no copy
+    // A note gone from its path has no copy
     if ticket.isEmpty == false, ctx.fileExists(ticket) {
       try? FileManager.default.removeItem(atPath: "\(review)/ticket.md")
       try FileManager.default.copyItem(atPath: ticket, toPath: "\(review)/ticket.md")
@@ -385,18 +363,7 @@ public enum PublishCommand {
         "PR #\(pr) is published, but some screenshots didn't upload. Run this again to update it\(options.isEmpty ? "" : ", with the same --screenshot options: \(options)")."
       )
     }
-    if reported == false {
-      throw Failure(
-        "PR #\(pr) is published, but its report couldn't be written to \(review)/report.md. Run this again to update it."
-      )
-    }
-    if let unviewed {
-      FlowCommand.report(unviewed)
-      throw Failure(
-        "PR #\(pr) is published\(page.isEmpty ? "" : ", with its captures' page at \(page)"), but its uncounted files aren't ticked as viewed. Once GitHub shows the push, tick them: ./Scripts/dev mark-viewed \(pr)"
-      )
-    }
-    Log.success("Candidate \(candidateID) is PR #\(pr): \(url). Run dev flow: the developer reviews it next (S9).")
+    Log.success("Candidate \(candidateID) is PR #\(pr): \(url). Run flow.sh: the developer reviews it next (S9).")
     if page.isEmpty == false {
       Log.info(
         "Its captures' page: \(page). Present it to the developer as an Artifact, or open it locally and give them its path. It never goes on the PR."
@@ -409,11 +376,9 @@ public enum PublishCommand {
   /// The report's place in the PR's body, so an update replaces it and keeps the rest
   static let reportStart = "<!-- local-review:start -->"
   static let reportEnd = "<!-- local-review:end -->"
-  /// With a local report, the sections publish writes after the body's own, which a template mustn't use
-  static let localHeadings = (screenshots: "## Screenshots", followUps: "## Follow-ups")
 
   static let usage = """
-    Usage: dev publish [--title <title>] [--body <file>] [--screenshot <capture id>[#<alt text>]]...
+    Usage: publish.sh [--title <title>] [--body <file>] [--screenshot <capture id>[#<alt text>]]...
 
     Opens or updates the PR of the candidate S8 passed, with its local review's report. Its rules, and what it refuses
     before anything is pushed, are in Docs/development-process.md's Task progress ("Publishing the candidate").
@@ -425,15 +390,48 @@ public enum PublishCommand {
       -h, --help                              Show this help message
     """
 
-  /// The report of the candidate: its commit, its checks, where the time went, the review's outcomes, and
-  /// each finding fixed, decided by the developer, or deferred
+  /// The body with the first count in its Size section, made pr-size's count
+  static func sized(_ body: String, count: Int) -> String {
+    var lines = body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    guard let heading = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "## Size" }) else {
+      return body
+    }
+
+    let end = lines[(heading + 1)...].firstIndex { $0.hasPrefix("## ") } ?? lines.endIndex
+    if let line = lines[(heading + 1)..<end].firstIndex(where: { $0.contains(/\d+/) }) {
+      lines[line] = lines[line].replacing(/\d+/, with: String(count), maxReplacements: 1)
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// Text publish quotes in its report, such as a finding's evidence, with no HTML comment, Artifact link or mention
+  /// that starts a cloud agent, which never go on a PR
+  static func neutralize(_ text: String) -> String {
+    var text = text.replacing("<!--", with: "&lt;!--")
+    for link in ["claude.ai/code/artifact", "claude.ai/artifact"] {
+      text = text.replacingOccurrences(
+        of: #"(https?://)?"# + NSRegularExpression.escapedPattern(for: link) + #"(?:[^\s)\]>]*[^\s)\]>.,;:!?])?"#,
+        with: "(artifact link removed)", options: [.regularExpression, .caseInsensitive],
+      )
+    }
+    return text.replacingOccurrences(
+      of: "@+(claude|codex)", with: "$1", options: [.regularExpression, .caseInsensitive],
+    )
+  }
+
+  /// The report of the candidate: its commit, its checks, where the time went, the developer's decisions, the review's
+  /// outcomes, and each finding fixed, rejected or accepted by the developer, or left
   static func report(_ state: TaskState, images: String, size: Int) throws -> [String] {
     let candidate = state.lastCandidate
     let s7 = try state.stage("S7")
-    let review = s7["review"]
+    // The review the report describes: the candidate's, or for a change the developer asked for, the last one before it
+    let review =
+      s7["review"] != .null
+      ? s7["review"] : (s7["history"].elements.last { $0["review"] != .null }?["review"] ?? .null)
     let runs = state.review(review["id"].int ?? 0)["runs"].elements
     let resultPath = runs.first { $0["run"] == review["run"] }?["result"].string ?? ""
     let answer = (try? JSON.read(file: URL(fileURLWithPath: resultPath))) ?? .null
+    let directed = s7["directed"]["commit"] == candidate["commit"]
     let reviewedCandidate =
       review != .null
       ? (state.json["candidates"].elements.first { $0["id"] == review["candidate"] } ?? .null) : candidate
@@ -445,6 +443,8 @@ public enum PublishCommand {
         "changes required"
       case "not-applicable":
         "not applicable"
+      case "pending":
+        "pending, its captures unreviewed"
       default:
         "null"
       }
@@ -457,7 +457,8 @@ public enum PublishCommand {
       }
     }
     // The reviewer that ran the review: a later switch of the session leaves it as it was
-    let who = state.review(review["id"].int ?? 0)["reviewer"]
+    let record = state.review(review["id"].int ?? 0)
+    let who = record["reviewer"]
     let short = { (value: JSON) in String((value.string ?? "").prefix(7)) }
     let timings = state.timingsText(end: Date().timeIntervalSince1970, summary: true)
     let checks = state.checks(on: candidate["commit"].string ?? "").map {
@@ -479,39 +480,77 @@ public enum PublishCommand {
         "",
       ]
     }
-    // Each step approved.sh ran on the developer's yes, which their review sees as the reviewer did
-    let ran = "Ran on the developer's yes"
-    for step in state.approvedSteps {
-      lines += ["**\(ran)**\(sentence(String(TaskState.approvedLine(step).dropFirst(ran.count))))", ""]
-    }
-    // Each fix beyond the ticket the developer allowed with no finding's id, as the reviewer's handoff gave it
-    for beyond in state.json["extended"].elements {
-      lines += [
-        "**Beyond the ticket**, on the developer's word at \(beyond["stage"].string ?? ""): \(sentence(beyond["reason"].string ?? ""))",
-        "",
-      ]
-    }
     lines += ["**Timings**: \(timings).", ""]
-    let reviewer = "\(who["model"].string ?? "") at \(who["effort"].string ?? "")"
+    let reviewer =
+      "\(who["model"].string ?? "") at \(who["effort"].string ?? ""), through `\(record["cli"].string ?? "")`"
     if let reason = who["reason"].string {
       lines.append("**Same-family reviewer**, as the config allows: \(sentence(reason))")
       lines.append("")
     }
-    if let none = state.json["hook"]["none"].string {
-      lines.append("**Started without the agents' hook**, which saw no start of the task: \(sentence(none))")
-      lines.append("")
-    }
-    // The reasons that passed the candidate's gates, as the run's record gives them
+    // The reasons that passed the candidate's gates, as the run's record gives them, a directed candidate's too,
+    // which no reviewer reads
     let escapes = state.lastEscapes
     if escapes.isEmpty == false {
       lines += ["**Escapes**, the reasons the candidate's gates passed on:", ""] + escapes.map { "- \(sentence($0))" }
       lines.append("")
     }
-    if s7["status"].string == "skipped" {
-      // The skip is the developer's decision, with its reason recorded, and S8 passed the candidate on it
-      lines.append(
-        "**Independent review**: skipped by the developer's decision. \(sentence(s7["reason"].string ?? ""))"
-      )
+    // What the developer decided besides the findings and the size, each as the session recorded it, for their check
+    // at the merge: a design they approved, their answer to a review's questions, and a round of fixes they granted
+    let on = { (record: JSON) in "on \((record["at"].string ?? "").prefix(10))" }
+    let decisions =
+      state.json["approvals"].elements.map {
+        "The developer approved design v\($0["design"].int ?? 0) for \(state.titles(of: [$0["risk"].string ?? ""])) \(on($0)): \(sentence($0["reason"].string ?? ""))"
+      }
+      + state.json["answers"].elements.map {
+        "Review \($0["review"].int ?? 0) asked the developer at \($0["stage"].string ?? ""): \($0["questions"].string ?? "") The developer answered \(on($0)): \(sentence($0["answer"].string ?? ""))"
+      }
+      + state.json["grants"].elements.map {
+        "The developer granted a round of fixes past those allowed \(on($0)): \(sentence($0["reason"].string ?? ""))"
+      }
+    if decisions.isEmpty == false {
+      lines += ["**The developer's decisions**, in the session's account of what they said:", ""]
+      lines += decisions.map { "- \($0)" } + [""]
+    }
+    // An earlier candidate's review, whose outcomes follow for a candidate no reviewer read
+    let last =
+      "**Last independent review**, of candidate \(review["candidate"].int ?? 0) (`\(short(review["commit"]))`) by \(reviewer), review \(review["id"].int ?? 0) run \(review["run"].int ?? 0):"
+    let skipped = s7["status"].string == "skipped"
+    // A skip after a review of this very candidate leaves nothing of it unread
+    let read = review["candidate"] == candidate["id"]
+    if directed || skipped {
+      // What no reviewer read, and what the developer said for each return they asked for since the candidate reviewed,
+      // as the run recorded them, so a request the session took over, or one a skip followed, keeps its words: the
+      // session's claim that a change is exactly theirs isn't the report's. A candidate recorded again on the commit
+      // reviewed has only its captures unread
+      var unread = "`\(short(candidate["base"]))..\(short(candidate["commit"]))`, all of the branch"
+      if review != .null {
+        unread =
+          review["commit"] == candidate["commit"]
+          ? "candidate \(candidate["id"].int ?? 0) as recorded, its captures included: its commit, `\(short(candidate["commit"]))`, is the one read as candidate \(review["candidate"].int ?? 0)"
+          : "`\(short(review["commit"]))..\(short(candidate["commit"]))`, what the branch gained since candidate \(review["candidate"].int ?? 0)"
+      }
+      let events = state.json["events"].elements
+      let since = events.lastIndex { $0["event"] == "candidate" && $0["id"] == review["candidate"] } ?? -1
+      let asked = events[(since + 1)...]
+        .filter { $0["event"] == "back" && $0["by"] == "developer" }
+        .compactMap { $0["reason"].string }
+      if asked.isEmpty == false {
+        lines.append(
+          "**Change requested by the developer** at S9, not independently reviewed: \(sentence(asked.joined(separator: "; "))) No reviewer read \(unread)."
+        )
+        lines.append("")
+      }
+      if skipped {
+        // The skip is the developer's decision, with its reason recorded, and S8 passed the candidate on it
+        lines.append(
+          "**Independent review**: skipped by the developer's decision. \(sentence(s7["reason"].string ?? ""))\(asked.isEmpty && read == false ? " No reviewer read \(unread)." : "")"
+        )
+        lines += review != .null ? ["", last] : []
+      } else if review != .null {
+        lines.append(last)
+      } else {
+        lines.append("**Independent review**: none on this task. The developer skipped it on the earlier candidates.")
+      }
     } else {
       var line = "**Independent review** by \(reviewer), review \(review["id"].int ?? 0) run \(review["run"].int ?? 0)"
       if review["coverage"] != .null {
@@ -521,20 +560,42 @@ public enum PublishCommand {
     }
     if review != .null {
       lines.append("")
-      lines.append("- Code: \(outcome("code")). \(answer["code"]["summary"].string ?? "")")
+      // A visual candidate's code is reviewed on its diff before its captures, in a run of its own, whose words and
+      // coverage the code's outcome gives
+      let code = review["code"]
+      var label = "Code"
+      var codeAnswer = answer
+      if let run = code["run"].int, run != review["run"].int || code["review"] != review["id"] {
+        let entry = state.review(code["review"].int ?? 0)["runs"].elements.first { $0["run"].int == run } ?? .null
+        codeAnswer = (try? JSON.read(file: URL(fileURLWithPath: entry["result"].string ?? ""))) ?? .null
+        let coverage = entry["coverage"]
+        label =
+          "Code, review \(code["review"].int ?? 0) run \(run), on the diff before the captures\(coverage == .null ? "" : ", \(coverage["scope"].string ?? ""): \(coverage["reason"].string ?? "")")"
+      }
+      lines.append("- \(label): \(outcome("code")). \(codeAnswer["code"]["summary"].string ?? "")")
       let ui =
         reviewedCandidate["ui"]["applies"].bool == true
         ? (answer["ui"]["summary"].string ?? "") : (reviewedCandidate["ui"]["reason"].string ?? "")
-      lines.append("- UI/UX: \(outcome("ui")). \(sentence(ui))")
+      lines.append("- UI/UX\(label == "Code" ? "" : ", on the captures"): \(outcome("ui")). \(sentence(ui))")
     }
-    // The code review's findings, and the design review's after them, each after its rounds as the checklist counts
-    // them, and with what became of each
+    // The design as the session built it, with what its review read, whose findings blocked nothing
+    let designReview = (try? state.stage("S3"))?["review"] ?? .null
+    let version = state.design["version"].int ?? 0
+    let design =
+      designReview["design"].int.map {
+        ", which block nothing: review \(designReview["id"].int ?? 0) read design v\($0)\($0 == version ? "" : ", and the session revised it since as v\(version)")"
+      } ?? ""
+    // The code review's findings after its rounds as the checklist counts them, and the design review's after them,
+    // each with what became of it
     let lists = [
-      ("Findings", state.json["findings"].elements, state.rounds, "fixes"),
-      ("Design findings", state.json["designFindings"].elements, state.designRounds, "revisions"),
+      (
+        "Findings", state.json["findings"].elements,
+        ", after \(state.rounds) round\(state.rounds == 1 ? "" : "s") of fixes",
+      ),
+      ("Design findings", state.json["designFindings"].elements, design),
     ]
-    for (title, findings, rounds, of) in lists where title == "Findings" || findings.isEmpty == false {
-      lines += ["", "**\(title)**, after \(rounds) round\(rounds == 1 ? "" : "s") of \(of):", ""]
+    for (title, findings, after) in lists where title == "Findings" || findings.isEmpty == false {
+      lines += ["", "**\(title)**\(after):", ""]
       if findings.isEmpty {
         lines.append("None.")
       }
@@ -542,14 +603,17 @@ public enum PublishCommand {
         let part = ["ui": "UI/UX", "design": "design"][finding["part"].string ?? ""] ?? "code"
         var line =
           "- \(finding["id"].string ?? "") \(finding["severity"].string ?? ""), \(part), `\(finding["location"].string ?? "")`: \(sentence(finding["evidence"].string ?? "")) "
-        if finding["status"].string == "fixed" {
-          line += "Fixed: \(sentence(finding["notes"].elements.last?["note"].string ?? ""))"
-        } else if finding["decision"]["kind"].string == "accept" {
-          line += "Risk accepted by the developer: \(sentence(finding["decision"]["reason"].string ?? ""))"
-        } else if finding["decision"]["kind"].string == "reject" {
-          line += "Rejected by the developer: \(sentence(finding["decision"]["reason"].string ?? ""))"
+        // The developer's decision first, whatever a later review answered of the finding, then that review's note
+        let fixed =
+          finding["status"].string == "fixed" ? sentence(finding["notes"].elements.last?["note"].string ?? "") : nil
+        let remedy = sentence(finding["remedy"].string ?? "")
+        if let decided = TaskState.decided(finding) {
+          line += sentence(decided) + (fixed.map { " A later review answered it fixed: \($0)" } ?? "")
+        } else if let fixed {
+          line += "Fixed: \(fixed)"
         } else {
-          line += "Deferred: \(finding["remedy"].string ?? "")"
+          // Only a Low finding waits: any other left as it was found is still open
+          line += "\(finding["severity"].string == "Low" ? "Unfixed" : "Open"): \(remedy)"
         }
         lines.append(line)
       }
@@ -557,49 +621,6 @@ public enum PublishCommand {
     if images.isEmpty == false {
       lines += ["", "**Screenshots** of candidate \(candidate["id"].int ?? 0):", ""]
       lines += images.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    }
-    return lines
-  }
-
-  /// A body's own lines, and publish's: the report between its markers, and with a local report the sections under
-  /// publish's two headings, each up to the next heading or the body's closing attribution
-  static func split(_ body: String, local: Bool) -> (kept: [String], owned: [String]) {
-    var kept: [String] = []
-    var owned: [String] = []
-    var report = false
-    var section = false
-    for line in body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-      if line.hasPrefix("## ") || line.hasPrefix("🤖 Generated with") {
-        section = local && [localHeadings.screenshots, localHeadings.followUps].contains(line)
-      }
-      report = report || line == reportStart
-      if report || section {
-        owned.append(line)
-      } else {
-        kept.append(line)
-      }
-      report = report && line != reportEnd
-    }
-    return (kept, owned)
-  }
-
-  /// With a local report, what publish writes after the body's sections: the chosen screenshots, and each finding
-  /// neither fixed nor decided as a follow-up, in plain words that name no reviewer or model
-  static func localSections(_ state: TaskState, images: String) -> [String] {
-    var lines: [String] = []
-    if images.isEmpty == false {
-      lines += [localHeadings.screenshots, ""]
-      lines += trim(images.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
-    }
-    let deferred = (state.json["findings"].elements + state.json["designFindings"].elements).filter {
-      $0["status"].string != "fixed" && ["accept", "reject"].contains($0["decision"]["kind"].string ?? "") == false
-    }
-    if deferred.isEmpty == false {
-      lines += (lines.isEmpty ? [] : [""]) + [localHeadings.followUps, ""]
-      lines += deferred.map {
-        let line = "- `\($0["location"].string ?? "")`: \($0["evidence"].string ?? "") \($0["remedy"].string ?? "")"
-        return PublishLint.neutralize(line.replacing("\n", with: " "))
-      }
     }
     return lines
   }

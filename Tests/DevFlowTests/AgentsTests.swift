@@ -12,17 +12,14 @@ struct AgentsTests {
     ]
   ]
 
-  /// A checkout outside any repository, whose .dev/.env is the file given, in a shell with no agent's variable, its
-  /// session's id included, so no test reads the session that runs the tests
+  /// A checkout outside any repository, whose .dev/.env is the file given, in a shell with no agent's variable, so no
+  /// test reads the session that runs the tests
   static func context(env file: String? = nil, _ variables: [String: String?] = [:]) -> (Fixture, Context) {
     let fixture = Fixture()
     if let file {
       fixture.write(".dev/.env", file)
     }
-    let shell: [String: String?] = [
-      "CLAUDECODE": nil, "CODEX_THREAD_ID": nil, "OTHER_CLI": nil, "CLAUDE_CODE_SESSION_ID": nil,
-      "CODEX_SESSION_ID": nil,
-    ]
+    let shell: [String: String?] = ["CLAUDECODE": nil, "CODEX_THREAD_ID": nil, "OTHER_CLI": nil]
     return (fixture, fixture.context.with(shell.merging(variables) { $1 }))
   }
 
@@ -125,20 +122,5 @@ struct AgentsTests {
       Agents.program(of: "~/bin/review.sh --profile work", home: "/Users/someone") == "/Users/someone/bin/review.sh"
     )
     #expect(Agents.program(of: "codex", home: "/Users/someone") == "codex")
-  }
-
-  /// One reading for the review commands and doctor's check of the steps
-  @Test func `the program is past leading assignments, quoted values included, and up to an operator`() {
-    let home = "/Users/someone"
-    #expect(
-      Agents.program(of: #"DEV_MODE=1 NAME="a b" ./Scripts/clean.sh --flag"#, home: home) == "./Scripts/clean.sh"
-    )
-    #expect(Agents.program(of: "A='x y' B=2 codex exec", home: home) == "codex")
-    #expect(Agents.program(of: "export X=1; ./Scripts/test.sh", home: home) == "export")
-    #expect(Agents.program(of: "./Scripts/test.sh;echo done", home: home) == "./Scripts/test.sh")
-    #expect(Agents.program(of: "swift test|tee log", home: home) == "swift")
-    #expect(Agents.program(of: #""a;b" x"#, home: home) == "a;b")
-    #expect(Agents.program(of: "( cd x && ./Scripts/test.sh )", home: home) == "")
-    #expect(Agents.program(of: "X=1", home: home) == "")
   }
 }

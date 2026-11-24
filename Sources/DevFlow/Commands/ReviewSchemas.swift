@@ -62,7 +62,7 @@ public enum ReviewSchemas {
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "severity", "location", "evidence", "expected", "remedy", "route", "inScope"],
+                "required": ["id", "severity", "location", "evidence", "expected", "remedy", "route"],
                 "properties": {
                   "id": { "type": "string" },
                   "severity": { "type": "string", "enum": ["Critical", "High", "Medium", "Low"] },
@@ -70,8 +70,7 @@ public enum ReviewSchemas {
                   "evidence": { "type": "string" },
                   "expected": { "type": "string" },
                   "remedy": { "type": "string" },
-                  "route": { "type": "string", "enum": ["implementation", "design"] },
-                  "inScope": { "type": "boolean" }
+                  "route": { "type": "string", "enum": ["implementation", "design"] }
                 }
               }
             }
@@ -88,7 +87,7 @@ public enum ReviewSchemas {
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "severity", "location", "evidence", "expected", "remedy", "route", "inScope"],
+                "required": ["id", "severity", "location", "evidence", "expected", "remedy", "route"],
                 "properties": {
                   "id": { "type": "string" },
                   "severity": { "type": "string", "enum": ["Critical", "High", "Medium", "Low"] },
@@ -96,8 +95,7 @@ public enum ReviewSchemas {
                   "evidence": { "type": "string" },
                   "expected": { "type": "string" },
                   "remedy": { "type": "string" },
-                  "route": { "type": "string", "enum": ["implementation", "design"] },
-                  "inScope": { "type": "boolean" }
+                  "route": { "type": "string", "enum": ["implementation", "design"] }
                 }
               }
             }

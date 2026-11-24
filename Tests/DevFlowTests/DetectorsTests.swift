@@ -12,7 +12,7 @@ struct DetectorsTests {
   static let store = """
     import Foundation
 
-    /// Saves the races
+    /// Saves the hikes
     @MainActor
     public protocol Store: Sendable {
       func save()
@@ -29,7 +29,7 @@ struct DetectorsTests {
   /// A protocol declared with a modifier, below its attribute and a block doc comment
   static let documented = """
     @MainActor
-    /** Loads the races. */
+    /** Loads the hikes. */
     public nonisolated protocol Loader {
       func load()
     }
@@ -70,7 +70,7 @@ struct DetectorsTests {
 
       static func helper(_ value: Int) {}
 
-      /// Records the races
+      /// Records the hikes
       public static func record() {}
 
       public static func reset() {}
@@ -147,21 +147,42 @@ struct DetectorsTests {
       case low
     }
 
+    public enum Limits {
+      public static let cap =
+        "two rounds"
+
+      public static let width: Int =
+        5
+
+      public typealias Handler =
+        (String) -> Void
+
+      public typealias Reply =
+        // What the caller gets back
+
+        (Int) -> Void
+
+      public static let names = [1, 2]
+        // As text
+
+        .map(String.init)
+    }
+
     """
 
-  /// A repository whose origin/main has a public protocol in ModelKit with its attribute on the line above, one
-  /// with a modifier and a block doc comment, an internal one, and a public one in TestSupportKit, which only tests
+  /// A repository whose origin/main has a public protocol in GuideKit with its attribute on the line above, one
+  /// with a modifier and a block doc comment, an internal one, and a public one in TestKit, which only tests
   /// use. Each Kit is a package, with its manifest, and so is the root, whose Sources/ hold the engine's API
   static func repository() -> Fixture {
     let fixture = Fixture()
     fixture.write("Package.swift", Self.manifest)
     fixture.write("Sources/Engine/API.swift", Self.api)
-    fixture.write("ModelKit/Package.swift", Self.manifest)
-    fixture.write("TestSupportKit/Package.swift", Self.manifest)
-    fixture.write("ModelKit/Sources/ModelKit/Store.swift", Self.store)
-    fixture.write("ModelKit/Sources/ModelKit/Loader.swift", Self.documented)
-    fixture.write("ModelKit/Sources/ModelKit/Hidden.swift", "protocol Hidden {\n  func x()\n}\n")
-    fixture.write("TestSupportKit/Sources/TestSupportKit/Fake.swift", "public protocol Fake {\n  func x()\n}\n")
+    fixture.write("GuideKit/Package.swift", Self.manifest)
+    fixture.write("TestKit/Package.swift", Self.manifest)
+    fixture.write("GuideKit/Sources/GuideKit/Store.swift", Self.store)
+    fixture.write("GuideKit/Sources/GuideKit/Loader.swift", Self.documented)
+    fixture.write("GuideKit/Sources/GuideKit/Hidden.swift", "protocol Hidden {\n  func x()\n}\n")
+    fixture.write("TestKit/Sources/TestKit/Fake.swift", "public protocol Fake {\n  func x()\n}\n")
     fixture.repository()
     return fixture
   }
@@ -171,7 +192,7 @@ struct DetectorsTests {
     let fixture = Self.repository()
     change(fixture)
     return try #require(ChangedFiles(fixture.context))
-      .touchesPublic(project: fixture.context.project, ChangedFiles.protocolChange)
+      .publicChange(project: fixture.context.project, ChangedFiles.protocolChange) != nil
   }
 
   /// Whether the change made to the repository changes a public declaration as its base has it
@@ -179,22 +200,31 @@ struct DetectorsTests {
     let fixture = Self.repository()
     change(fixture)
     return try #require(ChangedFiles(fixture.context))
-      .touchesPublic(project: fixture.context.project, ChangedFiles.apiChange)
+      .publicChange(project: fixture.context.project, ChangedFiles.apiChange) != nil
+  }
+
+  /// What a check finds in the change made to the repository: the file and the declaration's line
+  static func found(
+    _ check: ([ChangedFiles.Hunk], String?, String) -> String?, _ change: (Fixture) -> Void,
+  ) throws -> String? {
+    let fixture = Self.repository()
+    change(fixture)
+    return try #require(ChangedFiles(fixture.context)).publicChange(project: fixture.context.project, check)
   }
 
   // MARK: Sources
 
   @Test func `a path is in a package's sources: the folder before its Sources/ with a Package.swift, the root's too`() {
     let fixture = Fixture()
-    for manifest in ["ModelKit/Package.swift", "Packages/Model/Package.swift", "Package.swift"] {
+    for manifest in ["GuideKit/Package.swift", "Packages/Model/Package.swift", "Package.swift"] {
       fixture.write(manifest, Self.manifest)
     }
     let ctx = fixture.context
-    #expect(ChangedFiles.package(of: "ModelKit/Sources/ModelKit/Store.swift", ctx) == "ModelKit")
+    #expect(ChangedFiles.package(of: "GuideKit/Sources/GuideKit/Store.swift", ctx) == "GuideKit")
     #expect(ChangedFiles.package(of: "Packages/Model/Sources/Model/Store.swift", ctx) == "Packages/Model")
     #expect(ChangedFiles.package(of: "Sources/DevFlow/Tool.swift", ctx) == ".")
-    #expect(ChangedFiles.package(of: "ModelKit/Tests/ModelKitTests/StoreTests.swift", ctx) == nil)
-    #expect(ChangedFiles.package(of: "ModelKit/Package.swift", ctx) == nil)
+    #expect(ChangedFiles.package(of: "GuideKit/Tests/GuideKitTests/StoreTests.swift", ctx) == nil)
+    #expect(ChangedFiles.package(of: "GuideKit/Package.swift", ctx) == nil)
     #expect(ChangedFiles.package(of: "Summit/Sources/SummitApp.swift", ctx) == nil)
   }
 
@@ -216,7 +246,7 @@ struct DetectorsTests {
     let source = """
       import Foundation
 
-      /// Saves the races
+      /// Saves the hikes
       @MainActor
       @available(
         iOS 18, *
@@ -242,7 +272,7 @@ struct DetectorsTests {
   @Test func `a modifier before protocol, and a block comment between it and its attributes, keep it whole`() {
     let source = """
       @MainActor
-      /** Saves the races. */
+      /** Saves the hikes. */
       public nonisolated protocol Store {
         func save()
       }
@@ -325,17 +355,46 @@ struct DetectorsTests {
     #expect(hunks.map(\.added) == [3...3, 11...12, nil])
     // The base line each comes after: the one before what it removes, or the one a pure insertion follows
     #expect(hunks.map(\.after) == [2, 10, 19])
-    #expect(ChangedFiles.touches([(removed: nil, added: 11...12, after: 10)], before: [], now: [9...13]))
-    #expect(ChangedFiles.touches([(removed: 10...10, added: nil, after: 9)], before: [9...12], now: [9...11]))
+    // The declaration found, with its side: the current source's for an added line, the base's for a removed one
+    let added = ChangedFiles.touches([(removed: nil, added: 11...12, after: 10)], before: [], now: [9...13])
+    #expect(added?.range == 9...13 && added?.base == false)
+    let removed = ChangedFiles.touches([(removed: 10...10, added: nil, after: 9)], before: [9...12], now: [9...11])
+    #expect(removed?.range == 9...12 && removed?.base == true)
+    #expect(ChangedFiles.touches([(removed: nil, added: 14...14, after: 12)], before: [9...12], now: [9...12]) == nil)
+  }
+
+  @Test func `a check names the file and the line of the declaration it found`() throws {
+    let api = "Sources/Engine/API.swift"
+    let found = { (old: String, new: String) in
+      try Self.found(ChangedFiles.apiChange) { $0.write(api, Self.api.replacing(old, with: new)) }
+    }
+    // A parameter renamed on the declaration's own line, by the line the base has
     #expect(
-      ChangedFiles.touches([(removed: nil, added: 14...14, after: 12)], before: [9...12], now: [9...12]) == false
+      try found("run(_ command: String)", "run(_: String)")
+        == "\(api): public static func run(_ command: String) throws {"
     )
+    // A line of a parameter list across lines names the line its declaration starts on
+    #expect(try found("    reason: String\n", "    reason: String = \"\"\n") == "\(api): public static func stage(")
+    // A case removed, by its line at the base, and one inserted into a public enum, by its line now
+    #expect(try found("    case missing\n", "") == "\(api): case missing")
+    #expect(try found("  case low\n", "  case low\n  case high\n") == "\(api): case high")
+    // An attribute inserted above a declaration, by the declaration it attaches to
+    let reset = "  public static func reset() {}\n"
+    #expect(try found(reset, "  @available(*, deprecated)\n" + reset) == "\(api): public static func reset() {}")
+    // A body's line is no declaration's
+    #expect(try found("print(id)", "print(status)") == nil)
+    // A protocol's requirement names the protocol's own line, past its attribute
+    let store = "GuideKit/Sources/GuideKit/Store.swift"
+    let requirement = try Self.found(ChangedFiles.protocolChange) {
+      $0.write(store, Self.store.replacing("func save()\n}", with: "func save() throws\n}"))
+    }
+    #expect(requirement == "\(store): public protocol Store: Sendable {")
   }
 
   // MARK: Contracts
 
   @Test func `a requirement added, changed or removed is a contract change, committed or not`() throws {
-    let store = "ModelKit/Sources/ModelKit/Store.swift"
+    let store = "GuideKit/Sources/GuideKit/Store.swift"
     #expect(
       try Self.touches {
         $0.write(store, Self.store.replacing("func save()\n}", with: "func save()\n  func load()\n}"))
@@ -354,7 +413,7 @@ struct DetectorsTests {
   }
 
   @Test func `an attribute added above or removed is a contract change`() throws {
-    let store = "ModelKit/Sources/ModelKit/Store.swift"
+    let store = "GuideKit/Sources/GuideKit/Store.swift"
     #expect(try Self.touches { $0.write(store, Self.store.replacing("@MainActor\n", with: "")) })
     #expect(
       try Self.touches {
@@ -364,7 +423,7 @@ struct DetectorsTests {
   }
 
   @Test func `a protocol with a modifier, or an attribute above its block doc, changes the contract`() throws {
-    let loader = "ModelKit/Sources/ModelKit/Loader.swift"
+    let loader = "GuideKit/Sources/GuideKit/Loader.swift"
     #expect(try Self.touches { $0.write(loader, Self.documented.replacing("@MainActor\n", with: "")) })
     #expect(try Self.touches { $0.write(loader, Self.documented.replacing("@MainActor", with: "@preconcurrency")) })
     #expect(
@@ -374,8 +433,8 @@ struct DetectorsTests {
     )
     #expect(
       try Self.touches {
-        $0.write("RaceKit/Package.swift", Self.manifest)
-        $0.write("RaceKit/Sources/RaceKit/Racing.swift", "public nonisolated protocol Racing {\n  func race()\n}\n")
+        $0.write("HikeKit/Package.swift", Self.manifest)
+        $0.write("HikeKit/Sources/HikeKit/Hiking.swift", "public nonisolated protocol Hiking {\n  func hike()\n}\n")
       }
     )
   }
@@ -383,33 +442,33 @@ struct DetectorsTests {
   @Test func `a new file's public protocol is a contract change`() throws {
     #expect(
       try Self.touches {
-        $0.write("RaceKit/Package.swift", Self.manifest)
-        $0.write("RaceKit/Sources/RaceKit/Racing.swift", "public protocol Racing {\n  func race()\n}\n")
+        $0.write("HikeKit/Package.swift", Self.manifest)
+        $0.write("HikeKit/Sources/HikeKit/Hiking.swift", "public protocol Hiking {\n  func hike()\n}\n")
       }
     )
   }
 
   @Test func `a change after the declaration, to an internal protocol, its doc, or a test's, is none`() throws {
-    let store = "ModelKit/Sources/ModelKit/Store.swift"
+    let store = "GuideKit/Sources/GuideKit/Store.swift"
     #expect(
       try Self.touches { $0.write(store, Self.store.replacing("func save() {}", with: "func save() { print(1) }")) }
         == false
     )
     #expect(
-      try Self.touches { $0.write(store, Self.store.replacing("/// Saves the races", with: "/// Saves them")) } == false
+      try Self.touches { $0.write(store, Self.store.replacing("/// Saves the hikes", with: "/// Saves them")) } == false
     )
     #expect(
-      try Self.touches { $0.write("ModelKit/Sources/ModelKit/Hidden.swift", "protocol Hidden {\n  func y()\n}\n") }
+      try Self.touches { $0.write("GuideKit/Sources/GuideKit/Hidden.swift", "protocol Hidden {\n  func y()\n}\n") }
         == false
     )
     #expect(
       try Self.touches {
-        $0.write("TestSupportKit/Sources/TestSupportKit/Fake.swift", "public protocol Fake {\n  func y()\n}\n")
+        $0.write("TestKit/Sources/TestKit/Fake.swift", "public protocol Fake {\n  func y()\n}\n")
       } == false
     )
     #expect(
       try Self.touches {
-        $0.write("ModelKit/Tests/ModelKitTests/StoreTests.swift", "public protocol Probe {\n  func y()\n}\n")
+        $0.write("GuideKit/Tests/GuideKitTests/StoreTests.swift", "public protocol Probe {\n  func y()\n}\n")
       } == false
     )
   }
@@ -463,16 +522,18 @@ struct DetectorsTests {
       api.ranges == [
         4...4, 5...5, 15...19, 23...25, 32...32, 34...34, 36...38, 42...46, 50...53, 57...62, 67...67, 69...69,
         70...70, 76...76, 77...77, 78...78, 91...91, 92...92, 95...95, 97...99, 102...102, 104...104, 105...105,
+        // An inferred type's value and a typealias's type after their =, and a declared type's value there left out
+        108...108, 109...110, 112...112, 115...116, 118...121, 123...126,
       ]
     )
-    #expect(api.enums == ["TaskCommand", "Steps.Resolution", "Catalog", "Gear"])
+    #expect(api.enums == ["TaskCommand", "Steps.Resolution", "Catalog", "Gear", "Limits"])
   }
 
   @Test func `an attribute attaches to the declaration below it, past comments and other attributes`() {
     let lines = """
       @available(*, unavailable)
 
-      /// Saves the races
+      /// Saves the hikes
       /* Once
        a day */
       @MainActor
@@ -493,25 +554,6 @@ struct DetectorsTests {
       (removed: 20...20, added: 20...21, after: 19),
     ]
     #expect([2, 6, 11, 12, 22].map { ChangedFiles.position(of: $0, in: hunks) } == [2, 4, 9, 12, 21])
-  }
-
-  @Test func `a public declaration changed in generated Swift is no API change, as kits counts none`() throws {
-    let fixture = Fixture()
-    fixture.write("Package.swift", Self.manifest)
-    fixture.write("Sources/Engine/API.swift", Self.api)
-    fixture.write("Sources/Engine/Generated/API.generated.swift", Self.api)
-    fixture.repository()
-    let old = "func record(_ entry: String) {}"
-    let new = "func record(_ entry: String, at: Int) {}"
-    let changes = {
-      try #require(ChangedFiles(fixture.context)).touchesPublic(
-        project: fixture.context.project, ChangedFiles.apiChange,
-      )
-    }
-    fixture.write("Sources/Engine/Generated/API.generated.swift", Self.api.replacing(old, with: new))
-    #expect(try changes() == false)
-    fixture.write("Sources/Engine/API.swift", Self.api.replacing(old, with: new))
-    #expect(try changes())
   }
 
   @Test func `a change to an existing public declaration's signature shows the public API changed`() throws {
@@ -566,8 +608,15 @@ struct DetectorsTests {
         ]
       }
       """
+    let signatures = ChangedFiles.signatures(in: source)
+    #expect(signatures.ranges == [1...1, 2...3, 5...7, 9...9, 11...11, 13...13, 15...15])
+    // Each range a value cut off keeps the line its declaration starts on, so a change of the second binding's type,
+    // on a line that declares nothing, still names it
+    #expect(signatures.declared[9...9] == 5 && signatures.declared[13...13] == 11 && signatures.declared[15...15] == 11)
+    let retyped = source.replacing("others: Set<String>", with: "others: Set<Int>")
     #expect(
-      ChangedFiles.signatures(in: source).ranges == [1...1, 2...3, 5...7, 9...9, 11...11, 13...13, 15...15]
+      ChangedFiles.apiChange([(removed: 13...13, added: 13...13, after: 12)], base: source, now: retyped)
+        == "public static let pairs: [Int] = ["
     )
   }
 
@@ -595,6 +644,15 @@ struct DetectorsTests {
     #expect(try changed("    Int\n", "    String\n"))
     // A comparison in an initializer opens no angle, and leaves the public enum below it seen
     #expect(try changed("  case low\n", "  case high\n"))
+    // An inferred type's value and a typealias's type on the line after their =, while a declared type's value
+    // there is no part of it
+    #expect(try changed("    \"two rounds\"\n", "    2\n"))
+    #expect(try changed("    (String) -> Void\n", "    (Int) -> Void\n"))
+    #expect(try changed("    5\n", "    6\n") == false)
+    // The same past a comment's line and a blank one between the = and the type
+    #expect(try changed("    (Int) -> Void\n", "    (Int) -> Bool\n"))
+    // An inferred type's value chained on, on a line that starts with a dot, past a comment's line and a blank one
+    #expect(try changed("    .map(String.init)\n", "    .map(Double.init)\n"))
     // The body below the signature is the implementation's
     #expect(try changed("    items.first\n", "    items.last\n") == false)
     #expect(try changed("    fatalError()\n", "    fatalError(\"unused\")\n") == false)
@@ -608,7 +666,7 @@ struct DetectorsTests {
     let reset = "  public static func reset() {}"
     #expect(try changed(reset, "  @available(*, unavailable)\n\(reset)"))
     // Above a doc comment, or between it and its declaration
-    #expect(try changed("  /// Records the races\n", "  @available(*, unavailable)\n  /// Records the races\n"))
+    #expect(try changed("  /// Records the hikes\n", "  @available(*, unavailable)\n  /// Records the hikes\n"))
     #expect(
       try changed("  public static func record() {}", "  @available(*, unavailable)\n  public static func record() {}")
     )
@@ -665,29 +723,19 @@ struct DetectorsTests {
     #expect(try changed("private func flush()", "private func flush(_ all: Bool)") == false)
   }
 
-  @Test func `dev-flow-work's own contracts and modules detects start a task, and match as they say`() throws {
+  @Test func `dev-flow-work's own config gives no risks, so its tickets start and classify routine`() throws {
     let file = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .appendingPathComponent(".dev/config.json")
     let config = try JSON.read(file: file)
-    _ = try TaskState.start(
+    var state = try TaskState.start(
       task: "chore-detects", kind: "ticket", branch: "chore/detects", model: "claude-opus-5-5", effort: "high",
       config: config, now: "2026-11-06T10:00:00Z",
     )
-    let matches = { (risk: String, paths: String) in
-      let detect = config["risks"][risk]["detect"]
-      let pattern = try? NSRegularExpression(
-        pattern: detect.string ?? detect["pattern"].string ?? "", options: [.anchorsMatchLines],
-      )
-      return pattern?.firstMatch(in: paths, range: NSRange(paths.startIndex..., in: paths)) != nil
-    }
-    #expect(config["risks"]["contracts"]["detect"]["publicAPI"] == true)
-    #expect(matches("contracts", "Package.swift\nSources/DevFlow/Tool.swift\n"))
-    #expect(matches("contracts", "Templates/Tool/Package.swift\n") == false)
-    #expect(matches("modules", "Sources/DevFlow/Core/Shell.swift\nSources/DevFlowApple/Commands/Build.swift\n"))
-    #expect(matches("modules", "Sources/DevFlowApple/Commands/Build.swift\nSources/TaskEngine/State.swift\n"))
-    #expect(matches("modules", "Sources/DevFlow/Core/Shell.swift\nSources/TaskEngine/State.swift\n") == false)
+    #expect(config["risks"] == [:])
+    try state.classify(as: "routine", risks: [], reason: "A change to the engine", detected: [])
+    #expect(state.json["classification"]["design"] == false)
   }
 }

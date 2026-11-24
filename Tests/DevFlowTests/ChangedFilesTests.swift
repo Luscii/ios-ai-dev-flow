@@ -5,18 +5,18 @@ import Testing
 // MARK: - ChangedFilesTests
 
 /// check's incremental pass: what it formats and where it runs Sourcery, in throwaway repositories whose
-/// origin/main has ModelKit, which has Sourcery, and DesignKit, which doesn't
+/// origin/main has GuideKit, which has Sourcery, and DisplayKit, which doesn't
 struct ChangedFilesTests {
   static func repository() -> Fixture {
     let fixture = Fixture()
-    fixture.write("ModelKit/.sourcery.yml", "sources: [Sources]\n")
-    fixture.write("ModelKit/SourceryTemplates/AutoMockable.stencil", "{{ mocks }}\n")
-    fixture.write("ModelKit/Sources/ModelKit/Store.swift", "// sourcery: AutoMockable\nprotocol Store: Sendable {}\n")
-    fixture.write("ModelKit/Sources/ModelKit/Plain.swift", "struct Plain {}\n")
+    fixture.write("GuideKit/.sourcery.yml", "sources: [Sources]\n")
+    fixture.write("GuideKit/SourceryTemplates/AutoMockable.stencil", "{{ mocks }}\n")
+    fixture.write("GuideKit/Sources/GuideKit/Store.swift", "// sourcery: AutoMockable\nprotocol Store: Sendable {}\n")
+    fixture.write("GuideKit/Sources/GuideKit/Plain.swift", "struct Plain {}\n")
     fixture.write(
-      "ModelKit/Sources/ModelKit/Generated/AutoMockable.generated.swift", "final class StoreMock: Store {}\n",
+      "GuideKit/Sources/GuideKit/Generated/AutoMockable.generated.swift", "final class StoreMock: Store {}\n",
     )
-    fixture.write("DesignKit/Sources/DesignKit/Look.swift", "// sourcery: AutoMockable\nprotocol Look {}\n")
+    fixture.write("DisplayKit/Sources/DisplayKit/Look.swift", "// sourcery: AutoMockable\nprotocol Look {}\n")
     fixture.write(".gitignore", "Derived/\n")
     fixture.write("mise.toml", "[tools]\n")
     fixture.write(".swiftformat", "--indent 2\n")
@@ -41,64 +41,64 @@ struct ChangedFilesTests {
 
   @Test func `an unstaged edit is formatted, and a file without a mocked protocol runs no Sourcery`() throws {
     let fixture = Self.repository()
-    fixture.write("ModelKit/Sources/ModelKit/Plain.swift", "struct Plain { let a = 1 }\n")
+    fixture.write("GuideKit/Sources/GuideKit/Plain.swift", "struct Plain { let a = 1 }\n")
     let changes = try Self.changes(fixture)
-    #expect(changes.changedSwiftFiles() == ["ModelKit/Sources/ModelKit/Plain.swift"])
+    #expect(changes.changedSwiftFiles() == ["GuideKit/Sources/GuideKit/Plain.swift"])
     #expect(changes.kitsWithChangedMocks() == [])
   }
 
   @Test func `a committed edit of a mocked protocol is formatted and runs Sourcery for its Kit`() throws {
     let fixture = Self.repository()
     fixture.write(
-      "ModelKit/Sources/ModelKit/Store.swift",
+      "GuideKit/Sources/GuideKit/Store.swift",
       "// sourcery: AutoMockable\nprotocol Store: Sendable {}\nextension Store { func load() {} }\n",
     )
     fixture.commitAll("edit")
     let changes = try Self.changes(fixture)
-    #expect(changes.changedSwiftFiles() == ["ModelKit/Sources/ModelKit/Store.swift"])
-    #expect(changes.kitsWithChangedMocks() == ["ModelKit"])
+    #expect(changes.changedSwiftFiles() == ["GuideKit/Sources/GuideKit/Store.swift"])
+    #expect(changes.kitsWithChangedMocks() == ["GuideKit"])
   }
 
   @Test func `an untracked mocked protocol is formatted and runs Sourcery`() throws {
     let fixture = Self.repository()
-    fixture.write("ModelKit/Sources/ModelKit/Clock.swift", "// sourcery: AutoMockable\nprotocol Clock {}\n")
+    fixture.write("GuideKit/Sources/GuideKit/Clock.swift", "// sourcery: AutoMockable\nprotocol Clock {}\n")
     let changes = try Self.changes(fixture)
-    #expect(changes.changedSwiftFiles() == ["ModelKit/Sources/ModelKit/Clock.swift"])
-    #expect(changes.kitsWithChangedMocks() == ["ModelKit"])
+    #expect(changes.changedSwiftFiles() == ["GuideKit/Sources/GuideKit/Clock.swift"])
+    #expect(changes.kitsWithChangedMocks() == ["GuideKit"])
   }
 
   @Test func `a deleted mocked protocol isn't formatted but runs Sourcery`() throws {
     let fixture = Self.repository()
-    fixture.git(["rm", "-q", "ModelKit/Sources/ModelKit/Store.swift"])
+    fixture.git(["rm", "-q", "GuideKit/Sources/GuideKit/Store.swift"])
     let changes = try Self.changes(fixture)
     #expect(changes.changedSwiftFiles() == [])
-    #expect(changes.kitsWithChangedMocks() == ["ModelKit"])
+    #expect(changes.kitsWithChangedMocks() == ["GuideKit"])
   }
 
   @Test func `a protocol no longer mocked runs Sourcery`() throws {
     let fixture = Self.repository()
-    fixture.write("ModelKit/Sources/ModelKit/Store.swift", "protocol Store: Sendable {}\n")
-    #expect(try Self.changes(fixture).kitsWithChangedMocks() == ["ModelKit"])
+    fixture.write("GuideKit/Sources/GuideKit/Store.swift", "protocol Store: Sendable {}\n")
+    #expect(try Self.changes(fixture).kitsWithChangedMocks() == ["GuideKit"])
   }
 
   @Test func `a moved mocked protocol is formatted at its new path and runs Sourcery`() throws {
     let fixture = Self.repository()
     try FileManager.default.createDirectory(
-      atPath: "\(fixture.root)/ModelKit/Sources/ModelKit/Stores", withIntermediateDirectories: true,
+      atPath: "\(fixture.root)/GuideKit/Sources/GuideKit/Stores", withIntermediateDirectories: true,
     )
-    fixture.git(["mv", "ModelKit/Sources/ModelKit/Store.swift", "ModelKit/Sources/ModelKit/Stores/Store.swift"])
+    fixture.git(["mv", "GuideKit/Sources/GuideKit/Store.swift", "GuideKit/Sources/GuideKit/Stores/Store.swift"])
     let changes = try Self.changes(fixture)
-    #expect(changes.changedSwiftFiles() == ["ModelKit/Sources/ModelKit/Stores/Store.swift"])
-    #expect(changes.kitsWithChangedMocks() == ["ModelKit"])
+    #expect(changes.changedSwiftFiles() == ["GuideKit/Sources/GuideKit/Stores/Store.swift"])
+    #expect(changes.kitsWithChangedMocks() == ["GuideKit"])
   }
 
   @Test func `a changed template or Sourcery config runs Sourcery for its Kit`() throws {
     let fixture = Self.repository()
-    fixture.write("ModelKit/SourceryTemplates/AutoMockable.stencil", "{{ mocks }} {{ imports }}\n")
-    #expect(try Self.changes(fixture).kitsWithChangedMocks() == ["ModelKit"])
+    fixture.write("GuideKit/SourceryTemplates/AutoMockable.stencil", "{{ mocks }} {{ imports }}\n")
+    #expect(try Self.changes(fixture).kitsWithChangedMocks() == ["GuideKit"])
     let other = Self.repository()
-    other.write("ModelKit/.sourcery.yml", "sources: [Sources, Tests]\n")
-    #expect(try Self.changes(other).kitsWithChangedMocks() == ["ModelKit"])
+    other.write("GuideKit/.sourcery.yml", "sources: [Sources, Tests]\n")
+    #expect(try Self.changes(other).kitsWithChangedMocks() == ["GuideKit"])
   }
 
   @Test func `a changed root .sourcery.yml runs Sourcery for the root package`() throws {
@@ -113,13 +113,13 @@ struct ChangedFilesTests {
   @Test func `a changed generated mock, or a Kit without a Sourcery config, runs no Sourcery`() throws {
     let fixture = Self.repository()
     fixture.write(
-      "ModelKit/Sources/ModelKit/Generated/AutoMockable.generated.swift",
+      "GuideKit/Sources/GuideKit/Generated/AutoMockable.generated.swift",
       "final class StoreMock: Store { var calls = 0 }\n",
     )
     #expect(try Self.changes(fixture).kitsWithChangedMocks() == [])
     let other = Self.repository()
     other.write(
-      "DesignKit/Sources/DesignKit/Look.swift",
+      "DisplayKit/Sources/DisplayKit/Look.swift",
       "// sourcery: AutoMockable\nprotocol Look {}\nprotocol Look: Sendable {}\n",
     )
     #expect(try Self.changes(other).kitsWithChangedMocks() == [])
@@ -169,11 +169,11 @@ struct GitOutputTests {
     let fixture = ChangedFilesTests.repository()
     fixture.git(["config", color, "always"])
     fixture.git(["config", "diff.noprefix", "true"])
-    fixture.write("ModelKit/Sources/ModelKit/Plain.swift", "struct Plain { let a = 1 }\n")
+    fixture.write("GuideKit/Sources/GuideKit/Plain.swift", "struct Plain { let a = 1 }\n")
     let diff = fixture.context.gitOutput(["diff", "-U0", "origin/main"]).stdout
 
     #expect(diff.contains("\u{1B}[") == false)
-    #expect(diff.contains("+++ b/ModelKit/Sources/ModelKit/Plain.swift"))
+    #expect(diff.contains("+++ b/GuideKit/Sources/GuideKit/Plain.swift"))
     #expect(ChangedFiles.hunks(diff).count == 1)
   }
 
@@ -187,11 +187,11 @@ struct GitOutputTests {
 
   @Test func `a changed path git would quote is read as it is`() throws {
     let fixture = ChangedFilesTests.repository()
-    fixture.write("ModelKit/Sources/ModelKit/Say \"hi\"\tthere.swift", "struct Hi {}\n")
+    fixture.write("GuideKit/Sources/GuideKit/Say \"hi\"\tthere.swift", "struct Hi {}\n")
 
     #expect(
       try ChangedFilesTests.changes(fixture).changedPaths().contains(
-        "ModelKit/Sources/ModelKit/Say \"hi\"\tthere.swift"
+        "GuideKit/Sources/GuideKit/Say \"hi\"\tthere.swift"
       )
     )
   }

@@ -84,6 +84,31 @@ struct QualityTests {
     #expect(Self.changedFiles(fixture.context) == ["\(root)/App/Sources/Store.swift"])
   }
 
+  /// git names a changed path from its repository's top, and an untracked one from the folder it runs in, which
+  /// differ for a project kept in a subfolder of its repository
+  @Test func `analyze --changed reads a project in a subfolder of its repository from that folder`() throws {
+    let fixture = Fixture()
+    fixture.write("ios/App/Store.swift", "struct Store {}\n")
+    fixture.write("ios/.swiftlint.yml", "analyzer_rules: [unused_import]\n")
+    fixture.write("web/Other.swift", "struct Other {}\n")
+    fixture.write(".swiftlint.yml", "analyzer_rules: []\n")
+    fixture.repository()
+    let folder = "\(fixture.root)/ios"
+    let project = Context(
+      root: folder, scripts: "\(folder)/Scripts", callerDirectory: folder, environment: fixture.context.environment,
+    )
+    let top = try #require(fixture.context.git(["rev-parse", "--show-toplevel"]))
+
+    fixture.write("ios/App/Store.swift", "struct Store { let a = 1 }\n")
+    fixture.write("ios/App/New.swift", "struct New {}\n")
+    fixture.write("web/Other.swift", "struct Other { let a = 1 }\n")
+    fixture.write(".swiftlint.yml", "analyzer_rules: [unused_import]\n")
+    #expect(Self.changedFiles(project) == ["\(top)/ios/App/New.swift", "\(top)/ios/App/Store.swift"])
+
+    fixture.write("ios/.swiftlint.yml", "# changed\n")
+    #expect(Self.changedFiles(project) == nil)
+  }
+
   @Test(arguments: [".swiftlint.yml", "mise.toml"])
   func `analyze --changed runs a full pass when SwiftLint or its config changed`(path: String) {
     let fixture = Self.repository()

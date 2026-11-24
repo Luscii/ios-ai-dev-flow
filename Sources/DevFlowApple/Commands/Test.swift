@@ -4,8 +4,8 @@ import Foundation
 // MARK: - TestOptions
 
 /// test.sh's --kit <Kit>, --ui, --watch, --only <test> and --skip <test> options, and the simulator it tests on by
-/// default. Tests run on their own simulator: a test run shuts down the simulator it uses, and the main
-/// checkout's is the one kept running for screenshots.
+/// default. Tests run on their own simulator: a test run shuts down the one it booted, and the checkout's own,
+/// which run.sh and the screenshots use, stays as it is.
 public struct TestOptions {
   public var kits: [String] = []
   /// xcodebuild's -only-testing arguments, --kit's and --only's
@@ -22,47 +22,16 @@ public struct TestOptions {
     Simulators.testName(ctx)
   }
 
-  /// The test targets a Tuist Project.swift lists in allTestTargets: the Kits with tests, which --kit runs
-  public static func testTargetNames(in source: String, _ ctx: Context) -> [String] {
-    var names: [String] = []
-    var inList = false
-    for line in ctx.lines(of: source) ?? [] {
-      if line.hasPrefix("let allTestTargets") {
-        inList = true
-      }
-      guard inList else {
-        continue
-      }
-
-      if let match = line.range(of: #"^\s*"([A-Za-z0-9_]+)",?\s*$"#, options: .regularExpression) {
-        let quoted = line[match].split(separator: "\"")
-        if quoted.count >= 2 {
-          names.append(String(quoted[1]))
-        }
-      }
-      if line.hasPrefix("]") {
-        break
-      }
-    }
-    return names
-  }
-
-  public static func source(_ ctx: Context) -> String {
-    ctx.environment["TEST_TARGET_SOURCE"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(ctx.root)/Project.swift"
-  }
-
-  public static func parse(_ arguments: [String], _ ctx: Context) throws -> TestOptions {
+  public static func parse(_ arguments: [String]) throws -> TestOptions {
     var options = TestOptions()
     var rest = arguments[...]
     while let argument = rest.popFirst() {
       switch argument {
       case "--ui":
         options.ui = true
-        continue
 
       case "--watch":
         options.watch = true
-        continue
 
       case "--only",
         "--skip":
@@ -77,39 +46,25 @@ public struct TestOptions {
         } else {
           options.skipTesting.append("-skip-testing:\(test)")
         }
-        continue
 
       case "--kit":
-        break
+        // A Kit's tests are its <Kit>Tests target, which xcodebuild refuses when the scheme lacks it
+        guard let kit = rest.popFirst(), kit.isEmpty == false, kit.hasPrefix("-") == false else {
+          throw Failure("--kit needs a Kit, whose tests are its <Kit>Tests target")
+        }
+
+        options.kits.append(kit)
+        options.onlyTesting.append("-only-testing:\(kit)Tests")
 
       default:
         options.rest.append(argument)
-        continue
       }
-
-      let source = source(ctx)
-      guard ctx.fileExists(source) else {
-        throw Failure(
-          "--kit reads the Kits with tests from allTestTargets in a Tuist Project.swift, and there's no \(ctx.relative(source)): run ./Scripts/dev test for every test"
-        )
-      }
-
-      let kits = testTargetNames(in: source, ctx).map { $0.hasSuffix("Tests") ? String($0.dropLast(5)) : $0 }
-      // Compare the whole name literally, never as a pattern
-      let kit = rest.popFirst() ?? ""
-      guard kit.isEmpty == false, kits.contains(kit) else {
-        throw Failure("No tests for Kit '\(kit)'. The Kits with tests are: \(kits.joined(separator: ", ")).")
-      }
-
-      options.kits.append(kit)
-      options.onlyTesting.append("-only-testing:\(kit)Tests")
     }
     return options
   }
 
   /// The test simulator's name, created first if it doesn't exist, with the device type and runtime of the
-  /// simulator the other scripts default to (the main checkout's when it exists), under the lock of its name that
-  /// test.sh holds
+  /// simulator the other scripts default to (the main checkout's when it exists)
   public static func resolveTestSimulator(_ ctx: Context) throws -> String? {
     let listing = try Simulators.available(ctx)
     let simulator = simulator(ctx)
@@ -128,7 +83,7 @@ public struct TestOptions {
   }
 
   /// The test Watch simulator's name, created unpaired on first use with the Watch type and runtime
-  /// simulators.sh watch picks, under the lock of its name that test.sh holds
+  /// simulators.sh watch picks
   public static func resolveTestWatch(_ ctx: Context) throws -> String? {
     let name = Simulators.testWatchName(ctx)
     if try Simulators.exists(name, ctx) {
@@ -154,8 +109,8 @@ public enum TestCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    let options = try TestOptions.parse(arguments, ctx)
-    let target = try Simulators.Target.parse(options.rest, script: "dev test", usage: usage, ctx)
+    let options = try TestOptions.parse(arguments)
+    let target = try Simulators.Target.parse(options.rest, script: "test.sh", usage: usage, ctx)
     let runs = try runs(options, target, ctx.project)
     try GenerateCommand.run(["--auto"], ctx: ctx)
     try ctx.requireXcodeTool("xcodebuild")
@@ -164,8 +119,12 @@ public enum TestCommand {
     for run in runs {
       try Xcode.requireScheme(run.scheme, ctx)
     }
+    var previous: String?
     for run in runs {
-      try test(run, options, target, ctx)
+      if let udid = previous {
+        try requireShutDown(udid, ctx)
+      }
+      previous = try test(run, options, target, ctx)
     }
   }
 
@@ -179,29 +138,28 @@ public enum TestCommand {
   }
 
   static let usage = """
-    Usage: dev test [OPTIONS]
+    Usage: test.sh [OPTIONS]
 
     Run the test scheme, project.testScheme in .dev/config.json (the app's scheme by default), in
     project.configuration, by default on this checkout's test simulator: "<name> Tests" in the main
     checkout, and "<name> <worktree> Tests" in a worktree. It's created on first use with the device
-    type and runtime of the simulator the other scripts default to. A run takes one simulator, with none
-    of xcodebuild's clones, waits for another run on it to end, and shuts down the one it booted. It
-    boots it itself, under the simulator's own boot lock, which another script booting it waits for.
+    type and runtime of the simulator the other scripts default to. A run boots that simulator itself
+    when it isn't booted, with none of xcodebuild's clones, waits for another run on it to end, and
+    shuts down the one it booted.
 
     --ui runs the UI tests the same way, of the scheme project.uiTestScheme names, and runs a failed test
     once more: one that passes on its retry passes the run, which names it and notes it on the checkout's
-    task when one is started (dev task note), for the run's review. A run reads its own result bundle,
+    task when one is started (task.sh note), for the run's review. A run reads its own result bundle,
     which it keeps beside the build gate's folder, so Xcode's Reports don't list it, and fails when it
     can't. With project.watchUITestScheme, --ui then runs that scheme on the checkout's test Watch
-    simulator, "<test simulator> Watch", created unpaired on first use as dev simulators watch picks its
-    type. --only, --simulator, --device and --mac run the first scheme alone, and --watch the Watch's
-    alone.
+    simulator, "<test simulator> Watch", created unpaired on first use as simulators.sh watch picks its
+    type, once the first run's simulator is shut down: it stops when that one is still booted. --only,
+    --simulator, --device and --mac run the first scheme alone, and --watch the Watch's alone.
 
     Options:
       -h, --help               Show this help message
-      --kit <Kit>              Run only that Kit's tests, while iterating (repeatable), one of
-                               the Kits a Tuist Project.swift lists in allTestTargets.
-                               Run every test before pushing.
+      --kit <Kit>              Run only that Kit's tests, while iterating (repeatable): the
+                               test scheme's <Kit>Tests target. Run every test before pushing.
       --ui                     Run the UI tests, project.uiTestScheme's, retrying a failed test once
       --watch                  With --ui, run only the Watch's UI tests, project.watchUITestScheme's
       --only <test>            Run only that test, xcodebuild's -only-testing (repeatable):
@@ -217,14 +175,14 @@ public enum TestCommand {
                                project's script can set a pass's language, appearance or text size
 
     Examples:
-      dev test                              # every test, on the checkout's test simulator
-      dev test --kit <Kit>                  # only that Kit's tests
-      dev test --ui                         # the UI tests, then the Watch's
-      dev test --ui --skip AppUITests/Sweep # the UI tests but one
-      dev test --ui --watch                 # only the Watch's UI tests
-      dev test --device                     # auto-detect connected device
-      dev test --simulator "<simulator>"    # specific simulator
-      dev test --mac                        # on the Mac
+      test.sh                              # every test, on the checkout's test simulator
+      test.sh --kit <Kit>                  # only that Kit's tests
+      test.sh --ui                         # the UI tests, then the Watch's
+      test.sh --ui --skip <test>           # the UI tests but one
+      test.sh --ui --watch                 # only the Watch's UI tests
+      test.sh --device                     # auto-detect connected device
+      test.sh --simulator "iPhone 16"      # specific simulator
+      test.sh --mac                        # on the Mac
     """
 
   /// The schemes a run of test.sh tests, in order: the test scheme, or with --ui the UI tests' and then, on a run
@@ -251,7 +209,7 @@ public enum TestCommand {
       }
       guard let watch else {
         throw Failure(
-          "dev test --ui --watch runs the Watch's UI tests, of the scheme project.watchUITestScheme names in \(Project.configFile), and it names none"
+          "test.sh --ui --watch runs the Watch's UI tests, of the scheme project.watchUITestScheme names in \(Project.configFile), and it names none"
         )
       }
 
@@ -259,7 +217,7 @@ public enum TestCommand {
     }
     guard let scheme = project.uiTestScheme else {
       throw Failure(
-        "dev test --ui runs the UI tests, of the scheme project.uiTestScheme names in \(Project.configFile), and it names none"
+        "test.sh --ui runs the UI tests, of the scheme project.uiTestScheme names in \(Project.configFile), and it names none"
       )
     }
 
@@ -267,13 +225,13 @@ public enum TestCommand {
     return elsewhere || options.onlyTesting.isEmpty == false ? [first] : [first] + (watch.map { [$0] } ?? [])
   }
 
-  /// One scheme's run. One run at a time on a simulator, under its lock by its name, from before it's found, or made
-  /// on first use, until it's shut down again
-  static func test(_ run: Run, _ options: TestOptions, _ target: Simulators.Target, _ ctx: Context) throws {
+  /// One scheme's run, and the UDID of the simulator it ran on. One run at a time on a simulator, by its name, from
+  /// before it's found, or made on first use, until it's shut down again
+  static func test(_ run: Run, _ options: TestOptions, _ target: Simulators.Target, _ ctx: Context) throws -> String? {
     var target = target
     let onSimulator = target.useDevice == false && target.useMac == false
     let own = run.watch ? Simulators.testWatchName(ctx) : TestOptions.simulator(ctx)
-    let lock = onSimulator ? try Xcode.holdSimulatorLock(target.simulator ?? own, ctx) : nil
+    let lock = onSimulator ? try Xcode.holdTestLock(target.simulator ?? own, ctx) : nil
     defer { lock?.release() }
     // Tests run on their own simulator unless another destination is given
     if onSimulator, target.simulator == nil {
@@ -296,7 +254,7 @@ public enum TestCommand {
       )
     Log.info("Destination: \(destination)")
 
-    // The Kits given with --kit, as "<Kit>, <Kit>", or every test, or the UI tests
+    // The Kits given with --kit, such as "LampKit, CoreKit", or every test, or the UI tests
     let kitList = options.kits.isEmpty ? nil : options.kits.joined(separator: ", ")
     let what = run.watch ? "the Watch's UI" : run.ui ? "the UI" : kitList ?? "all"
     let titled = what.prefix(1).uppercased() + what.dropFirst()
@@ -351,8 +309,31 @@ public enum TestCommand {
 
     Log.success("\(titled) tests passed")
     if kitList != nil {
-      Log.warning("Only those Kits' tests ran. Run every test with ./Scripts/dev test before pushing.")
+      Log.warning("Only those Kits' tests ran. Run every test with ./Scripts/test.sh before pushing.")
     }
+    return udid
+  }
+
+  /// Passes only once simctl lists the iPhone's test simulator shut down, so the Watch's run boots its simulator with
+  /// no other of the checkout's tests booted. One booted before the run stays booted, as a run leaves a simulator it
+  /// didn't boot, and so does one whose shutdown failed. A listing that fails, or doesn't list it, says neither
+  static func requireShutDown(_ udid: String, _ ctx: Context) throws {
+    let line = (try? Simulators.available(ctx))?.first { $0.contains("(\(udid)) (") }
+    if line?.contains("(\(udid)) (Shutdown)") == true {
+      return
+    }
+    let simulator = TestOptions.simulator(ctx)
+    let remedy = "then run ./Scripts/test.sh --ui --watch."
+    guard let line else {
+      throw Failure(
+        "simctl couldn't say whether \(simulator) is shut down, so the Watch's UI tests didn't run: check it with xcrun simctl list devices, \(remedy)"
+      )
+    }
+
+    Log.debug(line)
+    throw Failure(
+      "\(simulator) is still booted, so the Watch's UI tests didn't run: this checkout's test runs keep one simulator booted at a time. Shut it down with ./Scripts/simulators.sh shutdown once no check here is using it, \(remedy)"
+    )
   }
 
   /// Names each test that passed only on its retry, and notes it on the checkout's task when one is started, as
@@ -360,17 +341,16 @@ public enum TestCommand {
   static func noteRetried(_ tests: [String], scheme: String, _ ctx: Context) throws {
     for test in tests {
       Log.warning("Passed only on its retry, so it may be flaky: \(test)")
-      try Apple.note("dev test --ui: \(test), of \(scheme), passed only on its retry", ctx)
+      try Apple.note("test.sh --ui: \(test), of \(scheme), passed only on its retry", ctx)
     }
   }
 
   /// Runs the tests, and leaves their simulator as the run found it. The run boots one that isn't booted itself,
-  /// so xcodebuild never boots one, under the simulator's own boot lock, held for the listing and the boot alone:
-  /// run.sh and simulators.sh boot hold it for theirs, so two scripts given one simulator never both boot it, and
-  /// the one that finds it booted owns nothing. The lock comes after the run's test lock, which they never take. The
-  /// simulator is the run's own from the moment that boot starts, and from then on it's shut down however the run
-  /// ends: after xcodebuild, after a boot that fails, which may leave it booting, or from an interruption. One
-  /// booted before the run stays, as does one the run only waited for. A device or the Mac, given as nil, just runs.
+  /// under the simulator's boot lock, so it knows whether the boot was its own: another script's boot of it, a
+  /// run.sh's, is waited for and leaves the simulator that script's. The simulator is the run's own from the
+  /// moment its boot starts, and from then on it's shut down however the run ends: after xcodebuild, after a boot
+  /// that fails, which may leave it booting, or from an interruption. One booted before the run stays, as does
+  /// one the run only waited for. A device or the Mac, given as nil, just runs.
   static func leavingShutDown(_ udid: String?, _ ctx: Context, _ tests: () -> Int32) throws -> Int32 {
     guard let udid else {
       return tests()
@@ -395,9 +375,10 @@ public enum TestCommand {
       }
       Interrupts.shared.pop(cleanup)
     }
+    // Released before xcodebuild: the test simulator's lock already keeps another run off it
+    let lock = try Xcode.holdBootLock(udid, ctx)
     do {
-      let boot = try Xcode.holdBootLock(udid, ctx)
-      defer { boot.release() }
+      defer { lock.release() }
       try Simulators.boot(udids: [udid], ctx) { owned = true }
     }
     return tests()

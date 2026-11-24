@@ -12,17 +12,8 @@ public enum CheckCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
-    var fullPass = false
-    if arguments.first == "--all" {
-      fullPass = true
-    } else if let first = arguments.first, first.isEmpty == false {
-      Log.error("Unknown option: \(first)")
-      Log.write("Run 'dev check --help' for usage")
-      throw Exit(1)
-    }
+    var fullPass = arguments.first == "--all"
+    try Usage.takeNone(arguments.dropFirst(fullPass ? 1 : 0), usage)
 
     Log.step("Starting code quality checks...")
     let start = Date()
@@ -109,7 +100,7 @@ public enum CheckCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev check [OPTIONS]
+    Usage: check.sh [OPTIONS]
 
     Run all code quality checks in sequence. Formatting and Sourcery cover only
     the changes since origin/main: the Swift files changed, and the Kits whose
@@ -129,9 +120,9 @@ public enum CheckCommand {
       - Sourcery code generation
       - Code formatting (SwiftFormat)
       - Code linting (SwiftLint)
-      - Kit dependency layers (dev kit-deps), with Kits or their rules
+      - Kit dependency layers (kit-deps.sh), with Kits or their rules
       - Process script tests (Scripts/tests/ and the tool's, when anything under Scripts/ changed)
-      - PR size limit (dev pr-size)
+      - PR size limit (pr-size.sh)
 
     """
 }

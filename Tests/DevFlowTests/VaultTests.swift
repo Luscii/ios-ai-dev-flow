@@ -4,16 +4,6 @@ import Testing
 /// The vault in a clone: DEV_FLOW_VAULT in its main checkout's .dev/.env. Scripts/tests/test-install.sh and
 /// test-merged.sh run it through config, doctor and merged, from a worktree too
 struct VaultTests {
-  /// A checkout whose computer names dev-flow-work's folder in its settings file, with the clone's .dev/.env given
-  static func frameworkVault(file: String?) -> String? {
-    let fixture = Fixture()
-    fixture.write("home/.config/dev-flow/settings", "DEV_FLOW_FRAMEWORK_VAULT=/Volumes/Notes/dev-flow\n")
-    if let file {
-      fixture.write(".dev/.env", file)
-    }
-    return fixture.context.frameworkVault
-  }
-
   /// A checkout outside any repository, with the vault file given
   static func context(file: String?, environment: [String: String] = [:]) -> Context {
     let fixture = Fixture()
@@ -22,34 +12,6 @@ struct VaultTests {
       fixture.write(".dev/.env", file)
     }
     return fixture.context.with(environment.merging(["HOME": "/Users/someone"]) { $1 })
-  }
-
-  @Test func `the clone's DEV_FLOW_FRAMEWORK_VAULT wins over the computer's, which a clone without the line uses`() {
-    #expect(Self.frameworkVault(file: "DEV_FLOW_FRAMEWORK_VAULT=/Volumes/Work/fork\n") == "/Volumes/Work/fork")
-    #expect(Self.frameworkVault(file: nil) == "/Volumes/Notes/dev-flow")
-    #expect(Self.frameworkVault(file: "DEV_FLOW_VAULT=/Volumes/Work/app\n") == "/Volumes/Notes/dev-flow")
-  }
-
-  @Test(arguments: [
-    "DEV_FLOW_FRAMEWORK_VAULT=", #"DEV_FLOW_FRAMEWORK_VAULT="""#, "DEV_FLOW_FRAMEWORK_VAULT=Notes/fork",
-  ])
-  func `a clone's line that names no whole path names no folder, and never falls back to the computer's`(line: String) {
-    #expect(Self.frameworkVault(file: line + "\n") == nil)
-  }
-
-  @Test
-  func `without a folder, the message names the file read: the clone's when it has the line, the computer's else`() {
-    let fixture = Fixture()
-    let ctx = fixture.context
-    #expect(ctx.frameworkVaultFile == ctx.settingsFile)
-    #expect(ctx.frameworkVaultUnset.hasPrefix("No dev-flow-work vault is set for this computer"))
-    #expect(ctx.frameworkVaultUnset.hasSuffix(" in \(ctx.settingsFile)"))
-    fixture.write(".dev/.env", "DEV_FLOW_FRAMEWORK_VAULT=\n")
-    #expect(ctx.frameworkVaultFile == ctx.vaultFile)
-    #expect(
-      ctx.frameworkVaultUnset
-        == "DEV_FLOW_FRAMEWORK_VAULT in \(ctx.vaultFile) names no folder, and wins over \(ctx.settingsFile), so a run's review logs dev-flow-work's findings in the project's backlog: write DEV_FLOW_FRAMEWORK_VAULT=<the folder of dev-flow-work's notes, from / or ~/> there, or remove the line"
-    )
   }
 
   @Test func `the file's DEV_FLOW_VAULT is the vault, with a leading ~ from HOME`() {
@@ -114,5 +76,18 @@ struct VaultTests {
     #expect(worktree.vaultFile == "\(WorktreeCommand.physical(fixture.root))/.dev/.env")
     #expect(worktree.vault == "/Volumes/Notes/summit")
     #expect(main.vault == "/Volumes/Notes/summit")
+  }
+
+  @Test func `the computer's settings give a name's last value, with the number of its line`() {
+    let fixture = Fixture()
+    #expect(fixture.context.computerSetting("DEV_FLOW_SIMULATORS") == nil)
+    fixture.write(
+      "home/.config/dev-flow/settings", "DEV_FLOW_SIMULATORS=2\n# A comment\nOTHER=1\n DEV_FLOW_SIMULATORS = '6' \n",
+    )
+    let setting = fixture.context.computerSetting("DEV_FLOW_SIMULATORS")
+    #expect(setting?.value == "6")
+    #expect(setting?.line == 4)
+    #expect(fixture.context.settingsFile == "\(fixture.root)/home/.config/dev-flow/settings")
+    #expect(fixture.context.computerSetting("MISSING") == nil)
   }
 }

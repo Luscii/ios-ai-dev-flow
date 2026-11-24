@@ -49,33 +49,28 @@ else
   fi
   # The build of these sources, under a hash of the files and their paths, so a new worktree, or a pull that
   # brings in a version another checkout built, runs that build. Times don't count: a pull stamps new ones
+  # A step that fails gives no hash, though the last md5 of its pipeline prints one of what it was given
   sources() {
-    local hash
-    hash="$(cd "$PACKAGE" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)"
+    local hash override
+    hash="$(cd "$PACKAGE" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)" || return 1
     # The override's sources count too, so an edit there rebuilds
     if [ -n "${FRAMEWORK:-}" ]; then
-      hash="$(printf '%s\n' "$hash" "$(cd "$FRAMEWORK" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)" | md5 -q)"
+      override="$(cd "$FRAMEWORK" && find Package.swift Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r | md5 -q)" || return 1
+      hash="$(printf '%s\n' "$hash" "$override" | md5 -q)" || return 1
     fi
     echo "$hash"
   }
-  SOURCES="$(sources)"
+  # A hash that failed, as with no md5 on PATH, would cache one build for every version of the sources
+  SOURCES="$(sources)" && [ -n "$SOURCES" ] \
+    || fail "The sources of the tool, $WHERE, couldn't be hashed: find, sort, xargs and md5 have to be on PATH, md5 as in /sbin, and every source readable."
   BUILDS="$(git -C "$SCRIPT_DIR" rev-parse --path-format=absolute --git-common-dir)/dev-flow-tool"
   TOOL="$BUILDS/$SOURCES/dev"
   if [ ! -x "$TOOL" ]; then
     mkdir -p "$PACKAGE/.build"
     echo "🔄 Building the tool, $WHERE..." >&2
-    # A fresh environment: an Xcode build phase sets SDKROOT and the platform for the app's build, not the Mac's.
-    # A proxy's and SSH's variables stay, which the pin's fetch may need
-    KEPT=()
-    for name in http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY SSH_AUTH_SOCK \
-      GIT_SSH GIT_SSH_COMMAND; do
-      if [ -n "${!name:-}" ]; then
-        KEPT+=("$name=${!name}")
-      fi
-    done
+    # A fresh environment: an Xcode build phase sets SDKROOT and the platform for the app's build, not the Mac's
     if ! env -i HOME="$HOME" PATH="$PATH:/usr/bin:/bin" TMPDIR="${TMPDIR:-/tmp}" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
-      ${KEPT[@]+"${KEPT[@]}"} ${FRAMEWORK:+DEV_FLOW_PATH="$FRAMEWORK"} swift build -c release --package-path "$PACKAGE" \
-      --product "$PRODUCT" > "$PACKAGE/.build/build.log" 2>&1; then
+      ${FRAMEWORK:+DEV_FLOW_PATH="$FRAMEWORK"} swift build -c release --package-path "$PACKAGE" --product "$PRODUCT" > "$PACKAGE/.build/build.log" 2>&1; then
       tail -n 20 "$PACKAGE/.build/build.log" >&2
       fail "The tool, $WHERE, didn't build. Its log: $PACKAGE/.build/build.log."
     fi

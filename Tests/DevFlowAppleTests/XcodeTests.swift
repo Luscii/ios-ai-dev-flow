@@ -44,10 +44,9 @@ struct SimulatorCheckTests {
     return (fixture, fixture.context)
   }
 
-  @Test func `a simulator listed early in a long list exists, and reads as booted`() throws {
+  @Test func `a simulator listed early in a long list exists`() throws {
     let (_, ctx) = Self.context()
     #expect(try Simulators.check("Summit", ctx))
-    #expect(try Simulators.running("Summit", ctx) == "5C3A1F0E-0000-4000-8000-000000000001")
     #expect(try Simulators.udid(of: "Summit", ctx) == "5C3A1F0E-0000-4000-8000-000000000001")
   }
 
@@ -204,7 +203,7 @@ struct DeviceTypeTests {
     return fixture
   }
 
-  @Test func `without Summit the main checkout makes it like the first iPhone of the newest iOS runtime`() throws {
+  @Test func `without Summit the first iPhone of the newest iOS runtime is chosen`() throws {
     let fixture = Self.fixture([
       (Self.iOS26, "iPhone 16", "iPhone-16"),
       (Self.iOS27, "iPad Pro", "iPad-Pro-13-inch-M4-8GB"),
@@ -212,13 +211,10 @@ struct DeviceTypeTests {
       (Self.iOS27, "iPhone 17 Pro Max", "iPhone-17-Pro-Max"),
       (Self.watchOS, "Apple Watch Series 12", "Apple-Watch-Series-12-46mm"),
     ])
-    #expect(try Simulators.resolveDefault(fixture.context) == "Summit")
-    #expect(fixture.calls == ["simctl create Summit com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro \(Self.iOS27)"])
+    #expect(try Simulators.resolveDefault(fixture.context) == "iPhone 17 Pro")
   }
 
-  @Test func `with only iPhones named after projects, Summit is made like the newest runtime's, by its device type`()
-    throws
-  {
+  @Test func `with only iPhones named after projects, the newest runtime's is found by its device type`() throws {
     // After an iPad of the same runtime, and before the foldable's, whose runtime has the same version
     let fixture = Self.fixture([
       (Self.iOS27, "Harbor", "iPhone-17-Pro"),
@@ -227,10 +223,8 @@ struct DeviceTypeTests {
       (Self.foldable, "Fold", "iPhone-Duo"),
       (Self.watchOS, "Quill Watch", "Apple-Watch-Series-12-46mm"),
     ])
-    #expect(try Simulators.resolveDefault(fixture.context) == "Summit")
-    #expect(
-      fixture.calls == ["simctl create Summit com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro \(Self.iOS272)"]
-    )
+    #expect(try Simulators.resolveDefault(fixture.context) == "Quill")
+    #expect(fixture.calls.isEmpty)
   }
 
   @Test func `with no iPhone on the Mac, Summit is created from the newest runtime's newest iPhone type`() throws {
@@ -456,43 +450,36 @@ struct DerivedDataTests {
 
 // MARK: - PRSizeTests
 
-/// Which changed files count toward a PR's size, and how git's numstat is read
+/// What a project takes for a test, which the tests gate reads, and how git's numstat is read: every file counts
+/// toward a PR's size
 struct PRSizeTests {
   // MARK: Internal
 
   @Test(arguments: [
-    "Kit/Sources/Kit/New.swift", "Scripts/new.sh", "Scripts/hooks/pre-commit", "Scripts/kit-dependencies.txt",
-    ".swiftlint.yml", "mise.toml", "App/Info.plist", "Kit/Sources/Kit/Resources/prompt-v1.txt", "AGENTS.md",
-    ".agents/skills/new-skill/SKILL.md", ".claude/skills/new-skill",
-    ".github/pull_request_template.md", "ModelKit/Sources/ModelKit/Models/Schema/Schema_1_4_0.swift",
-    ".dev/config.json", ".dev/kit-dependencies.txt",
+    "Kit/Tests/KitTests/HikeTests.swift", "SummitWatch/Tests/WatchTests.swift", "Scripts/tests/test-new.sh",
+    "TestKit/Sources/TestKit/TestModelContainer.swift",
   ])
-  func `logic, infrastructure, prompts, and the development process count`(path: String) {
-    #expect(CountedFiles.isCounted(path, project: summit))
+  func `a test is in a tests folder, or a path the config's tests pattern matches`(path: String) {
+    #expect(summit.isTest(path))
   }
 
   @Test(arguments: [
-    "Kit/Tests/KitTests/RaceTests.swift", "SummitWatch/Tests/WatchTests.swift",
-    "TestSupportKit/Sources/TestSupportKit/TestModelContainer.swift", "Scripts/tests/test-new.sh",
-    "DataKit/Sources/DataKit/Services/DebugSeed/DebugNewRecipe.swift",
-    "ModelPreviewKit/Sources/ModelPreviewKit/SampleData.swift",
-    "Kit/Sources/Kit/Generated/Mocks.generated.swift",
-    "ModelKit/Sources/ModelKit/Models/Schema/WorkoutSession_1_3_0.swift",
-    "Kit/Sources/Kit/Resources/de.lproj/Localizable.strings",
-    "Kit/Sources/Kit/Resources/de.lproj/Localizable.stringsdict",
-    "Kit/Sources/Kit/Resources/Colors.xcassets/Contents.json", "Docs/AppStore/en.txt", "notes.md",
-    "Docs/CloudKitSync.md", "Docs/development-process.md", "Skills/process/new-skill/SKILL.md",
+    "Kit/Sources/Kit/New.swift", "Kit/Sources/Kit/Generated/Mocks.generated.swift", "Docs/development-process.md",
   ])
-  func `s, demo fixtures, generated files, snapshots, localizations, docs, and assets don't count`(path: String) {
-    #expect(CountedFiles.isCounted(path, project: summit) == false)
+  func `a source, a generated file and a doc aren't tests`(path: String) {
+    #expect(summit.isTest(path) == false)
   }
 
-  @Test func `a project with no size keys counts a test helpers' package, and no text file under Sources`() {
+  @Test func `a project with no tests pattern takes a test helpers' package for a source, and its numbers fall back`() {
     let plain = Project(json: .null)
-    let helper = "TestSupportKit/Sources/TestSupportKit/TestModelContainer.swift"
-    #expect(CountedFiles.isCounted(helper, project: plain))
-    #expect(CountedFiles.isTest(helper, project: plain) == false)
-    #expect(CountedFiles.isCounted("Kit/Sources/Kit/Resources/prompt-v1.txt", project: plain) == false)
+    #expect(plain.isTest("TestKit/Sources/TestKit/TestModelContainer.swift") == false)
+    #expect(plain.sizeTarget == 600)
+    #expect(plain.sizeLimit == 1000)
+  }
+
+  @Test func `a tests pattern left in size.tests is no longer read`() {
+    let left = Project(json: ["size": ["tests": "^TestKit/"]])
+    #expect(left.isTest("TestKit/Sources/TestKit/TestModelContainer.swift") == false)
   }
 
   @Test func `a rename counts only its changed lines, with its old path, and a binary file none`() {
@@ -519,12 +506,12 @@ struct BuildWarningsTests {
     fixture.fakeTool(
       "xcrun",
       """
-      echo '{"warningCount": 2, "warnings": [{"message": "attributed was deprecated", "sourceURL": "file://\(root)/LocalizationKit/Date.swift#EndingColumnNumber=21&EndingLineNumber=6&StartingColumnNumber=21&StartingLineNumber=6"}, {"message": "A project-wide warning"}]}'
+      echo '{"warningCount": 2, "warnings": [{"message": "attributed was deprecated", "sourceURL": "file://\(root)/SummitKit/Date.swift#EndingColumnNumber=21&EndingLineNumber=6&StartingColumnNumber=21&StartingLineNumber=6"}, {"message": "A project-wide warning"}]}'
       """,
     )
     #expect(
       Xcode.warnings(inResults: "build.xcresult", fixture.context) == [
-        "LocalizationKit/Date.swift:7: attributed was deprecated", "A project-wide warning",
+        "SummitKit/Date.swift:7: attributed was deprecated", "A project-wide warning",
       ]
     )
   }
@@ -550,7 +537,9 @@ struct BuildWarningsTests {
     fixture.fakeTool("xcodebuild", "exit 0")
     fixture.fakeTool("xcrun", xcrun)
     #expect(throws: Exit.self) {
-      try Xcode.build(scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
+      try Xcode.build(
+        scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", derivedData: nil, fixture.context,
+      )
     }
   }
 
@@ -558,7 +547,9 @@ struct BuildWarningsTests {
     let fixture = Fixture()
     fixture.fakeTool("xcodebuild", "exit 0")
     fixture.fakeTool("xcrun", #"echo '{"warnings": []}'"#)
-    try Xcode.build(scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
+    try Xcode.build(
+      scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", derivedData: nil, fixture.context,
+    )
   }
 }
 
@@ -569,7 +560,7 @@ struct BuildFailureTests {
   static var compile: [String: Any] {
     [
       "message": "Cannot convert value of type 'String' to specified type 'Int'",
-      "sourceURL": "file:///Summit/ModelKit/Date.swift#EndingLineNumber=0&StartingColumnNumber=13&StartingLineNumber=0",
+      "sourceURL": "file:///Summit/GuideKit/Date.swift#EndingLineNumber=0&StartingColumnNumber=13&StartingLineNumber=0",
     ]
   }
 
@@ -636,7 +627,9 @@ struct BuildFailureTests {
     let messages = Log.Capture()
     Log.$capture.withValue(messages) {
       #expect(throws: Exit.self) {
-        try Xcode.build(scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", fixture.context)
+        try Xcode.build(
+          scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", derivedData: nil, fixture.context,
+        )
       }
     }
     #expect(messages.contains("Build failed (signing)"))
@@ -878,14 +871,14 @@ struct AuditSimulatorTests {
   @Test func `a simulator is its whole name followed by its UDID, never a longer name that starts with it`() {
     let listing = [
       "-- iOS 26.0 --",
-      "    Summit race (5C3A1F0E-0000-4000-8000-000000000001) (Shutdown)",
-      "    WildSummit race (5C3A1F0E-0000-4000-8000-000000000002) (Shutdown)",
-      "    Summit race 2 (5C3A1F0E-0000-4000-8000-000000000003) (Shutdown)",
-      "    Summit race (archive) (5C3A1F0E-0000-4000-8000-000000000004) (Shutdown)",
+      "    Summit hike (5C3A1F0E-0000-4000-8000-000000000001) (Shutdown)",
+      "    WildSummit hike (5C3A1F0E-0000-4000-8000-000000000002) (Shutdown)",
+      "    Summit hike 2 (5C3A1F0E-0000-4000-8000-000000000003) (Shutdown)",
+      "    Summit hike (archive) (5C3A1F0E-0000-4000-8000-000000000004) (Shutdown)",
       "    QuickNotes Tests (5C3A1F0E-0000-4000-8000-000000000005) (Booted)",
     ]
-    #expect(Simulators.named("Summit race", in: listing)?.udid == "5C3A1F0E-0000-4000-8000-000000000001")
-    #expect(Simulators.named("Summit race (archive)", in: listing)?.udid == "5C3A1F0E-0000-4000-8000-000000000004")
+    #expect(Simulators.named("Summit hike", in: listing)?.udid == "5C3A1F0E-0000-4000-8000-000000000001")
+    #expect(Simulators.named("Summit hike (archive)", in: listing)?.udid == "5C3A1F0E-0000-4000-8000-000000000004")
     #expect(Simulators.named("Notes Tests", in: listing) == nil)
   }
 
@@ -945,13 +938,27 @@ struct AuditSimulatorTests {
     #expect(Xcode.derivedDataDirectory(Self.context(fixture, at: "\(fixture.root)/link"), quiet: true) == folder)
   }
 
+  @Test func `a project in a subfolder of its repository tells its main checkout from a worktree`() {
+    let fixture = Fixture()
+    fixture.write("ios/.dev/config.json", #"{"project": {"name": "Summit"}}"#)
+    fixture.repository()
+    let main = Self.context(fixture, at: "\(fixture.root)/ios")
+    #expect(main.isLinkedWorktree == false)
+    #expect(Simulators.checkoutName(main) == "Summit")
+
+    fixture.git(["worktree", "add", "-q", "\(fixture.root)/.worktrees/hike", "-b", "feat/hike"])
+    let worktree = Self.context(fixture, at: "\(fixture.root)/.worktrees/hike/ios")
+    #expect(worktree.isLinkedWorktree)
+    #expect(Simulators.checkoutName(worktree) == "Summit hike")
+  }
+
   @Test func `a worktree's tests run on a simulator of its own, and the main checkout's on the project's`() {
     let fixture = Fixture()
     fixture.write(".dev/config.json", #"{"project": {"name": "Summit"}}"#)
     fixture.repository()
     #expect(Simulators.testName(fixture.context) == "Summit Tests")
 
-    fixture.git(["worktree", "add", "-q", "\(fixture.root)/.worktrees/race", "-b", "feat/race"])
-    #expect(Simulators.testName(Self.context(fixture, at: "\(fixture.root)/.worktrees/race")) == "Summit race Tests")
+    fixture.git(["worktree", "add", "-q", "\(fixture.root)/.worktrees/hike", "-b", "feat/hike"])
+    #expect(Simulators.testName(Self.context(fixture, at: "\(fixture.root)/.worktrees/hike")) == "Summit hike Tests")
   }
 }

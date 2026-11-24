@@ -6,8 +6,8 @@ struct UsageTests {
   @Test func `every engine command's help gives each command and option one line`() {
     let usages = [
       Tool.usage(Tool.commands), TaskCommand.usage, FlowCommand.usage, ReviewCommand.usage, EvidenceCommand.usage,
-      PublishCommand.usage, MergedCommand.usage, ApprovedCommand.usage, PRSizeCommand.usage, ChangesCommand.usage,
-      InstallCommand.usage, DoctorCommand.usage, WorktreeCommand.usage, ConfigCommand.usage, MarkViewedCommand.usage,
+      PublishCommand.usage, MergedCommand.usage, PRSizeCommand.usage, ChangesCommand.usage,
+      InstallCommand.usage, DoctorCommand.usage, WorktreeCommand.usage, ConfigCommand.usage,
       SuitesCommand.usage, SyncWorktreesCommand.usage, DeployCommand.usage,
     ]
     for usage in usages {
@@ -16,6 +16,20 @@ struct UsageTests {
       for line in lines {
         #expect(line.prefix { $0 == " " }.count <= 4, "\(usage.prefix { $0 != "\n" }): \(line)")
       }
+    }
+  }
+
+  @Test func `a command that takes no argument shows its usage for -h, and refuses any other by name`() {
+    #expect(throws: Never.self) { try Usage.takeNone([], "Usage: x.sh") }
+    for help in ["-h", "--help"] {
+      #expect { try Usage.takeNone([help, "more"], "") } throws: { ($0 as? Exit)?.code == 0 }
+    }
+    #expect { try Usage.takeNone(["--dry-run"], "") } throws: {
+      ($0 as? Failure)?.message == "Unknown option: --dry-run. See --help for what it takes"
+    }
+    // The arguments past those a command takes, as config's after its key
+    #expect { try Usage.takeNone(["name", "extra"].dropFirst(), "") } throws: {
+      ($0 as? Failure)?.message == "Unknown argument: extra. See --help for what it takes"
     }
   }
 }

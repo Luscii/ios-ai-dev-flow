@@ -18,7 +18,7 @@ struct CapturesPageTests {
   @Test func `each capture is on the page, previews first, with its caption as its label and alt text`() throws {
     let fixture = Fixture()
     let captures = [
-      Self.capture(3, "simulator", "The race screen", in: fixture),
+      Self.capture(3, "simulator", "The hike screen", in: fixture),
       Self.capture(1, "preview", "The row, in dark mode", in: fixture),
     ]
     let path = try EvidenceCommand.page(captures, title: "PR #7 captures", summary: "Candidate 2", in: fixture.root)
@@ -26,10 +26,10 @@ struct CapturesPageTests {
     #expect(path == "\(fixture.root)/index.html")
     #expect(page.contains("<title>PR #7 captures</title>") && page.contains("<p>Candidate 2</p>"))
     let row = try #require(page.range(of: #"<img src="captures/1.png" alt="The row, in dark mode">"#))
-    let race = try #require(page.range(of: #"<img src="captures/3.png" alt="The race screen">"#))
+    let hike = try #require(page.range(of: #"<img src="captures/3.png" alt="The hike screen">"#))
     let simulator = try #require(page.range(of: "<h2>Simulator</h2>"))
-    #expect(row.upperBound < simulator.lowerBound && simulator.upperBound < race.lowerBound)
-    #expect(page.contains("<figcaption>The race screen <span>· capture 3</span></figcaption>"))
+    #expect(row.upperBound < simulator.lowerBound && simulator.upperBound < hike.lowerBound)
+    #expect(page.contains("<figcaption>The hike screen <span>· capture 3</span></figcaption>"))
     #expect(try String(contentsOfFile: "\(fixture.root)/captures/3.png", encoding: .utf8) == "simulator 3")
   }
 

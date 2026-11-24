@@ -1,19 +1,27 @@
 #!/bin/bash
-# Regression tests for the generic skills and the process doc: the two sets hold the skills they name, each
-# skill is named after its folder and reads the project's notes for it, its frontmatter is plain YAML with a short
-# description, none names RocketSim, a flow command by its shim, a project's values or one app architecture's names,
-# one outside its set is named with what to do without it, and every link in them resolves from a project that dev
-# install set up on them
+# Regression tests for the generic skills, the process doc and the templates: the two sets hold the skills they
+# name, each skill is named after its folder and reads the project's notes for it, saying what to do when one of a
+# project's files is absent, its frontmatter is plain YAML with a short description, none names RocketSim, carries a
+# project's values or a device's id, one outside its set is named with what to do without it, and every link in them
+# resolves from a project that dev install set up on them
 #
 # Usage: ./Scripts/tests/test-skills.sh
 
 set -uo pipefail
+# A suite works on its stand-ins alone, whatever started it: none of the variables that name a repository, its objects
+# or a config to git, as a hook's process has them, by git's own list of them, which it prints reading no repository,
+# and none of the developer's own git config, as a signing key or a hooks path, which can fail a stand-in's set-up
+GIT_VARIABLES="$(git rev-parse --local-env-vars)" && [ -n "$GIT_VARIABLES" ] && unset $GIT_VARIABLES || exit 1
+export GIT_CONFIG_GLOBAL=/dev/null
+# nor a root, a scripts folder or a framework's folder a caller's shell names to the tool, which a stand-in's own tool
+# would read before its own
+unset DEV_FLOW_ROOT DEV_FLOW_SCRIPTS DEV_FLOW_PATH
 
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$SCRIPTS/.." && pwd)"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" && cd "$TMP" || exit 1
 trap 'rm -rf "$TMP"' EXIT
-TMP="$(cd "$TMP" && pwd -P)"
+TMP="$(cd "$TMP" && pwd -P)" || exit 1
 failures=0
 # The tool the stand-in's copies of the scripts run, built once here, and exported on its own line, so a build that
 # fails stops the suite here
@@ -118,56 +126,44 @@ expect "the frontmatter check refuses a quote left open, and a frontmatter left 
 output="$(grep -rn -i 'rocketsim' "$REPO/Skills")"
 expect "no skill names RocketSim" '[ -z "$output" ]'
 
-# shims <path>...: names each line of the files under the paths that names a flow command by its shim, <command>.sh,
-# bare or by a path, where a skill, a template or the process doc names the bootstrap, ./Scripts/dev <command>: a
-# private layer may leave a shim's path as the team's own script. The commands are the shims install writes here,
-# every command's, so a project's own script, as Scripts/deploy.sh, and a suite aren't. The .DS_Store Finder writes
-# in a folder it shows is no document.
-# Exits 1 when it names one, and when Python fails, with its error
-shims() {
-  python3 -I - "$SCRIPTS" "$@" <<'PY'
-import os, re, sys
+# absent <folder of sets>: names each skill that names one of a project's own files, .dev/datasets.md,
+# .dev/platforms.md or a note in .dev/skills/, on no line that says what to do when it's absent: a project has
+# each only once it needs it. Exits 1 when Python fails
+absent() {
+  python3 -I - "$1" <<'PY'
+import glob, os, re, sys
 
-names = sorted((name[:-3] for name in os.listdir(sys.argv[1]) if name.endswith(".sh")), key=len, reverse=True)
-shim = re.compile(r"(?<![\w/.-])(?:\./)?(?:Scripts/)?(?:" + "|".join(map(re.escape, names)) + r")\.sh\b")
-found = []
-for top in sys.argv[2:]:
-    paths = [top] if os.path.isfile(top) else [os.path.join(folder, file) for folder, _, files in os.walk(top) for file in files]
-    for path in sorted(path for path in paths if os.path.basename(path) != ".DS_Store"):
-        for number, line in enumerate(open(path, encoding="utf-8"), 1):
-            if shim.search(line):
-                found.append(f"{path}:{number}: {line.strip()}")
-print("\n".join(found))
-sys.exit(1 if found else 0)
+fallback = re.compile(r"when .*\bexists|when it doesn't|without", re.I)
+for path in sorted(glob.glob(os.path.join(sys.argv[1], "*", "*", "SKILL.md"))):
+    skill = os.path.relpath(os.path.dirname(path), sys.argv[1])
+    lines = open(path, encoding="utf-8").read().split("\n")
+    files = {f for line in lines for f in re.findall(r"`(\.dev/(?:datasets|platforms|skills/[a-z-]+)\.md)`", line)}
+    for file in sorted(files):
+        if not any(f"`{file}`" in line and fallback.search(line) for line in lines):
+            print(f"{skill} names {file} with nothing to do when it's absent")
 PY
 }
-output="$(shims "$REPO/Skills" "$REPO/Templates" "$REPO/Docs/development-process.md" 2>&1)"
+output="$(absent "$REPO/Skills" 2>&1)"
 status=$?
-expect "no skill, template or line of the process doc names a flow command by its shim, only by the bootstrap" '[ "$status" -eq 0 ] && [ -z "$output" ]'
+expect "a skill names one of a project's own files only with what to do when it's absent" \
+  '[ "$status" -eq 0 ] && [ -z "$output" ]'
 
-# The check names a shim by its path, bare, or without ./, and passes the bootstrap, a suite and a project's own script
-mkdir -p "$TMP/docs"
-printf '%s\n' 'Run ./Scripts/flow.sh again.' 'Then `task.sh back S4`.' 'See Scripts/publish.sh.' 'Run ./Scripts/dev flow.' \
-  'bash Scripts/tests/test-names.sh' 'The step ./Scripts/deploy.sh' > "$TMP/docs/a.md"
-expected="$(printf '%s\n' "$TMP/docs/a.md:1: Run ./Scripts/flow.sh again." "$TMP/docs/a.md:2: Then \`task.sh back S4\`." \
-  "$TMP/docs/a.md:3: See Scripts/publish.sh.")"
-output="$(shims "$TMP/docs" 2>&1)"
+# The check names a skill that reads a file as if every project had it, by the file, and none that says when
+mkdir -p "$TMP/notes/set/assumes" "$TMP/notes/set/says-when"
+printf '%s\n' 'Read `.dev/skills/assumes.md`: the additions of the project.' \
+  'Load the datasets `.dev/datasets.md` names.' > "$TMP/notes/set/assumes/SKILL.md"
+printf '%s\n' 'When `.dev/skills/says-when.md` exists, read it too.' \
+  'The empty dataset `.dev/datasets.md` names, or a fresh install without one.' \
+  'Load what `.dev/datasets.md` names.' > "$TMP/notes/set/says-when/SKILL.md"
+output="$(absent "$TMP/notes" 2>&1 | paste -sd ';' -)"
 status=$?
-expect "the shims check names a shim by a path, bare and without ./, and passes the bootstrap, a suite and a project's script" \
-  '[ "$status" -eq 1 ] && [ "$output" = "$expected" ]'
-printf '\xff\n' > "$TMP/docs/.DS_Store"
-output="$(shims "$TMP/docs" 2>&1)"
-status=$?
-expect "and reads past a .DS_Store" '[ "$status" -eq 1 ] && [ "$output" = "$expected" ]'
-printf '\xff\n' > "$TMP/docs/b.md"
-output="$(shims "$TMP/docs" 2>&1)"
-status=$?
-expect "the shims check fails when Python does, with its error" '[ "$status" -ne 0 ] && grep -q "UnicodeDecodeError" <<< "$output"'
+absent="with nothing to do when it's absent"
+expect "the check names a skill that reads a project's file with nothing to do when it's absent, by the file" \
+  '[ "$output" = "set/assumes names .dev/datasets.md $absent;set/assumes names .dev/skills/assumes.md $absent" ]'
 
-# The text every project gets: the skills, the process doc, and the AGENTS.md block's templates
-# What every project gets: the skills, the doc, the block, and the Apple commands, whose help and messages it reads
-shared=("$REPO/Skills" "$REPO/Docs/development-process.md" "$REPO/Templates/AGENTS.md" "$REPO/Templates/AGENTS-apple.md"
-  "$REPO/Sources/DevFlowApple")
+# The text every project gets: the skills, the process doc, and every template, the AGENTS.md block's, the
+# config's, the thin package's and the agents' own
+shared=("$REPO/Skills" "$REPO/Docs/development-process.md" "$REPO/Templates")
 
 # changes_history <checkout> <grep's options and pattern>: greps the History entries of the checkout's Changes files,
 # which a release moves into the History doc, and names each line it finds by its file and number. The lines down to
@@ -187,30 +183,25 @@ changes_history() {
 history="$REPO/Docs/development-history.md"
 values='Vaults/|~/Code/|"iPhone [0-9]|PR #[0-9]|\(#[0-9]'
 output="$(grep -rn -i -E "$values" "${shared[@]}" "$history"; changes_history "$REPO" -i -E "$values")"
-expect "no skill, nothing in the doc, the block or the Apple commands names a project's values" '[ -z "$output" ]'
+expect "no skill, nothing in the doc and no template names a project's values" '[ -z "$output" ]'
 
-# No app architecture's names, since each project keeps the skills of its own: the Kits, their tests, the types
-# and lint rules of the one the skills came from. And no device's id, an iPhone's or a simulator's
-kits='(Analytics|Bootstrap|Config|Container|Design|ErrorTracker|FeatureFlag|Localization|Model|ModelPreview|TestSupport)Kit'
-types='AppInitializer|DataStoring|DesignAnimation|DevelopmentFlag|EmptyStateView|LocalDataStore|Registrable|ServiceContainer'
-rules='data_store_outside_services|explicit_kit_import_access|model_context_outside_data_store|service_container_in_tests|singleton_outside_container'
+# No device's id, an iPhone's or a simulator's. One app architecture's names, its Kits, types and lint rules, are
+# among the names this computer lists, which test-names.sh reads the whole tree for
 ids='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
-names="\b($kits)(Tests)?\b|\b($types)\b|$rules|$ids"
-output="$(grep -rn -E "$names" "${shared[@]}" "$history"; changes_history "$REPO" -E "$names")"
-expect "no skill, nothing in the doc, the block or the Apple commands names one app architecture's Kits, types or lint rules, or a device's id" \
-  '[ -z "$output" ]'
+output="$(grep -rn -E "$ids" "${shared[@]}" "$history"; changes_history "$REPO" -E "$ids")"
+expect "no skill, nothing in the doc and no template names a device's id" '[ -z "$output" ]'
 
 # Both checks read a Changes file's History entries, and only them: the bullets above, which go to the changelog,
-# may name a PR or a Kit. A checkout after a release has no Changes file, and nothing to read there
+# may name a PR. A checkout after a release has no Changes file, and nothing to read there
 mkdir -p "$TMP/checkout/Changes" "$TMP/released"
-printf -- '%s\n' 'Kind: patch' '' '- Names PR #1 and DesignKit, which go to the changelog.' '- Migration: none.' '' \
-  '## History' '' '- **2026-11-15**: names PR #2.' '- **2026-11-15**: names DesignKit.' > "$TMP/checkout/Changes/fix-a.md"
+printf -- '%s\n' 'Kind: patch' '' '- Names PR #1, which goes to the changelog.' '- Migration: none.' '' \
+  '## History' '' '- **2026-11-15**: names PR #2.' '- **2026-11-15**: names 00008110-000A1C2E3F4B801E.' > "$TMP/checkout/Changes/fix-a.md"
 output="$(changes_history "$TMP/checkout" -i -E "$values")"
 expect "the check of a project's values names a Changes file's History entry by its file and line, and no bullet above it" \
   '[ "$output" = "$TMP/checkout/Changes/fix-a.md:8:- **2026-11-15**: names PR #2." ]'
-output="$(changes_history "$TMP/checkout" -E "$names")"
-expect "the check of one app architecture's names and a device's id names a Changes file's History entry the same way" \
-  '[ "$output" = "$TMP/checkout/Changes/fix-a.md:9:- **2026-11-15**: names DesignKit." ]'
+output="$(changes_history "$TMP/checkout" -E "$ids")"
+expect "the check of a device's id names a Changes file's History entry the same way" \
+  '[ "$output" = "$TMP/checkout/Changes/fix-a.md:9:- **2026-11-15**: names 00008110-000A1C2E3F4B801E." ]'
 output="$(changes_history "$TMP/released" -E . 2>&1)"
 expect "a checkout with no Changes file adds nothing to either check" '[ -z "$output" ]'
 
@@ -263,7 +254,7 @@ expect "the cross-set check fails when Python does, with its error" \
 # The AGENTS.md block takes its size target and limit from the config, and the PR template names no app's commands
 # or checks
 output="$(grep -n -w -E '300|500' "$REPO/Templates/AGENTS.md" "$REPO/Templates/pull_request_template.md"
-  grep -n -E '\./Scripts/dev (run|check|build|test)\b|validate-ui' "$REPO/Templates/pull_request_template.md")"
+  grep -n -E '\./Scripts/(run|check|build|test)\.sh|validate-ui' "$REPO/Templates/pull_request_template.md")"
 expect "The AGENTS.md block and the PR template give no size or app command of their own" '[ -z "$output" ]'
 
 # Every part of the doc that dev-flow-work's code, its messages, the README, the templates and the skills cite, wherever
@@ -313,7 +304,7 @@ expect "every section, phrase and anchor dev-flow-work's code, messages, README,
 
 # A stand-in framework with the real skills, doc and templates, at a version its changelog names, and a
 # project with its own vision and AGENTS.md, set up on it by install
-FW="$TMP/dev-flow"
+FW="$TMP/dev-flow-work"
 mkdir -p "$FW/Scripts/hooks"
 cp -R "$REPO/Skills" "$REPO/Docs" "$REPO/Templates" "$FW/"
 cp "$SCRIPTS/dev" "$FW/Scripts/"

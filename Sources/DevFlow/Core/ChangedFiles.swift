@@ -22,7 +22,7 @@ public struct ChangedFiles {
   public let base: String
 
   /// Every path changed since the base: committed, staged, unstaged, and untracked, deletions included, each from
-  /// the repository's top, where the project is
+  /// the project's folder git runs in, which can be a subfolder of its repository, and none outside it
   public func changedPaths() -> [String] {
     // NUL-separated, as git writes every path: without -z it quotes one with a quote, a backslash or a tab
     let changed = ctx.paths(["diff", "--name-only", "--no-renames", "-z", base])
@@ -87,9 +87,12 @@ public struct ChangedFiles {
   typealias Hunk = (removed: ClosedRange<Int>?, added: ClosedRange<Int>?, after: Int)
 
   /// What signatures(in:) reads in a source: each public declaration's lines, its cases' included, each case declared
-  /// at a public enum's own depth with its enum's identity, and each public enum's identity
+  /// at a public enum's own depth with its enum's identity, and each public enum's identity. `declared` has, for
+  /// each of the ranges a signature gave, the line its declaration starts on, which a range cut off a stored
+  /// property's value may not hold
   struct Signatures {
     var ranges: [ClosedRange<Int>] = []
+    var declared: [ClosedRange<Int>: Int] = [:]
     var cases: [(lines: ClosedRange<Int>, type: String)] = []
     var enums: Set<String> = []
   }
@@ -189,11 +192,19 @@ public struct ChangedFiles {
     // stored property's
     var scopes: [(name: String, depth: Int, members: Bool, isEnum: Bool)] = []
     var opening: (name: String, members: Bool, isEnum: Bool)?
-    var open: (start: Int, type: String?, property: Bool)?
+    var open: (start: Int, type: String?, property: Bool, line: Int)?
+    // A signature's ranges, each kept with the line its declaration starts on
+    func keep(_ ranges: [ClosedRange<Int>], of line: Int) {
+      found.ranges += ranges
+      for range in ranges {
+        found.declared[range] = line
+      }
+    }
     var attributes = Int?.none
     var depth = 0
     var brackets = 0
     var angles = 0
+    var unfinished = false
     var string = false
     var comment = false
     for (index, line) in lines.enumerated() {
@@ -216,7 +227,9 @@ public struct ChangedFiles {
       let scope = scopes.last.flatMap { $0.depth == depth ? $0 : nil }
       // A line that starts a declaration ends a signature still open above it, whatever its counts left open
       if let signature = open, brackets <= 0, declaration(trimmed) != nil {
-        found.ranges += Self.withoutValue((signature.start + 1)...index, property: signature.property, in: lines)
+        keep(
+          Self.withoutValue((signature.start + 1)...index, property: signature.property, in: lines), of: signature.line,
+        )
         if let type = signature.type {
           found.cases.append(((signature.start + 1)...index, type))
         }
@@ -243,6 +256,7 @@ public struct ChangedFiles {
           if (isPublic && match.keyword != "protocol") || isCase {
             open = (
               attributes ?? index, isCase ? names.joined(separator: ".") : nil, ["let", "var"].contains(match.keyword),
+              index + 1,
             )
           }
           attributes = nil
@@ -252,8 +266,8 @@ public struct ChangedFiles {
           attributes = nil
         }
       }
-      if let first = open?.start, across != nil {
-        found.ranges.append((first + 1)...max(lines.count, first + 1))
+      if let signature = open, across != nil {
+        keep([(signature.start + 1)...max(lines.count, signature.start + 1)], of: signature.line)
         break
       }
       var body = false
@@ -283,8 +297,14 @@ public struct ChangedFiles {
           break
         }
       }
-      let following = index + 1 < lines.count ? Self.code(lines[index + 1]).trimmingCharacters(in: .whitespaces) : ""
-      let goesOn = ["{", "->", "throws", "rethrows", "async", "where"].contains { following.hasPrefix($0) }
+      // The next line of code, past blank lines and comments' own
+      let following =
+        lines[(index + 1)...]
+        .lazy
+        .map { Self.code($0).trimmingCharacters(in: .whitespaces) }
+        .first { $0.isEmpty == false } ?? ""
+      // A line that starts with a dot goes on the expression above it, as an inferred type's value chained on does
+      let goesOn = ["{", "->", "throws", "rethrows", "async", "where", "."].contains { following.hasPrefix($0) }
       // A signature's generic arguments across lines keep it open as its brackets do. A generic's < follows its
       // name, where a comparison's has a space before it, as the formatter writes it, and the arrow's > is no angle
       if open != nil {
@@ -298,11 +318,16 @@ public struct ChangedFiles {
           previous = mark
         }
       }
-      // A line that leaves its return type, its constraints or its inheritance unfinished goes on below too
-      let unfinished = code.trimmingCharacters(in: .whitespaces).contains(#/(->|,|:|&|==|\bwhere|\bsome|\bany)$/#)
+      // A line that leaves its return type, its constraints, its inheritance or its value unfinished goes on below
+      // too, through a blank or a comment's line, which leaves it as unfinished as the line before
+      let ending = code.trimmingCharacters(in: .whitespaces)
+      unfinished = ending.isEmpty ? unfinished : ending.contains(#/(->|,|:|&|=|\bwhere|\bsome|\bany)$/#)
       let closed = brackets <= 0 && angles <= 0 && goesOn == false && unfinished == false
       if let signature = open, body || closed {
-        found.ranges += Self.withoutValue((signature.start + 1)...(index + 1), property: signature.property, in: lines)
+        keep(
+          Self.withoutValue((signature.start + 1)...(index + 1), property: signature.property, in: lines),
+          of: signature.line,
+        )
         if let type = signature.type {
           found.cases.append(((signature.start + 1)...(index + 1), type))
         }
@@ -313,9 +338,10 @@ public struct ChangedFiles {
     return found
   }
 
-  /// A signature's lines, 1-based, less a stored property's value: each line inside the brackets a binding's = opens
-  /// when the binding declares its type before it, which the value then isn't. A line the brackets close on stays,
-  /// as another binding may start there after a comma, and so does an inferred type's value, which gives the type
+  /// A signature's lines, 1-based, less a stored property's value: each line inside the brackets a binding's = opens,
+  /// or after an = that ends its line, when the binding declares its type before it, which the value then isn't. A
+  /// line the brackets close on, or with a comma outside them, stays, as another binding may start there, and so
+  /// does an inferred type's value, which gives the type
   static func withoutValue(_ range: ClosedRange<Int>, property: Bool, in lines: [String]) -> [ClosedRange<Int>] {
     guard property else {
       return [range]
@@ -327,8 +353,10 @@ public struct ChangedFiles {
     var value = false
     var kept: [ClosedRange<Int>] = []
     for number in range {
-      let inside = value && level > 0
+      let inside = value
+      let start = level
       var lowest = level
+      var another = false
       let code = Array(Self.code(lines[number - 1]).replacing(#/\/\*.*?\*\//#, with: ""))
       for (offset, mark) in code.enumerated() {
         let previous: Character = offset > 0 ? code[offset - 1] : " "
@@ -351,13 +379,13 @@ public struct ChangedFiles {
         case "=" where top && typed && "=!<>".contains(previous) == false && next != "=":
           value = true
         case "," where top:
-          (typed, value) = (false, false)
+          (typed, value, another) = (false, false, true)
         default:
           break
         }
         lowest = min(lowest, level)
       }
-      if inside, lowest > 0 {
+      if inside, start > 0 ? lowest > 0 : another == false {
         continue
       }
       if let last = kept.last, last.upperBound == number - 1 {
@@ -406,35 +434,59 @@ public struct ChangedFiles {
     }
   }
 
-  /// Whether a hunk removed lines inside a declaration at the base, or added lines inside one now
-  static func touches(_ hunks: [Hunk], before: [ClosedRange<Int>], now: [ClosedRange<Int>]) -> Bool {
-    hunks.contains { hunk in
-      before.contains { hunk.removed?.overlaps($0) == true } || now.contains { hunk.added?.overlaps($0) == true }
-    }
+  /// The declaration a hunk removed lines inside at the base, or added lines inside now, the first there is, with
+  /// the side it's on
+  static func touches(
+    _ hunks: [Hunk], before: [ClosedRange<Int>], now: [ClosedRange<Int>],
+  ) -> (range: ClosedRange<Int>, base: Bool)? {
+    hunks.lazy
+      .compactMap { hunk in
+        before.first { hunk.removed?.overlaps($0) == true }.map { ($0, true) }
+          ?? now.first { hunk.added?.overlaps($0) == true }.map { ($0, false) }
+      }
+      .first
   }
 
-  /// Whether the hunks change a public declaration as the base has it: a line they remove inside one, a line they
-  /// insert between two of its lines, an attribute they insert that attaches to one, wherever the hunks fall, or a
-  /// case they insert into a public enum, at the enum's own depth. A new declaration, its attributes included,
-  /// breaks no thin package, and neither does a new enum
-  static func changes(_ hunks: [Hunk], in base: Signatures, now: [String]) -> Bool {
+  /// The line that names a declaration, trimmed, for a refusal to show, given one of its ranges: the line its
+  /// declaration starts on where signatures(in:) kept it, else the range's first line that declares, as a
+  /// protocol's has, else its first line. A range always gives a line
+  static func line(of range: ClosedRange<Int>, in lines: [String], declared: [ClosedRange<Int>: Int] = [:]) -> String {
+    let within = range.clamped(to: 1...max(lines.count, 1))
+    let number =
+      declared[range] ?? within.first { declares(code(lines[$0 - 1]).trimmingCharacters(in: .whitespaces)) }
+      ?? within.lowerBound
+    return lines.indices.contains(number - 1) ? lines[number - 1].trimmingCharacters(in: .whitespaces) : ""
+  }
+
+  /// The public declaration the hunks change as the base has it, by its line, the first there is, or nil: one they
+  /// remove a line inside, or insert a line between two lines of, as `before` has it; one an attribute they insert
+  /// attaches to, wherever the hunks fall; or a case they insert into a public enum, at the enum's own depth, the
+  /// last two as the source has them now. A new declaration, its attributes included, breaks no thin package, and
+  /// neither does a new enum
+  static func changes(_ hunks: [Hunk], in base: Signatures, before: [String], now: [String]) -> String? {
     let inserted = hunks.compactMap { $0.added?.clamped(to: 1...now.count) }
-    let cases = signatures(in: now.joined(separator: "\n")).cases  // the current source's, each with its enum
-    return hunks.contains { hunk in
-      base.ranges.contains { range in
+    let current = signatures(in: now.joined(separator: "\n"))  // the current source's cases, each with its enum
+    let changed = hunks.lazy.compactMap { hunk in
+      base.ranges.first { range in
         hunk.removed.map(range.overlaps) ?? (range.lowerBound <= hunk.after && hunk.after < range.upperBound)
       }
     }
-      || inserted.joined().contains { line in
-        guard code(now[line - 1]).trimmingCharacters(in: .whitespaces).hasPrefix("@"),
-          let target = attached(from: line, in: now), inserted.allSatisfy({ $0.contains(target) == false })
-        else {
-          return false
-        }
-
-        return base.ranges.contains { $0.contains(position(of: target, in: hunks)) }
+    let attributed = inserted.joined().lazy.compactMap { line -> Int? in
+      guard code(now[line - 1]).trimmingCharacters(in: .whitespaces).hasPrefix("@"),
+        let target = attached(from: line, in: now), inserted.allSatisfy({ $0.contains(target) == false }),
+        base.ranges.contains(where: { $0.contains(position(of: target, in: hunks)) })
+      else {
+        return nil
       }
-      || cases.contains { item in base.enums.contains(item.type) && inserted.contains { $0.overlaps(item.lines) } }
+
+      return target
+    }
+    let added = current.cases.first { item in
+      base.enums.contains(item.type) && inserted.contains { $0.overlaps(item.lines) }
+    }
+    return changed.first.map { line(of: $0, in: before, declared: base.declared) }
+      ?? attributed.first.map { line(of: $0...$0, in: now) }
+      ?? added.map { line(of: $0.lines, in: now, declared: current.declared) }
   }
 
   /// The line of the declaration an attribute on `line` attaches to, reading attributes as `protocols(in:)` does:
@@ -465,28 +517,35 @@ public struct ChangedFiles {
     return base
   }
 
-  /// publicProtocols' check: whether a hunk falls inside a public protocol declaration, a line it removed inside
-  /// one at the base or a line it added inside one now
-  static func protocolChange(_ hunks: [Hunk], base: String?, now: String) -> Bool {
-    touches(hunks, before: base.map { protocols(in: $0) } ?? [], now: protocols(in: now))
+  /// publicProtocols' check: the line of the public protocol a hunk falls inside, a line it removed inside one at
+  /// the base or a line it added inside one now, or nil
+  static func protocolChange(_ hunks: [Hunk], base: String?, now: String) -> String? {
+    touches(hunks, before: base.map { protocols(in: $0) } ?? [], now: protocols(in: now)).map {
+      line(of: $0.range, in: ($0.base ? base ?? "" : now).components(separatedBy: "\n"))
+    }
   }
 
-  /// publicAPI's check: whether the hunks change a public declaration as the base has it (changes(_:in:now:)). A
-  /// file with no base is all new, so it changes none
-  static func apiChange(_ hunks: [Hunk], base: String?, now: String) -> Bool {
-    base.map { changes(hunks, in: signatures(in: $0), now: now.components(separatedBy: "\n")) } ?? false
+  /// publicAPI's check: the line of the public declaration the hunks change as the base has it
+  /// (changes(_:in:before:now:)), or nil. A file with no base is all new, so it changes none
+  static func apiChange(_ hunks: [Hunk], base: String?, now: String) -> String? {
+    base.flatMap {
+      changes(
+        hunks, in: signatures(in: $0), before: $0.components(separatedBy: "\n"),
+        now: now.components(separatedBy: "\n"),
+      )
+    }
   }
 
-  /// Whether a check finds its change in a counted Swift file of a package's Sources/, as kits reads them: no test,
-  /// generated file, uncounted fixture or snapshot. It's given the file's hunks with no context, its text at the base,
-  /// nil when it has none, and its text now. An untracked file is all added.
-  func touchesPublic(project: Project, _ check: ([Hunk], _ base: String?, _ now: String) -> Bool) -> Bool {
+  /// What a check finds in the Swift files of a package's Sources/, tests left out, as `<path>: <the declaration's
+  /// line>`, for the first changed file it finds one in, or nil. The check is given the file's hunks with no
+  /// context, its text at the base, nil when it has none, and its text now. An untracked file is all added.
+  func publicChange(project: Project, _ check: ([Hunk], _ base: String?, _ now: String) -> String?) -> String? {
     let untracked = Set(ctx.paths(["ls-files", "--others", "--exclude-standard", "-z"]))
-    return changedPaths().contains { path in
+    for path in changedPaths() {
       guard path.hasSuffix(".swift"), Self.package(of: path, ctx, base: base) != nil,
-        CountedFiles.isCounted(path, project: project)
+        project.isTest(path) == false
       else {
-        return false
+        continue
       }
 
       let now = (try? String(contentsOfFile: "\(ctx.root)/\(path)", encoding: .utf8)) ?? ""
@@ -495,7 +554,10 @@ public struct ChangedFiles {
         untracked.contains(path)
         ? [(removed: nil, added: 1...Int.max, after: 0)]
         : Self.hunks(ctx.gitOutput(["diff", "--no-ext-diff", "-U0", "--no-renames", base, "--", path]).stdout)
-      return check(hunks, before.succeeded ? before.stdout : nil, now)
+      if let line = check(hunks, before.succeeded ? before.stdout : nil, now) {
+        return "\(path): \(line)"
+      }
     }
+    return nil
   }
 }

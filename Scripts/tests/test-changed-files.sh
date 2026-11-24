@@ -6,9 +6,17 @@
 # Usage: ./Scripts/tests/test-changed-files.sh
 
 set -uo pipefail
+# A suite works on its stand-ins alone, whatever started it: none of the variables that name a repository, its objects
+# or a config to git, as a hook's process has them, by git's own list of them, which it prints reading no repository,
+# and none of the developer's own git config, as a signing key or a hooks path, which can fail a stand-in's set-up
+GIT_VARIABLES="$(git rev-parse --local-env-vars)" && [ -n "$GIT_VARIABLES" ] && unset $GIT_VARIABLES || exit 1
+export GIT_CONFIG_GLOBAL=/dev/null
+# nor a root, a scripts folder or a framework's folder a caller's shell names to the tool, which a stand-in's own tool
+# would read before its own
+unset DEV_FLOW_ROOT DEV_FLOW_SCRIPTS DEV_FLOW_PATH
 
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" && cd "$TMP" || exit 1
 failures=0
 repos=()
 trap 'rm -rf "$TMP" ${repos[@]+"${repos[@]}"}' EXIT
@@ -27,20 +35,20 @@ commit_all() {
   git add -A && git -c user.name=test -c user.email=test@example.com commit -q -m "$1"
 }
 
-# A Tuist app's repo whose origin/main has ModelKit, which has Sourcery, and DesignKit, which doesn't, with a
+# A Tuist app's repo whose origin/main has GuideKit, which has Sourcery, and DisplayKit, which doesn't, with a
 # feature branch checked out
 new_repo() {
-  REPO="$(mktemp -d)"
+  REPO="$(mktemp -d)" || exit 1
   repos+=("$REPO")
   cd "$REPO" || exit 1
   git init -q -b main
-  mkdir -p ModelKit/Sources/ModelKit/Generated ModelKit/SourceryTemplates DesignKit/Sources/DesignKit
-  echo "sources: [Sources]" > ModelKit/.sourcery.yml
-  echo "{{ mocks }}" > ModelKit/SourceryTemplates/AutoMockable.stencil
-  printf '// sourcery: AutoMockable\nprotocol Store: Sendable {}\n' > ModelKit/Sources/ModelKit/Store.swift
-  echo "struct Plain {}" > ModelKit/Sources/ModelKit/Plain.swift
-  echo "final class StoreMock: Store {}" > ModelKit/Sources/ModelKit/Generated/AutoMockable.generated.swift
-  printf '// sourcery: AutoMockable\nprotocol Look {}\n' > DesignKit/Sources/DesignKit/Look.swift
+  mkdir -p GuideKit/Sources/GuideKit/Generated GuideKit/SourceryTemplates DisplayKit/Sources/DisplayKit
+  echo "sources: [Sources]" > GuideKit/.sourcery.yml
+  echo "{{ mocks }}" > GuideKit/SourceryTemplates/AutoMockable.stencil
+  printf '// sourcery: AutoMockable\nprotocol Store: Sendable {}\n' > GuideKit/Sources/GuideKit/Store.swift
+  echo "struct Plain {}" > GuideKit/Sources/GuideKit/Plain.swift
+  echo "final class StoreMock: Store {}" > GuideKit/Sources/GuideKit/Generated/AutoMockable.generated.swift
+  printf '// sourcery: AutoMockable\nprotocol Look {}\n' > DisplayKit/Sources/DisplayKit/Look.swift
   echo "Derived/" > .gitignore
   echo "[tools]" > mise.toml
   echo "--indent 2" > .swiftformat
@@ -83,20 +91,20 @@ $output"; fi
 
 # format.sh <file>... formats only those, minus the files it never formats
 new_repo
-EXCLUDE="**/SourceryTemplates/**,**/Generated/**,**/.build/**,**/cli-build/**,**/build/**,**/Project.swift,**/Tuist.swift"
+EXCLUDE="**/SourceryTemplates/**,**/Generated/**,**/.build/**,**/build/**,**/Project.swift,**/Tuist.swift"
 expect_calls "format.sh formats only the files given" \
-  "mise exec -- swiftformat ModelKit/Sources/ModelKit/Plain.swift --config .swiftformat --quiet --exclude $EXCLUDE (in ${REPO##*/}) xcrun swift-format format --in-place --configuration swift-format.json ModelKit/Sources/ModelKit/Plain.swift" \
-  format.sh ModelKit/Sources/ModelKit/Plain.swift ModelKit/Sources/ModelKit/Generated/AutoMockable.generated.swift Project.swift
+  "mise exec -- swiftformat GuideKit/Sources/GuideKit/Plain.swift --config .swiftformat --quiet --exclude $EXCLUDE (in ${REPO##*/}) xcrun swift-format format --in-place --configuration swift-format.json GuideKit/Sources/GuideKit/Plain.swift" \
+  format.sh GuideKit/Sources/GuideKit/Plain.swift GuideKit/Sources/GuideKit/Generated/AutoMockable.generated.swift Project.swift
 expect_calls "format.sh with only skipped files formats nothing" "" \
-  format.sh ModelKit/Sources/ModelKit/Generated/AutoMockable.generated.swift ModelKit/SourceryTemplates/AutoMockable.stencil
+  format.sh GuideKit/Sources/GuideKit/Generated/AutoMockable.generated.swift GuideKit/SourceryTemplates/AutoMockable.stencil
 
 # sourcery.sh <Kit>... runs only for those Kits
 expect_calls "sourcery.sh runs only for the Kits given" \
-  "mise exec -- sourcery --config .sourcery.yml (in ModelKit)" sourcery.sh ModelKit
+  "mise exec -- sourcery --config .sourcery.yml (in GuideKit)" sourcery.sh GuideKit
 
-output="$(run_script sourcery.sh DesignKit)"
+output="$(run_script sourcery.sh DisplayKit)"
 status=$?
-if [ "$status" -eq 1 ] && grep -q "DesignKit has no .sourcery.yml" <<< "$output" && [ ! -s "$TMP/calls.log" ]; then
+if [ "$status" -eq 1 ] && grep -q "DisplayKit has no .sourcery.yml" <<< "$output" && [ ! -s "$TMP/calls.log" ]; then
   pass "sourcery.sh rejects a Kit without a Sourcery config"
 else
   fail "sourcery.sh rejects a Kit without a Sourcery config" "exit $status, calls: $(cat "$TMP/calls.log")
@@ -108,7 +116,7 @@ new_repo
 git rm --quiet Project.swift
 mkdir -p App && echo "struct Project {}" > App/Project.swift
 expect_calls "format.sh formats a Project.swift without Tuist's at the root, and excludes no Tuist manifest" \
-  "mise exec -- swiftformat App/Project.swift --config .swiftformat --quiet --exclude **/SourceryTemplates/**,**/Generated/**,**/.build/**,**/cli-build/**,**/build/** (in ${REPO##*/}) xcrun swift-format format --in-place --configuration swift-format.json App/Project.swift" \
+  "mise exec -- swiftformat App/Project.swift --config .swiftformat --quiet --exclude **/SourceryTemplates/**,**/Generated/**,**/.build/**,**/build/** (in ${REPO##*/}) xcrun swift-format format --in-place --configuration swift-format.json App/Project.swift" \
   format.sh App/Project.swift
 
 echo ""

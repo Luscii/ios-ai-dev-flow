@@ -1,6 +1,6 @@
 #!/bin/bash
 # The pre-commit hook: it refuses a commit on main or master, which change only through a merged PR (`dev
-# pre-commit`, in Scripts/Tool). --no-verify is the developer's way around it. dev install installs it.
+# pre-commit`, in Scripts/Tool). --no-verify is the developer's way around it. ./Scripts/dev install installs it.
 # Every checkout's hook runs the main checkout's tool, built from main, as the agents' hook does, so neither a
 # branch's edits nor a build of its own that fails decides its commits' guard. It runs on the checkout it's in.
 TOP="$(git rev-parse --show-toplevel)"

@@ -18,10 +18,12 @@ extension Context {
     }
     // Whatever the developer's git config says, the output keeps the shape every reader below parses: no colors,
     // color.diff's included, which color.ui doesn't override, a patch's a/ and b/ prefixes, and no signature's check
-    // in a log
+    // in a log. A diff's or a log's paths are from the folder git runs in, as ls-files' and the config's patterns
+    // are, leaving out what's outside it: the project's own, where the project is a subfolder of its repository,
+    // and the same at its top
     let shape = [
       "-c", "color.ui=never", "-c", "color.diff=never", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
-      "-c", "log.showSignature=false",
+      "-c", "diff.relative=true", "-c", "log.showSignature=false",
     ]
     return Shell.capture(
       ["git"] + shape + arguments, in: directory ?? root, environment: environment, errorOutput: errorOutput,
@@ -32,12 +34,6 @@ extension Context {
   /// with an accent, unquoted
   public func paths(_ arguments: [String]) -> [String] {
     (git(arguments) ?? "").split(separator: "\0").map(String.init)
-  }
-
-  /// Whether the file is in the worktree where git neither tracks nor ignores it, so a commit of everything would put
-  /// it in the PR, as a session's note given as a review's context
-  internal func isUntracked(_ file: String) -> Bool {
-    git(["ls-files", "--others", "--exclude-standard", "--", file])?.isEmpty == false
   }
 
   /// The environment gh runs with. In a clone with another remote beside origin, gh may take that one's repository
@@ -102,7 +98,7 @@ extension Context {
 
   /// Whether the root is a linked worktree: only the main checkout's git directory is the one its worktrees share
   public var isLinkedWorktree: Bool {
-    // Both absolute, so the two compare whatever form git would print each in
+    // Both absolute: in a project kept in a subfolder of its repository, git prints one absolute and one relative
     let directories = git(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])?.split(
       separator: "\n"
     )

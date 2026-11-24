@@ -8,10 +8,8 @@ public enum CleanCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
     let dryRun = arguments.first == "-n" || arguments.first == "--dry-run"
+    try Usage.takeNone(arguments.dropFirst(dryRun ? 1 : 0), usage)
     if dryRun {
       Log.info("Dry-run mode enabled - no files will be deleted")
     }
@@ -19,8 +17,8 @@ public enum CleanCommand {
     let start = Date()
     var failed = 0
 
-    // This checkout's DerivedData: the folder Xcode keeps for the workspace or the Xcode project it builds, so
-    // another checkout's stays, the main checkout's worktrees' under its root included
+    // This checkout's DerivedData: the folder Xcode keeps for the workspace or the Xcode project it builds, as
+    // clean-derived finds it, so another checkout's stays
     if let derivedData = Xcode.derivedDataDirectory(ctx, quiet: true) {
       Log.info("Removing this checkout's DerivedData...")
       if dryRun {
@@ -33,13 +31,12 @@ public enum CleanCommand {
       }
     }
     // The build gate's own DerivedData and the Mac launches' copies of its app, under its lock
-    let gate = Xcode.gateFolder(ctx)
     if dryRun {
-      if ctx.directoryExists(gate) {
-        Log.info("Would remove: \(gate)")
+      for folder in Xcode.gateFolders(ctx) where ctx.directoryExists(folder) {
+        Log.info("Would remove: \(folder)")
       }
     } else if (try? Xcode.removeGate(ctx)) == nil {
-      Log.warning("Couldn't delete the build gate's DerivedData, \(gate)")
+      Log.warning("Couldn't delete the build gate's DerivedData, \(Xcode.gateFolder(ctx))")
       failed += 1
     }
 
@@ -91,7 +88,7 @@ public enum CleanCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev clean [OPTIONS]
+    Usage: clean.sh [OPTIONS]
 
     Deep clean this checkout's build artifacts
 
@@ -103,7 +100,7 @@ public enum CleanCommand {
       DEBUG=1          Enable verbose output
 
     Removes:
-      - This checkout's DerivedData
+      - This checkout's DerivedData, and the build gate's
       - With Tuist's Project.swift, its generated workspace and project
       - .swiftpm and the Package.resolved files git doesn't track
 
@@ -123,11 +120,9 @@ public enum CleanPackagesCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
+    try Usage.takeNone(arguments, usage)
     Log.step("Cleaning .build folders...")
-    // The tool's own build folder stays: it holds the running command, and every script would rebuild it
+    // The thin package's build folder stays: it holds the checkout of dev-flow-work that .dev/framework links
     let folders = ctx.visiblePaths().filter { path in
       (path as NSString).lastPathComponent == ".build" && ctx.directoryExists("\(ctx.root)/\(path)")
         && path.hasPrefix("Scripts/Tool/") == false
@@ -145,7 +140,7 @@ public enum CleanPackagesCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev clean-packages
+    Usage: clean-packages.sh
 
     Remove .build folders from local Swift packages
     """
@@ -160,18 +155,13 @@ public enum CleanDerivedCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) {
-      throw Usage.show(usage)
-    }
+    try Usage.takeNone(arguments, usage)
     // Only the main checkout's Git directory is the one its worktrees share
     guard ctx.isLinkedWorktree else {
       throw Failure("This is the main checkout. Run this in the worktree you're about to remove.")
     }
 
-    // Every workspace's and project's under the worktree, as Xcode opened them, its Tuist project's beside its
-    // workspace
-    let folders = Xcode.derivedDataDirectories(ctx)
-    for derivedData in folders {
+    if let derivedData = Xcode.derivedDataDirectory(ctx, quiet: true) {
       do {
         try FileManager.default.removeItem(atPath: derivedData)
       } catch {
@@ -180,14 +170,10 @@ public enum CleanDerivedCommand {
           "Couldn't delete \(derivedData): \(error.localizedDescription) If Xcode has this worktree's workspace open, close it first (XcodeCloseWorkspace), then run this again."
         )
       }
-    }
-    if folders.isEmpty {
-      Log.success(
-        "This worktree has no DerivedData to delete: no folder in \(Xcode.derivedDataLocation(ctx)) is of a workspace or project in it"
-      )
+      Log.success("Deleted this worktree's DerivedData, \((derivedData as NSString).lastPathComponent)")
     } else {
       Log.success(
-        "Deleted this worktree's DerivedData, \(folders.lazy.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))"
+        "This worktree has no DerivedData to delete: no folder in \(Xcode.derivedDataLocation(ctx)) is \(Xcode.container(ctx))'s"
       )
     }
     // The build gate's own DerivedData and the Mac launches' copies of its app, under its lock, which waits for a
@@ -195,6 +181,8 @@ public enum CleanDerivedCommand {
     if try Xcode.removeGate(ctx) {
       Log.success("Deleted this worktree's build gate's DerivedData")
     }
+    // The gate's lock goes with the worktree, which clean.sh leaves for a checkout that lives on
+    Xcode.removeLock("\(Xcode.gateFolder(ctx)).lock")
     // The worktree's simulators go with it
     try SimulatorsCommand.run(["delete"], ctx: ctx)
   }
@@ -202,11 +190,11 @@ public enum CleanDerivedCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev clean-derived
+    Usage: clean-derived.sh
 
-    Delete the DerivedData folders and the simulators of the worktree this runs in: the folder of every
-    workspace and Xcode project in it that Xcode opened, and its build gate's. Run it in a merged PR's
-    worktree, just before removing the worktree. It refuses to run in the main checkout.
+    Delete the DerivedData folder, the build gate's folders and locks, and the simulators of the worktree
+    this runs in. Run it in a merged PR's worktree, just before removing the worktree. It refuses to run
+    in the main checkout.
 
     Options:
       -h, --help    Show this help message

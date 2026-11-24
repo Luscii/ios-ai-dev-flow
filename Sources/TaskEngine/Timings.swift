@@ -10,6 +10,9 @@ public struct Timings {
   public var waiting: Double
   public var reviewRuns: Int
   public var reviewTime: Double
+  /// The review runs and their time by what they judged, in that order: a design, a candidate's code, or a visual
+  /// candidate's captures, the UI's
+  public var reviewKinds: [(kind: String, runs: Int, time: Double)]
   public var checkRuns: Int
   public var checkTime: Double
 
@@ -35,8 +38,8 @@ public struct Timings {
 
 extension TaskState {
   /// Each event leaves a stage active, or none between stages, or "blocked" while a stage waits on the developer, and
-  /// the time until the next event goes to it, up to `end`. A wait on the developer's answer in the chat counts as
-  /// "waiting" while it lasts, whatever stage the events leave active meanwhile.
+  /// the time until the next event goes to it, up to `end`. A wait flow.sh records at a stop for the developer's answer
+  /// counts as "waiting" while it lasts, whatever stage the events leave active meanwhile.
   public func timings(end: Double) -> Timings {
     var stage: String?
     var waiting = false
@@ -103,17 +106,19 @@ extension TaskState {
       spent[active, default: 0] += end - since
     }
     let first = events.first.flatMap { Timings.seconds($0["at"].string ?? "") } ?? end
-    var reviewRuns = 0
-    var reviewTime = 0.0
-    walk(json) { object in
-      guard let started = object["started"].string, let finished = object["finished"].string,
-        let from = Timings.seconds(started), let to = Timings.seconds(finished)
-      else {
-        return
-      }
+    var reviewKinds = ["design", "code", "UI"].map { (kind: $0, runs: 0, time: 0.0) }
+    for review in reviews {
+      for run in review["runs"].elements {
+        guard let from = Timings.seconds(run["started"].string ?? ""),
+          let to = Timings.seconds(run["finished"].string ?? "")
+        else {
+          continue
+        }
 
-      reviewRuns += 1
-      reviewTime += to - from
+        let kind = review["type"] == "architecture" ? 0 : run["captures"].bool == true ? 2 : 1
+        reviewKinds[kind].runs += 1
+        reviewKinds[kind].time += to - from
+      }
     }
     let checks = json["checks"].elements.compactMap { check -> Double? in
       guard let started = Timings.seconds(check["started"].string ?? ""),
@@ -128,7 +133,8 @@ extension TaskState {
       spent: spent, visits: visits, total: end - first,
       waiting: (spent["blocked"] ?? 0) + (spent["waiting"] ?? 0)
         + stages.filter { $0["owner"] == "developer" }.compactMap { spent[$0["id"].string ?? ""] }.reduce(0, +),
-      reviewRuns: reviewRuns, reviewTime: reviewTime, checkRuns: checks.count, checkTime: checks.reduce(0, +),
+      reviewRuns: reviewKinds.map(\.runs).reduce(0, +), reviewTime: reviewKinds.map(\.time).reduce(0, +),
+      reviewKinds: reviewKinds.filter { $0.runs > 0 }, checkRuns: checks.count, checkTime: checks.reduce(0, +),
     )
   }
 
@@ -150,9 +156,14 @@ extension TaskState {
         "runs"
       }
     }
+    // The review runs by kind, the code review's and the UI review's apart
+    let kinds =
+      timings.reviewKinds.isEmpty
+      ? ""
+      : " (\(timings.reviewKinds.map { "\($0.kind) \($0.runs), \(Timings.minutes($0.time))" }.joined(separator: "; ")))"
     if summary {
       return stageLines.map { "\($0.id) \(Timings.minutes($0.spent))" }.joined(separator: ", ")
-        + "; \(timings.reviewRuns) review \(runs(timings.reviewRuns)), \(Timings.minutes(timings.reviewTime))"
+        + "; \(timings.reviewRuns) review \(runs(timings.reviewRuns)), \(Timings.minutes(timings.reviewTime))\(kinds)"
         + "; \(timings.checkRuns) check \(runs(timings.checkRuns)), \(Timings.minutes(timings.checkTime))"
         + "; \(Timings.minutes(timings.waiting)) waiting on the developer; \(Timings.minutes(timings.total)) since the start"
     }
@@ -174,27 +185,8 @@ extension TaskState {
       lines.append("  Waiting on the developer's answer in the chat · \(Timings.minutes(waiting))")
     }
     lines.append(
-      "  Reviews: \(timings.reviewRuns) \(runs(timings.reviewRuns)), \(Timings.minutes(timings.reviewTime)) · Checks: \(timings.checkRuns) \(runs(timings.checkRuns)), \(Timings.minutes(timings.checkTime))"
+      "  Reviews: \(timings.reviewRuns) \(runs(timings.reviewRuns)), \(Timings.minutes(timings.reviewTime))\(kinds) · Checks: \(timings.checkRuns) \(runs(timings.checkRuns)), \(Timings.minutes(timings.checkTime))"
     )
     return lines.joined(separator: "\n")
-  }
-
-  /// Visits every object in a value, as jq's `..`
-  private func walk(_ value: JSON, _ visit: (JSON) -> Void) {
-    switch value {
-    case .object:
-      visit(value)
-      for (_, child) in value.fields {
-        walk(child, visit)
-      }
-
-    case .array(let elements):
-      for child in elements {
-        walk(child, visit)
-      }
-
-    default:
-      return
-    }
   }
 }

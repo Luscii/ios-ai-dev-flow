@@ -1,0 +1,33 @@
+Kind: major
+
+- dev-flow-work's code and text restart from dev-flow 8.0.1, the flow of the developer's side projects, under dev-flow-work's name, pin and releases. The tool, its suites, the skills, the templates, the hooks, the process doc, the flow page and the README are dev-flow's at that version, and name dev-flow-work. The package is `dev-flow-work` and the template's thin package pins this repository. `DEV_FLOW_*`, `~/.config/dev-flow`, the block's markers and the `dev` command keep their names.
+- The flow has twelve principles, at the top of dev-flow-work's own `AGENTS.md` in place of its Vision. They are dev-flow's, changed where the work project differs: the flow runs there as a private layer, no trace of it on the team's side is a gate, marking their own draft PR ready stays the developer's, and it has two flows, implementing a ticket and reviewing a peer's PR. That file now states only what holds in dev-flow-work's own checkout.
+- What dev-flow cut in its 7.0.0 and 8.0.0 is gone here too:
+  - `approved.sh`, its log, and the check of the developer's words against the session's transcript. A step that's the developer's is asked first, then run as itself, and a decision is the agent's account, which the review's report shows for the merge.
+  - The waits a session recorded in the chat, `task.sh wait`.
+  - The lint of a PR's title and body, `mark-viewed.sh`, and the start's stamp from the agents' hook, with `--no-hook`.
+  - The size's exclusions. Every added line counts, against the project's own `size.target` and `size.limit`, 600 and 1,000 by default, and a size past the limit is `pr-size.sh --up-to <count> --reason <what they said>`.
+  - `decide extend`. A finding left unfixed is accepted or rejected, and one that belongs to another ticket is accepted.
+  - A design review that blocks. Its findings are shown and block nothing.
+  - Most of what the agents' hook denied. It guards `main` and the review that reaches it, and a command it can't read runs.
+- A change the developer asks for at S9 goes back with `task.sh back S4 --by developer`, and passes S7 without the reviewer, as on dev-flow. 8.0.0 had the reviewer recheck it.
+- A visual candidate's code is reviewed before its captures are taken, which `task.sh captures` records, so a code finding's fix never takes them again.
+- What 6.0.0 to 8.0.0 added from two audits of the process is gone: `task.sh abandon`, `pr.title`, `pr.viewed`, and the refusals of an unknown key under `pr`, `install`, `worktree` and `size`, of a ticket estimated over the target, and of a pin by commit.
+- The block, the doc, the skills and the tool's messages name a command `./Scripts/<cmd>.sh`, where 8.0.0 named it `./Scripts/dev <cmd>`. Both run the same command.
+- Not in this tree yet, and back before 9.0.0: the private layer and the options only a project shared with colleagues uses. They are `install.private`, `install.hooks`, `install.skipSkills`, `worktree.generate`, `size.command`, `pr.draft`, `pr.report`, `pr.attribution`, `pr.noTrace`, a `NAME=value` in `DEV_FLOW_REVIEWER_ENV`, `DEV_FLOW_FRAMEWORK_VAULT` in `.dev/.env`, and `Docs/options.md`.
+- Migration:
+  - Before the bump, merge or drop every task in flight. No compatibility is written for a task started on 8.0.0.
+  - Change the pin in `Scripts/Tool/Package.swift` to this version.
+  - A thin package that calls more of the engine than `Tool.main`, `Tool.commands` and `Apple.commands` builds against this version first, `swift build --package-path Scripts/Tool`, and changes what no longer compiles: the engine's public API is dev-flow 8.0.1's.
+  - In `.dev/config.json`, move `size.tests` to a top-level `tests`, and delete `size.counted`, `size.uncounted`, `size.snapshots`, each risk's `ownPR`, `flags.gate`, `pr.title` and `pr.viewed`. Nothing reads them.
+  - A project that keeps the built-in count gives `size.target` and `size.limit` for every added line: about twice the numbers it gave keeps their strictness, such as 600 and 1,000 for 300 and 500.
+  - Run `./Scripts/dev install`, and commit what it writes where the project tracks it. It rewrites the block, removes the shims `Scripts/approved.sh` and `Scripts/mark-viewed.sh`, and removes the main checkout's `.dev/approved.log` and `.dev/tasks/hook-stamp.json`. A worktree's stamp goes with `rm -f .worktrees/*/.dev/tasks/hook-stamp.json`.
+  - Search every file the project tracks, its notes, its `.dev/` with its `skills/`, and its AGENTS.md outside the block, for each removed name, and update what still names one: `git grep -n -e 'approved\.sh' -e 'dev approved' -e 'approved\.log' -e PR_SIZE_OVERRIDE -e 'task\.sh wait' -e 'task wait' -e 'decide extend' -e mark-viewed -e '--no-hook' -e '--shared-pr' -e '--no-preview' -e '--no-changelog-reason' -e '--no-pages-reason' -e 'task\.sh abandon' -e 'task abandon' -e '--no-icloud' -e TEST_TARGET_SOURCE -e inScope -e 'pr\.title' -e 'pr\.viewed'`.
+    - A step `approved.sh` ran is asked first, then run as itself.
+    - A size past the limit is `pr-size.sh --up-to <count> --reason <what they said>`.
+    - A question asked in the chat records no wait.
+    - A fix beyond the ticket, or a finding that is another ticket's, is the developer's accept or reject of the finding: `task.sh decide <id> <accept|reject> --reason <what they said>`.
+    - A task the developer drops has its worktree and branch removed by the agent, on their word.
+    - A team's title format for a PR is a rule in the project's own notes for `opening-pr`.
+    - An app that read `--no-icloud`'s variable sets it on the call: `SIMCTL_CHILD_<NAME>=1 ./Scripts/run.sh`.
+  - A note of the project's that names a command `./Scripts/dev <cmd>` still works. The block and the skills name it `./Scripts/<cmd>.sh`.

@@ -5,9 +5,12 @@ description: Design screens and audit them so the app feels like Apple built it,
 
 # UX Design
 
-The app should feel like Apple could have shipped it: that's the developer's vision, in full in `Docs/vision.md` when the project has one, and Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) are its rules. Justify every design decision by (a) an HIG rule, (b) a pattern an official Apple app shows, or (c) an existing convention of the app's. When none applies, simplify until one does.
+The app should feel like Apple could have shipped it. That's the developer's vision, in full in `Docs/vision.md` when the project has one, and Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) are its rules.
 
-When `.dev/skills/ux-design.md` exists, read it too: the project's own additions to this skill, such as the reference apps closest to its domain, in its order.
+- Justify every design decision by one of three: an HIG rule, a pattern an official Apple app shows, or an existing convention of the app's.
+- When none applies, simplify until one does.
+- Before proposing to redesign something deliberate, read the specs in the vault folder's `specs/` (`./Scripts/config.sh vault`) for earlier design decisions.
+- When `.dev/skills/ux-design.md` exists, read it too: the project's own additions to this skill, such as the reference apps closest to its domain, in its order.
 
 ## Reference apps
 
@@ -22,20 +25,26 @@ Take patterns from the Apple apps closest to the screen's job, and name the sour
 
 ## Design process (new feature)
 
-1. **State the job** in one sentence: what the user is trying to do, and in what context (a quick entry on the go isn't a review on the couch or at the Mac).
+1. **State the job** in one sentence: what the user is trying to do, and in what context. A quick entry on the go isn't a review on the couch or at the Mac.
 2. **Map it to a native pattern**: a push, a sheet or a full-screen cover; a List, a grid or cards; a toolbar action or an inline button. Default to standard components: a custom control needs a justification.
 3. **Sketch the hierarchy in text**, screen, sections and elements, before any code, with one primary action per screen.
 4. **Walk the edges**: empty, loading, error, very long content and first run. An empty state gets a clear next action (`ContentUnavailableView`, or the project's own empty-state view).
-5. Hand off to the project's view and navigation skills, when it has them, for the implementation's vocabulary.
+5. **Hand off** to the project's view and navigation skills, when it has them, for the implementation's vocabulary.
 
 ## Audit checklist
 
 - **Hierarchy**: one obvious primary action, and title style and toolbar placement consistent with sibling screens.
 - **Navigation**: pushes to drill down, sheets for self-contained tasks with an explicit save and cancel, and a confirmation only for a destructive or unrecoverable action.
-- **Touch and ergonomics**: 44 pt minimum targets; primary actions reachable one-handed on the phone, and in the toolbar or a menu with a keyboard shortcut on the Mac.
-- **Text**: sentence-style capitalization in every locale, except where the HIG says otherwise; no truncation at `extra-extra-large` Dynamic Type; the longest locale, usually German, once the app ships in more than one.
+- **Touch and ergonomics**:
+  - 44 pt minimum targets.
+  - On the phone, primary actions reachable one-handed.
+  - On the Mac, primary actions in the toolbar or a menu with a keyboard shortcut.
+- **Text**:
+  - Sentence-style capitalization in every locale, except where the HIG says otherwise.
+  - No truncation at `extra-extra-large` Dynamic Type.
+  - The longest locale, usually German, once the app ships in more than one.
 - **Feedback**: every action acknowledges, by an animation (the project's animation tokens, when it has them), a haptic or a change of state, with progress for anything over about a second.
-- **Dark mode, Reduce Motion and VoiceOver labels** on interactive elements.
+- **Appearance and accessibility**: dark mode, Reduce Motion, and VoiceOver labels on interactive elements.
 - **Liquid Glass**: prominent actions use glass styles consistently, with no stray `.borderedProminent` or opaque custom chrome fighting the system look.
 
-Validate it visually with the `validate-ui` skill, screenshots in both modes and at a large text size, and read the specs in the vault folder's `specs/` (`./Scripts/dev config vault`) for earlier design decisions before proposing to redesign something deliberate.
+Validate the screen visually with the `validate-ui` skill, which says which variants a check takes.

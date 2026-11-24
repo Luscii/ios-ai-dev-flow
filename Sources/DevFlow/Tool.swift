@@ -52,28 +52,17 @@ public enum Tool {
       run: ChangesCommand.run,
     ),
     Command(
-      name: "mark-viewed", summary: "Tick a PR's uncounted files as viewed on GitHub (publish runs it)",
-      run: MarkViewedCommand.run,
-    ),
-    Command(
-      name: "pr-size", summary: "Added lines of logic and infrastructure vs the size target (fails above the limit)",
+      name: "pr-size", summary: "Added lines, every file's, vs the size target (fails above the limit)",
       run: PRSizeCommand.run,
     ),
-    Command(
-      name: "approved",
-      summary:
-        "Run a step that's the developer's on their recorded yes: a size past the limit, the repository's settings, a branch's removal, a release, a deploy",
-      run: ApprovedCommand.run,
+    hook("pre-commit", "The pre-commit hook: no commit on main", PreCommitCommand.run),
+    hook(
+      "pre-push", "The pre-push hook: no push to main, a branch pushed only by publish, the size limit",
+      PrePushCommand.run,
     ),
-    Command(name: "pre-commit", summary: "The pre-commit hook: no commit on main", run: PreCommitCommand.run),
-    Command(
-      name: "pre-push", summary: "The pre-push hook: no push to main, a branch pushed only by publish, the size limit",
-      run: PrePushCommand.run,
-    ),
-    Command(
-      name: "pre-tool-use",
-      summary: "The agents' hook before each shell command: the moves only the developer or publish makes",
-      run: PreToolUseCommand.run,
+    hook(
+      "pre-tool-use", "The agents' hook before each shell command: the moves only the developer or publish makes",
+      PreToolUseCommand.run,
     ),
     Command(
       name: "suites", summary: "Run the process scripts' bash suites and the tool's Swift tests",
@@ -132,7 +121,7 @@ public enum Tool {
         ? String(joined.prefix { $0 != "=" })
         : index > 1 && arguments[index - 1].hasPrefix("-") ? arguments[index - 1] : nil
       Log.error(
-        "An argument holds several lines, starting \"\(first)\"\(option.map { " after \($0)" } ?? ""). Give a sentence, as --reason's, --caption's or a note's, on one line, a file by its path, and a list one value per argument: zsh doesn't split an unquoted $list, so give them through xargs or one by one"
+        "An argument holds several lines, starting \"\(first)\"\(option.map { " after \($0)" } ?? ""). Give a sentence, as --reason's, --caption's or a note's, on one line, a file by its path, and a list one value per argument: zsh doesn't split an unquoted $list, so give them one by one"
       )
       return 1
     }
@@ -163,14 +152,26 @@ public enum Tool {
 
   // MARK: Internal
 
+  /// A hook's command, which shows its usage for -h, as every command does, where it would go on to read its input
+  static func hook(_ name: String, _ summary: String, _ run: @escaping @Sendable ([String], Context) throws -> Void)
+    -> Command
+  {
+    Command(name: name, summary: summary) { arguments, ctx in
+      if Usage.asked(arguments) {
+        throw Usage.show("Usage: dev \(name)\n\n\(summary)")
+      }
+      try run(arguments, ctx)
+    }
+  }
+
   static func usage(_ commands: [Command]) -> String {
     let width = commands.map(\.name.count).max() ?? 0
     let listing = commands.map { "  \($0.name.padding(toLength: width + 2, withPad: " ", startingAt: 0))\($0.summary)" }
     return """
       Usage: dev <command> [options]
 
-      The project's command-line tool, which its bootstrap runs as ./Scripts/dev <command>. Each command takes -h for
-      its options, and DEBUG=1 for verbose output.
+      The project's command-line tool: ./Scripts/<command>.sh is dev <command>. Each command takes -h for its
+      options, and DEBUG=1 for verbose output.
 
       Commands:
       \(listing.joined(separator: "\n"))

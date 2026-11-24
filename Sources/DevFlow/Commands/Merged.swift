@@ -6,16 +6,14 @@ import TaskEngine
 /// merged.sh: what follows the developer's merge of a task's PR, as one command in its worktree. It checks the merge on
 /// GitHub and origin/main, the branch, the ticket's records and Xcode before anything changes, then records S10,
 /// marks the ticket done in the vault with the PR's counted size against its estimate, removes the worktree and its
-/// branch, and pulls the main checkout, which installs after a bump of the thin package's pin. One run at a time per
+/// branch, and pulls the main checkout, which installs when that leaves it behind the thin package's pin. One run at a time per
 /// repository. See "After the merge" in Docs/development-process.md.
 /// Tests: Scripts/tests/test-merged.sh
 public enum MergedCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    if Usage.asked(arguments) || arguments.isEmpty == false {
-      throw Usage.show(usage)
-    }
+    try Usage.takeNone(arguments, usage)
     let main = try WorktreeCommand.mainCheckout(ctx)
     let lock = try hold(ctx)
     defer { close(lock) }
@@ -34,36 +32,37 @@ public enum MergedCommand {
     let head = pr["headRefOid"].string ?? ""
     let date = pr["mergedAt"].string.flatMap { Merged.date($0) }
     let isMerged = pr["state"].string == "MERGED" && merge.isEmpty == false && head.isEmpty == false && date != nil
+    // A gh that couldn't answer says nothing of the merge, so it isn't the developer's turn
+    let read = view.succeeded && pr["state"].string != nil
     var problems: [String] = []
-    var before: String?
-    if isMerged == false {
+    if read == false {
       problems.append(
-        "PR #\(number) isn't merged on GitHub (\(pr["state"].string ?? view.text)): run dev merged once the developer merges it"
+        "PR #\(number)'s state couldn't be read from GitHub (\(view.text)): run merged.sh again once gh answers"
+      )
+    } else if isMerged == false {
+      problems.append(
+        "PR #\(number) isn't merged on GitHub (\(pr["state"].string ?? view.text)): run merged.sh once the developer merges it"
       )
     } else if ctx.gitOutput(["fetch", "--quiet", "origin", "main"]).succeeded == false
       || ctx.gitOutput(["merge-base", "--is-ancestor", merge, "origin/main"]).succeeded == false
     {
       problems.append(
-        "PR #\(number)'s merge \(merge.prefix(7)) isn't on origin/main as fetched now: run dev merged again once it fetches"
+        "PR #\(number)'s merge \(merge.prefix(7)) isn't on origin/main as fetched now: run merged.sh again once it fetches"
       )
-    } else {
-      before = mainBefore(merge, head: head, pr: number, ctx)
     }
     // A branch behind the PR's head, as when the developer added commits on GitHub, holds nothing the PR lacks.
     // GitHub keeps every PR's head as pull/<n>/head, which a squash merge leaves off main
     if isMerged, let current = ctx.headCommit, current != head {
       if ctx.gitOutput(["fetch", "--quiet", "origin", "pull/\(number)/head"]).succeeded == false {
         problems.append(
-          "PR #\(number)'s head \(head.prefix(7)) isn't the branch's \(current.prefix(7)), and couldn't be fetched to compare them (pull/\(number)/head): run dev merged again once it fetches"
+          "PR #\(number)'s head \(head.prefix(7)) isn't the branch's \(current.prefix(7)), and couldn't be fetched to compare them (pull/\(number)/head): run merged.sh again once it fetches"
         )
       } else if ctx.gitOutput(["merge-base", "--is-ancestor", current, head]).succeeded == false,
         // A head GitHub rebased ("Update with rebase") holds the branch's commits as copies of them
         holds(current, in: head, ctx) == false
       {
-        // reset --keep moves the branch keeping the changes no commit holds, and refuses one it would overwrite
-        let root = Shell.quoted(ctx.root)
         problems.append(
-          "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer whether to keep them on a branch of their own, git -C \(root) branch <type>/<kebab-slug> && git -C \(root) reset --keep \(head), or to drop them, git -C \(root) reset --keep \(head), and run dev merged again. Either keeps the changes no commit holds"
+          "The branch is at \(current.prefix(7)), with commits PR #\(number)'s head \(head.prefix(7)) doesn't hold: they're in no PR, so merged keeps the branch. Ask the developer what becomes of them"
         )
       }
     }
@@ -73,64 +72,48 @@ public enum MergedCommand {
     }
     if ctx.isLinkedWorktree == false {
       problems.append(
-        "This is the main checkout, so there's no worktree to remove: a ticket's task runs in the worktree ./Scripts/dev wt new makes"
+        "This is the main checkout, so there's no worktree to remove: a ticket's task runs in the worktree ./Scripts/wt.sh new makes"
       )
     }
-    let note = state.ticket.flatMap { $0.isEmpty ? nil : $0 }
+    let note = state.ticket.isEmpty ? nil : state.ticket
     let backlog = Merged.backlog(ctx.vault)
     if let note {
       problems += ticketProblems(note, backlog: backlog, unset: ctx.vaultUnset)
-    } else if let before, let backlog, let version = releases(merge, before: before, ctx) {
-      problems += releaseProblems(version, backlog: backlog)
     }
-    problems += xcodeProblems(ctx, rerun: "dev merged")
-    guard problems.isEmpty, let date, let before else {
+    problems += xcodeProblems(ctx)
+    guard problems.isEmpty, let date else {
       throw Failure(
-        "Nothing was recorded:\n" + problems.lazy.map { "- \($0)" }.joined(separator: "\n"), code: isMerged ? 1 : 2,
+        "Nothing was recorded:\n" + problems.lazy.map { "- \($0)" }.joined(separator: "\n"),
+        code: isMerged || read == false ? 1 : 2,
       )
     }
 
+    warnUnlessSquashed(merge, head: head, pr: number, ctx)
     // A rerun, after a step below failed, records S10 and runs the after-merge step once
     if state.stageStatus("S10") != "completed" {
       try task.stage("S10", "completed")
     }
-    try task.afterMerge(merge: merge, before: before)
+    try task.afterMerge()
+
     // The run's record goes with the worktree, so its review goes in the ticket's note, read once the step is done
     try task.reportRun(recordable: false)
     let log = task.runLog()
-    let review = try Merged.review(log, record: task.load().runRecord(log))
-    // A merge tagged with its changelog's version releases it, which its task line says, read before the worktree
-    // is gone
-    let released = released(ctx, merge: merge, date: date, pr: number)
+    let final = try task.load()
+    let review = Merged.review(log, record: final.runRecord(log))
     if let note, let backlog {
       let size = try PRSizeCommand.count(ctx, commit: head, base: "\(merge)^1")
-      // A report kept off the PR goes in the note, built from the task's state, which the worktree's removal deletes
-      let report =
-        Project(json: state.config).prLocalReport ? try PublishCommand.report(task.load(), images: "", size: size) : []
-      try markDone(
-        note, backlog: backlog, pr: number, merge: merge, date: date, size: size, release: released?.note,
-        review: review, report: report,
-      )
+      try markDone(note, backlog: backlog, pr: number, merge: merge, date: date, size: size, review: review)
     } else {
-      if let released, let backlog {
-        try markReleased(released.version, note: released.note, backlog: backlog, date: date, review: review)
-      } else {
-        Log.info("No ticket to mark done: the task started without one")
-      }
-      // No note keeps a task's review without a ticket, so the main checkout's log does, as it keeps an abandon's
-      // words: a rerun after a step below failed writes it again
-      try ApprovedCommand.log(
-        ["event": "merged", "branch": .string(branch), "pr": .int(number), "review": .string(review)], ctx,
-      )
+      Log.info("No ticket to mark done: the task started without one")
     }
     guard ctx.gitOutput(["worktree", "remove", ctx.root], in: main, errorOutput: .terminal).succeeded else {
-      throw Failure("Couldn't remove the worktree \(ctx.root): once fixed, run dev merged again")
+      throw Failure("Couldn't remove the worktree \(ctx.root): once fixed, run merged.sh again")
     }
 
     // A branch git doesn't delete is left, and the main checkout is pulled and set up all the same, since the
     // worktree that would run merged.sh again is gone
     let branchKept = ctx.gitOutput(["branch", "-D", branch], in: main, errorOutput: .terminal).succeeded == false
-    pull(main, merge: merge, before: before, ctx)
+    pull(main, ctx)
     Log.success(
       "PR #\(number)'s merge is recorded\(note == nil ? "" : ", its ticket is done"), and its worktree\(branchKept ? " is" : " and branch are") removed. The worktree's folder is gone: go on from \(main)."
     )
@@ -146,7 +129,7 @@ public enum MergedCommand {
   // MARK: Internal
 
   static let usage = """
-    Usage: dev merged
+    Usage: merged.sh
 
     Records this worktree's PR once the developer merged it: S10, its ticket done in the vault, the worktree and its
     branch removed, and the main checkout's main pulled. Its rules are in Docs/development-process.md's Task progress
@@ -199,47 +182,63 @@ public enum MergedCommand {
     return tree == original
   }
 
-  /// The commit main was at before the PR's: its merge's first parent, past the PR's commits a rebase copied onto
-  /// main, which git cherry marks "-" as patches the head holds. A merge that isn't a squash, which is the flow's
-  /// method, is said, and recorded all the same, but for a private layer's, whose method is its team's
-  /// (Docs/options.md)
-  static func mainBefore(_ merge: String, head: String, pr number: Int, _ ctx: Context) -> String {
+  /// Warns of a merge that isn't a squash, the flow's method, which is recorded all the same: one with a merge
+  /// commit, or a rebase, where the merge's first parent is a copy of one of the PR's commits, which git cherry marks
+  /// "-" as a patch the head holds
+  static func warnUnlessSquashed(_ merge: String, head: String, pr number: Int, _ ctx: Context) {
     let copies = Set(
       ctx.gitOutput(["cherry", head, merge]).lines.filter { $0.hasPrefix("- ") }.map { $0.dropFirst(2) }
     )
-    var before = merge
-    var steps = 0
-    repeat {
-      before = ctx.git(["rev-parse", "--verify", "--quiet", "\(before)^1"]) ?? ""
-      steps += 1
-    } while copies.contains(Substring(before))
+    let parent = ctx.git(["rev-parse", "--verify", "--quiet", "\(merge)^1"]) ?? ""
     let method =
       ctx.git(["rev-parse", "--verify", "--quiet", "\(merge)^2"]) != nil
-      ? "with a merge commit" : steps > 1 ? "by a rebase of its commits" : nil
-    if let method, Setup.isPrivate(ctx) == false {
+      ? "with a merge commit" : copies.contains(Substring(parent)) ? "by a rebase of its commits" : nil
+    if let method {
       Log.warning(
-        "PR #\(number) was merged \(method), not squashed as the flow merges: its merge is recorded all the same. The repository's GitHub settings allow it: ./Scripts/dev doctor names the ones to change, with the command that changes them"
+        "PR #\(number) was merged \(method), not squashed as the flow merges: its merge is recorded all the same. The repository's GitHub settings allow it: ./Scripts/doctor.sh names the ones to change, with the command that changes them"
       )
     }
-    return before
   }
 
-  /// Xcode's open workspaces in the worktree, when the project's agents use Xcode's MCP server, each with the command
-  /// to run again once it's closed. A status that can't be read is a warning, as the developer decided on 2026-11-04:
-  /// refusing would stop every merge's cleanup whenever Xcode changes its output.
-  static func xcodeProblems(_ ctx: Context, rerun: String) -> [String] {
-    guard StartGates.usesXcode(ctx) else {
-      return []
-    }
-    guard let open = StartGates.xcodeStatus(ctx).flatMap(Merged.openWorkspaces) else {
+  /// The main checkout's main brought to origin/main, which the next worktree starts from, when the checkout has
+  /// main checked out, whatever upstream it configures, and set up again with its install.sh when a project's is
+  /// then behind its thin package's pin, whichever PR's merge brought the pin in: no link to the framework's files,
+  /// or one that isn't the pin's, as Setup.behind reads it. The pull alone would run the bump's tool, which another
+  /// checkout built, on the version before's skills and doc. Anything else is warned of as a question for the
+  /// developer, with the commands to run on their yes: the merge is recorded either way
+  static func pull(_ main: String, _ ctx: Context) {
+    let branch = ctx.git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: main) ?? "a detached HEAD"
+    let command = "git -C \(main) pull --ff-only origin main && \(main)/Scripts/install.sh"
+    if branch != "main" {
       Log.warning(
-        "Xcode's MCP server status couldn't be read, so whether it has the worktree's workspace open wasn't checked. Close it with XcodeCloseWorkspace if it does."
+        "The main checkout has \(branch) checked out, not main, so it wasn't pulled: ask the developer whether to switch it to main, and on their yes run git -C \(main) switch main && \(command)"
       )
-      return []
+    } else if ctx.gitOutput(["pull", "--ff-only", "--quiet", "origin", "main"], in: main, errorOutput: .terminal)
+      .succeeded == false
+    {
+      Log.warning(
+        "The main checkout's main didn't fast-forward to origin/main, which commits or changes of its own stop: ask the developer how to bring it there, then run \(command)"
+      )
+    } else {
+      setUp(main, ctx)
     }
+  }
 
-    return open.filter { StartGates.permits([ctx.root], $0) }.map {
-      "Xcode has \($0) open, the worktree's workspace, and keeps its DerivedData in use: close it with XcodeCloseWorkspace, then run \(rerun) again"
+  /// Sets a project's main checkout up again with its install.sh when it's behind its thin package's pin, as it is,
+  /// with nothing fetched or pulled: what a pull does last, and what wt.sh new does for one already at the
+  /// origin/main it fetched, where a bump pulled by hand left it
+  static func setUp(_ main: String, _ ctx: Context) {
+    let install = "\(main)/Scripts/install.sh"
+    // As wt.sh new runs a worktree's install: on the main checkout's own scripts, root and pin
+    let checkout = Context(root: main, scripts: "\(main)/Scripts", callerDirectory: main, environment: ctx.environment)
+      .with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil])
+    if checkout.isFramework == false, checkout.fileExists("\(main)/Scripts/Tool/Package.swift"),
+      checkout.framework.map({ Setup.behind(checkout, framework: $0) != nil }) ?? true
+    {
+      Log.step("The main checkout isn't set up for its pin, so it is set up again: \(install)")
+      if checkout.run([install], in: main) != 0 {
+        Log.warning("The main checkout's install didn't finish: once fixed, run \(install)")
+      }
     }
   }
 
@@ -279,7 +278,7 @@ public enum MergedCommand {
     var problems: [String] = []
     if FileManager.default.isReadableFile(atPath: note) == false {
       problems.append(
-        "The ticket's note can't be read: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/dev task ticket --path <note> --reason <why>"
+        "The ticket's note can't be read: \(note). A note moved or renamed in the vault is pointed at with ./Scripts/task.sh ticket --path <note>"
       )
     }
     guard let backlog else {
@@ -300,118 +299,43 @@ public enum MergedCommand {
     return problems
   }
 
+  /// Xcode's open workspaces in the worktree, when the project's agents use Xcode's MCP server. A status that
+  /// can't be read is a warning, as the developer decided on 2026-11-04: refusing would stop every merge's cleanup
+  /// whenever Xcode changes its output.
+  private static func xcodeProblems(_ ctx: Context) -> [String] {
+    guard StartGates.usesXcode(ctx) else {
+      return []
+    }
+    guard let open = StartGates.xcodeStatus(ctx).flatMap(Merged.openWorkspaces) else {
+      Log.warning(
+        "Xcode's MCP server status couldn't be read, so whether it has the worktree's workspace open wasn't checked. Close it with XcodeCloseWorkspace if it does."
+      )
+      return []
+    }
+
+    return open.filter { StartGates.permits([ctx.root], $0) }.map {
+      "Xcode has \($0) open, the worktree's workspace, and keeps its DerivedData in use: close it with XcodeCloseWorkspace, then run merged.sh again"
+    }
+  }
+
   /// The ticket done: its task line ticked with the merge date, its note's status done, and the PR's counted size
   /// against its estimate in its Comments, with the run's review, each file written whole and only when it changes.
   /// A note saved with "\r\n" line endings reads as one saved with "\n", and keeps its own
   private static func markDone(
-    _ note: String, backlog: String, pr number: Int, merge: String, date: String, size: Int, release: String?,
-    review: String, report: [String],
+    _ note: String, backlog: String, pr number: Int, merge: String, date: String, size: Int, review: String,
   ) throws {
     let saved = try contents(of: note)
     let text = saved.replacing("\r\n", with: "\n")
     let tasks = try contents(of: backlog)
-    let ticked = Merged.tick(tasks, note: Merged.name(note), title: Merged.title(text), date: date, release: release)
+    let ticked = Merged.tick(tasks, note: Merged.name(note), title: Merged.title(text), date: date)
     try save(ticked ?? tasks, over: tasks, to: backlog)
     let against =
       Merged.estimate(text).map { " against the estimate of \($0)." }
       ?? ". The ticket gives no estimate (`estimate:` in its frontmatter)."
     let marker = "PR #\(number), merged as"
-    let comment =
-      "### \(date) — Merged\n\n\(marker) `\(merge.prefix(7))`: \(size) counted lines\(against)" + Merged.quoted(report)
+    let comment = "### \(date) — Merged\n\n\(marker) `\(merge.prefix(7))`: \(size) counted lines\(against)"
     let done = Merged.done(text, comment: comment, marker: marker, review: review)
     try save(saved.contains("\r\n") ? done.replacing("\n", with: "\r\n") : done, over: saved, to: note)
-  }
-
-  /// The version the framework's merge brings in, which its changelog names and main's before it didn't, as the
-  /// merge's tag reads it: nil in a project, or for a merge that releases nothing
-  private static func releases(_ merge: String, before: String, _ ctx: Context) -> String? {
-    guard ctx.isFramework, let version = try? Framework.version(of: merge, ctx),
-      (try? Framework.version(of: before, ctx)) != version
-    else {
-      return nil
-    }
-
-    return version
-  }
-
-  /// Why a release's merge can't be written on the backlog: no "Release: <version>" line, or a backlog that can't
-  /// be read, named before anything changes, as a ticket's missing task line is
-  private static func releaseProblems(_ version: String, backlog: String) -> [String] {
-    guard let tasks = try? String(contentsOfFile: backlog, encoding: .utf8) else {
-      return ["The vault's backlog can't be read: \(backlog)"]
-    }
-    guard Merged.tickRelease(tasks, version: version, date: "", release: "") == nil else {
-      return []
-    }
-
-    return [
-      "No task line in \(backlog) is Release: \(version), the version the merge releases, so the release can't be written on the backlog: add one, as the roadmap skill's release line"
-    ]
-  }
-
-  /// The version a framework's merge releases, which its own changelog names and tags it, with its release note:
-  /// released as X.Y.Z (tagged <date> as `<sha>`, PR #N). Nil when that version's tag is another commit's, as when
-  /// the PR releases nothing
-  private static func released(_ ctx: Context, merge: String, date: String, pr number: Int)
-    -> (version: String, note: String)?
-  {
-    guard let version = try? Framework.version(of: merge, ctx),
-      ctx.git(["rev-parse", "--verify", "--quiet", "refs/tags/\(version)^{commit}"]) == merge
-    else {
-      return nil
-    }
-
-    return (version, "released as \(version) (tagged \(date) as `\(merge.prefix(7))`, PR #\(number))")
-  }
-
-  /// A release's PR, which has no ticket, released: the backlog's "Release: <version>" line ticked with its note, and
-  /// the run's review under it, written whole and only when it changes. The checks before anything changed found
-  /// the line
-  private static func markReleased(_ version: String, note: String, backlog: String, date: String, review: String)
-    throws
-  {
-    let tasks = try contents(of: backlog)
-    guard let ticked = Merged.tickRelease(tasks, version: version, date: date, release: note, review: review) else {
-      return
-    }
-
-    try save(ticked, over: tasks, to: backlog)
-    Log.success("Ticked the backlog's Release: \(version) line, \(note)")
-  }
-
-  /// The main checkout's main brought to origin/main, which the next worktree starts from, when the checkout has
-  /// main checked out, whatever upstream it configures, and set up again by its bootstrap's install when the merge
-  /// changed the thin package's pin from main's before it, as a rebase merge's earlier copy may: the pull alone would
-  /// run the bump's tool, which another checkout built, on the version before's skills and doc. Anything else is
-  /// warned of as a question for the developer, with the commands to run on their yes: the merge is recorded either
-  /// way
-  private static func pull(_ main: String, merge: String, before: String, _ ctx: Context) {
-    let branch = ctx.git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: main) ?? "a detached HEAD"
-    let dev = "\(main)/Scripts/dev"
-    let install = "\(dev) install"
-    let bumped =
-      ctx.gitOutput(["diff", "--quiet", before, merge, "--", "Scripts/Tool/Package.swift"], in: main)
-      .succeeded == false
-    let command = "git -C \(main) pull --ff-only origin main" + (bumped ? " && \(install)" : "")
-    if branch != "main" {
-      Log.warning(
-        "The main checkout has \(branch) checked out, not main, so it wasn't pulled: ask the developer whether to switch it to main, and on their yes run git -C \(main) switch main && \(command)"
-      )
-    } else if ctx.gitOutput(["pull", "--ff-only", "--quiet", "origin", "main"], in: main, errorOutput: .terminal)
-      .succeeded == false
-    {
-      Log.warning(
-        "The main checkout's main didn't fast-forward to origin/main, which commits or changes of its own stop: ask the developer how to bring it there, then run \(command)"
-      )
-    } else if bumped {
-      Log.step(
-        "The merge changed Scripts/Tool/Package.swift, so the main checkout is set up again on its pin: \(install)"
-      )
-      // As wt.sh new runs a worktree's: on the main checkout's own scripts, root and pin
-      if ctx.with(["DEV_FLOW_ROOT": nil, "DEV_FLOW_SCRIPTS": nil]).run([dev, "install"], in: main) != 0 {
-        Log.warning("The main checkout's install didn't finish: once fixed, run \(install)")
-      }
-    }
   }
 
   private static func contents(of path: String) throws -> String {
@@ -430,7 +354,7 @@ public enum MergedCommand {
     do {
       try text.write(toFile: path, atomically: true, encoding: .utf8)
     } catch {
-      throw Failure("Couldn't write \(path): \(error). Once fixed, run dev merged again")
+      throw Failure("Couldn't write \(path): \(error). Once fixed, run merged.sh again")
     }
   }
 }
@@ -496,8 +420,7 @@ enum Merged {
       lines[$0].firstMatch(of: /^\s*- \[[ x]\][ ]/) != nil
         && lines[$0].firstMatch(of: /\[\[([^\]|]*)/)?.1 == Substring(note)
     }
-    // The title is the text before the first link, after the line's prefix, up to its first ": ", and before a
-    // release's note
+    // The title is the text before the first link, after the line's prefix, up to its first ": "
     let titled = title.flatMap { title in
       linked.first { index in
         let line = lines[index]
@@ -505,9 +428,7 @@ enum Merged {
           return false
         }
 
-        let field = line[box.range.upperBound..<link.lowerBound]
-        let text = field[..<(field.range(of: ", released as ")?.lowerBound ?? field.endIndex)]
-          .trimmingCharacters(in: .whitespaces)
+        let text = line[box.range.upperBound..<link.lowerBound].trimmingCharacters(in: .whitespaces)
         return text == title || text.firstRange(of: ": ").map { String(text[$0.upperBound...]) == title } == true
       }
     }
@@ -521,70 +442,17 @@ enum Merged {
     return body.first { $0.hasPrefix("# ") }.map { $0.dropFirst(2).trimmingCharacters(in: .whitespaces) }
   }
 
-  /// The backlog with that line ticked and the date stamped at its end, where the Tasks plugin reads it, and a
-  /// release's note after its title, or as it is when the line is ticked already; nil when no task line links the
-  /// note
-  static func tick(_ backlog: String, note: String, title: String? = nil, date: String, release: String? = nil)
-    -> String?
-  {
+  /// The backlog with that line ticked and the date stamped at its end, where the Tasks plugin reads it, or as it
+  /// is when the line is ticked already; nil when no task line links the note
+  static func tick(_ backlog: String, note: String, title: String? = nil, date: String) -> String? {
     var lines = backlog.components(separatedBy: "\n")
     guard let index = taskLine(lines, note: note, title: title) else {
       return nil
     }
 
     if let line = lines[index].wholeMatch(of: /(\s*)- \[ \] (.*?)\s*/) {
-      var text = String(line.2)
-      // A release's note goes after the title, before the link, unless the line has one
-      if let release, text.contains("released as") == false, let link = text.range(of: " [[\(note)") {
-        text.insert(contentsOf: ", \(release)", at: link.lowerBound)
-      }
-      lines[index] = "\(line.1)- [x] \(text) ✅ \(date)"
+      lines[index] = "\(line.1)- [x] \(line.2) ✅ \(date)"
     }
-    return lines.joined(separator: "\n")
-  }
-
-  /// The backlog with its "Release: <version>" task line ticked, dated at its end, and the release's note before its
-  /// first signifier, which the Tasks plugin reads from the line's end, unless the line has one, or as it is when the
-  /// line is ticked already, with the run's review in bullets under it either way; nil when no line is the version's
-  static func tickRelease(_ backlog: String, version: String, date: String, release: String, review: String = "")
-    -> String?
-  {
-    var lines = backlog.components(separatedBy: "\n")
-    let prefix = "Release: \(version)"
-    guard
-      let index = lines.firstIndex(where: { line in
-        guard let text = line.firstMatch(of: /^\s*- \[[ x]\] (.*)/)?.1, text.hasPrefix(prefix) else {
-          return false
-        }
-
-        return text.dropFirst(prefix.count).first.map { " ,:".contains($0) } ?? true
-      })
-    else {
-      return nil
-    }
-
-    if let line = lines[index].wholeMatch(of: /(\s*)- \[ \] (.*?)\s*/) {
-      var text = String(line.2)
-      if text.contains("released as") == false {
-        let signifier = text.firstRange(of: /\ [🔺⏫🔼🔽⏬📅⏳🛫➕🆔⛔🔁]/)?.lowerBound ?? text.endIndex
-        text.insert(contentsOf: ", \(release)", at: signifier)
-      }
-      lines[index] = "\(line.1)- [x] \(text) ✅ \(date)"
-    }
-    // A release's PR has no ticket's note to keep its run's review, which each run writes again under the line, so a
-    // run after one that stopped leaves the latest
-    let indent = String(lines[index].prefix { $0 == " " || $0 == "\t" })
-    var end = index + 1
-    if lines.indices.contains(end), lines[end].hasPrefix("\(indent)    - \(reviewLead)") {
-      end += 1
-      while lines.indices.contains(end), lines[end].hasPrefix("\(indent)        - ") {
-        end += 1
-      }
-    }
-    lines.replaceSubrange(
-      (index + 1)..<end,
-      with: review.split(separator: "\n").map { "\(indent)\($0.hasPrefix("- ") ? "        " : "    - ")\($0)" },
-    )
     return lines.joined(separator: "\n")
   }
 
@@ -622,21 +490,11 @@ enum Merged {
     return lines.joined(separator: "\n")
   }
 
-  /// The local review's report for the merge's comment, without its heading, every line quoted, so none of the
-  /// review's words it holds reads as the note's structure, a comment's heading or the run's review. Empty for none
-  static func quoted(_ report: [String]) -> String {
-    let lines = report.dropFirst(2).flatMap { $0.components(separatedBy: "\n") }
-    return report.isEmpty
-      ? ""
-      : "\n\nThe local review's report, kept off the PR:\n\n"
-        + lines.lazy.map { $0.isEmpty ? ">" : "> \($0)" }.joined(separator: "\n")
-  }
-
   /// The run's review in the merge's comment: its outcome, and an unreviewed run's notes and anomalies, which the
   /// worktree's removal would delete
   static func review(_ log: RunLog, record: [String]) -> String {
     let lines = log.reviewed ? [] : record
-    return "\(reviewLead) \(log.outcome)."
+    return "\(reviewLead) \(log.outcome)\(log.outcome.hasSuffix(".") ? "" : ".")"
       + (lines.isEmpty ? "" : " Its notes and anomalies:\n\n" + lines.lazy.map { "- \($0)" }.joined(separator: "\n"))
   }
 
