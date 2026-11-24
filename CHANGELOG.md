@@ -2,6 +2,101 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 9.0.0
+
+dev-flow-work's fifth release, with the six PRs merged since 8.0.0, #40 to #45. Its code and text restart from dev-flow 8.0.1, the flow of the developer's side projects, under twelve principles of its own: a rule earns its place by a real incident in product work, and the scripts enforce only the gates. What dev-flow cut in its 7.0.0 and 8.0.0 is gone here too, with what two audits of the process had added since 6.0.0. On that base it adds back only what the work project uses: the private layer over a team's repository, and the options that keep a PR reading like any colleague's. The release flow is gone, and reviewing a peer's PR is new, so the flow has two: implementing a ticket, and reviewing a peer's PR. dev-flow-work's own work runs outside the flow. The next release is a month away, and until then only a blocking defect is fixed.
+
+It's a major version for the changes of two of its PRs. The restart (#41): `approved.sh`, `task.sh wait`, `mark-viewed.sh`, `decide extend`, `task.sh abandon`, the size's exclusions and the config's `pr.title` and `pr.viewed` are removed, every added line counts toward the size, and the engine's public API is dev-flow 8.0.1's. The release flow (#44): the `release` checklist with S11 and S12, `--release` on every `task.sh` command, the `validate-release` and `deploy` steps and `dev deploy` are removed.
+
+A project migrates what the Migration below says, in its order. Before the bump, every task in flight is merged or dropped, a release's included. Then its pin becomes `exact: "9.0.0"`, its config loses the keys nothing reads and gives its sizes for every added line, and one `./Scripts/dev install` writes the rest. Last, it searches its files and notes for each removed name.
+
+- dev-flow-work's own checkout runs no guard. In its main checkout or a worktree of it, the agents' hook, the pre-commit hook and the pre-push hook let every call through, unless the call names a project's checkout too, which is read as before. A project's checkout is guarded as it was.
+- dev-flow-work's own `AGENTS.md` says how a change lands here with no task: a worktree, the checks, a `Changes/` file, and a PR opened with `gh pr create`, which the developer approves and merges. A release is a PR like the others, whose merge the agent tags.
+- dev-flow-work's code and text restart from dev-flow 8.0.1, the flow of the developer's side projects, under dev-flow-work's name, pin and releases. The tool, its suites, the skills, the templates, the hooks, the process doc, the flow page and the README are dev-flow's at that version, and name dev-flow-work. The package is `dev-flow-work` and the template's thin package pins this repository. `DEV_FLOW_*`, `~/.config/dev-flow`, the block's markers and the `dev` command keep their names.
+- The flow has twelve principles, at the top of dev-flow-work's own `AGENTS.md` in place of its Vision. They are dev-flow's, changed where the work project differs: the flow runs there as a private layer, no trace of it on the team's side is a gate, marking their own draft PR ready stays the developer's, and it has two flows, implementing a ticket and reviewing a peer's PR. That file now states only what holds in dev-flow-work's own checkout.
+- What dev-flow cut in its 7.0.0 and 8.0.0 is gone here too:
+  - `approved.sh`, its log, and the check of the developer's words against the session's transcript. A step that's the developer's is asked first, then run as itself, and a decision is the agent's account, which the review's report shows for the merge.
+  - The waits a session recorded in the chat, `task.sh wait`.
+  - The lint of a PR's title and body, `mark-viewed.sh`, and the start's stamp from the agents' hook, with `--no-hook`.
+  - The size's exclusions. Every added line counts, against the project's own `size.target` and `size.limit`, 600 and 1,000 by default, and a size past the limit is `pr-size.sh --up-to <count> --reason <what they said>`.
+  - `decide extend`. A finding left unfixed is accepted or rejected, and one that belongs to another ticket is accepted.
+  - A design review that blocks. Its findings are shown and block nothing.
+  - Most of what the agents' hook denied. It guards `main` and the review that reaches it, and a command it can't read runs.
+- A change the developer asks for at S9 goes back with `task.sh back S4 --by developer`, and passes S7 without the reviewer, as on dev-flow. 8.0.0 had the reviewer recheck it.
+- A visual candidate's code is reviewed before its captures are taken, which `task.sh captures` records, so a code finding's fix never takes them again.
+- What 6.0.0 to 8.0.0 added from two audits of the process is gone: `task.sh abandon`, `pr.title`, `pr.viewed`, and the refusals of an unknown key under `pr`, `install`, `worktree` and `size`, of a ticket estimated over the target, and of a pin by commit.
+- The block, the doc, the skills and the tool's messages name a command `./Scripts/<cmd>.sh`, where 8.0.0 named it `./Scripts/dev <cmd>`. Both run the same command.
+- A project can run the flow over a team's repository with nothing of it tracked, as on 8.0.0. The config's `install.private`, `install.hooks`, `install.skipSkills` and `worktree.generate` are back, each off when left out, and `Docs/options.md` documents them.
+  - With `install.private`, install writes and removes no tracked file, puts the flow's rules in `AGENTS.local.md`, writes no PR template, and adds what it writes to `.git/info/exclude`. A tracked file where it would write or remove stops it before anything is written. `doctor.sh` checks none of the repository's GitHub settings, and `merged.sh` records a PR merged by any method without a warning.
+  - With `install.hooks`, a chain hook runs the flow's hook first and the team's next, and passes through a hook only the team has.
+  - With `install.skipSkills`, the named skills aren't linked.
+  - `wt.sh new` brings a worktree with no config or bootstrap of its own the main checkout's, installs a private layer's by the bootstrap, and runs `worktree.generate` in place of `generate.sh --auto`.
+- The bootstrap's build keeps a proxy's and SSH's variables, so a pin by an SSH URL resolves.
+- A private layer differs from 8.0.0's in what two audits had added to it, which isn't back:
+  - Install leaves no shim over any tracked script, `flow.sh` and `task.sh` included, where 8.0.0 stopped on those two. The block names such a command by the bootstrap, `./Scripts/dev <cmd>`, and every other one `./Scripts/<cmd>.sh`.
+  - A tracked file is matched by its own path and case. Install doesn't follow a link among a destination's folders to a tracked file elsewhere.
+  - Install doesn't check that a rule of the team's ignore files, such as `!Scripts/*.sh`, brings a path of the layer back into `git status`. `doctor.sh` still names a path git doesn't ignore.
+  - A chain hook the config no longer asks for stays in `Scripts/hooks`, where it passes through to a hook that isn't there and exits 0.
+  - `wt.sh new` doesn't name a `sync` list that lacks the thin package: the worktree's install fails, with the steps left.
+- A project that shares its repository with people who don't use the flow keeps its PRs reading like any colleague's, as on 8.0.0. These are back, each off when left out, and `Docs/options.md` documents them:
+  - `pr.draft`: `publish.sh` opens a PR as a draft and marks none ready, which stays the developer's.
+  - `pr.report: "local"`: the local review's report stays in `.dev/review/<PR>/report.md`, the PR gets only its screenshots and a plain-words Follow-ups section, and `merged.sh` keeps the full report in the ticket's note.
+  - `pr.attribution`: `publish.sh` refuses to push when a pattern matches the outgoing body or the message of a commit the branch adds.
+  - `pr.noTrace`: the agents' hook denies an agent's `gh pr comment`, `gh pr review`, `gh issue comment`, `gh issue create` and any `gh api` write, read from the main checkout's config.
+  - `size.command`: a project's command gives the count for `pr-size.sh`, `publish.sh`, the `pre-push` hook and `merged.sh`.
+  - A `NAME=value` in `DEV_FLOW_REVIEWER_ENV` gives a reviewer that value whatever the session has.
+  - `DEV_FLOW_FRAMEWORK_VAULT` in a clone's `.dev/.env` wins over the computer's settings file.
+- The flow's rules that install writes follow `pr.draft`: with it, they say only the developer marks a PR ready.
+- In a private layer, the flow's rules say a rule the developer gives goes in the main checkout's `AGENTS.local.md` or its `.dev/skills/` notes. They named the repository's `AGENTS.md`, which there is the team's file.
+- These differ from 8.0.0's in what two audits had added to them, which isn't back:
+  - `pr.noTrace` reads a command's plain words, as the hook's other denials do. A call it can't read runs, such as one wrapped in `bash -c` or one that names `gh` through a variable.
+  - `pr.noTrace` doesn't deny the comment a `gh issue close`, `gh issue reopen` or `gh pr reopen` leaves with `--comment`.
+  - With `pr.report: "local"`, `doctor.sh` doesn't fail a PR template that has a `## Screenshots` or `## Follow-ups` heading, since nothing checks a body against the template now. `publish.sh` takes what a body writes under either for its own.
+  - With `size.command`, a worktree whose own config gives another command than its task started with isn't told what the other would count.
+- The release flow is gone, so dev-flow-work has two flows: implementing a ticket, S1–S10, and reviewing a peer's PR. A release runs no checklist. Removed with it:
+  - the `release` checklist and its stages, S11 and S12;
+  - `task.sh start --release <version>` and `--release` on every other `task.sh` command, which now refuses it as an unknown option;
+  - the `validate-release` and `deploy` steps;
+  - `dev deploy`.
+- `task.sh start` refuses, naming `flow.sh start`, which starts every task.
+- A config that still names `checklists.release`, `steps.validate-release` or `steps.deploy` starts a ticket's task as one that names none of them: nothing reads them.
+- The checklist's first line no longer names the task's kind: `<task> (started <time>)`.
+- The block names the two flows, each with where it starts. The Apple rules keep what they say of a release, with the upload no longer named S12, and the `bump-version`, `release-notes` and `deploy-device` skills are as they were.
+- The engine's public API loses what told a release from a ticket: `TaskState.start` and `TaskState.validate` take no `kind`, `TaskState.stageIDs` is the ticket's list, and `TaskState.kind`, `TaskState.isTicket` and `DeployCommand` are gone.
+- Reviewing a peer's PR is a flow of its own, the second of dev-flow-work's two, with the `reviewing-pr` skill and `peer-review.sh`. It runs no task, stage, timing or reviewer, and the session changes and pushes nothing in the PR's worktree.
+- `peer-review.sh start <PR>` makes `.worktrees/pr-<PR>` in the main checkout, detached at the PR's head, and sets it up as `wt.sh new` sets a ticket's up, in a private layer too.
+  - It says where the PR left its base, and whether the config's `ui.detect` matches its changes, with the lines it matches: a match means the session builds the PR and checks each changed screen in the simulator.
+  - Run again, it brings the worktree to the PR's head as it is now, and names the last review posted and the commits pushed since, or says the branch was rewritten.
+- `peer-review.sh post <PR> --comments <file>` posts the comments the developer picked as one review with the `COMMENT` event, under their account, on the commit the worktree is at.
+  - The file is JSON: the review's own text, its comments, or both, each comment with its `path`, `line` and `body`, and `"side": "LEFT"` on a line the PR deletes.
+  - It never approves and never requests changes, whether an option or the file asks.
+  - It posts nothing when a text matches one of the config's `pr.attribution` patterns, and names the comment and the match.
+  - It keeps what it posted in the main checkout's `.dev/peer-reviews/<PR>/`, with the commit it was posted on. `.dev/.gitignore` ignores that folder.
+- With `pr.noTrace`, `peer-review.sh post` is the one way a comment reaches a PR: its `gh` call is the tool's own, and the hook's denial of an agent's own comment or review names it.
+- The block has a "Reviewing a peer's PR" section, in place of its rule for an agent asked to review an open PR, and no longer changes that rule's wording with `pr.noTrace`.
+
+### Migration
+
+- Before the bump, merge or drop every task in flight. No compatibility is written for a task started on 8.0.0.
+- Before the bump, end every release's task in flight. Its record, `.dev/tasks/release-<version>.json` in the main checkout, is read by nothing after it: remove it with `rm -rf .dev/tasks/release-*`.
+- Change the pin in `Scripts/Tool/Package.swift` to this version.
+- A thin package that calls more of the engine than `Tool.main`, `Tool.commands` and `Apple.commands` builds against this version first, `swift build --package-path Scripts/Tool`, and changes what no longer compiles: the engine's public API is dev-flow 8.0.1's.
+- In `.dev/config.json`, move `size.tests` to a top-level `tests`, and delete `size.counted`, `size.uncounted`, `size.snapshots`, each risk's `ownPR`, `flags.gate`, `pr.title` and `pr.viewed`. Nothing reads them.
+- In `.dev/config.json`, delete `checklists.release`, `steps.validate-release` and `steps.deploy`.
+- A project that keeps the built-in count gives `size.target` and `size.limit` for every added line: about twice the numbers it gave keeps their strictness, such as 600 and 1,000 for 300 and 500.
+- Run `./Scripts/dev install` once, after the config's edits, and commit what it writes where the project tracks it. It rewrites the block, removes the shims `Scripts/approved.sh` and `Scripts/mark-viewed.sh`, and writes `Scripts/peer-review.sh`, the links to the `reviewing-pr` skill, the `peer-reviews/` line of `.dev/.gitignore` and `Scripts/task.sh`'s comment. It removes the main checkout's `.dev/approved.log` and `.dev/tasks/hook-stamp.json`. A worktree's stamp goes with `rm -f .worktrees/*/.dev/tasks/hook-stamp.json`.
+- Search every file the project tracks, its notes, its `.dev/` with its `skills/`, and its AGENTS.md outside the block, for each removed name, and update what still names one: `git grep -n -e 'approved\.sh' -e 'dev approved' -e 'approved\.log' -e PR_SIZE_OVERRIDE -e 'task\.sh wait' -e 'task wait' -e 'decide extend' -e mark-viewed -e '--no-hook' -e '--shared-pr' -e '--no-preview' -e '--no-changelog-reason' -e '--no-pages-reason' -e 'task\.sh abandon' -e 'task abandon' -e '--no-icloud' -e TEST_TARGET_SOURCE -e inScope -e 'pr\.title' -e 'pr\.viewed' -e '--release' -e S11 -e S12 -e validate-release -e 'dev deploy' -e 'checklists\.release'`.
+  - A step `approved.sh` ran is asked first, then run as itself.
+  - A size past the limit is `pr-size.sh --up-to <count> --reason <what they said>`.
+  - A question asked in the chat records no wait.
+  - A fix beyond the ticket, or a finding that is another ticket's, is the developer's accept or reject of the finding: `task.sh decide <id> <accept|reject> --reason <what they said>`.
+  - A task the developer drops has its worktree and branch removed by the agent, on their word.
+  - A team's title format for a PR is a rule in the project's own notes for `opening-pr`.
+  - An app that read `--no-icloud`'s variable sets it on the call: `SIMCTL_CHILD_<NAME>=1 ./Scripts/run.sh`.
+- A project's own `Scripts/validate-release.sh` or `Scripts/deploy.sh` stays its own script, which no command of the flow runs.
+- A note of the project's that names a command `./Scripts/dev <cmd>` still works. The block and the skills name it `./Scripts/<cmd>.sh`.
+- A project that runs a screen with its own scripts says how in `.dev/skills/reviewing-pr.md`.
+
 ## 8.0.0
 
 dev-flow-work's fourth release, with the fifteen PRs merged since 7.0.1, #24 to #38. A step comes from the config alone, and the start refuses a config a later stage can't finish on. `dev deploy` ships only the commit a release's S11 validated. Every change after the PR opens, one the developer asks for at S9 included, goes to the reviewer, and the flow alone chooses what a recheck covers. A blocking design finding keeps S3 active, as a code finding keeps S7. The agents' hook denies what its documents say it denies, and a checkout's simulators are made and stopped under one lock and one time limit. The skills, the templates, every message and the docs name a flow command by the bootstrap, `./Scripts/dev <command>`, and the process doc gives each rule once, with its reason.
