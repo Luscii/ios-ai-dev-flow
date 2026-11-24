@@ -30,7 +30,11 @@ public enum PreToolUseCommand {
     if inFramework(cwd), places.allSatisfy({ inFramework($0) || root(of: $0) == nil }) {
       return
     }
-    if let reason = denial(of: command) {
+    // pr.noTrace is the main checkout's, which a worktree's own config, absent or edited, can't loosen. Only a
+    // command that names gh reads it
+    let noTrace =
+      command.contains("gh") && Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root).prNoTrace
+    if let reason = denial(of: command, noTrace: noTrace) {
       // Each denial goes on the run's log of the task of each worktree the call runs in or names, for the run's review
       logDenial(command, reason: reason, places: [cwd] + places, ctx: ctx)
       throw deny(reason)
@@ -39,9 +43,10 @@ public enum PreToolUseCommand {
 
   // MARK: Internal
 
-  /// Why the flow denies an agent the command, or nil: from the simple commands it runs, its substitutions' included
-  static func denial(of command: String) -> String? {
-    ShellCommands(command).commands.lazy.compactMap(denial(of:)).first
+  /// Why the flow denies an agent the command, or nil: from the simple commands it runs, its substitutions' included.
+  /// With noTrace, the project's pr.noTrace, the traces an agent leaves on GitHub are denied too
+  static func denial(of command: String, noTrace: Bool = false) -> String? {
+    ShellCommands(command).commands.lazy.compactMap { denial(of: $0, noTrace: noTrace) }.first
   }
 
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
@@ -130,6 +135,11 @@ public enum PreToolUseCommand {
   /// What makes git config write the setting it names rather than read it
   private static let writes: Set = ["set", "unset", "--add", "--replace-all", "--unset", "--unset-all"]
 
+  /// The gh commands that leave an agent's trace on GitHub, which pr.noTrace denies
+  private static let traces = [
+    ["pr", "comment"], ["pr", "review"], ["issue", "comment"], ["issue", "create"], ["issue", "new"],
+  ]
+
   private static func deny(_ reason: String) -> Exit {
     Log.write("Denied by the flow's guardrails (dev pre-tool-use): \(reason)", to: .stderr)
     return Exit(2)
@@ -137,7 +147,7 @@ public enum PreToolUseCommand {
 
   /// Why the flow denies a simple command, from its words: gh or git as any word naming it, so a wrapper such as env
   /// or sudo doesn't hide it, while a quoted mention is a word of its own, spaces and all
-  private static func denial(of words: [String]) -> String? {
+  private static func denial(of words: [String], noTrace: Bool) -> String? {
     // publish.sh's marker tells the pre-push hook a branch's push is its own, of a candidate the checks and the
     // review passed, so an agent's assignment of it, a command's, env's or export's, is a push past the review
     let marker = PrePushCommand.marker
@@ -153,19 +163,27 @@ public enum PreToolUseCommand {
           continue
         }
 
-        if words[group] == "api", movesThroughAPI(Array(words[(group + 1)...])) {
+        let api = words[group] == "api" ? apiCall(Array(words[(group + 1)...])) : nil
+        if api?.moves == true {
           return
             "Through gh api too, only the developer merges, queues or approves a PR, and no agent writes main or master: stop at S9 and tell the developer it's ready for their review."
         }
-        guard words[group] == "pr", let action = subcommand(after: group, in: words, valued: ["-R", "--repo"]) else {
+        let action = subcommand(after: group, in: words, valued: ["-R", "--repo"])
+        // Help right after the command only prints it
+        if let action, ["--help", "-h"].contains(words.dropFirst(action + 1).first) {
+          continue
+        }
+        // A comment, a review, an issue opened and a gh api write are an agent's traces on GitHub, which a project
+        // shared with people who don't use the flow turns off (Docs/options.md)
+        if noTrace, api?.writes ?? action.map({ traces.contains([words[group], words[$0]]) }) == true {
+          return
+            "This project's agents leave no trace on GitHub (pr.noTrace): only the developer comments on a PR or an issue, reviews a PR or opens an issue, and gh api runs only as a read. Tell the developer what you'd have written, and read a PR with gh pr view <number> --json <fields>."
+        }
+        guard words[group] == "pr", let action else {
           continue
         }
 
         let options = words[(action + 1)...]
-        // Help right after the command only prints it
-        if ["--help", "-h"].contains(options.first) {
-          continue
-        }
         switch words[action] {
         case "merge":
           return "Only the developer merges a PR. Stop at S9 and tell them it's ready for their review."
@@ -239,8 +257,9 @@ public enum PreToolUseCommand {
   /// Whether a gh api call merges, queues or approves a PR, or writes main or master, read from its endpoint, its
   /// method, and its event, query and branch fields: a REST write, by a method other than GET or a field or an input
   /// that makes gh send a POST, to a merge's endpoint, a review's with event=APPROVE, main's or master's ref, or a
-  /// file's contents on the default branch or either; or a GraphQL mutation that merges, queues or approves
-  private static func movesThroughAPI(_ arguments: [String]) -> Bool {
+  /// file's contents on the default branch or either; or a GraphQL mutation that merges, queues or approves. And
+  /// whether it writes at all, as every GraphQL call with its query in a field does
+  private static func apiCall(_ arguments: [String]) -> (moves: Bool, writes: Bool) {
     let valued: Set = [
       "-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input", "-q", "--jq", "-t",
       "--template", "--hostname", "-p", "--preview", "--cache",
@@ -285,19 +304,22 @@ public enum PreToolUseCommand {
     // query, its fragment, and the slashes at either end
     let full = (endpoint ?? "").replacing(/^https?:\/\/[^\/]+/, with: "").replacing(/^\/api\/v3(?=\/)/, with: "")
     let path = String(full.prefix { $0 != "?" && $0 != "#" }).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    let writes = method.map { $0 != "GET" } ?? sends
     if path == "graphql" {
       let query = fields["query"] ?? ""
-      return query.contains("mutation") && query.contains(/merge|enqueue|approve/)
+      return (query.contains("mutation") && query.contains(/merge|enqueue|approve/), writes)
     }
-    guard method.map({ $0 != "GET" }) ?? sends else {
-      return false
+    guard writes else {
+      return (false, false)
     }
 
     let branch = fields["branch"]
-    return path.contains(/\/merge(s|-upstream)?$/)
+    let moves =
+      path.contains(/\/merge(s|-upstream)?$/)
       || path.contains(/\/reviews(\/\d+\/events)?$/) && fields["event"] == "approve"
       || path.contains(/\/git\/refs\/heads\/(main|master)$/)
       || path.contains(/\/contents(\/|$)/) && (branch.map(PrePushCommand.protected.contains) ?? true)
+    return (moves, true)
   }
 
   /// The index of the subcommand after the word at `index`: the first word after it that isn't an option or an

@@ -26,6 +26,12 @@ public struct Project: Sendable {
     skills = project["skills"].elements.compactMap(\.string)
     sizeTarget = json["size"]["target"].int ?? 600
     sizeLimit = json["size"]["limit"].int ?? 1000
+    sizeCommand = json["size"]["command"].string.flatMap { $0.isEmpty ? nil : $0 }
+    let pr = json["pr"]
+    prDraft = pr["draft"].bool ?? false
+    prLocalReport = pr["report"].string == "local"
+    prAttribution = pr["attribution"].elements.compactMap(\.string)
+    prNoTrace = pr["noTrace"].bool ?? false
     tests = json["tests"].string
     flagType = json["flags"]["type"].string.flatMap { $0.isEmpty ? nil : $0 }
     syncPaths = json["sync"].elements.compactMap(\.string)
@@ -72,6 +78,18 @@ public struct Project: Sendable {
   public let sizeTarget: Int
   /// size.limit, the added lines a PR lands at, at most, but on the developer's approval: 1,000 by default
   public let sizeLimit: Int
+  /// size.command, a shell command that prints the size's count in place of the built-in one (Docs/options.md, as
+  /// for the next four)
+  public let sizeCommand: String?
+  /// pr.draft: publish.sh opens a PR as a draft, and only the developer marks one ready
+  public let prDraft: Bool
+  /// pr.report is "local": the local review's report stays off the PR, in .dev/review/<PR>/report.md
+  public let prLocalReport: Bool
+  /// pr.attribution, patterns publish.sh refuses in the outgoing body and in a commit's message, ignoring case
+  public let prAttribution: [String]
+  /// pr.noTrace: the agents' hook denies an agent's comment, review, issue and gh api write, read from the main
+  /// checkout's config
+  public let prNoTrace: Bool
   /// tests, a pattern over the paths of tests, or of helpers only tests use, beyond Tests, tests and KitTests
   /// folders
   public let tests: String?

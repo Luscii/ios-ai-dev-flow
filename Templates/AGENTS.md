@@ -40,7 +40,7 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 - The developer steps in only to answer your questions, make their decisions, and review and merge the PR, besides a computer's one-time setup and `/compact` after a merge.
 - In a `--reason` that records the developer's decision, give your account of what they said: the PR shows it for their check at the merge.
 - While you wait on the developer, at a stop or for the PR's review (S9), push a notification if you have a push tool (Claude's `PushNotification`).
-- Put a rule the developer gives in the repository (AGENTS.md, a skill or a script), or in dev-flow-work when it's the flow's, never in an agent's private memory.
+- Put a rule the developer gives in {{rules}}, or in dev-flow-work when it's the flow's, never in an agent's private memory.
 
 **The task**
 
@@ -69,8 +69,8 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 - Then stop: the developer reviews the PR (S9), and only they merge.
 - A change the developer asks for at S9, exactly as asked, goes back with `task.sh back S4 --by developer --reason <what they said>`. For one asked for in the PR's comments, the reason is what they said in the chat. The checks run, a visual change gets new captures, and S7 passes without the reviewer.
 - A change that goes further, such as a fix of what a PR review they asked for found, takes `task.sh back S4 --reason <why>` and a `targeted` recheck.
-- Either return marks the PR a draft, which GitHub doesn't merge, until `publish.sh` marks it ready with the next candidate, and is refused when GitHub doesn't take the draft. `publish.sh` marks ready every PR it updates.
-- When asked to review an open PR, work in its worktree and change and push nothing. Read its `.dev/review/<PR number>/` first, check the diff against the project's vision and a visual change against its design guidelines, and post your findings as one review with the `COMMENT` event.
+- Either return marks the PR a draft, which GitHub doesn't merge, and is refused when GitHub doesn't take the draft. {{ready}}
+- When asked to review an open PR, work in its worktree and change and push nothing. Read its `.dev/review/<PR number>/` first, check the diff against the project's vision and a visual change against its design guidelines, and {{findings}}.
 
 ### After the merge
 

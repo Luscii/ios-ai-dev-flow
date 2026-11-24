@@ -14,7 +14,6 @@ Kind: major
 - A visual candidate's code is reviewed before its captures are taken, which `task.sh captures` records, so a code finding's fix never takes them again.
 - What 6.0.0 to 8.0.0 added from two audits of the process is gone: `task.sh abandon`, `pr.title`, `pr.viewed`, and the refusals of an unknown key under `pr`, `install`, `worktree` and `size`, of a ticket estimated over the target, and of a pin by commit.
 - The block, the doc, the skills and the tool's messages name a command `./Scripts/<cmd>.sh`, where 8.0.0 named it `./Scripts/dev <cmd>`. Both run the same command.
-- Not in this tree yet, and back before 9.0.0: the options of a PR that only a project shared with colleagues uses. They are `size.command`, `pr.draft`, `pr.report`, `pr.attribution`, `pr.noTrace`, a `NAME=value` in `DEV_FLOW_REVIEWER_ENV`, and `DEV_FLOW_FRAMEWORK_VAULT` in `.dev/.env`.
 - Migration:
   - Before the bump, merge or drop every task in flight. No compatibility is written for a task started on 8.0.0.
   - Change the pin in `Scripts/Tool/Package.swift` to this version.

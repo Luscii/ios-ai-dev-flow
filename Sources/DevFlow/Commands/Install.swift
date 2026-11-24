@@ -187,10 +187,27 @@ struct Setup {
     let checks = ((try? Steps.checks(config)) ?? []).compactMap { check in
       check["command"].string.map { "\(check["name"].string ?? "") (`\($0)`)" }
     }
+    // Where a developer's rule goes, who marks a returned PR ready, and where a PR review's findings go, follow the
+    // options (Docs/options.md)
+    let place =
+      isPrivate
+      ? "the main checkout's `AGENTS.local.md` outside this block, or a note in its `.dev/skills/`, which git doesn't track here, so a worktree's copy goes with it"
+      : "the repository (AGENTS.md, a skill or a script)"
+    let ready =
+      ctx.project.prDraft
+      ? "Only the developer marks it ready: with the config's `pr.draft`, `publish.sh` opens a PR as a draft and marks none ready."
+      : "`publish.sh` marks it ready with the next candidate, as it does every PR it updates."
+    let findings =
+      ctx.project.prNoTrace
+      ? "give the developer your findings in the chat, since the config's `pr.noTrace` keeps them off the PR"
+      : "post your findings as one review with the `COMMENT` event"
     let rules = try read("Templates/AGENTS.md")
       .replacing("{{commands}}", with: table.joined(separator: "\n"))
       .replacing("{{apple}}\n", with: appleRules)
       .replacing("{{checks}}", with: checks.joined(separator: ", "))
+      .replacing("{{rules}}", with: place)
+      .replacing("{{ready}}", with: ready)
+      .replacing("{{findings}}", with: findings)
       .replacing("{{target}}", with: "\(ctx.project.sizeTarget)")
       .replacing("{{limit}}", with: "\(ctx.project.sizeLimit)")
     block = "\(Self.opening) \(version) -->\n\(rules)\(Self.closing)"
@@ -1115,7 +1132,7 @@ public enum DoctorCommand {
     // dev-flow-work's own vault is optional: without it, a run's review logs dev-flow-work's findings in the project's backlog
     if let vault = ctx.frameworkVault, ctx.directoryExists(vault) == false {
       Log.info(
-        "The dev-flow-work vault folder \(vault) doesn't exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in \(ctx.settingsFile)"
+        "The dev-flow-work vault folder \(vault) doesn't exist on this computer: check DEV_FLOW_FRAMEWORK_VAULT in \(ctx.frameworkVaultFile)"
       )
     } else if ctx.frameworkVault == nil {
       Log.info(ctx.frameworkVaultUnset)
@@ -1522,7 +1539,7 @@ public enum ConfigCommand {
 
       value = .string(vault)
     }
-    // dev-flow-work's own vault is this computer's, in its settings file outside any project
+    // dev-flow-work's own vault is this computer's, in its settings file outside any project, or the clone's own
     if key == "frameworkVault" {
       guard let vault = ctx.frameworkVault else {
         throw Failure(ctx.frameworkVaultUnset)

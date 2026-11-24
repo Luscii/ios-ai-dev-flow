@@ -1303,6 +1303,45 @@ rm "$MAIN/.dev/config.json"
 expect "A private layer's rebased PR is recorded with no warning of its method, which is its team's" \
   '[ "$status" -eq 0 ] && ! says "not squashed as the flow merges" && ticked hike-splits-01-screen && gone'
 
+# A project whose report stays off the PR, pr.report "local" (Docs/options.md): the note keeps the full report, quoted
+# under the merge's comment, built from the task's record, so it's there with no report file in the worktree
+clean
+jq '.pr.report = "local"' "$TMP/config.json" > "$TMP/local-report.json"
+CONFIG_FILE="$TMP/local-report.json" ready hike-local hike-splits-01-screen 173
+NOTE="$TMP/vault/summit/issues/hike-splits-01-screen.md"
+expect "With a local report, publish keeps it in the worktree" 'grep -qxF "## Local review" "$WT/.dev/review/173/report.md"'
+rm -rf "$WT/.dev/review"
+merge
+output="$(merged)"
+status=$?
+expect "The note keeps the full report, quoted under the merge's comment, though the worktree's file is gone" \
+  '[ "$status" -eq 0 ] && gone && ticked hike-splits-01-screen \
+    && grep -qxF "The local review'"'"'s report, kept off the PR:" "$NOTE" && grep -qE "^> Candidate 1, \`[0-9a-f]{7}\`" "$NOTE" \
+    && grep -qF "> **Independent review** by" "$NOTE" && grep -qxF "> **Findings**, after 0 rounds of fixes:" "$NOTE"'
+expect "Its heading isn't the note's, and the run's review still follows it" \
+  '! grep -qF "## Local review" "$NOTE" && [ "$(grep -c "^The run'"'"'s review:" "$NOTE")" = "1" ] \
+    && [ "$(tail -n 1 "$NOTE" | cut -c1-17)" != "> **Findings**, a" ]'
+# Without the option, the note gets no report
+clean
+ready hike-plain hike-splits-01-screen 174
+merge
+output="$(merged)"
+status=$?
+expect "Without pr.report, the note gets no report" \
+  '[ "$status" -eq 0 ] && ! grep -qF "kept off the PR" "$NOTE" && ! grep -q "^> " "$NOTE"'
+
+# A project's size.command gives the merged PR's size too, counted from the merge's first parent
+clean
+printf '#!/bin/bash\necho "$DEV_FLOW_SIZE_BASE" > "%s/size.base"\necho 7\n' "$TMP" > "$TMP/size.sh"
+jq --arg command "bash $TMP/size.sh" '.size.command = $command' "$TMP/config.json" > "$TMP/size-command.json"
+CONFIG_FILE="$TMP/size-command.json" ready hike-counted hike-splits-01-screen 175
+merge
+output="$(merged)"
+status=$?
+expect "With size.command, the note's size is the command's count, from the merge's first parent" \
+  '[ "$status" -eq 0 ] && gone && grep -qF "PR #175, merged as \`${MERGE:0:7}\`: 7 counted lines" "$NOTE" \
+    && [ "$(cat "$TMP/size.base")" = "$MERGE^1" ]'
+
 echo
 if [ "$failures" -eq 0 ]; then
   echo "All merged tests passed."
