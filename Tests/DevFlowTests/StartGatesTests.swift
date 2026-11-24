@@ -4,7 +4,7 @@ import TaskEngine
 import Testing
 
 /// What task start refuses before a task is saved, and what wt.sh new and the doctor read: the branch's name, the
-/// reviewer's command, a release's checkout, and Xcode's permission for a folder. The checks on a real worktree are
+/// reviewer's command, and Xcode's permission for a folder. The checks on a real worktree are
 /// in Scripts/tests/test-task.sh.
 struct StartGatesTests {
   // MARK: Internal
@@ -23,20 +23,6 @@ struct StartGatesTests {
   ])
   func `any other name isn't a branch`(name: String) {
     #expect(StartGates.branchParts(name) == nil)
-  }
-
-  @Test func `a release's start runs in the main checkout, whatever its HEAD, and never in a linked worktree`() {
-    let (fixture, ctx) = AgentsTests.context()
-    fixture.repository()
-    fixture.git(["commit", "-q", "--allow-empty", "-m", "Local"])
-    #expect(StartGates.problems(branch: nil, config: [:], reviewer: nil, ctx: ctx).isEmpty)
-    let worktree = "\(fixture.root)/.worktrees/release"
-    fixture.git(["worktree", "add", "-q", "--detach", worktree])
-    let linked = Context(
-      root: worktree, scripts: "\(worktree)/Scripts", callerDirectory: worktree, environment: ctx.environment,
-    )
-    let problems = StartGates.problems(branch: nil, config: [:], reviewer: nil, ctx: linked)
-    #expect(problems.count == 1 && problems[0].contains("a release's task runs in the main checkout"))
   }
 
   @Test func `a ticket's reviewer needs a review command this computer can run`() throws {

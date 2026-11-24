@@ -731,7 +731,7 @@ struct DetectorsTests {
       .appendingPathComponent(".dev/config.json")
     let config = try JSON.read(file: file)
     var state = try TaskState.start(
-      task: "chore-detects", kind: "ticket", branch: "chore/detects", model: "claude-opus-5-5", effort: "high",
+      task: "chore-detects", branch: "chore/detects", model: "claude-opus-5-5", effort: "high",
       config: config, now: "2026-11-06T10:00:00Z",
     )
     #expect(config["risks"] == [:])

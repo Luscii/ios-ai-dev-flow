@@ -21,4 +21,4 @@
 - Never build for or deploy to a real device unless the developer explicitly asks.
 - A release archives a clean `main` commit.
 - After a release's App Store upload, ask the developer to tag it. On their yes, tag that commit `v<version>` and push the tag with `git push origin v<version>`. The `release-notes` skill starts from the previous tag.
-- S12 is the developer's: the upload, and watching the release once it's out.
+- The upload, and watching the release once it's out, are the developer's.

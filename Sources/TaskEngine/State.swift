@@ -155,14 +155,6 @@ public struct TaskState {
   /// sets it for the command it runs, and it's never saved with the task
   public var found: [String: String] = [:]
 
-  public var kind: String {
-    json["kind"].string ?? "ticket"
-  }
-
-  public var isTicket: Bool {
-    kind == "ticket"
-  }
-
   public var config: JSON {
     json["config"]
   }

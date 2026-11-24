@@ -10,7 +10,7 @@ struct FoundRisksTests {
 
   /// A task of the checkout a context is in
   static func task(_ ctx: Context) -> Task {
-    Task(ctx: ctx, kind: "ticket", name: "feat-test", branch: "feat/test", configPath: "")
+    Task(ctx: ctx, name: "feat-test", branch: "feat/test", configPath: "")
   }
 
   /// A task's state with the risks given, each by its detect

@@ -3,7 +3,7 @@ import TaskEngine
 
 /// What `task start` refuses to start a task without, every problem at once with its fix: for a ticket, a linked
 /// worktree, whose merge merged.sh records, the after-merge step, and a reviewer this computer can run, for the
-/// review gate. A release's runs in the main checkout. How an agent starts a task, from a worktree `wt new` makes,
+/// review gate. How an agent starts a task, from a worktree `wt new` makes,
 /// is the AGENTS.md block's rule. See "What the start refuses" in Docs/development-process.md.
 enum StartGates {
   /// The reviewer the config gives the model's family, and the command this computer reviews as it with, or none
@@ -12,16 +12,8 @@ enum StartGates {
   /// The types a branch's name starts with
   static let types = ["feat", "fix", "chore", "refactor", "docs", "test"]
 
-  /// The problems with starting a task here, the ticket's on its branch or a release's with none
-  static func problems(branch: String?, config: JSON, reviewer: Reviewer?, ctx: Context) -> [String] {
-    // A release's record is the main checkout's, past every worktree, which merged.sh removes with its record
-    guard branch != nil else {
-      return ctx.isLinkedWorktree
-        ? [
-          "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task runs in the main checkout"
-        ] : []
-    }
-
+  /// The problems with starting a task here
+  static func problems(config: JSON, reviewer: Reviewer?, ctx: Context) -> [String] {
     var problems: [String?] = []
     // merged.sh records a merge in its worktree only, which it removes
     if ctx.isLinkedWorktree == false {

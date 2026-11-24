@@ -11,7 +11,7 @@ extension TaskState {
     // A routine task's skips of S2 and S3 give its classification's reason, which its own line gives once
     let classification = json["classification"]
     let routine = classification["design"] == false ? "Routine: \(classification["reason"].string ?? "")" : nil
-    lines.append("\(json["task"].string ?? "") (\(kind), started \(json["created"].string ?? ""))")
+    lines.append("\(json["task"].string ?? "") (started \(json["created"].string ?? ""))")
     let reason = json["reviewer"]["reason"].string.map { ", of the session's own family: \($0)" } ?? ""
     // The command that reviews as it on this computer, which a line of .dev/.env can change
     let through = json["reviewCommand"].string.map { ", through \($0)" } ?? ""

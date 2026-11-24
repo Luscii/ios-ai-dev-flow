@@ -2,11 +2,13 @@
 
 Trunk-based: `main` is always releasable. These are the hard rules; `Docs/development-process.md` has each one's details and reasons.
 
+dev-flow-work has two flows. Implementing a ticket starts in the ticket's own worktree, with `flow.sh start` (Starting a ticket). Reviewing a peer's PR starts when the developer asks for a review of an open PR (Review and the PR).
+
 ### Starting a ticket
 
 - Start a new feature with the `grilling` skill, one question and one topic at a time in place of its rounds, then a plan in the chat (never plan mode), a spec (`writing-spec` skill) and tickets (`writing-tickets` skill). The developer approves the plan and the breakdown. Bug fixes and chores skip this.
 - Never commit to `main`. Make each ticket's worktree with `./Scripts/wt.sh new <type>/<kebab-slug>`, cut from `origin/main` under `.worktrees/`, and land it through a PR.
-- Work only in that worktree. Only a release's task runs in the main checkout, started at `origin/main`'s head, and a subagent works in the worktree of the agent that started it.
+- Work only in that worktree, and a subagent works in the worktree of the agent that started it.
 - Don't stack branches: start the next slice from `main` once the previous PR merges.
 - When `./Scripts/config.sh vault` finds no vault, ask the developer for the folder of the project's notes, and write `DEV_FLOW_VAULT=<folder>` in the main checkout's `.dev/.env`.
 - Before starting a ticket's task, check what no script does:
@@ -75,7 +77,6 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 ### After the merge
 
 - When the developer says a PR merged, review the run first (`run-review` skill), then run `./Scripts/merged.sh` in the worktree, and end your reply by asking the developer to run `/compact`.
-- A release has its own S11–S12 checklist: `task.sh start --release <version> --model <id> [--effort <level>]`. Review its run after S12, completed or skipped.
 
 ### This project's files
 
@@ -94,4 +95,4 @@ Use the project scripts, never ad hoc build, test or format commands: they run t
 
 - Prefix any script with `DEBUG=1` for verbose output.
 - The S5 checks, which `flow.sh` runs on the candidate's commit and whose results S8 reads: {{checks}}. `./Scripts/task.sh check <name>` runs one again.
-- The flow runs the project's steps (`steps` in `.dev/config.json`) itself. Run `./Scripts/dev deploy` only when the developer asks for a deploy.
+- The flow runs the project's steps (`steps` in `.dev/config.json`) itself.

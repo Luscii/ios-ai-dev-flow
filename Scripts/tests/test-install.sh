@@ -836,22 +836,22 @@ rm "$TMP/cli/codex.out"
 git -C "$PROJECT" checkout --quiet .
 
 # The steps: a skip needs its reason, and a configured command has to run
-jq '.steps["deploy"] = {skip: ""} | .steps["after-merge"] = "./Scripts/nowhere.sh" | .steps["validate-release"] = "nosuchprogram --flag"
+jq '.steps.idle = {skip: ""} | .steps["after-merge"] = "./Scripts/nowhere.sh" | .steps.check[1].command = "nosuchprogram --flag"
   | .steps.check[0].command = "./Scripts/gone.sh"' \
   "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 chmod -x "$PROJECT/Scripts/test.sh"
 output="$(dev doctor)"
 status=$?
 expect "doctor names a skip with no reason and commands that can't run, the checks' included" '[ "$status" -eq 1 ] \
-  && grep -q ".dev/config.json'"'"'s steps.deploy is a skip with no reason" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s steps.idle is a skip with no reason" <<< "$output" \
   && grep -q ".dev/config.json'"'"'s steps.after-merge runs ./Scripts/nowhere.sh, which is missing" <<< "$output" \
-  && grep -q ".dev/config.json'"'"'s steps.validate-release runs nosuchprogram, which isn'"'"'t on PATH" <<< "$output" \
+  && grep -q ".dev/config.json'"'"'s steps.check build runs nosuchprogram, which isn'"'"'t on PATH" <<< "$output" \
   && grep -q ".dev/config.json'"'"'s steps.check check runs ./Scripts/gone.sh, which is missing" <<< "$output" \
   && grep -q ".dev/config.json'"'"'s steps.check test runs ./Scripts/test.sh, which isn'"'"'t executable" <<< "$output" \
   && grep -q "7 problem(s)" <<< "$output"'
 chmod +x "$PROJECT/Scripts/test.sh"
 git -C "$PROJECT" checkout --quiet .
-jq '.steps["after-merge"] = "DEV_MODE=1 NAME=\"a b\" ./Scripts/clean-derived.sh --flag" | .steps["validate-release"] = "\"./Scripts/clean-derived.sh\" now"' \
+jq '.steps["after-merge"] = "DEV_MODE=1 NAME=\"a b\" ./Scripts/clean-derived.sh --flag" | .steps.idle = "\"./Scripts/clean-derived.sh\" now"' \
   "$PROJECT/.dev/config.json" > "$TMP/config.json" && mv "$TMP/config.json" "$PROJECT/.dev/config.json"
 output="$(dev doctor)"
 status=$?
@@ -944,11 +944,6 @@ status=$?
 expect "and passes one it has" '[ "$status" -eq 0 ] && ! grep -qF "names no scheme" <<< "$output"'
 rm -rf "$TMP/cli/xcodebuild" "$PROJECT/Summit.xcodeproj"
 git -C "$PROJECT" checkout --quiet .
-# No shim over Scripts/deploy.sh: it's the project's own step
-printf '#!/bin/bash\necho shipped\n' > "$PROJECT/Scripts/deploy.sh" && chmod +x "$PROJECT/Scripts/deploy.sh"
-dev install > /dev/null
-expect "install leaves the project's Scripts/deploy.sh as it is" '[ "$(sed -n 2p "$PROJECT/Scripts/deploy.sh")" = "echo shipped" ]'
-rm "$PROJECT/Scripts/deploy.sh"
 rm -rf "$PROJECT/Docs/development-process.md"
 ln -s ../.dev/framework/Docs/development-process.md "$PROJECT/Docs/development-process.md"
 rm "$FW/Docs/development-process.md"
@@ -1169,13 +1164,12 @@ expect "install refuses a config whose project.skills isn't a list" '[ "$status"
 output="$(dev_pinned doctor)"
 status=$?
 expect "and so does doctor" '[ "$status" -eq 1 ] && grep -qF "project.skills isn'"'"'t a list" <<< "$output"'
-# A config a ticket's or a release's start would refuse, by the start's own validation, which install doesn't fix
-jq 'del(.risks, .checklists.release)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
+# A config a start would refuse, by the start's own validation, which install doesn't fix
+jq 'del(.risks)' "$TMP/current.json" > "$PROJECT/.dev/config.json"
 output="$(dev_pinned doctor)"
 status=$?
-expect "doctor names what a ticket's and a release's start would refuse, and not install for it" '[ "$status" -eq 1 ] \
-  && grep -qF "A start refuses it: .dev/config.json needs risks" <<< "$output" \
-  && grep -qF "A start refuses it: .dev/config.json has no release checklist" <<< "$output" && grep -q "2 problem(s)$" <<< "$output"'
+expect "doctor names what a start would refuse, and not install for it" '[ "$status" -eq 1 ] \
+  && grep -qF "A start refuses it: .dev/config.json needs risks" <<< "$output" && grep -q "1 problem(s)$" <<< "$output"'
 cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 
 # The folders git must ignore, which install doesn't write: doctor names one git doesn't ignore, and install only

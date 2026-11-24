@@ -105,7 +105,7 @@ struct SubfolderProjectTests {
     let (fixture, project) = Self.repository()
     let config = try JSONDecoder().decode(JSON.self, from: Data(Fixture.config.utf8))
     let state = TaskState(json: ["config": config], now: "")
-    let task = Task(ctx: project, kind: "ticket", name: "feat-test", branch: "feat/test", configPath: "")
+    let task = Task(ctx: project, name: "feat-test", branch: "feat/test", configPath: "")
     fixture.write("ios/GuideKit/Sources/GuideKit/Plain.swift", "struct Plain { let a = 1 }\n")
     #expect(try task.untestedSources(state) == ["GuideKit/Sources/GuideKit/Plain.swift"])
     // TestKit's files are tests by the config's tests, ^TestKit/
@@ -117,7 +117,7 @@ struct SubfolderProjectTests {
     let (fixture, project) = Self.repository()
     let committed = try JSONDecoder().decode(JSON.self, from: Data(Fixture.config.utf8))
     let task = Task(
-      ctx: project, kind: "ticket", name: "feat-test", branch: "feat/test",
+      ctx: project, name: "feat-test", branch: "feat/test",
       configPath: "\(project.root)/\(Project.configFile)",
     )
     #expect(try task.startConfig() == committed)

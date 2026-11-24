@@ -3,15 +3,14 @@ import TaskEngine
 
 // MARK: - Task
 
-/// A task as the commands find it: this worktree's branch, or a release, with where its state is saved:
+/// A task as the commands find it: this worktree's branch, with where its state is saved:
 /// .dev/tasks/ of the worktree, which git ignores. Each load stamps the state with the time of the command, as every
 /// record it writes is stamped.
 public struct Task {
   // MARK: Lifecycle
 
-  init(ctx: Context, kind: String, name: String, branch: String?, configPath: String) {
+  init(ctx: Context, name: String, branch: String, configPath: String) {
     self.ctx = ctx
-    self.kind = kind
     self.name = name
     self.branch = branch
     self.configPath = configPath
@@ -25,9 +24,8 @@ public struct Task {
   public static let folder = "\(Project.folder)/tasks"
 
   public let ctx: Context
-  public let kind: String
   public let name: String
-  public let branch: String?
+  public let branch: String
   public let statePath: String
   public let directory: String
   public let configPath: String
@@ -36,36 +34,25 @@ public struct Task {
     FileManager.default.fileExists(atPath: statePath)
   }
 
-  /// The ticket of the worktree's branch, or the release given
-  public static func current(release: String? = nil, _ ctx: Context) throws -> Task {
-    let configPath = "\(ctx.root)/\(Project.configFile)"
-    if let release, release.isEmpty == false {
-      guard release.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else {
-        throw Failure("Give the release as a version, like 1.23.0")
-      }
-
-      return Task(ctx: ctx, kind: "release", name: "release-\(release)", branch: nil, configPath: configPath)
-    }
+  /// The ticket of the worktree's branch
+  public static func current(_ ctx: Context) throws -> Task {
     guard let branch = ctx.currentBranch else {
       throw Failure("This worktree is on a detached HEAD. A ticket's task is its branch.")
     }
 
     return Task(
-      ctx: ctx, kind: "ticket", name: branch.replacing("/", with: "-"), branch: branch,
-      configPath: configPath,
+      ctx: ctx, name: branch.replacing("/", with: "-"), branch: branch,
+      configPath: "\(ctx.root)/\(Project.configFile)",
     )
   }
 
   public func load() throws -> TaskState {
     guard exists else {
-      // The main checkout starts no ticket's task, so there it's a release's command without its version, or a
-      // ticket's run from the wrong folder
+      // The main checkout starts no ticket's task, so there it's a ticket's command run from the wrong folder
       throw Failure(
-        kind == "release"
-          ? "No task is saved for \(name). A release's task runs in the main checkout: task.sh start --release <version> --model <id> [--effort <level>]"
-          : ctx.isLinkedWorktree
-            ? "No task is saved for \(name). Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>"
-            : "No task is saved for \(name), and this is the main checkout: a ticket's task is its worktree's, so run this there, by its path, and a release's is task.sh <command> --release <version>"
+        ctx.isLinkedWorktree
+          ? "No task is saved for \(name). Start it with: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>"
+          : "No task is saved for \(name), and this is the main checkout: a ticket's task is its worktree's, so run this there, by its path"
       )
     }
 
@@ -73,7 +60,7 @@ public struct Task {
       var state = try TaskState(json: JSON.read(file: URL(fileURLWithPath: statePath)), now: Shell.now())
       // The stages' titles are display text, which a started task shows from the config as it is now
       if let current = try? loadConfig() {
-        state.retitle(from: current["checklists"][state.kind])
+        state.retitle(from: current["checklists"]["ticket"])
       }
       return state
     } catch {
@@ -229,12 +216,6 @@ public struct Task {
     return files.map { Shell.sha256(of: $0) ?? "missing" }
   }
 
-  /// Saves a new task: the session's settings, the reviewer's with the command this computer reviews as its family
-  /// with, the configuration as it is, and the checklist
-  public func start(model: String, effort: String) throws -> TaskState {
-    try start(model: model, effort: effort, ticket: nil)
-  }
-
   /// Sets a stage's status, as `task.sh stage <id> <status>` does, from the flow and a review too. S4's
   /// completion records the risks detected in the worktree and the paths changed, and the Swift changed with no test,
   /// which needs the session's reason (`noTests`); S8's completion and PR's activation the candidate's diff and
@@ -348,7 +329,7 @@ public struct Task {
   /// or a stop of flow.sh for the developer. Not a question asked in the chat, while a check the session
   /// or a subagent runs may still be using what the step frees, such as simulators, which it can't tell from idle
   /// ones (the developer, 2026-11-12). A project without the step, or that skips it, runs nothing. Never in the main
-  /// checkout, the developer's own, where a release task waits. Nothing waits on the step: one that fails, or runs
+  /// checkout, the developer's own. Nothing waits on the step: one that fails, or runs
   /// past its limit, warns and is recorded, for the run's review (the developer, 2026-11-11), on the state as it is
   /// once the step ran.
   public func idle() {
@@ -479,7 +460,7 @@ public struct Task {
     return state.succeeded ? state.text : ""
   }
 
-  /// At S4's completion and S5: a config every reader takes for the defaults, or one a ticket's or a release's start
+  /// At S4's completion and S5: a config every reader takes for the defaults, or one a start
   /// refuses, which would refuse every later start, the one of its fix included, and a setup other than what install
   /// writes, from a project's config and framework or from the framework's own sources, or the next worktree's
   /// install would put the difference in another ticket's PR
@@ -592,16 +573,16 @@ public struct Task {
     }
     Log.info("The run's review: \(log.outcome)")
     if recordable, log.reviewed == false {
-      let review = "task.sh run-review\(kind == "release" ? " --release \(name.replacing("release-", with: ""))" : "")"
       Log.write(
-        "Record it once reviewed: \(review) --logged <ticket note>, once for each note, or \(review) --nothing-to-log --reason <what it looked at>"
+        "Record it once reviewed: task.sh run-review --logged <ticket note>, once for each note, or task.sh run-review --nothing-to-log --reason <what it looked at>"
       )
     }
   }
 
-  /// Saves a new task as start(model:effort:) does, with its ticket, a note's path or "" for a chore with none,
+  /// Saves a new task: the session's settings, the reviewer's with the command this computer reviews as its family
+  /// with, the configuration as it is, and the checklist, with its ticket, a note's path or "" for a chore with none,
   /// which every review gets, in the same write, so an interrupt can't leave the task without it
-  func start(model: String, effort: String, ticket: String?) throws -> TaskState {
+  func start(model: String, effort: String, ticket: String) throws -> TaskState {
     try lock()
     defer { unlock() }
     if exists {
@@ -610,7 +591,7 @@ public struct Task {
     }
     if model.isEmpty {
       throw Failure(
-        "Give the session's exact model, and its effort when the session can read it: \(kind == "release" ? "task.sh start --release <version>" : "flow.sh start") --model <id> [--effort <level>] …. Claude in the desktop app reads both from get_session self, and Codex from its config. Never guess them from a settings file."
+        "Give the session's exact model, and its effort when the session can read it: flow.sh start --model <id> [--effort <level>] …. Claude in the desktop app reads both from get_session self, and Codex from its config. Never guess them from a settings file."
       )
     }
     // The effort the session's CLI gives in its shell (Agents), so a start without --effort needn't remember it
@@ -620,11 +601,11 @@ public struct Task {
     let config = try startConfig()
     // The reviewer and its command, read once: the start checks, asks and saves the same one
     let reviewer = StartGates.reviewer(model: model, config: config, ctx: ctx)
-    var problems = StartGates.problems(branch: branch, config: config, reviewer: reviewer, ctx: ctx)
+    var problems = StartGates.problems(config: config, reviewer: reviewer, ctx: ctx)
     // A config the start refuses refuses every start, its fix's included, so only the developer gets it out
     var developer = false
     do {
-      _ = try TaskState.validate(config: config, kind: kind)
+      _ = try TaskState.validate(config: config)
     } catch {
       problems.append(
         "\(error). It's HEAD's \(Project.configFile), which every start reads, so no task can start to fix it: ask the developer to fix it on a branch they push themselves, since the pre-push hook passes only publish's pushes, and to merge its PR. Then start again"
@@ -639,7 +620,7 @@ public struct Task {
     var state: TaskState
     do {
       state = try TaskState.start(
-        task: name, kind: kind, branch: branch, model: model, effort: effort, config: config, now: Shell.now(),
+        task: name, branch: branch, model: model, effort: effort, config: config, now: Shell.now(),
       )
     } catch let error as TaskError where shell != nil && error.description.contains("no \(effort) effort") {
       // The level is the shell's, which the start read for want of --effort
@@ -649,23 +630,21 @@ public struct Task {
     }
     // The reviewer is asked last, of a start nothing else refuses, the engine's refusals included, as of an effort
     // the session's family lacks, and before anything is written, since it costs the reviewer a call
-    if branch != nil, let reviewer, let command = reviewer.command {
+    if let reviewer, let command = reviewer.command {
       if let silent = StartGates.answerProblem(command, reviewer: reviewer.settings, ctx: ctx) {
         throw Failure("Nothing was started:\n- \(silent)", code: 2)
       }
       Log.success("The reviewer answers here, asked for one word with the model and effort it reviews on")
     }
     state.json["reviewCommand"] = (reviewer?.command).map { .string($0) } ?? .null
-    if let ticket {
-      state.recordTicket(ticket)
-      if ticket.isEmpty == false {
-        state.addContext([ticket])
-        try keepContext([ticket])
-      }
-      // The note as the task starts from it
-      if let note = ticketText(state) {
-        try takeTicket(note, &state, change: nil)
-      }
+    state.recordTicket(ticket)
+    if ticket.isEmpty == false {
+      state.addContext([ticket])
+      try keepContext([ticket])
+    }
+    // The note as the task starts from it
+    if let note = ticketText(state) {
+      try takeTicket(note, &state, change: nil)
     }
     try save(state)
     return state
@@ -811,35 +790,10 @@ public struct Task {
     Log.write(state.show())
   }
 
-  /// A release's next command, which its checklist and each change of a stage end with, as flow.sh names a ticket's
-  /// step: nothing for a ticket, or once S12 completed and the run is reviewed
-  func releaseNext() throws {
-    guard kind == "release" else {
-      return
-    }
-
-    let state = try load()
-    let id = state.currentStage
-    let status = state.stageStatus(id)
-    let ended = ["completed", "skipped"].contains(status)
-    guard ended == false || runLog().reviewed == false else {
-      return
-    }
-
-    let version = name.replacing("release-", with: "")
-    let what = id == "S11" ? "which runs validate-release first" : "on the developer's word that the release is out"
-    let next = [
-      "pending": "start \(id): task.sh stage \(id) active --release \(version)",
-      "active": "complete \(id), \(what): task.sh stage \(id) completed --release \(version)",
-    ]
-    let review = "review the run (run-review skill): task.sh run-review --release \(version)"
-    Log.write("Next: \(ended ? review : next[status] ?? "")")
-  }
-
   /// What a command recorded, in one line. A ticket's task goes on with flow.sh, which prints the checklist once it
   /// advances the task, as task.sh status does
   func recorded(_ what: String, then next: String = "run flow.sh again") {
-    Log.write(kind == "ticket" && next.isEmpty == false ? "\(what). Then \(next)." : "\(what).")
+    Log.write(next.isEmpty ? "\(what)." : "\(what). Then \(next).")
   }
 
   // MARK: Private
@@ -849,7 +803,7 @@ public struct Task {
   /// holds on while no other Swift outside tests changed
   private func set(_ id: String, _ status: String, reason: String, noTests: String, carried: JSON? = nil) throws {
     try update { state in
-      let completesS4 = state.isTicket && id == "S4" && status == "completed"
+      let completesS4 = id == "S4" && status == "completed"
       if completesS4 {
         if carried == nil {
           try checkSetup()
@@ -864,10 +818,8 @@ public struct Task {
         let needed = untested.isEmpty == false && Set(untested).isSubset(of: sources)
         noTests = needed ? carried["tests"]["none"].string ?? "" : ""
       }
-      let tree = state.isTicket && status == "completed" && (id == "S4" || id == "S5") ? try currentTree() : ""
-      let hashes =
-        state.isTicket && ((id == "S8" && status == "completed") || (id == "PR" && status == "active"))
-        ? material(state) : []
+      let tree = status == "completed" && (id == "S4" || id == "S5") ? try currentTree() : ""
+      let hashes = (id == "S8" && status == "completed") || (id == "PR" && status == "active") ? material(state) : []
       try state.setStage(
         id, status, reason: reason, designSha: designSha(state), detected: detected, head: headCommit(),
         material: hashes, tree: tree, untested: untested, noTests: noTests,
@@ -884,8 +836,6 @@ public enum TaskCommand {
   // MARK: Public
 
   public static func run(_ arguments: [String], ctx: Context) throws {
-    // --release <version> before the command reads as it does after it
-    let arguments = released(arguments)
     // Every command answers --help, with the risks a classification takes from .dev/config.json
     guard let command = arguments.first, asksUsage(arguments) == false else {
       let config = try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(Project.configFile)"))
@@ -898,7 +848,6 @@ public enum TaskCommand {
     }
 
     var rest = arguments.dropFirst()[...]
-    var release = ""
     var model = ""
     var effort = ""
     var reason = ""
@@ -923,8 +872,6 @@ public enum TaskCommand {
         }
 
         switch argument {
-        case "--release":
-          release = value
         case "--model":
           model = value
         case "--effort":
@@ -992,15 +939,15 @@ public enum TaskCommand {
     guard commands.contains(command) else {
       throw Failure(
         command.hasPrefix("-")
-          ? "Give a command with its options: task.sh <command> [--release <version>] [options]. See: task.sh --help"
+          ? "Give a command with its options: task.sh <command> [options]. See: task.sh --help"
           : "Unknown command: \(command). See: task.sh --help"
       )
     }
 
-    let task = try Task.current(release: release, ctx)
-    // A command holds the task's lock from its load to its save. The checks, the candidate and a release's S11 take
-    // it for each of their writes, since a step of theirs runs for minutes
-    let long = ["check", "candidate", "captures"].contains(command) || command == "stage" && positional.first == "S11"
+    let task = try Task.current(ctx)
+    // A command holds the task's lock from its load to its save. The checks and the candidate take it for each of
+    // their writes, since a step of theirs runs for minutes
+    let long = ["check", "candidate", "captures"].contains(command)
     if long == false {
       try task.lock()
     }
@@ -1012,19 +959,13 @@ public enum TaskCommand {
 
     switch command {
     case "start":
-      // A ticket's task starts with flow.sh, which records its ticket
-      guard task.kind == "release" else {
-        throw Failure(
-          "task.sh start starts a release's task: task.sh start --release <version> --model <id> [--effort <level>]. A ticket's starts with its ticket: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>"
-        )
-      }
-
-      try task.show(task.start(model: model, effort: effort))
-      try task.releaseNext()
+      // A task starts with flow.sh, which records its ticket
+      throw Failure(
+        "A task starts with its ticket: flow.sh start --model <id> [--effort <level>] <--ticket <note's path> | --no-ticket>"
+      )
 
     case "status":
       try task.show(task.load())
-      try task.releaseNext()
 
     case "stage":
       // A stage is blocked only on a review's questions
@@ -1046,29 +987,15 @@ public enum TaskCommand {
         )
       }
       if status == "skipped", reason.isEmpty {
-        throw Failure(
-          "Give the developer's decision: task.sh stage \(id) skipped --reason <what they said>\(task.kind == "release" ? " --release <version>" : "")"
-        )
+        throw Failure("Give the developer's decision: task.sh stage \(id) skipped --reason <what they said>")
       }
       if noTests, id != "S4" || status != "completed" || reason.isEmpty {
         throw Failure(
           "--no-tests completes S4, saying why the change needs no test: task.sh stage S4 completed --no-tests --reason <why>"
         )
       }
-      // A release is validated before S11 completes, once nothing else keeps S11 from completing
-      if id == "S11", status == "completed" {
-        var trial = try task.load()
-        try trial.setStage(id, status, reason: reason, designSha: "", detected: [], head: "", material: [])
-        try task.step("validate-release", at: "S11")
-      }
       try task.stage(id, status, reason: reason, noTests: noTests ? reason : "")
       task.recorded("\(id) \(status == "active" ? "is active" : status)\(reason.isEmpty ? "" : ": \(reason)")")
-      // A release's run is reviewed once its last stage completes, from its record, which no worktree takes with it
-      if task.kind == "release", id == "S12", status == "completed" {
-        try task.reportRun(recordable: true)
-      } else {
-        try task.releaseNext()
-      }
 
     case "classify" where amend:
       var state = try task.load()
@@ -1088,7 +1015,7 @@ public enum TaskCommand {
         )
       }
 
-      state.found = state.isTicket ? try task.foundRisks(state) : [:]
+      state.found = try task.foundRisks(state)
       // The classification reads the ticket's note as it is now, at S1
       _ = try task.takeTicketChange(&state, by: "classify", reason: reason)
       try state.classify(
@@ -1162,7 +1089,7 @@ public enum TaskCommand {
       }
       // Every finding the return fixes: those that need action, with the Low ones named
       let fixed =
-        state.isTicket && ["S7", "S8", "PR"].contains(id) == false
+        ["S7", "S8", "PR"].contains(id) == false
         ? try state.addressed(named: fixes).compactMap { $0["id"].string } : fixes
       let fixing = fixed.isEmpty ? "" : ", fixing \(fixed.joined(separator: ", "))"
       task.recorded("Back at \(id)\(fixing): its results and every later stage's are invalidated")
@@ -1345,7 +1272,7 @@ public enum TaskCommand {
       var state = try task.load()
       if model.isEmpty || reason.isEmpty {
         throw Failure(
-          "Give the new settings and what the developer asked: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>\(task.kind == "release" ? "" : ". The session's own read of an effort the task started without is flow.sh --effort <level>")"
+          "Give the new settings and what the developer asked: task.sh switch --model <id> [--effort <level>] --reason <what the developer asked>. The session's own read of an effort the task started without is flow.sh --effort <level>"
         )
       }
       try state.switchSettings(model: model, effort: effort, reason: reason)
@@ -1427,18 +1354,16 @@ public enum TaskCommand {
   /// The options that take a value
   static let valued: Set = [
     "--by", "--effort", "--fix", "--logged", "--logic-unchanged", "--model", "--no-ui-reason", "--path", "--reason",
-    "--release", "--risk",
+    "--risk",
   ]
 
   static let usage = """
-    Usage: task.sh <command> [--release <version>] [options]
+    Usage: task.sh <command> [options]
 
-    This worktree's task, or with --release <version> a release's S11–S12, saved in .dev/tasks/, which git ignores.
+    This worktree's task, saved in .dev/tasks/, which git ignores. It starts with flow.sh start.
     Each command's rules are in Docs/development-process.md's Task progress.
 
     Commands:
-      start --release <version> --model <id>    Start a release's task; a ticket's starts with flow.sh start
-        --effort <level>                        The session's effort, when it can read it; or else Claude Code's CLAUDE_EFFORT
       status                                    Show the checklist
       classify <routine|design> --reason <why>  Complete S1: a design task goes through S2–S3, a routine one skips them
         --risk <kind>                           Each risk the task has, of those below
@@ -1448,7 +1373,6 @@ public enum TaskCommand {
       approve <risk> --reason <what the developer approved, and where>  Record the developer's approval of the design
       stage <id> <active|completed> [--reason <why>]  Set a stage's status, in order
       stage S7 skipped --reason <what they said>  Skip the independent review, on the developer's decision
-      stage S12 skipped --release <version> --reason <what they said>  Skip a release's S12, on their word that it isn't deployed
         --no-tests --reason <why>               Complete S4 with no test, saying why the change needs none
       back <id> --reason <why>                  Return to an earlier stage, invalidating the later results
         --fix <id>                              Each Low finding the fix addresses too
@@ -1466,27 +1390,16 @@ public enum TaskCommand {
       timings                                   Show where the task's time went
         --summary                               In one line
       note [--] "<what happened>"               Note at once what broke, needed a workaround or showed a skill gap, for the run's review
-      run-review                                List the run's notes and anomalies; a release's after its S12, completed or skipped
+      run-review                                List the run's notes and anomalies
         --logged <note>                         Record the run's review: each ticket it logged
         --nothing-to-log --reason <what it looked at>  Record the run's review: nothing to log
       path                                      Print where the task's state is saved
       reviewer                                  Print the reviewer the saved settings choose
 
     Options:
-      --release <version>  A release's task, in the main checkout
       --                   End the options: what follows is text, as a note that starts with a dash
       -h, --help           Show this help message
     """
-
-  /// A call's arguments with each leading --release <version> right after the command, where it reads as it does
-  /// before it, among the options a -- ends
-  static func released(_ arguments: [String]) -> [String] {
-    var lead = 0
-    while lead + 2 < arguments.count, arguments[lead] == "--release" {
-      lead += 2
-    }
-    return lead == 0 ? arguments : [arguments[lead]] + arguments[..<lead] + arguments[(lead + 1)...]
-  }
 
   /// Whether a call only asks for the usage: -h or --help where the parser reads an option, before the -- that ends
   /// them. An option's value isn't one, nor a word after a note's first, which is its text: the parser refuses that

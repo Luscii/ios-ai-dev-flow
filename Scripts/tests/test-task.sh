@@ -76,7 +76,7 @@ REPO="$(cd "$TMP/worktree" && pwd -P)" || exit 1
 mkdir -p "$REPO/Scripts"
 cp "$SCRIPTS/dev" "$SCRIPTS/flow.sh" "$SCRIPTS/task.sh" "$SCRIPTS/evidence.sh" "$SCRIPTS/review.sh" \
   "$SCRIPTS/publish.sh" "$SCRIPTS/pr-size.sh" "$REPO/Scripts/"
-# The main checkout, where a release's task runs, has its own task.sh, and reset writes its configuration
+# The main checkout has its own task.sh, and reset writes its configuration
 mkdir -p "$MAIN/Scripts" && cp "$SCRIPTS/dev" "$SCRIPTS/task.sh" "$MAIN/Scripts/"
 # Written, not copied: a project's pinned checkout of the framework is read-only, and cp would keep its mode,
 # so reset couldn't write the stand-in's config again
@@ -107,7 +107,7 @@ for name in check build test; do
   echo "true" > "$TMP/checks/$name"
 done
 jq --arg dir "$TMP/checks" '.steps.check |= map(.command = "bash \($dir)/\(.name)")
-  | .steps["after-merge"] = {skip: "Nothing to clean in a stand-in"} | .steps["validate-release"] = {skip: "A stand-in has no release"}' \
+  | .steps["after-merge"] = {skip: "Nothing to clean in a stand-in"}' \
   "$CONFIG" > "$TMP/workflow.json"
 
 # reset: no saved tasks, the repository's configuration, in the worktree and the main checkout, and the stand-in on
@@ -214,21 +214,17 @@ hook_sees() {
     "$@" | "$DEV_FLOW_TOOL" pre-tool-use
 }
 
-# task <args...>: the stand-in's task.sh. Its start is a ticket's, a chore's with its note, through flow.sh start,
-# or a release's, through task.sh start --release. Every call of a release's runs the main checkout's task.sh, where
-# its task runs, at origin/main's head. The start runs as wt new leaves a worktree, with the branch at
+# task <args...>: the stand-in's task.sh. Its start is a ticket's, a chore's with its note, through flow.sh start.
+# The start runs as wt new leaves a worktree, with the branch at
 # origin/main's head and its work back on it afterwards, and from a session of the model's family: Claude Code's,
 # which sets CLAUDECODE, for a Claude model, Codex's, which sets CODEX_THREAD_ID, for a GPT one, and for an other-
 # model the CLI .dev/.env names, which sets OTHER_CLI. The start's own refusals are at the end, through start_from.
 task() {
-  local root="$REPO"
-  [[ " $* " != *" --release "* ]] || root="$MAIN"
   if [ "${1:-}" != "start" ]; then
-    "$root/Scripts/task.sh" "$@" 2>&1
+    "$REPO/Scripts/task.sh" "$@" 2>&1
     return
   fi
   local branch work status start=("$REPO/Scripts/flow.sh" "$@" --no-ticket --context "$TMP/ticket.md")
-  [ "$root" = "$REPO" ] || start=("$MAIN/Scripts/task.sh" "$@")
   branch="$(git -C "$REPO" branch --show-current)"
   work="$(git -C "$REPO" rev-parse HEAD)"
   git -C "$REPO" checkout --quiet -B "$branch" origin/main
@@ -578,7 +574,7 @@ status=$?
 expect "A stage blocked by hand is refused, naming what blocks one, and changes nothing" test "$status" -eq 1 \
   -a "$before" = "$(cat "$REPO/.dev/tasks/chore-hike-screen.json")" \
   -a -n "$(grep -F "A stage is blocked only on a review's questions, which review.sh records. Ask the developer anything else in the chat" <<< "$output")"
-expected="chore-hike-screen (ticket, started $(state .created))
+expected="chore-hike-screen (started $(state .created))
 Session: claude-opus-5-5 at high. Reviewer: gpt-6.1-sol at high, through codex.
 Classification: routine: A fix on an established pattern
   [x] S1  Requirements and risk assessment
@@ -843,90 +839,26 @@ status=$?
 expect "A stage blocked across a switch records the new settings when the answer sets it active again" \
   test "$status" -eq 0 -a "$(state '.stages[6] | "\(.status) \(.by.model) \(.by.effort)"')" = "active claude-opus-5-5 high"
 
-# A release has its own S11–S12 checklist, apart from the ticket's, in the main checkout
-before="$(cat "$REPO/.dev/tasks/chore-hike-screen.json")"
-output="$(task start --release 1.23.0 --model claude-opus-5-5 --effort high)"
+# A config that still names the removed release flow's checklist and steps starts a ticket's task as one that names
+# neither
+reset
+configure '.checklists.release = [{id: "S11", title: "Release validation", owner: "session"}, {id: "S12", title: "Deploy and monitor", owner: "developer"}]
+  | .steps["validate-release"] = {skip: "Not validated here"} | .steps.deploy = "./Scripts/deploy.sh"'
+output="$(task start --model claude-opus-5-5 --effort high)"
 status=$?
-expect "A release saves its own S11–S12 checklist, and its start prints it" test "$status" -eq 0 \
-  -a "$(jq -r '[.stages[].id] | join(" ")' "$MAIN/.dev/tasks/release-1.23.0.json")" = "S11 S12" \
-  -a -n "$(grep -F "[>] S11 Release validation" <<< "$output")" -a -n "$(grep -F "[ ] S12 Deploy and monitor · developer" <<< "$output")" \
-  -a "$before" = "$(cat "$REPO/.dev/tasks/chore-hike-screen.json")"
-output="$(task status --release 1.23)"
-status=$?
-expect "A release is named by its version" test "$status" -eq 1 \
-  -a -n "$(grep -F "Give the release as a version, like 1.23.0" <<< "$output")"
-output="$(task --release 1.23.0 status)"
-status=$?
-expect "--release before the command reads as after it" test "$status" -eq 0 \
-  -a -n "$(grep -F "S11 Release validation" <<< "$output")"
-expect "A release's checklist ends with its next command, as a ticket's flow.sh names its step" \
-  test "$(tail -n 1 <<< "$output")" = "Next: complete S11, which runs validate-release first: task.sh stage S11 completed --release 1.23.0"
-output="$(env -u CODEX_THREAD_ID CLAUDECODE=1 \
-  "$MAIN/Scripts/task.sh" --release 9.9.9 start --model claude-opus-5-5 --effort high 2>&1)"
-status=$?
-expect "A release started with --release before start starts" test "$status" -eq 0 \
-  -a -e "$MAIN/.dev/tasks/release-9.9.9.json"
-task stage S11 completed --release 1.23.0 > /dev/null
-task stage S12 active --release 1.23.0 > /dev/null
-output="$(task back S11 --release 1.23.0 --reason "Release validation needs another pass")"
-status=$?
-expect "A release returns to S11, and says so in one line, naming no flow.sh, which doesn't run a release" \
-  test "$status" -eq 0 -a "$(jq -r '[.stages[].status] | join(" ")' "$MAIN/.dev/tasks/release-1.23.0.json")" = "active pending" \
-  -a "$output" = "Back at S11: its results and every later stage's are invalidated."
+expect "A config that still names the release's checklist and steps starts a ticket's task, on the ticket's stages" \
+  test "$status" -eq 0 -a "$(state '[.stages[].id] | join(" ")')" = "S1 S2 S3 S4 S5 S6 S7 S8 PR S9 S10"
+output="$(task status --release 1.23.0)"
+expect "task.sh takes no --release" test "$?" -eq 1 -a -n "$(grep -F "Unknown option: --release" <<< "$output")"
 
-# S11 completes only after the project's validate-release step: none is refused, a failure leaves S11 active,
-# a pass completes it, and the skip above was recorded with its reason
-expect "A skipped validate-release is recorded when S11 completes" \
-  test "$(jq -r '.steps[0] | "\(.name) \(.stage) \(.status) \(.reason)"' "$MAIN/.dev/tasks/release-1.23.0.json")" = "validate-release S11 skipped A stand-in has no release"
-configure 'del(.steps["validate-release"])' "$MAIN/.dev/config.json"
-task start --release 1.24.0 --model claude-opus-5-5 --effort high > /dev/null
-output="$(task stage S11 completed --release 1.24.0)"
-status=$?
-expect "S11 is refused without a validate-release step" test "$status" -eq 1 \
-  -a "$(jq -r '.stages[0].status' "$MAIN/.dev/tasks/release-1.24.0.json")" = "active" \
-  -a -n "$(grep -F "This task's config has no validate-release step" <<< "$output")"
-configure '.steps["validate-release"] = "false"' "$MAIN/.dev/config.json"
-task start --release 1.25.0 --model claude-opus-5-5 --effort high > /dev/null
-output="$(task stage S11 completed --release 1.25.0)"
-status=$?
-expect "A validate-release that fails leaves S11 active" test "$status" -eq 1 \
-  -a "$(jq -r '.stages[0].status' "$MAIN/.dev/tasks/release-1.25.0.json")" = "active" \
-  -a "$(jq -r '.steps[-1].status' "$MAIN/.dev/tasks/release-1.25.0.json")" = "failed"
-configure '.steps["validate-release"] = "true"' "$MAIN/.dev/config.json"
-task start --release 1.26.0 --model claude-opus-5-5 --effort high > /dev/null
-output="$(task stage S11 completed --release 1.26.0)"
-status=$?
-expect "A validate-release that passes completes S11, and names S12's start" test "$status" -eq 0 \
-  -a "$(tail -n 2 <<< "$output")" = "S11 completed.
-Next: start S12: task.sh stage S12 active --release 1.26.0" \
-  -a "$(jq -r '.stages[0].status' "$MAIN/.dev/tasks/release-1.26.0.json")" = "completed" \
-  -a "$(jq -r '.steps[-1] | "\(.name) \(.stage) \(.status)"' "$MAIN/.dev/tasks/release-1.26.0.json")" = "validate-release S11 passed"
-# A release's stages go in order, its validation isn't skipped, and validate-release runs once nothing else keeps S11
-# from completing
-output="$(task stage S11 skipped --release 1.25.0 --reason "No time")"
-status=$?
-expect "A release's S11 isn't skipped" test "$status" -eq 1 \
-  -a -n "$(grep -F "S11 validates what the release ships, so it isn't skipped: complete it, task.sh stage S11 completed --release <version>" <<< "$output")"
-output="$(task stage S12 completed --release 1.25.0)"
-status=$?
-expect "and its S12 waits for S11" test "$status" -eq 1 \
-  -a -n "$(grep -F "S11 is active, before S12: a release's stages go in order, so complete S11 first: task.sh stage S11 completed --release <version>" <<< "$output")"
-task stage S12 active --release 1.26.0 > /dev/null
-steps="$(jq -r '.steps | length' "$MAIN/.dev/tasks/release-1.26.0.json")"
-output="$(task stage S11 completed --release 1.26.0)"
-status=$?
-expect "validate-release runs only once S11 can complete" test "$status" -eq 1 \
-  -a "$(jq -r '.steps | length' "$MAIN/.dev/tasks/release-1.26.0.json")" = "$steps" \
-  -a -n "$(grep -F "Later stages have results" <<< "$output")"
-
-# A ticket's task starts with flow.sh, which records its ticket, and task.sh start starts a release's alone
+# A task starts with flow.sh, which records its ticket, so task.sh start refuses
 reset
 output="$(env -u CODEX_THREAD_ID CLAUDECODE=1 "$REPO/Scripts/task.sh" start \
   --model claude-opus-5-5 --effort high 2>&1)"
 status=$?
-expect "task.sh start without --release is refused, naming flow.sh start, and saves nothing" test "$status" -eq 1 \
+expect "task.sh start is refused, naming flow.sh start, and saves nothing" test "$status" -eq 1 \
   -a ! -e "$REPO/.dev/tasks/chore-hike-screen.json" \
-  -a -n "$(grep -F "A ticket's starts with its ticket: flow.sh start --model <id>" <<< "$output")"
+  -a -n "$(grep -F "A task starts with its ticket: flow.sh start --model <id>" <<< "$output")"
 
 # Every write of the task's state holds the task's lock from its load to its save, so two commands at once both keep
 # their records
@@ -1068,71 +1000,20 @@ expect "Fragments in the log, one mid-character, leave the notes and the review 
   -a -n "$(grep -F "The run's review: nothing to log: the record after a fragment" <<< "$output")" \
   -a -n "$(grep -F "The run's review is recorded already" <<< "$second")"
 
-# A release's S12, once completed, prints the run's record and outcome, which the release's own record keeps after it
-task start --release 1.27.0 --model claude-opus-5-5 --effort high > /dev/null
-task note --release 1.27.0 "The archive's upload stalled" > /dev/null
-# A leading --release reads as an option of the command's, before the -- that ends them
-task --release 1.27.0 note -- "-x was refused" > /dev/null
-task stage S11 completed --release 1.27.0 > /dev/null
-output="$(task stage S12 active --release 1.27.0)"
-expect "S12's start names its completion, on the developer's word" test "$(tail -n 1 <<< "$output")" \
-  = "Next: complete S12, on the developer's word that the release is out: task.sh stage S12 completed --release 1.27.0"
-output="$(task stage S12 completed --release 1.27.0)"
-status=$?
-expect "A release's S12 completion prints its notes, not reviewed yet, and how to record the review" \
-  test "$status" -eq 0 -a -n "$(grep -F "Note at S11: The archive's upload stalled" <<< "$output")" \
-  -a -n "$(grep -F "Note at S11: -x was refused" <<< "$output")" \
-  -a -n "$(grep -F "The run's review: not reviewed" <<< "$output")" \
-  -a -n "$(grep -F "Record it once reviewed: task.sh run-review --release 1.27.0 --logged <ticket note>, once for each note, or task.sh run-review --release 1.27.0 --nothing-to-log --reason <what it looked at>" <<< "$output")"
-unreviewed="$(task status --release 1.27.0)"
-output="$(task run-review --release 1.27.0 --nothing-to-log --reason "the release's record")"
-status=$?
-expect "A release's review is recorded after its S12, on its own log" test "$status" -eq 0 \
-  -a "$(jq -sr '.[-1].kind' "$MAIN/.dev/tasks/release-1.27.0/run.jsonl")" = "review"
-expect "A completed release's checklist names the run's review until it's recorded, and nothing after" \
-  test "$(tail -n 1 <<< "$unreviewed")" = "Next: review the run (run-review skill): task.sh run-review --release 1.27.0" \
-  -a -z "$(task status --release 1.27.0 | grep -F "Next:")"
-# A release the developer chose not to deploy ends as a deployed one does, with its run's review
-task start --release 1.28.0 --model claude-opus-5-5 --effort high > /dev/null
-task stage S11 completed --release 1.28.0 > /dev/null
-task stage S12 active --release 1.28.0 > /dev/null
-output="$(task stage S12 skipped --release 1.28.0)"
-expect "A release's skip without what the developer said names its form with --release" test "$?" -eq 1 \
-  -a -n "$(grep -F "task.sh stage S12 skipped --reason <what they said> --release <version>" <<< "$output")"
-output="$(task stage S12 skipped --release 1.28.0 --reason "The developer: this one isn't deployed")"
-expect "A skipped S12 names the run's review, as a completed one does" test "$(tail -n 1 <<< "$output")" \
-  = "Next: review the run (run-review skill): task.sh run-review --release 1.28.0"
-# A release's start reads the session's effort from its shell, as a ticket's does
-env -u CODEX_THREAD_ID CLAUDE_EFFORT=xhigh CLAUDECODE=1 \
-  "$MAIN/Scripts/task.sh" start --release 1.29.0 --model claude-opus-5-5 > /dev/null 2>&1
-expect "A release's start without --effort reads Claude Code's CLAUDE_EFFORT" \
-  test "$(jq -r '.session.effort' "$MAIN/.dev/tasks/release-1.29.0.json")" = "xhigh"
-# A level the family lacks, read from the shell, is refused naming where it came from, and the way on
-output="$(env -u CODEX_THREAD_ID CLAUDE_EFFORT=ultra CLAUDECODE=1 \
-  "$MAIN/Scripts/task.sh" start --release 1.30.0 --model claude-opus-5-5 2>&1)"
-expect "A start refused for a level it read from CLAUDE_EFFORT names the variable, and starts nothing" \
-  test "$?" -eq 1 -a ! -e "$MAIN/.dev/tasks/release-1.30.0.json" \
-  -a -n "$(grep -F "claude models have no ultra effort. Use one of: low, medium, high, xhigh, max. The start read ultra from CLAUDE_EFFORT, with no --effort given: pass --effort <level>" <<< "$output")"
-# The main checkout starts no ticket's task: a command with none there is a release's without its version, or a
-# ticket's run from the wrong folder
-main_says="No task is saved for main, and this is the main checkout: a ticket's task is its worktree's, so run this there, by its path, and a release's is task.sh <command> --release <version>"
+# The main checkout starts no ticket's task: a command with none there is a ticket's run from the wrong folder
+main_says="No task is saved for main, and this is the main checkout: a ticket's task is its worktree's, so run this there, by its path"
 output="$("$MAIN/Scripts/task.sh" status 2>&1)"
-expect "A command with no task in the main checkout names the worktree and a release's command, not a start it refuses" \
+expect "A command with no task in the main checkout names the worktree, not a start it refuses" \
   test "$?" -eq 1 -a -z "$(grep -F "flow.sh start" <<< "$output")" -a -n "$(grep -F "$main_says" <<< "$output")"
-# The commands that take no --release say the same there, naming the one that does. gh is a stand-in publish.sh
-# and merged.sh find on the PATH and never reach
+# The other commands say the same there. gh is a stand-in publish.sh and merged.sh find on the PATH and never reach
 mkdir -p "$TMP/gh" && printf '#!/bin/bash\nexit 1\n' > "$TMP/gh/gh" && chmod +x "$TMP/gh/gh"
 for command in flow publish "review code" merged; do
   output="$(cd "$MAIN" && env PATH="$TMP/gh:$PATH" ./Scripts/dev $command 2>&1)"
-  expect "and so does $command, which takes no --release" test "$?" -eq 1 -a -n "$(grep -F "$main_says" <<< "$output")"
+  expect "and so does $command" test "$?" -eq 1 -a -n "$(grep -F "$main_says" <<< "$output")"
 done
-# A release's command in a linked worktree says where its task runs, and names no start the worktree refuses
-output="$("$REPO/Scripts/task.sh" status --release 9.8.7 2>&1)"
-expect "A release's command in a linked worktree says its task runs in the main checkout" test "$?" -eq 1 \
-  -a -n "$(grep -F "No task is saved for release-9.8.7. A release's task runs in the main checkout: task.sh start --release <version> --model <id> [--effort <level>]" <<< "$output")"
-output="$("$MAIN/Scripts/task.sh" --release 1.29.0 2>&1)"
+output="$("$MAIN/Scripts/task.sh" --model claude-opus-5-5 2>&1)"
 expect "Options with no command ask for one" test "$?" -eq 1 \
-  -a -n "$(grep -F "Give a command with its options: task.sh <command> [--release <version>] [options]" <<< "$output")"
+  -a -n "$(grep -F "Give a command with its options: task.sh <command> [options]" <<< "$output")"
 
 # Checks run on a commit, record each result with it, and S5 completes only when every one passed on it
 reset
@@ -1380,12 +1261,12 @@ expect "S4 doesn't complete on a config a start would refuse, naming what it ref
 cp "$TMP/workflow.json" "$CONFIG"
 task stage S4 completed > /dev/null
 task stage S5 active > /dev/null
-configure 'del(.checklists.release)'
+configure 'del(.checklists.ticket)'
 output="$(task check)"
 status=$?
-expect "and S5 refuses one a release's start would refuse, before any check runs" test "$status" -eq 1 \
+expect "and S5 refuses one too, before any check runs" test "$status" -eq 1 \
   -a "$(state '.checks // [] | length')" = "0" \
-  -a -n "$(grep -F -- "- .dev/config.json has no release checklist" <<< "$output")"
+  -a -n "$(grep -F -- "- .dev/config.json has no ticket checklist" <<< "$output")"
 cp "$TMP/workflow.json" "$CONFIG"
 configure '.families = {}'
 output="$(task check)"
@@ -1702,32 +1583,6 @@ for change in "S9 completed" "S10 completed" "S10 active"; do
     -a "$(state '[.stages[-2:][] | .status] | join(" ")')" = "pending pending" \
     -a -n "$(grep -F "which only merged.sh records" <<< "$output")"
 done
-
-# dev deploy runs the project's deploy step, and only when asked: a skip or none is refused, and so is an argument
-deploy() {
-  (cd "$REPO" && DEV_FLOW_SCRIPTS="$REPO/Scripts" "$DEV_FLOW_TOOL" deploy "$@" 2>&1)
-}
-output="$(deploy now)"
-status=$?
-expect "A deploy given an argument it doesn't take is refused" test "$status" -eq 1 \
-  -a -n "$(grep -F "Unknown argument: now. See --help for what it takes" <<< "$output")"
-configure '.steps.deploy = {skip: "Nothing ships from here"}'
-output="$(deploy)"
-status=$?
-expect "A skipped deploy is refused with its reason" test "$status" -eq 1 \
-  -a -n "$(grep -F "This project skips deploy: Nothing ships from here" <<< "$output")"
-configure 'del(.steps.deploy)'
-output="$(deploy)"
-status=$?
-expect "A project with no deploy step is refused the deploy" test "$status" -eq 1 \
-  -a -n "$(grep -F "This project has no deploy step" <<< "$output")"
-printf '#!/bin/bash\necho "shipped from $(pwd)"\n' > "$REPO/Scripts/deploy.sh"
-chmod +x "$REPO/Scripts/deploy.sh"
-output="$(deploy)"
-status=$?
-expect "Scripts/deploy.sh deploys by convention, from the worktree's root" test "$status" -eq 0 \
-  -a -n "$(grep -F "deploy: ./Scripts/deploy.sh (convention)" <<< "$output")" -a -n "$(grep -F "shipped from $REPO" <<< "$output")"
-rm "$REPO/Scripts/deploy.sh"
 
 # A fix returns by its finding's route: a design finding to S1 or S2
 reset
@@ -2450,15 +2305,14 @@ expect "A detached HEAD is refused" test "$status" -eq 1 -a -n "$(grep -F "detac
 
 # The start refuses only what a task can't run without, every problem at once, and saves nothing: what an agent's
 # start should be, its branch, its base, its synced files, its model and Xcode's permission, is the AGENTS.md block's
-# rule. These cases run a chore's flow.sh start, or a release's task.sh start in the main checkout, as they are, from
+# rule. These cases run a chore's flow.sh start, as it is, from
 # Claude Code (claude) or another shell, with the fakes first on the PATH, on a branch fresh from origin/main
 git -C "$REPO" checkout --quiet -B chore/start-gates origin/main
 START="$REPO/.dev/tasks/chore-start-gates.json"
 start_from() {
   local shell="$1" start=("$REPO/Scripts/flow.sh" start)
   shift
-  [[ " $* " != *" --release "* ]] || start=("$MAIN/Scripts/task.sh" start)
-  [[ " $* " == *" --release "* ]] || set -- "$@" --no-ticket --context "$TMP/ticket.md"
+  set -- "$@" --no-ticket --context "$TMP/ticket.md"
   if [ "$shell" = "claude" ]; then
     env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 PATH="$TMP/bin:$PATH" "${start[@]}" "$@" 2>&1
   else
@@ -2537,18 +2391,6 @@ expect "Every problem shows in one refusal" test "$status" -eq 1 -a ! -e "$START
   -a -n "$(grep -F "Nothing was started:" <<< "$output")" -a "$(grep -c '^- ' <<< "$output")" = "2"
 cp "$TMP/gates-config.json" "$CONFIG"
 cp "$TMP/gates-env" "$MAIN/.dev/.env"
-# A release starts in the main checkout: a linked worktree, whose record merged.sh removes with it, starts nothing.
-# Its main checkout at origin/main's head is the block's rule
-output="$(env -u CODEX_THREAD_ID -u CLAUDE_EFFORT CLAUDECODE=1 \
-  "$REPO/Scripts/task.sh" start --release 1.24.0 --model claude-opus-5-5 --effort high 2>&1)"
-status=$?
-expect "A release's start in a linked worktree is refused, naming the main checkout, and starts nothing" \
-  test "$status" -eq 1 -a ! -e "$REPO/.dev/tasks/release-1.24.0.json" -a ! -e "$MAIN/.dev/tasks/release-1.24.0.json" \
-  -a -n "$(grep -F "This is a linked worktree, whose record merged.sh removes with it, on a branch S11 would validate: a release's task runs in the main checkout" <<< "$output")"
-output="$(start_from claude --release 1.24.0 --model claude-opus-5-5 --effort high)"
-status=$?
-expect "A release's start in the main checkout starts, whether or not it's at origin/main's head" \
-  test "$status" -eq 0 -a -e "$MAIN/.dev/tasks/release-1.24.0.json"
 git -C "$MAIN" merge --quiet --ff-only origin/main
 
 # A task keeps the config HEAD commits, when it commits one: an edit to it is warned of and left in the worktree, and no

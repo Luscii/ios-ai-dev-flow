@@ -3,25 +3,22 @@ import Foundation
 extension TaskState {
   // MARK: start
 
-  /// The stages the gates name, for each kind of task, in the order they run
-  public static let stageIDs = [
-    "ticket": ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "PR", "S9", "S10"], "release": ["S11", "S12"],
-  ]
+  /// The stages the gates name, in the order they run
+  public static let stageIDs = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "PR", "S9", "S10"]
 
   /// A new task: the session's settings, the reviewer's, the configuration as it is, and the checklist
   public static func start(
-    task: String, kind: String, branch: String?, model: String?, effort: String?, config: JSON, now: String,
+    task: String, branch: String, model: String?, effort: String?, config: JSON, now: String,
   ) throws -> TaskState {
     let (session, reviewer) = try resolve(model: model, effort: effort, in: config)
-    var stages = try validate(config: config, kind: kind).elements.map { stage -> JSON in
+    var stages = try validate(config: config).elements.map { stage -> JSON in
       var stage = stage
       stage.merge(["status": "pending", "history": []])
       return stage
     }
     var state = TaskState(
       json: [
-        "task": .string(task), "kind": .string(kind), "branch": branch.map { .string($0) } ?? .null,
-        "created": .string(now),
+        "task": .string(task), "branch": .string(branch), "created": .string(now),
         "session": session.json, "reviewer": reviewer.json, "config": config, "stages": .array(stages),
         "events": [["at": .string(now), "event": "start", "session": session.json, "reviewer": reviewer.json]],
       ], now: now,
@@ -31,13 +28,13 @@ extension TaskState {
     return state
   }
 
-  /// The checklist a task of the kind starts with, once the configuration holds what its gates read, or the first
+  /// The checklist a task starts with, once the configuration holds what its gates read, or the first
   /// thing that refuses the start. Doctor, S4 and S5 check a config with it too, so none that refuses every later
   /// start merges
-  public static func validate(config: JSON, kind: String) throws -> JSON {
-    let checklist = config["checklists"][kind]
+  public static func validate(config: JSON) throws -> JSON {
+    let checklist = config["checklists"]["ticket"]
     guard checklist != .null else {
-      throw TaskError(".dev/config.json has no \(kind) checklist")
+      throw TaskError(".dev/config.json has no ticket checklist")
     }
 
     if checklist.elements.contains(where: {
@@ -54,9 +51,9 @@ extension TaskState {
       }
     }
     let ids = checklist.elements.map { $0["id"].string ?? "" }
-    if let expected = stageIDs[kind], ids != expected {
+    if ids != stageIDs {
       throw TaskError(
-        "checklists.\(kind) in .dev/config.json has the stages \(ids.joined(separator: ", ")), and the gates work \(expected.joined(separator: ", ")), in that order"
+        "checklists.ticket in .dev/config.json has the stages \(ids.joined(separator: ", ")), and the gates work \(stageIDs.joined(separator: ", ")), in that order"
       )
     }
     // A pattern that doesn't compile would never match, and the candidate's UI gate would never refuse
@@ -135,13 +132,11 @@ extension TaskState {
     let other = stages.first { $0["status"].string == "active" && $0["id"].string != id }?["id"].string
     if stages[(i + 1)...].contains(where: { $0["status"].string != "pending" }) {
       throw TaskError(
-        "Later stages have results. Return to \(id) with: task.sh back \(id) --reason <why>\(isTicket ? "" : " --release <version>")"
+        "Later stages have results. Return to \(id) with: task.sh back \(id) --reason <why>"
       )
     }
     if status == "active", let other {
-      throw TaskError(
-        "\(other) is still active. Complete it first: \(isTicket ? "flow.sh names its step" : "task.sh stage \(other) completed --release <version>")"
-      )
+      throw TaskError("\(other) is still active. Complete it first: flow.sh names its step")
     }
     // A review's questions keep their stage blocked until the developer's answer is recorded, which lifts it: no other
     // status is set over them
@@ -250,10 +245,6 @@ extension TaskState {
     as kind: String, risks: [String], unchanged: [String] = [], reason: String, detected: [String],
   ) throws {
     let stamp = JSON.string(now)
-    guard isTicket else {
-      throw TaskError("Only a ticket is classified")
-    }
-
     let i = try position("S1")
     let known = config["risks"]
     guard known != .null else {
@@ -316,7 +307,7 @@ extension TaskState {
     let stamp = JSON.string(now)
     let revising =
       isDesignTask && stageStatus("S3") == "completed" && ["pending", "active"].contains(stageStatus("S4"))
-    guard isTicket, stageStatus("S2") == "active" || revising else {
+    guard stageStatus("S2") == "active" || revising else {
       // The way to a recording from where the task is: its classification, which makes S2 active, a routine task's new
       // one, a return to S4 once it completed, or before S3's review, to S2, which needs a later stage's result, or
       // else its stage set active again
@@ -333,7 +324,7 @@ extension TaskState {
           "task.sh stage S2 active returns to it"
         }
       throw TaskError(
-        "A design is recorded while S2 is active, and revised after its review until S4 completes\(isTicket ? ": \(next)" : "")"
+        "A design is recorded while S2 is active, and revised after its review until S4 completes: \(next)"
       )
     }
 
@@ -380,14 +371,14 @@ extension TaskState {
   public mutating func back(to id: String, reason: String, fixes: [String], by: String) throws {
     let stamp = JSON.string(now)
     let i = try position(id)
-    if isTicket, isDesignTask == false, ["S2", "S3"].contains(id) {
+    if isDesignTask == false, ["S2", "S3"].contains(id) {
       throw TaskError(
         "A routine task skips S2 and S3. To design it: task.sh back S1 --reason <why>, then task.sh classify design"
       )
     }
     if let active = stages[..<i].first(where: { $0["status"].string == "active" })?["id"].string {
       throw TaskError(
-        "\(active) is active, before \(id), so the task hasn't reached \(id) to return to it: \(isTicket ? "flow.sh names \(active)'s step" : "task.sh stage \(active) completed --release <version>")"
+        "\(active) is active, before \(id), so the task hasn't reached \(id) to return to it: flow.sh names \(active)'s step"
       )
     }
     // Nothing to return from: a change the developer asks for there joins the work under way, further down. The
@@ -397,10 +388,6 @@ extension TaskState {
     let passes = stageStatus("S6") == "completed" && lastCandidate["directed"] != .null
     let takesOver = json["directed"] != .null && stageStatus(id) != "pending" || id == "S7" && passes
     if atWork, by != "developer", takesOver == false {
-      guard isTicket else {
-        throw TaskError("No later stage has a result. Use: task.sh stage \(id) active --release <version>")
-      }
-
       // A ticket's next step is flow.sh's to name, with the first stage before this one that isn't done: the stage
       // set active by hand is refused while one before it, or an approval, is missing
       let before = stages[..<i].first { $0["status"].isIn("completed", "skipped") == false }?["id"].string
@@ -416,14 +403,12 @@ extension TaskState {
       )
     }
     // A ticket's fix records the findings it addresses, so a recheck counts an unsuccessful fix only for those
-    if isTicket {
-      try route(to: i, named: fixes)
-      let s6 = try position("S6")
-      if i <= s6 {
-        let addressed = try addressed(named: fixes).compactMap { $0["id"].string }
-        let fixing = Array(Set(json["fixing"].elements.compactMap(\.string) + addressed)).sorted()
-        json["fixing"] = .array(fixing.map { .string($0) })
-      }
+    try route(to: i, named: fixes)
+    let s6 = try position("S6")
+    if i <= s6 {
+      let addressed = try addressed(named: fixes).compactMap { $0["id"].string }
+      let fixing = Array(Set(json["fixing"].elements.compactMap(\.string) + addressed)).sorted()
+      json["fixing"] = .array(fixing.map { .string($0) })
     }
     // The change the developer asked for on the PR, exactly as asked, marks the next candidate to pass S7 without a
     // review, since the developer reviews it again at S9. flow.sh's own return after a late commit keeps it, and the
@@ -440,8 +425,6 @@ extension TaskState {
       }
     } else if by == "flow" {
       // Kept as the developer directed it
-    } else if isTicket == false {
-      throw TaskError("Only a ticket has a change the developer asked for on its PR")
     } else if json["pr"] == .null {
       throw TaskError(
         "A change the developer asks for comes from their review of the PR (S9), and this task has no PR yet. Its candidate gets the independent review: task.sh back \(id) --reason <why>"
@@ -550,9 +533,9 @@ extension TaskState {
   public func requireCaptures() throws {
     let candidate = lastCandidate
     let id = candidate["id"].int ?? 0
-    guard isTicket, stageStatus("S7") == "active" else {
+    guard stageStatus("S7") == "active" else {
       throw TaskError(
-        "A candidate's captures are recorded while S7 is active, once its code review is answered\(isTicket ? ": flow.sh says when" : "")"
+        "A candidate's captures are recorded while S7 is active, once its code review is answered: flow.sh says when"
       )
     }
     guard candidate["ui"]["applies"].bool == true else {
@@ -605,12 +588,12 @@ extension TaskState {
   /// The candidate's gates that don't read its captures, which task.sh candidate passes before it writes any of the
   /// candidate's files: S6 active, the tree S4 completed on, and every check passed on the commit
   public func requireCandidate(commit: String, tree: String) throws {
-    guard isTicket, stageStatus("S6") == "active" else {
+    guard stageStatus("S6") == "active" else {
       let next =
         stageStatus("S6") == "completed"
         ? "this one is recorded, and a fix returns with task.sh back S4 --reason <why>"
         : "flow.sh makes S6 active once S5's checks pass on the commit"
-      throw TaskError("A candidate is recorded while S6 is active\(isTicket ? ": \(next)" : "")")
+      throw TaskError("A candidate is recorded while S6 is active: \(next)")
     }
 
     try seenByS4(tree: tree, commit: commit)

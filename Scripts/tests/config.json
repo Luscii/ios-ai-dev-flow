@@ -164,18 +164,6 @@
         "title": "Merge",
         "owner": "developer"
       }
-    ],
-    "release": [
-      {
-        "id": "S11",
-        "title": "Release validation",
-        "owner": "session"
-      },
-      {
-        "id": "S12",
-        "title": "Deploy and monitor",
-        "owner": "developer"
-      }
     ]
   }
 }

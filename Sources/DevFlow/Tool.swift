@@ -29,7 +29,7 @@ public enum Tool {
       run: FlowCommand.run,
     ),
     Command(
-      name: "task", summary: "A task's checklist, checks, candidate, findings and decisions (--release: S11–S12)",
+      name: "task", summary: "A task's checklist, checks, candidate, findings and decisions",
       run: TaskCommand.run,
     ),
     Command(
@@ -67,9 +67,6 @@ public enum Tool {
     Command(
       name: "suites", summary: "Run the process scripts' bash suites and the tool's Swift tests",
       run: SuitesCommand.run,
-    ),
-    Command(
-      name: "deploy", summary: "Run the project's deploy step, only when the developer asks", run: DeployCommand.run,
     ),
     Command(
       name: "wt", summary: "Make a ticket's worktree from origin/main (new), or pick one and start a session in it",

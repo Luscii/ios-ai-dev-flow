@@ -323,7 +323,7 @@ struct TestRunsTests {
     let config = try JSONDecoder().decode(JSON.self, from: Data(Fixture.config.utf8))
     try task.save(
       TaskState.start(
-        task: task.name, kind: "ticket", branch: "feat/lamp", model: "claude-opus-5-5", effort: "high", config: config,
+        task: task.name, branch: "feat/lamp", model: "claude-opus-5-5", effort: "high", config: config,
         now: "2026-11-12T10:00:00Z",
       )
     )
