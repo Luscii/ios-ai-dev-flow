@@ -248,8 +248,8 @@ public enum PreToolUseCommand {
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
   /// commands runs in, from the one it starts in and each cd or pushd before it, each word read from there as a path,
   /// as git -C reads a folder's bare name, and the files its redirections write. A word's value after its = is a path
-  /// too, as git --git-dir=<path> and GIT_DIR=<path> give one, and each word and value is also read from the folder the
-  /// command's -C options so far give, each -C from the one before it, as git reads them
+  /// too, as git --git-dir=<path> and GIT_DIR=<path> give one, and each word and value is also read from every folder
+  /// the command's -C options give, each -C from the one before it, wherever in the command they stand
   static func places(of command: String, cwd: String, home: String) -> [String] {
     let shell = ShellCommands(command)
     var folder = cwd
@@ -261,16 +261,19 @@ public enum PreToolUseCommand {
       {
         folder = resolve(target, from: folder, home: home)
       }
-      places.append(folder)
-      var chained = folder
+      // Every folder the command's -C options give, each from the one before it, whatever comes before or after them
+      var folders = [folder]
+      let attached = { (word: String) in word.hasPrefix("-C") && word.count > 2 ? String(word.dropFirst(2)) : nil }
       for (index, word) in words.enumerated() {
-        let value = word.split(separator: "=", maxSplits: 1).dropFirst().first.map(String.init)
-        let attached = word.hasPrefix("-C") && word.count > 2 ? String(word.dropFirst(2)) : nil
-        for path in [word, value, attached].compactMap(\.self) {
-          places += [resolve(path, from: folder, home: home), resolve(path, from: chained, home: home)]
+        if let next = index > 0 && words[index - 1] == "-C" ? word : attached(word) {
+          folders.append(resolve(next, from: folders[folders.count - 1], home: home))
         }
-        if let next = index > 0 && words[index - 1] == "-C" ? word : attached {
-          chained = resolve(next, from: chained, home: home)
+      }
+      places += folders
+      for word in words {
+        let value = word.split(separator: "=", maxSplits: 1).dropFirst().first.map(String.init)
+        for path in [word, value, attached(word)].compactMap(\.self) {
+          places += folders.map { resolve(path, from: $0, home: home) }
         }
       }
     }

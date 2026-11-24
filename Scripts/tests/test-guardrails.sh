@@ -547,6 +547,10 @@ for family in claude codex; do
     "$family" "git -C $TMP --git-dir=app/.git push origin HEAD" "$FRAMEWORK"
   check "nor one a separate word names, read from -C's folder" 2 "An agent runs no git push" \
     "$family" "git -C $TMP --git-dir app/.git push origin HEAD" "$FRAMEWORK"
+  check "nor one a relative value names before the -C it's read from" 2 "An agent runs no git push" \
+    "$family" "git --git-dir=app/.git -C $TMP push origin HEAD" "$FRAMEWORK"
+  check "nor one a separate word names before its -C" 2 "An agent runs no git push" \
+    "$family" "git --git-dir app/.git -C $TMP push origin HEAD" "$FRAMEWORK"
 done
 check "An option's value that names dev-flow-work's own checkout still passes" 0 - \
   claude "git --git-dir=$FRAMEWORK/.git push origin HEAD" "$FRAMEWORK"
