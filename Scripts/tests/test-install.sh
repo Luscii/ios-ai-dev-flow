@@ -1433,6 +1433,28 @@ status=$?
 expect "and install ignores it again" '[ "$status" -eq 0 ] && [ -z "$(git -C "$TEAM" status --porcelain)" ] \
   && grep -qF ".git/info/exclude (1 of the private layer'"'"'s paths)" <<< "$output"'
 
+# Claude's settings: the layer's go in .claude/settings.local.json, which git doesn't track, so a team may track its
+# .claude/settings.json. Install merges the flow's entries with the permissions Claude Code saves there
+expect "The flow's Claude settings go in .claude/settings.local.json, with auto memory off, and none in settings.json" \
+  '[ ! -e "$TEAM/.claude/settings.json" ] && jq -e "(.hooks.PreToolUse | length) == 1 and .autoMemoryEnabled == false" \
+    "$TEAM/.claude/settings.local.json" > /dev/null'
+echo '{"permissions": {"deny": ["Read(.env)"]}}' > "$TEAM/.claude/settings.json"
+git -C "$TEAM" add -f .claude/settings.json
+team_commit "The team's Claude settings"
+jq 'del(.autoMemoryEnabled) | .permissions = {allow: ["Bash(make test)"]}' "$TEAM/.claude/settings.local.json" > "$TMP/local.json" \
+  && mv "$TMP/local.json" "$TEAM/.claude/settings.local.json"
+cat > "$TMP/local.jq" <<'JQ'
+.permissions.allow == ["Bash(make test)"]
+  and .autoMemoryEnabled == false
+  and .hooks.PreToolUse == [{matcher: "Bash|Monitor", hooks: [{type: "command", command: $guard, timeout: 600}]}]
+JQ
+output="$(team install)"
+status=$?
+expect "A team's tracked Claude settings stay as they are, and install keeps the permissions Claude saved locally" \
+  '[ "$status" -eq 0 ] && [ -z "$(git -C "$TEAM" status --porcelain)" ] \
+  && grep -qF ".claude/settings.local.json (the agents'"'"' guardrails, and Claude'"'"'s auto memory off)" <<< "$output" \
+  && jq -e --arg guard "$GUARD" -f "$TMP/local.jq" "$TEAM/.claude/settings.local.json" > /dev/null'
+
 # The team's hooks run after the flow's, by real checkouts, commits and merges
 : > "$TMP/team-hooks.log"
 team_git checkout --quiet -b feat/layer

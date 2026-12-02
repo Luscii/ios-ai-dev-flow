@@ -190,7 +190,7 @@ SwiftData schema changes can't be flagged: the local store migrates at launch, s
 
 No rule of the flow lives in an agent's memory: a rule the developer gives goes into the repository, in its docs, a skill or a script.
 
-- `dev install` turns Claude's auto memory off in every checkout: `autoMemoryEnabled: false` in `.claude/settings.json`, among the project's own keys, so Claude neither reads nor writes it there.
+- `dev install` turns Claude's auto memory off in every checkout: `autoMemoryEnabled: false` in `.claude/settings.json`, or a private layer's `.claude/settings.local.json`, among the keys already there, so Claude neither reads nor writes it there.
 - `dev doctor` fails a checkout without that key, or whose local settings turn the memory back on.
 
 How the agent and the developer work together:
@@ -858,7 +858,7 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - `dev install` and `dev doctor` refuse a project in a subfolder of its repository.
     - The hooks run the tool from the folder that holds the git folder. So both commands also refuse a repository whose git folder is apart from its checkout, as `git init --separate-git-dir` or a submodule leaves it.
 - **The agents' hook** is `dev pre-tool-use`, which `dev install` writes for both CLIs.
-  - For Claude Code, it's in `.claude/settings.json`, and runs before each shell command and Monitor command.
+  - For Claude Code, it's in `.claude/settings.json`, or a private layer's `.claude/settings.local.json`, and runs before each shell command and Monitor command.
   - For Codex, it's in `.codex/config.toml`, and runs before each shell command and patch. It lets a patch through.
   - In every checkout, both run the main checkout's tool, built from `main`. So neither a branch's edits nor a build of its own that fails decides its own session's guard.
   - A branch that bumps a project's pin guards with `main`'s version until it merges.
