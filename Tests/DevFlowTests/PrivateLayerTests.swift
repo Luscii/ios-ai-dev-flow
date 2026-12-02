@@ -90,6 +90,17 @@ struct PrivateLayerTests {
     )
   }
 
+  @Test func `a path is tracked whatever the case git tracks it in`() {
+    let fixture = Fixture()
+    fixture.write("scripts/build.sh", "#!/bin/bash\n")
+    fixture.write("scripts/tool/Package.swift", "// The thin package\n")
+    fixture.repository()
+    #expect(
+      Setup.tracked(["Scripts/build.sh", "Scripts/Tool", "Scripts/test.sh"], fixture.context)
+        == ["Scripts/build.sh", "Scripts/Tool"]
+    )
+  }
+
   @Test func `a worktree's setup is its shims', with the project's generate, and the bootstrap's install in a layer`()
     throws
   {
