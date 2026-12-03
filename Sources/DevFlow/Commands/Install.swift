@@ -337,20 +337,24 @@ struct Setup {
       && Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root).installPrivate
   }
 
-  /// The paths among these that git tracks, as a file or as a folder with tracked files. When git can't say, each
-  /// one counts as tracked, so nothing is written over it
+  /// The paths among these that git tracks, as a file or as a folder with tracked files, whatever their case: on a
+  /// disk that ignores case, as macOS's does by default, a tracked scripts/build.sh is the file Scripts/build.sh
+  /// names. When git can't say, each one counts as tracked, so nothing is written over it
   static func tracked(_ paths: [String], _ ctx: Context) -> [String] {
     guard paths.isEmpty == false else {
       return []
     }
 
-    let output = ctx.gitOutput(["ls-files", "-z", "--"] + paths)
+    let output = ctx.gitOutput(["ls-files", "-z", "--"] + paths.map { ":(icase)\($0)" })
     guard output.succeeded else {
       return paths
     }
 
-    let listed = output.stdout.split(separator: "\0").map(String.init)
-    return paths.filter { path in listed.contains { $0 == path || $0.hasPrefix("\(path)/") } }
+    let listed = output.stdout.split(separator: "\0").map { $0.lowercased() }
+    return paths.filter { path in
+      let path = path.lowercased()
+      return listed.contains { $0 == path || $0.hasPrefix("\(path)/") }
+    }
   }
 
   /// install.hooks' hooks: the flow's, each chained with the project's own of its name, and a pass-through for each
