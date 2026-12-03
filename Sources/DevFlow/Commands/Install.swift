@@ -226,7 +226,6 @@ struct Setup {
 
   static let opening = "<!-- dev-flow"
   static let closing = "<!-- /dev-flow -->"
-  static let settingsFile = ".claude/settings.json"
   /// The folder of the flow's git hooks, which core.hooksPath names
   static let hooks = "Scripts/hooks"
   static let mcpFile = ".mcp.json"
@@ -271,9 +270,19 @@ struct Setup {
     }
   }
 
+  /// The Claude settings install merges the flow's entries into: the project's .claude/settings.json, or the private
+  /// layer's .claude/settings.local.json, which git doesn't track, beside the permissions Claude Code saves there
+  var settingsFile: String {
+    if isPrivate {
+      ".claude/settings.local.json"
+    } else {
+      ".claude/settings.json"
+    }
+  }
+
   /// The files install merges the flow's entries into
   var merges: [String] {
-    (isFramework ? [] : [agentsFile]) + [Self.settingsFile, Self.codexFile] + (mcpServers.isEmpty ? [] : [Self.mcpFile])
+    (isFramework ? [] : [agentsFile]) + [settingsFile, Self.codexFile] + (mcpServers.isEmpty ? [] : [Self.mcpFile])
   }
 
   /// The block of .codex/config.toml, its markers AGENTS.md's inside a TOML comment
@@ -842,7 +851,7 @@ struct Setup {
   /// Settings Claude Code couldn't read throw, since the hook can't be added to them, and so do settings that turn
   /// every hook off
   func claudeSettings() throws -> JSON {
-    let path = "\(ctx.root)/\(Self.settingsFile)"
+    let path = "\(ctx.root)/\(settingsFile)"
     guard FileManager.default.fileExists(atPath: path) else {
       return [:]
     }
@@ -851,13 +860,13 @@ struct Setup {
       read["hooks"]["PreToolUse"].isNull || read["hooks"]["PreToolUse"].array != nil
     else {
       throw Failure(
-        "\(Self.settingsFile) isn't a JSON object with its hooks an object and their PreToolUse a list, so the agents' guardrails can't be added to it: fix it, then install again"
+        "\(settingsFile) isn't a JSON object with its hooks an object and their PreToolUse a list, so the agents' guardrails can't be added to it: fix it, then install again"
       )
     }
 
     if read["disableAllHooks"].bool == true {
       throw Failure(
-        "\(Self.settingsFile) sets disableAllHooks, which turns off every hook, the agents' guardrails included: remove it, then install again"
+        "\(settingsFile) sets disableAllHooks, which turns off every hook, the agents' guardrails included: remove it, then install again"
       )
     }
     return read
@@ -879,11 +888,11 @@ struct Setup {
     let settings = try claudeSettings()
     return [
       Self.guarded(settings).map { _ in
-        "\(Self.settingsFile) doesn't run the main checkout's guardrails alone before each shell command and Monitor command (dev pre-tool-use): run ./Scripts/dev install"
+        "\(settingsFile) doesn't run the main checkout's guardrails alone before each shell command and Monitor command (dev pre-tool-use): run ./Scripts/dev install"
       },
       settings["autoMemoryEnabled"].bool == false
         ? nil
-        : "\(Self.settingsFile) doesn't set autoMemoryEnabled to false, which keeps the flow's rules out of Claude's private memory: run ./Scripts/dev install",
+        : "\(settingsFile) doesn't set autoMemoryEnabled to false, which keeps the flow's rules out of Claude's private memory: run ./Scripts/dev install",
     ].compactMap(\.self)
   }
 
@@ -1024,8 +1033,8 @@ public enum InstallCommand {
       written.append("\(setup.agentsFile) (the dev-flow-work \(setup.version) block)")
     }
     if settings.changed {
-      try Setup.save(settings.text, to: "\(ctx.root)/\(Setup.settingsFile)")
-      written.append("\(Setup.settingsFile) (the agents' guardrails, and Claude's auto memory off)")
+      try Setup.save(settings.text, to: "\(ctx.root)/\(setup.settingsFile)")
+      written.append("\(setup.settingsFile) (the agents' guardrails, and Claude's auto memory off)")
     }
     for (file, merge) in merges where merge.changed {
       try Setup.save(merge.text, to: "\(ctx.root)/\(file)")
@@ -1105,9 +1114,12 @@ public enum DoctorCommand {
     } else if ctx.git(["config", "core.hooksPath"]) != Setup.hooks {
       fixable.append("The git hooks aren't installed: core.hooksPath isn't \(Setup.hooks)")
     }
-    // The settings Claude Code reads over the project's, which a worktree may have synced in
+    // The settings Claude Code reads over the project's, which a worktree may have synced in. A private layer's are
+    // the flow's own, which the setup's problems already check
     let local = ".claude/settings.local.json"
-    let own = (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(local)"))) ?? .null
+    let own =
+      setup.settingsFile == local
+      ? .null : (try? JSON.read(file: URL(fileURLWithPath: "\(ctx.root)/\(local)"))) ?? .null
     if own["disableAllHooks"].bool == true {
       refused.append(
         "\(local) sets disableAllHooks, which turns off every hook, the agents' guardrails included: remove it"

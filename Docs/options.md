@@ -29,10 +29,11 @@ Install writes and removes no file git tracks, and keeps what it writes out of `
 - **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, and the flow's command of that name runs by the bootstrap, `./Scripts/dev build`. The commands table in the flow's rules names it that way.
 - **Any other tracked file where install writes or removes stops it** before anything is written, naming each:
   - the bootstrap, a git hook, a skill's link or the process doc's;
-  - a file it merges the flow's entries into: `AGENTS.local.md`, `.claude/settings.json`, `.codex/config.toml` and `.mcp.json`;
+  - a file it merges the flow's entries into: `AGENTS.local.md`, `.claude/settings.local.json`, `.codex/config.toml` and `.mcp.json`;
   - a link or a shim of a command the tool no longer has, which it would remove;
   - anything under `Scripts/Tool`, where resolving the pin writes.
 - **The flow's rules go in `AGENTS.local.md`**, not `AGENTS.md`. The team's `AGENTS.md` points at it, or the project's agents read it some other way.
+- **Claude's settings go in `.claude/settings.local.json`**, not `.claude/settings.json`, so a team's tracked settings stay theirs. Install merges the agents' hook and auto memory off into it, and keeps the permissions Claude Code saves there.
 - **The repository's GitHub settings are the team's.** `doctor.sh` checks none of them, and `merged.sh` records a PR merged by any method without a warning.
 - **`.git/info/exclude`** gets each path the layer holds that git doesn't already ignore, before install writes any of them:
   - `.dev`, `.worktrees` and `Scripts/Tool`, each whole;
