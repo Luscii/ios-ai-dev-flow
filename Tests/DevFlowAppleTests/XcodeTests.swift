@@ -510,7 +510,7 @@ struct BuildWarningsTests {
       """,
     )
     #expect(
-      Xcode.warnings(inResults: "build.xcresult", fixture.context) == [
+      Xcode.warnings(inResults: "build.xcresult", fixture.context)?.map(\.text) == [
         "SummitKit/Date.swift:7: attributed was deprecated", "A project-wide warning",
       ]
     )
@@ -538,7 +538,8 @@ struct BuildWarningsTests {
     fixture.fakeTool("xcrun", xcrun)
     #expect(throws: Exit.self) {
       try Xcode.build(
-        scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", derivedData: nil, fixture.context,
+        scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", derivedData: nil,
+        gate: WarningGate(fixture.context), fixture.context,
       )
     }
   }
@@ -548,7 +549,8 @@ struct BuildWarningsTests {
     fixture.fakeTool("xcodebuild", "exit 0")
     fixture.fakeTool("xcrun", #"echo '{"warnings": []}'"#)
     try Xcode.build(
-      scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", derivedData: nil, fixture.context,
+      scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", derivedData: nil,
+      gate: WarningGate(fixture.context), fixture.context,
     )
   }
 }
@@ -628,7 +630,8 @@ struct BuildFailureTests {
     Log.$capture.withValue(messages) {
       #expect(throws: Exit.self) {
         try Xcode.build(
-          scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", derivedData: nil, fixture.context,
+          scheme: "Summit Dev", configuration: "Dev-Debug", destination: "generic", derivedData: nil,
+          gate: WarningGate(fixture.context), fixture.context,
         )
       }
     }

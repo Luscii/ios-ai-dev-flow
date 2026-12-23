@@ -1399,6 +1399,13 @@ public enum DoctorCommand {
       ),
     ]
     var problems = required.filter { $0.1 == false }.map { "\(Project.configFile) lacks \($0.0)" }
+    let warnings = json["build"]["warnings"]
+    if warnings != .null, warnings.string.flatMap(Project.BuildWarnings.init) == nil {
+      let rules = Project.BuildWarnings.allCases.map(\.rawValue).joined(separator: ", ")
+      problems.append(
+        "\(Project.configFile)'s build.warnings is none of \(rules), so any warning fails a build, as with all"
+      )
+    }
     // A reviewer is a model of another family, or of its own with its reason, at an effort that family lists, as the
     // engine resolves it when a task starts
     for (name, family) in families.sorted(by: { $0.key < $1.key }) {

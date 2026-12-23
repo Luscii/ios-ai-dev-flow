@@ -55,6 +55,40 @@ struct ProjectTests {
   }
 }
 
+// MARK: - BuildWarningsRuleTests
+
+/// build.warnings loosens the warnings gate only for a config that says so in a word the tool knows
+struct BuildWarningsRuleTests {
+  @Test func `any warning fails a build unless the config gives another rule`() {
+    #expect(Project(json: ["project": ["name": "Lantern"]]).buildWarnings == .all)
+    #expect(Project(json: ["build": ["warnings": "all"]]).buildWarnings == .all)
+    #expect(Project(json: ["build": ["warnings": "changed-and-new"]]).buildWarnings == .changedAndNew)
+    #expect(Project(json: ["build": ["warnings": "none"]]).buildWarnings == .none)
+  }
+
+  @Test(arguments: [#""changed""#, #""None""#, #""""#, "false", "0", #"["none"]"#])
+  func `an unknown value loosens nothing, and doctor reports it`(value: String) {
+    let fixture = Fixture()
+    fixture.write(Project.configFile, #"{"build": {"warnings": \#(value)}}"#)
+    #expect(fixture.context.project.buildWarnings == .all)
+    #expect(
+      DoctorCommand.configProblems(fixture.context).contains(
+        ".dev/config.json's build.warnings is none of all, changed-and-new, none, so any warning fails a build, as with all"
+      )
+    )
+  }
+
+  @Test(arguments: [
+    "{}", #"{"build": {"warnings": "all"}}"#, #"{"build": {"warnings": "changed-and-new"}}"#,
+    #"{"build": {"warnings": "none"}}"#,
+  ])
+  func `doctor reports no rule it knows, nor one left out`(config: String) {
+    let fixture = Fixture()
+    fixture.write(Project.configFile, config)
+    #expect(DoctorCommand.configProblems(fixture.context).contains { $0.contains("build.warnings") } == false)
+  }
+}
+
 // MARK: - RemovedKeyWarningsTests
 
 /// What doctor says of the size keys 7.0.0 removed, which nothing reads: each, with its fix

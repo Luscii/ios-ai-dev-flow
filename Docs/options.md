@@ -86,6 +86,34 @@ The bootstrap builds the tool in a fresh environment, in every project. It keeps
 
 A team's own `pre-push` hook or ruleset can allow other types than the flow's. The list replaces the flow's types, so `wt.sh new feature/dark-mode` makes a worktree and `wt.sh new feat/dark-mode` is refused, naming the list. The slug after the type stays kebab-case. `wt.sh new` reads the list from the config of the checkout it runs in. A value that isn't a list, or a list with no type, reads as left out.
 
+## A project with warnings of its own
+
+| Key | Value | Left out |
+|---|---|---|
+| `build.warnings` | `"all"`, `"changed-and-new"` or `"none"` | `"all"` |
+
+```json
+"build": { "warnings": "changed-and-new" }
+```
+
+`build.sh` fails on any warning, which a project that already has hundreds can't pass. This loosens that rule, for every build `build.sh` makes of the app, `--configuration`'s included:
+
+- **`"all"`**: any warning fails the build.
+- **`"changed-and-new"`**: a warning fails it only in a file whose content the branch changed or added.
+- **`"none"`**: no warning fails it, only an error.
+
+Any other value reads as `"all"`, so a typo never loosens the rule, and `doctor.sh` reports it. A build prints the warnings that fail it, and how many it ignored among the files it compiled.
+
+With `"changed-and-new"`:
+
+- **The branch's files** are those that differ from the commit it left `origin/main` at, not from `origin/main` as it is now: committed, staged, unstaged, and untracked but not ignored.
+- **A file only renamed or moved**, its content identical, isn't one, whether or not the move is committed or staged. A renamed file that was edited too is, whole: a warning it had before counts.
+- **When git can't tell them**, as with no `origin/main` or too shallow a clone, `build.sh` fails before it builds.
+- **A warning in no source file**, such as one of the project's settings, is printed and fails nothing.
+- **A warning elsewhere is ignored**, even one the branch caused there, such as by deprecating what an unchanged file calls. So is one in a file git ignores, or in the code a macro expands to.
+
+An incremental build lists only the warnings of the files it recompiles. So the gate's folder keeps a record of the files whose warnings it ignored, and `build.sh` starts from scratch when one of them counts now, as after the rule is tightened or a rebase. That build is a full one.
+
 ## A PR on the team's side
 
 A project's PRs can read like any colleague's, with no sign of the flow on GitHub. `publish.sh`, `pr-size.sh`, the `pre-push` hook and `merged.sh` read these keys from the config the task started with, or the checkout's where there's no task. The agents' hook reads `pr.noTrace` from the main checkout's.

@@ -30,6 +30,25 @@ public struct ChangedFiles {
     return Array(Set(changed + untracked)).sorted()
   }
 
+  /// The files whose content the branch changed or added since the base: committed, staged, unstaged, and untracked but
+  /// not ignored. A file only renamed or moved, its content identical, isn't one, whether or not the move is committed
+  /// or staged. Read from a snapshot of the worktree, since git pairs a rename's two paths only when its index holds
+  /// both. Nil when git can't tell
+  public func changedAndNewFiles() -> [String]? {
+    let diff = ctx.withSnapshotIndex { variables in
+      ctx.gitOutput(
+        ["diff", "--cached", "--name-only", "-z", "--find-renames=100%", "--diff-filter=dr", base],
+        variables: variables,
+        errorOutput: .terminal,
+      )
+    }
+    guard let diff, diff.succeeded else {
+      return nil
+    }
+
+    return diff.stdout.split(separator: "\0").map(String.init)
+  }
+
   /// The changed Swift files that still exist
   public func changedSwiftFiles() -> [String] {
     changedPaths().filter { $0.hasSuffix(".swift") && ctx.fileExists("\(ctx.root)/\($0)") }
