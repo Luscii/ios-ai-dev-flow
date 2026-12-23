@@ -2,6 +2,24 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 9.1.0
+
+What a private layer needs to run over a team's app that wasn't made for the flow, with the six PRs merged since 9.0.0, #47 to #52. Install no longer writes over a team's script tracked in another case, and leaves a team's tracked `.claude/settings.json` as it is. Four optional config keys fit the flow to the app: `branches.types`, `project.folder`, `project.appName` and `build.warnings`. A project that gives none of them builds, runs and names its branches as before.
+
+A project's pin becomes `exact: "9.1.0"`. Only a private layer migrates more, as the Migration below says.
+
+- A private layer counts a path as tracked whatever case git tracks it in. On a disk that ignores case, as macOS's does by default, a team's tracked `scripts/build.sh` is the file `Scripts/build.sh` names, and install wrote its shim over it. Install now leaves that script to the team and runs the flow's command by the bootstrap, as for any tracked script. It refuses the same way a bootstrap, git hook, skill link or merged file that git tracks in another case.
+- A private layer writes the agents' hook and Claude's auto memory off to `.claude/settings.local.json`, which git doesn't track, as it writes the flow's rules to `AGENTS.local.md`. Install merges them with what's already there, such as the permissions Claude Code saves. A team that tracks its `.claude/settings.json` no longer stops install, and its file stays as it is.
+- `doctor.sh` and S5 check the private layer's `.claude/settings.local.json` for the hook and auto memory off.
+- `branches.types` lists the types a branch's name starts with, in place of `feat`, `fix`, `chore`, `refactor`, `docs` and `test`, for a team whose own hook or ruleset allows others. `wt.sh new` takes a branch of those types only, and names them when it refuses one.
+- `project.folder` names the folder of the app's workspace, or its Xcode project, and Tuist's manifests, for a repository that keeps them below its root. The Apple commands build, test, analyze, generate and clean there, and `doctor.sh` checks the UI-test schemes there.
+- `project.appName` names the built app when its product isn't named after `project.name`, such as `Summit Go.app` from `Summit.xcworkspace`. `run.sh` installs and launches that app, `logs.sh` streams its process, and `config.sh appName` prints it. The workspace, the default scheme, the build gate's folder and the simulators keep `project.name`.
+- `build.warnings` says which warnings fail `build.sh`: `"all"`, the default, `"changed-and-new"`, only those in a file the branch changed or added since it left `origin/main`, or `"none"`. It's for a project that already has warnings of its own. `build.sh` counts the ones it ignores, and starts from scratch when an earlier build ignored one that counts now. An unknown value reads as `"all"`, and `doctor.sh` reports it.
+
+### Migration
+
+- In a private layer, run `./Scripts/dev install`. Then, if install wrote `.claude/settings.json` on an earlier version, remove the flow's entries there, the `dev pre-tool-use` hook and `autoMemoryEnabled`, or the whole file when it holds nothing else. Until then, Claude Code runs the hook twice.
+
 ## 9.0.0
 
 dev-flow-work's fifth release, with the six PRs merged since 8.0.0, #40 to #45. Its code and text restart from dev-flow 8.0.1, the flow of the developer's side projects, under twelve principles of its own: a rule earns its place by a real incident in product work, and the scripts enforce only the gates. What dev-flow cut in its 7.0.0 and 8.0.0 is gone here too, with what two audits of the process had added since 6.0.0. On that base it adds back only what the work project uses: the private layer over a team's repository, and the options that keep a PR reading like any colleague's. The release flow is gone, and reviewing a peer's PR is new, so the flow has two: implementing a ticket, and reviewing a peer's PR. dev-flow-work's own work runs outside the flow. The next release is a month away, and until then only a blocking defect is fixed.
