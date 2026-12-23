@@ -14,7 +14,8 @@ Check a UI change in its previews first, and in the simulator only what previews
 
 The names the steps use:
 
-- `<name>` is `./Scripts/config.sh name`. It names the workspace (`<name>.xcworkspace`, or `<name>.xcodeproj` without one, in the folder the config's `project.folder` names, or at the root when it names none), the app's process and the simulators.
+- `<name>` is `./Scripts/config.sh name`. It names the workspace (`<name>.xcworkspace`, or `<name>.xcodeproj` without one, in the folder the config's `project.folder` names, or at the root when it names none) and the simulators.
+- `<appName>` is `./Scripts/config.sh appName`. It names the built app (`<appName>.app`) and its process: `<name>`, unless the config sets `project.appName`.
 - `<scheme>` is `./Scripts/config.sh scheme`.
 - `<devBundleID>` is `./Scripts/config.sh devBundleID`.
 
@@ -110,7 +111,7 @@ While it runs, don't build or test in the worktree. Once it returns:
 - **Shutting down**: the flow's idle step shuts the checkout's simulators down when the candidate is recorded, when its captures are, and at each of `flow.sh`'s stops for the developer. Boot again to resume. At any other time, once no check of the checkout is using them, shut them down yourself with `./Scripts/simulators.sh shutdown`.
 - **To keep the app's data**, as a dataset load or a check across launches needs, install with `simctl` from the folder `build.sh` builds into. Each line runs only once the one before passed, so a refused `--products` installs and launches nothing:
   ```bash
-  N=$(./Scripts/config.sh name) &&
+  N=$(./Scripts/config.sh appName) &&
     PRODUCTS=$(./Scripts/build.sh --products) &&   # refused until build.sh built here, and after a source changed
     ./Scripts/simulators.sh boot &&                # this checkout's simulator
     P=$(./Scripts/simulators.sh phone --udid) &&   # its UDID, for simctl

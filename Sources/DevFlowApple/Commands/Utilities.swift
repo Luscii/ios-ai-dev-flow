@@ -43,7 +43,7 @@ public enum LogsCommand {
   public static func run(_ arguments: [String], ctx: Context) throws {
     let mac = arguments.first == "--mac"
     try Usage.takeNone(arguments.dropFirst(mac ? 1 : 0), usage)
-    let process = ctx.project.name
+    let process = ctx.project.appName
     var command = [
       "log", "stream", "--predicate", "process == \"\(process)\"", "--level", "debug", "--style", "compact",
     ]

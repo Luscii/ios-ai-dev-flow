@@ -56,7 +56,8 @@ EOF
 echo 'struct Project {}' > "$REPO/Lantern/Project.swift"
 echo '// swift-tools-version: 6.0' > "$REPO/Scripts/Tool/Package.swift"
 cp "$SCRIPTS/dev" "$SCRIPTS/build.sh" "$SCRIPTS/test.sh" "$SCRIPTS/run.sh" "$SCRIPTS/analyze.sh" "$SCRIPTS/check.sh" "$SCRIPTS/clean.sh" \
-  "$SCRIPTS/clean-packages.sh" "$SCRIPTS/format.sh" "$SCRIPTS/local-pipeline.sh" "$REPO/Scripts/"
+  "$SCRIPTS/clean-packages.sh" "$SCRIPTS/format.sh" "$SCRIPTS/local-pipeline.sh" "$SCRIPTS/logs.sh" \
+  "$REPO/Scripts/"
 configure ''
 git init --quiet -b main "$REPO"
 git -C "$REPO" add -A
@@ -134,7 +135,7 @@ EOF
 # refuses one that's booted or booting, as simctl does. Its
 # bootstatus returns once the simulator is booted, fails with $TMP/bootstatus-fails, and with
 # $TMP/bootstatus-hangs never answers, and it and each install record when, in $TMP/times. It knows no other set of
-# simulators. It installs and launches nothing: an install never answers with $TMP/install-hangs
+# simulators. It installs, launches and spawns nothing, on a device either: an install never answers with $TMP/install-hangs
 # and fails with $TMP/install-fails, a
 # launch fails with $TMP/launch-fails, an uninstall fails with $TMP/uninstall-fails, and listapps lists the app with
 # $TMP/app-installed, as simctl's property list does, and fails with $TMP/listapps-fails. It prints the simulator
@@ -199,6 +200,7 @@ case "\$1" in
         ;;
       "uninstall "*) [ ! -e "$TMP/uninstall-fails" ] || exit 1 ;;
       "launch "*) [ ! -e "$TMP/launch-fails" ] || exit 1 ;;
+      "spawn "*) ;;
       "listapps "*)
         [ ! -e "$TMP/listapps-fails" ] || exit 1
         echo "{"
@@ -208,6 +210,7 @@ case "\$1" in
       *) echo "unexpected xcrun \$*" >&2; exit 1 ;;
     esac
     ;;
+  devicectl) ;;
   xcresulttool)
     # A UI run's own bundle holds its JSON, and one without it can't be read
     if [ "\$3" = test-results ] && [[ "\$6" == */dev-flow-gate/*-tests/*.xcresult ]]; then
@@ -1228,6 +1231,49 @@ run run.sh
 rm "$TMP/listapps-fails" "$TMP/uninstall-fails"
 expect "and one whose listapps fails, which can't say the app is gone, fails run.sh with no install" '[ "$status" -eq 1 ] \
   && grep -qF "xcrun simctl listapps $LANTERN failed: exit 1" "$TMP/output" && ! grep -q "^xcrun simctl install " "$TMP/calls.log"'
+# logs.sh reads the process of the app's name, in the checkout's simulator, and the Mac's log with --mac
+printf '#!/bin/bash\necho "log $*" >> "%s/calls.log"\n' "$TMP" > "$TMP/bin/log"
+chmod +x "$TMP/bin/log"
+run logs.sh
+expect "logs.sh streams the process named after the project" '[ "$status" -eq 0 ] \
+  && called "xcrun simctl spawn $LANTERN log stream --predicate process == \"Lantern\" --level debug --style compact"'
+# An app whose product has a name of its own, with a space: the project's name still finds the simulators, the gate's
+# folder and the scheme, while Lantern.app, built beside it, is another app's
+configure ', "appName": "Lantern Go"'
+run run.sh
+expect "With project.appName set, run.sh looks for that app, not the one named after the project" '[ "$status" -eq 1 ] \
+  && grep -qF "App '"'"'Lantern Go.app'"'"' not found in this checkout" "$TMP/output" && ! grep -q "^xcrun simctl install " "$TMP/calls.log"'
+# app_named <products folder> <Info.plist's folder in the bundle> <gate folder>: Lantern Go.app, built there
+app_named() {
+  mkdir -p "$3/Build/Products/$1/Lantern Go.app/$2"
+  cp "$APP/Info.plist" "$3/Build/Products/$1/Lantern Go.app/Info.plist"
+  touch "$3/.dev-flow-gate-verified"
+}
+app_named Debug-iphonesimulator . "$GATE"
+app_named Debug-iphoneos . "$GATE-iphoneos"
+app_named Debug Contents "$GATE-macosx"
+run run.sh
+expect "run.sh installs it whole, its name's space included, on the simulator named after the project" '[ "$status" -eq 0 ] \
+  && called "xcrun simctl install $LANTERN $GATE/Build/Products/Debug-iphonesimulator/Lantern Go\.app" \
+  && called "xcrun simctl launch $LANTERN com\.example\.lantern"'
+run run.sh --device
+expect "run.sh --device installs it" '[ "$status" -eq 0 ] \
+  && called "xcrun devicectl device install app --device 00008140-000204A82290801E $GATE-iphoneos/Build/Products/Debug-iphoneos/Lantern Go\.app"'
+run run.sh --mac
+expect "run.sh --mac opens a copy of it" '[ "$status" -eq 0 ] && called "open -n $GATE-run/[0-9A-F-]+/Lantern Go\.app"'
+run logs.sh
+expect "logs.sh streams its process, from the simulator named after the project" '[ "$status" -eq 0 ] \
+  && called "xcrun simctl spawn $LANTERN log stream --predicate process == \"Lantern Go\" --level debug --style compact"'
+run logs.sh --mac
+expect "logs.sh --mac streams its process from the Mac" '[ "$status" -eq 0 ] \
+  && called "log stream --predicate process == \"Lantern Go\" --level debug --style compact"'
+schemes Lantern
+run build.sh
+expect "build.sh still takes the project's name for the scheme and the gate's folder" '[ "$status" -eq 0 ] \
+  && called "xcodebuild -project Lantern\.xcodeproj -scheme Lantern .* -derivedDataPath $GATE COMPILER_INDEX_STORE_ENABLE=NO build"'
+rm -rf "$GATE/Build/Products/Debug-iphonesimulator/Lantern Go.app" "$GATE-iphoneos" "$GATE-macosx" "$GATE-run"
+configure ''
+touch "$GATE/.dev-flow-gate-verified"
 touch "$TMP/install-hangs"
 started=$SECONDS
 DEV_FLOW_SIMCTL_TIMEOUT=1 run run.sh

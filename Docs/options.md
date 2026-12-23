@@ -166,11 +166,30 @@ An agent reads a PR with `gh pr view` and with `gh api` GETs, whose fields are a
 "project": { "name": "Summit", "folder": "App" }
 ```
 
-A repository can keep its workspace, or its Xcode project, in a folder of its own, such as `App/Summit.xcworkspace`. The build names stay the project's: `project.name` still names the workspace, the app's process and the simulators.
+A repository can keep its workspace, or its Xcode project, in a folder of its own, such as `App/Summit.xcworkspace`. The build names stay the project's: `project.name` still names the workspace, the app's process, unless [`project.appName`](#an-app-with-a-name-of-its-own) does, and the simulators.
 
 - **The builds, the tests and `analyze.sh`** take the workspace there, and so do the search for the checkout's DerivedData and the doctor's check of the UI-test schemes.
 - **Tuist runs there**, for `generate.sh`, `graph.sh` and `kit-deps.sh`, which read its `Project.swift`, `Tuist.swift`, `Workspace.swift` and `Tuist/` there. `clean.sh` removes what it generated there, and `format.sh` leaves its manifests alone.
 - **Everything else stays at the root**: `.dev/`, `Scripts/`, the Kits' folders and every path the config gives.
+
+## An app with a name of its own
+
+| Key | Value | Left out |
+|---|---|---|
+| `project.appName` | The built app's name, without `.app` | The app is named after `project.name` |
+
+```json
+"project": { "name": "Summit", "appName": "Summit Go" }
+```
+
+An app's product can have another name than its workspace, such as `Summit Go.app` built from `Summit.xcworkspace`, when its target sets `PRODUCT_NAME`. The name can have spaces.
+
+- **`run.sh`** installs and launches `<appName>.app`, on a simulator, a device or the Mac.
+- **`logs.sh`** streams the process of that name.
+- **`config.sh appName`** prints it, for the `validate-ui` skill's own install.
+- **Everything else keeps `project.name`**: the workspace, the default scheme, the build gate's folder and the simulators.
+
+An empty name reads as left out.
 
 ## A clone's own settings
 

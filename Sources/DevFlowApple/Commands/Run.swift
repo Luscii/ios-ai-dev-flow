@@ -72,7 +72,7 @@ public enum RunCommand {
     // The launch options come out before the shared target parser, which rejects unknown options. Each --flag
     // <name> is passed in <PREFIX>_DEVELOPMENT_FLAGS, and the app persists it. The prefix is the project's.
     let launch = try LaunchOptions.parse(arguments, ctx)
-    let appName = ctx.project.name
+    let appName = ctx.project.appName
     let bundleID = ctx.project.devBundleID
     let configuration = ctx.project.configuration
     let prefix = ctx.project.environmentPrefix

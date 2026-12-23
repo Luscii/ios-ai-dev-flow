@@ -13,6 +13,7 @@ struct ProjectTests {
     #expect(project.configuration == "Debug")
     #expect(project.testScheme == "Lantern")
     #expect(project.devBundleID == "com.example.lantern")
+    #expect(project.appName == "Lantern")
   }
 
   @Test func `the config's build names replace the defaults`() {
@@ -34,6 +35,16 @@ struct ProjectTests {
     let project = Project(json: ["project": ["name": "Lantern", "scheme": "Lantern Dev"]])
     #expect(project.appScheme == "Lantern Dev")
     #expect(project.testScheme == "Lantern Dev")
+  }
+
+  @Test func `an app's own name names the app alone, and an empty one reads as left out`() {
+    let project = Project(json: ["project": ["name": "Lantern", "appName": "Lantern Go"]])
+    #expect(project.appName == "Lantern Go")
+    #expect(project.name == "Lantern")
+    #expect(project.workspace == "Lantern.xcworkspace")
+    #expect(project.appScheme == "Lantern")
+    #expect(project.testSimulator == "Lantern Tests")
+    #expect(Project(json: ["project": ["name": "Lantern", "appName": ""]]).appName == "Lantern")
   }
 
   @Test func `the workspace and the Xcode project are in the config's folder, or at the root without one`() {

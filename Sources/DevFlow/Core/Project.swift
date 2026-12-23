@@ -2,7 +2,7 @@ import Foundation
 import TaskEngine
 
 /// The project a checkout belongs to, from `.dev/config.json`: the names its app goes by (the workspace or the
-/// Xcode project, the default scheme, the process, the simulators), the scheme and configuration its builds use,
+/// Xcode project, the default scheme, the built app, the simulators), the scheme and configuration its builds use,
 /// its bundle identifiers, its platforms, the prefix of the variables its app reads at launch, its development
 /// flags, its PR size target and limit, what it takes for tests, which files its worktrees need, and where its Kit
 /// layer rules are. The one thing that differs between the repositories sharing the tool. A key the file leaves out takes the
@@ -13,6 +13,7 @@ public struct Project: Sendable {
   public init(json: JSON) {
     let project = json["project"]
     name = project["name"].string ?? "App"
+    appName = project["appName"].string.flatMap { $0.isEmpty ? nil : $0 } ?? name
     appFolder = (project["folder"].string ?? "").split(separator: "/").filter { $0 != "." }.joined(separator: "/")
     bundleID = project["bundleID"].string ?? "com.example.app"
     appScheme = project["scheme"].string ?? name
@@ -54,9 +55,12 @@ public struct Project: Sendable {
   /// Folders of tests: Tests or tests, or one named like KitTests
   public static let testsFolder = #"/(tests|[A-Za-z]*Tests)/"#
 
-  /// The app's name, which names the workspace or the Xcode project, the default scheme, the process and the
-  /// simulators
+  /// The project's name, which names the workspace or the Xcode project, the default scheme, the build gate's folder
+  /// and the simulators
   public let name: String
+  /// project.appName, the built app's: its bundle, <appName>.app, and its process. The project's name by default, as
+  /// Xcode names a new app's product after its target
+  public let appName: String
   /// project.folder, the folder of the workspace, the Xcode project and Tuist's manifests, from the root, or empty
   /// for the root itself
   public let appFolder: String
@@ -162,6 +166,9 @@ public struct Project: Sendable {
 
   /// The build names by their keys under project, as config.sh prints them
   var buildNames: [String: String] {
-    ["scheme": appScheme, "configuration": configuration, "testScheme": testScheme, "devBundleID": devBundleID]
+    [
+      "scheme": appScheme, "configuration": configuration, "testScheme": testScheme, "devBundleID": devBundleID,
+      "appName": appName,
+    ]
   }
 }
