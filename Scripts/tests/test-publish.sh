@@ -286,15 +286,15 @@ has() {
   grep -qF -- "$1" "$2" 2> /dev/null
 }
 
-# The stand-in's pre-push hook refuses a branch push publish didn't make, so publish's pushes below pass it with
-# its marker
+# The stand-in's pre-push hook refuses a push publish didn't make of a branch whose task is started, so publish's
+# pushes below pass it with its marker
+reset
 output="$(git -C "$REPO" push --quiet origin HEAD 2>&1)"
 status=$?
 expect "A branch push publish didn't make is refused" test "$status" -ne 0 \
   -a -n "$(grep -F "A branch push goes through ./Scripts/publish.sh" <<< "$output")"
 
 # Before S8 passes, nothing is pushed or opened
-reset
 to_s7 --no-ui
 review "[]"
 task stage S7 completed > /dev/null

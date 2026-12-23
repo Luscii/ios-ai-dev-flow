@@ -91,8 +91,20 @@ check "Claude's gh pr merge is denied, with the guard's name" 2 \
 check "Codex's gh pr merge is denied" 2 "Only the developer merges a PR" codex "gh pr merge 13"
 check "an approval is denied" 2 "Only the developer approves a PR" codex "gh pr review 13 --approve"
 check "and by its letter" 2 "Only the developer approves a PR" claude "gh pr review 13 -a"
-check "a PR outside publish is denied" 2 "A PR opens through ./Scripts/publish.sh" claude "gh pr create --fill"
+# A PR is publish's only for a branch with a started task, saved in the worktree that holds it
+check "a PR of a branch with no task passes" 0 - claude "gh pr create --fill"
+check "and by its --head" 0 - codex "gh pr create --head feat/off-flow --fill"
+mkdir -p "$REPO/.dev/tasks"
+echo "{}" > "$REPO/.dev/tasks/main.json"
+check "a ticket's PR outside publish is denied" 2 "A PR opens through ./Scripts/publish.sh" claude "gh pr create --fill"
 check "and by gh pr new" 2 "A PR opens through ./Scripts/publish.sh" codex "gh pr new --fill"
+check "and from another folder" 2 "A PR opens through ./Scripts/publish.sh" claude "cd $REPO && gh pr create --fill" "$TMP"
+check "but not another branch's, from the ticket's checkout" 0 - claude "gh pr create --head feat/off-flow --fill"
+rm "$REPO/.dev/tasks/main.json"
+echo "{}" > "$REPO/.dev/tasks/feat-ticket.json"
+check "a ticket's PR by its --head is denied from a checkout on another branch" 2 \
+  "A PR opens through ./Scripts/publish.sh" codex "gh pr create --head feat/ticket --fill"
+rm "$REPO/.dev/tasks/feat-ticket.json"
 check "a draft's lift is denied, naming publish.sh" 2 "marked ready by ./Scripts/publish.sh" claude "gh pr ready 13"
 check "and so is an agent's own draft, which the task's return makes" 2 \
   "A PR is made a draft by its task's return to an earlier stage, ./Scripts/task.sh back" codex "gh pr ready 13 --undo"
@@ -232,10 +244,17 @@ git -C "$REPO" fetch --quiet origin
 check "pre-push refuses a fast-forward of main" 1 "A push to 'main' is blocked" push origin HEAD:main
 check "even with publish's marker" 1 "A push to 'main' is blocked" publish origin HEAD:main
 check "pre-push refuses deleting main" 1 "A push to 'main' is blocked" push origin --delete main
-check "pre-push refuses a branch push publish didn't make" 1 \
+check "pre-push lets a push of a branch with no task through, with no size check" 0 - push origin HEAD
+git -C "$REPO" push --quiet --no-verify origin --delete feat/hike-screen
+echo "{}" > "$REPO/.dev/tasks/feat-hike-screen.json"
+check "pre-push refuses a ticket's branch pushed under another name" 1 \
+  "A branch push goes through ./Scripts/publish.sh" push origin feat/hike-screen:feat/other
+check "and as HEAD" 1 "A branch push goes through ./Scripts/publish.sh" push origin HEAD:refs/heads/feat/other
+check "pre-push refuses a ticket's branch push publish didn't make" 1 \
   "A branch push goes through ./Scripts/publish.sh, which pushes the candidate S8 passed" push origin HEAD
 check "and its refusal leaves --no-verify to the developer" 1 \
   "for a push of their own: an agent stops here and tells them." push origin HEAD
+rm "$REPO/.dev/tasks/feat-hike-screen.json"
 check "and passes publish's, after its size check" 0 "PR size: 0 / 300" publish origin HEAD
 check "pre-push lets a branch's deletion through" 0 - push origin --delete feat/hike-screen
 git -C "$REPO" tag v1
@@ -255,7 +274,8 @@ chmod +x "$REPO/Scripts/dev" "$TMP/wt/Scripts/dev"
 check "a worktree's commit on master is refused by the main checkout's tool" 1 \
   "A commit or merge on 'master' is blocked by the git hooks" \
   git -C "$TMP/wt" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m x
-check "and its push by the same tool's pre-push" 1 "A branch push goes through ./Scripts/publish.sh" \
+echo "{}" > "$REPO/.dev/tasks/feat-wt.json"
+check "and its push by the same tool's pre-push, by a task another worktree saves" 1 "A branch push goes through ./Scripts/publish.sh" \
   git -C "$TMP/wt" push --quiet origin HEAD:refs/heads/feat/wt
 WT="$(cd "$TMP/wt" && pwd -P)" || exit 1
 check "both ran on the worktree, and the worktree's own tool didn't" 0 - test "$(cat "$TMP/tools.log")" \

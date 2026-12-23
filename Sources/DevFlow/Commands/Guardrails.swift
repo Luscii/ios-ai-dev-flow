@@ -5,8 +5,8 @@ import TaskEngine
 
 /// The agents' hook before each shell command, Claude Code's and Codex's alike, and Monitor command: it reads the
 /// tool call on stdin and denies, with exit 2 and the reason on stderr, a command that would get around main or the
-/// review gate: merging or approving a PR, a push or a gh api write to main, a way around the git hooks, and opening
-/// a PR, marking it ready or pushing its branch outside publish.sh. It guards against an agent's mistakes, not an adversary: it reads a
+/// review gate: merging or approving a PR, a push or a gh api write to main, a way around the git hooks, marking a PR
+/// ready, and opening the PR of a branch with a started task outside publish.sh. It guards against an agent's mistakes, not an adversary: it reads a
 /// command's plain words, and a call it can't read runs. Every checkout's hook runs the main checkout's tool, and when
 /// that tool can't run, the families let the command run, as the developer decided on 2026-11-05: the bootstrap tells
 /// the agent so.
@@ -34,7 +34,10 @@ public enum PreToolUseCommand {
     // command that names gh reads it
     let noTrace =
       command.contains("gh") && Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root).prNoTrace
-    if let reason = denial(of: command, noTrace: noTrace) {
+    let reason = denial(of: command, noTrace: noTrace, cwd: cwd, home: ctx.home) { head, folder in
+      (head ?? currentBranch(in: folder)).map { Task.started(on: $0, in: folder) } ?? false
+    }
+    if let reason {
       // Each denial goes on the run's log of the task of each worktree the call runs in or names, for the run's review
       logDenial(command, reason: reason, places: [cwd] + places, ctx: ctx)
       throw deny(reason)
@@ -44,9 +47,21 @@ public enum PreToolUseCommand {
   // MARK: Internal
 
   /// Why the flow denies an agent the command, or nil: from the simple commands it runs, its substitutions' included.
-  /// With noTrace, the project's pr.noTrace, the traces an agent leaves on GitHub are denied too
-  static func denial(of command: String, noTrace: Bool = false) -> String? {
-    ShellCommands(command).commands.lazy.compactMap { denial(of: $0, noTrace: noTrace) }.first
+  /// With noTrace, the project's pr.noTrace, the traces an agent leaves on GitHub are denied too. hasTask says whether
+  /// a PR's branch, its --head or else the one the command's folder is on, has a started task, which opens its PR by
+  /// publish.sh alone
+  static func denial(
+    of command: String, noTrace: Bool = false, cwd: String = "/", home: String = "/",
+    hasTask: (_ head: String?, _ folder: String) -> Bool = { _, _ in true },
+  ) -> String? {
+    var folder = cwd
+    for words in ShellCommands(command).commands {
+      folder = moved(by: words, from: folder, home: home)
+      if let reason = denial(of: words, noTrace: noTrace, hasTask: { hasTask($0, folder) }) {
+        return reason
+      }
+    }
+    return nil
   }
 
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
@@ -57,14 +72,21 @@ public enum PreToolUseCommand {
     var folder = cwd
     var places = shell.writes.map { resolve($0, from: cwd, home: home) }
     for words in shell.commands {
-      if ["cd", "pushd"].contains(words.first ?? ""),
-        let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false })
-      {
-        folder = resolve(target, from: folder, home: home)
-      }
+      folder = moved(by: words, from: folder, home: home)
       places += [folder] + words.map { resolve($0, from: folder, home: home) }
     }
     return places
+  }
+
+  /// The folder a simple command leaves the shell in: a cd's or a pushd's target, or the one it runs in
+  static func moved(by words: [String], from folder: String, home: String) -> String {
+    guard ["cd", "pushd"].contains(words.first ?? ""),
+      let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false })
+    else {
+      return folder
+    }
+
+    return resolve(target, from: folder, home: home)
   }
 
   /// Logs a denial on the run's log of the task of each checkout a place is in, its nearest folder with the flow's
@@ -140,6 +162,29 @@ public enum PreToolUseCommand {
     ["pr", "comment"], ["pr", "review"], ["issue", "comment"], ["issue", "create"], ["issue", "new"],
   ]
 
+  /// The branch a folder's checkout is on, or nil on a detached HEAD or outside a repository
+  private static func currentBranch(in folder: String) -> String? {
+    let branch = Shell.capture(
+      ["git", "-C", folder, "branch", "--show-current"], environment: ProcessInfo.processInfo.environment,
+    )
+    .lines
+    .first
+    return branch?.isEmpty == false ? branch : nil
+  }
+
+  /// The branch gh pr create's --head or -H names, without the owner's prefix a fork's has, or nil
+  private static func head(in options: [String]) -> String? {
+    var head: String?
+    for (index, option) in options.enumerated() {
+      if ["--head", "-H"].contains(option), index + 1 < options.count {
+        head = options[index + 1]
+      } else if option.hasPrefix("--head=") {
+        head = String(option.dropFirst("--head=".count))
+      }
+    }
+    return head?.split(separator: ":").last.map(String.init)
+  }
+
   private static func deny(_ reason: String) -> Exit {
     Log.write("Denied by the flow's guardrails (dev pre-tool-use): \(reason)", to: .stderr)
     return Exit(2)
@@ -147,7 +192,7 @@ public enum PreToolUseCommand {
 
   /// Why the flow denies a simple command, from its words: gh or git as any word naming it, so a wrapper such as env
   /// or sudo doesn't hide it, while a quoted mention is a word of its own, spaces and all
-  private static func denial(of words: [String], noTrace: Bool) -> String? {
+  private static func denial(of words: [String], noTrace: Bool, hasTask: (_ head: String?) -> Bool) -> String? {
     // publish.sh's marker tells the pre-push hook a branch's push is its own, of a candidate the checks and the
     // review passed, so an agent's assignment of it, a command's, env's or export's, is a push past the review
     let marker = PrePushCommand.marker
@@ -189,8 +234,10 @@ public enum PreToolUseCommand {
         case "merge":
           return "Only the developer merges a PR. Stop at S9 and tell them it's ready for their review."
 
-        case "create",
-          "new":
+        // Only a ticket's: a branch no task was started on, as one the developer keeps off the flow, opens its PR as
+        // any colleague's does
+        case "create" where hasTask(head(in: Array(options))),
+          "new" where hasTask(head(in: Array(options))):
           return
             "A PR opens through ./Scripts/publish.sh once the final local gate (S8) passes: it pushes the candidate and opens the PR with its report."
 

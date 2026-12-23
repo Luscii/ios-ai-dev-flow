@@ -91,6 +91,36 @@ struct GuardrailsTests {
   }
 
   @Test(arguments: [
+    ("gh pr create --fill", nil, "/work"),
+    ("gh pr new", nil, "/work"),
+    ("cd app && gh pr create --fill", nil, "/work/app"),
+    ("gh pr create --head feat/x --fill", "feat/x", "/work"),
+    ("gh pr create --head=feat/x", "feat/x", "/work"),
+    ("gh pr create -H owner:feat/x", "feat/x", "/work"),
+  ])
+  func `a PR is held to publish.sh by the task of its --head, or of the branch its folder is on`(
+    command: String, head: String?, folder: String,
+  ) {
+    var asked: [String] = []
+    let denied = PreToolUseCommand.denial(of: command, cwd: "/work") {
+      asked.append("\($0 ?? "-") \($1)")
+      return true
+    }
+    #expect(denied?.contains("./Scripts/publish.sh") == true)
+    #expect(asked == ["\(head ?? "-") \(folder)"])
+    #expect(PreToolUseCommand.denial(of: command, cwd: "/work") { _, _ in false } == nil)
+  }
+
+  @Test(arguments: [
+    "gh pr merge 13", "gh pr review 13 --approve", "gh pr ready 13", "git push origin HEAD:main",
+    "git push --no-verify",
+    "git config core.hooksPath hooks", "DEV_FLOW_PUBLISH=1 git push",
+  ])
+  func `a branch with no task keeps every other denial`(command: String) {
+    #expect(PreToolUseCommand.denial(of: command) { _, _ in false } != nil)
+  }
+
+  @Test(arguments: [
     "",
     "gh pr view 13 --json body",
     "gh pr list --search \"gh pr create\"",

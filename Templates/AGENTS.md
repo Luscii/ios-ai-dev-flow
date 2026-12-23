@@ -18,6 +18,8 @@ dev-flow-work has two flows. Implementing a ticket starts in the ticket's own wo
 - Start the task: `<worktree>/Scripts/flow.sh start --model <id> [--effort <level>] --ticket <note's path> [--context <spec's path>]`.
   - Give the session's own exact model, and its effort when you can read it: Claude Code's `CLAUDE_EFFORT`, which the start reads, or Codex's config, never a settings file. Otherwise pass `--effort` to a later `flow.sh` once you know it.
   - A chore with no ticket passes `--no-ticket` and, as `--context`, a file outside the worktree with its why and what done looks like.
+- When the developer says a ticket doesn't use the flow, start no task: push its branch with `git push` and open its PR with `gh pr create`, by the project's own rules. Merging, approving and pushing to `main` stay the developer's.
+- Otherwise start the task before any other work on the ticket. The hooks hold a branch to `publish.sh` only once its task is started, so nothing stops an unreviewed PR of a ticket whose start was skipped.
 - Run `./Scripts/flow.sh` again after each step it stopped at, and first thing in a resumed session. Show the developer the checklist it prints at the start and after a run that moves the task on.
 - A review ticket changes no code and runs without `flow.sh`:
   1. Work in a detached worktree at `origin/main`: `git worktree add --detach .worktrees/<slug> origin/main`.
