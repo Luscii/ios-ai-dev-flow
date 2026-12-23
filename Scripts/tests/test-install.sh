@@ -1384,6 +1384,14 @@ expect "and a tracked thin package, where resolving the pin writes" '[ "$status"
   && grep -qF "git tracks files under Scripts/Tool" <<< "$output"'
 git -C "$TEAM" rm --quiet --cached Scripts/Tool/Package.swift
 team_commit "Untrack it"
+# On a disk that ignores case, as macOS's does by default, a script git tracks in a lowercase scripts/ folder is the
+# file its shim's path names
+if [ -d "$TEAM/scripts" ]; then
+  printf '#!/bin/bash\necho "The team cleans"\n' > "$TEAM/Scripts/clean.sh"
+  chmod +x "$TEAM/Scripts/clean.sh"
+  git -C "$TEAM" update-index --add --cacheinfo "100755,$(git -C "$TEAM" hash-object -w Scripts/clean.sh),scripts/clean.sh"
+  team_commit "The team's clean script, in its lowercase folder"
+fi
 
 # Install: the team's tracked files stay as they are, the rules go in AGENTS.local.md, and git status stays clean
 output="$(team install)"
@@ -1392,6 +1400,10 @@ expect "install on a private layer changes no tracked file, writes no PR templat
   '[ "$status" -eq 0 ] && [ -z "$(git -C "$TEAM" status --porcelain)" ] && [ "$("$TEAM/Scripts/build.sh")" = "The team builds" ] \
   && [ "$(cat "$TEAM/.github/PULL_REQUEST_TEMPLATE.md")" = "## Description" ] && [ -x "$TEAM/Scripts/task.sh" ] \
   && [ "$(ls "$TEAM/.github")" = "PULL_REQUEST_TEMPLATE.md" ]'
+if [ -d "$TEAM/scripts" ]; then
+  expect "A team script git tracks in another case keeps its content, and the rules name its command by the bootstrap" \
+    '[ "$("$TEAM/Scripts/clean.sh")" = "The team cleans" ] && grep -q "^\./Scripts/dev clean  *# " "$TEAM/AGENTS.local.md"'
+fi
 expect "The flow's rules go in AGENTS.local.md, and name by the bootstrap a command whose shim the team's script left out" \
   '[ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$TEAM/AGENTS.local.md")" = 1 ] && ! grep -q "dev-flow" "$TEAM/AGENTS.md" \
   && grep -q "^\./Scripts/dev build  *# " "$TEAM/AGENTS.local.md" && grep -q "^\./Scripts/dev generate  *# " "$TEAM/AGENTS.local.md" \

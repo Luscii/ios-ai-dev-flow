@@ -26,7 +26,7 @@ A value of another type than the table gives, such as `"private": "true"`, reads
 Install writes and removes no file git tracks, and keeps what it writes out of `git status`. The option is the main checkout's: every worktree of the clone is private when its config says so, whatever the worktree's own copy of the config says.
 
 - **No PR template** is written. A PR's body follows the team's own template, which the project's `.dev/skills/opening-pr.md` names.
-- **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, and the flow's command of that name runs by the bootstrap, `./Scripts/dev build`. The commands table in the flow's rules names it that way.
+- **No shim over a tracked script.** A team's `Scripts/build.sh` stays the team's, as does one git tracks as `scripts/build.sh` on a disk that ignores case, and the flow's command of that name runs by the bootstrap, `./Scripts/dev build`. The commands table in the flow's rules names it that way.
 - **Any other tracked file where install writes or removes stops it** before anything is written, naming each:
   - the bootstrap, a git hook, a skill's link or the process doc's;
   - a file it merges the flow's entries into: `AGENTS.local.md`, `.claude/settings.json`, `.codex/config.toml` and `.mcp.json`;
