@@ -72,7 +72,7 @@ public enum WorktreeCommand {
 
     Commands:
       [<worktree>]       Pick a worktree under .worktrees/, and start a session named after it there
-      new <type>/<slug>  Make a ticket's worktree on a new branch from origin/main, and print its path: the type is feat, fix, chore, refactor, docs or test, the slug kebab-case
+      new <type>/<slug>  Make a ticket's worktree on a new branch from origin/main, and print its path: the type is one of the config's branches.types, or feat, fix, chore, refactor, docs or test without it, the slug kebab-case
 
     Environment, in the main checkout's .dev/.env:
       DEV_FLOW_SESSION=<command>  The session's command instead of claude --name <name>, run with bash -c and the name in DEV_FLOW_SESSION_NAME
@@ -83,9 +83,10 @@ public enum WorktreeCommand {
     if Usage.asked(arguments) {
       throw Usage.show(usage)
     }
-    guard arguments.count == 1, let name = StartGates.branchParts(arguments[0]) else {
+    let types = ctx.project.branchTypes
+    guard arguments.count == 1, let name = StartGates.branchParts(arguments[0], types: types) else {
       throw Failure(
-        "Name the worktree's branch <type>/<kebab-slug>, with a type of \(StartGates.types.joined(separator: ", ")): wt.sh new feat/dark-mode"
+        "Name the worktree's branch <type>/<kebab-slug>, with a type of \(types.joined(separator: ", ")): wt.sh new \(types[0])/dark-mode"
       )
     }
 

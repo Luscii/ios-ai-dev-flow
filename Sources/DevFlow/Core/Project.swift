@@ -40,6 +40,8 @@ public struct Project: Sendable {
     installHooks = install["hooks"].string.flatMap { $0.isEmpty ? nil : $0 }
     installSkipSkills = install["skipSkills"].elements.compactMap(\.string)
     worktreeGenerate = json["worktree"]["generate"].string.flatMap { $0.isEmpty ? nil : $0 }
+    let types = json["branches"]["types"].elements.compactMap(\.string).filter { $0.isEmpty == false }
+    branchTypes = types.isEmpty ? ["feat", "fix", "chore", "refactor", "docs", "test"] : types
     kitRules = json["kitDependencies"].string ?? ".dev/kit-dependencies.txt"
   }
 
@@ -107,6 +109,8 @@ public struct Project: Sendable {
   public let installSkipSkills: [String]
   /// worktree.generate, the command wt.sh new runs in a new worktree in place of Scripts/generate.sh --auto
   public let worktreeGenerate: String?
+  /// branches.types, the types a branch's name starts with
+  public let branchTypes: [String]
   /// The Kit layer rules, relative to the root
   public let kitRules: String
 

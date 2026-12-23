@@ -9,9 +9,6 @@ enum StartGates {
   /// The reviewer the config gives the model's family, and the command this computer reviews as it with, or none
   typealias Reviewer = (settings: Settings, command: String?)
 
-  /// The types a branch's name starts with
-  static let types = ["feat", "fix", "chore", "refactor", "docs", "test"]
-
   /// The problems with starting a task here
   static func problems(config: JSON, reviewer: Reviewer?, ctx: Context) -> [String] {
     var problems: [String?] = []
@@ -29,8 +26,8 @@ enum StartGates {
     return problems.compactMap(\.self)
   }
 
-  /// The type and slug of a branch named `<type>/<kebab-slug>`, or nil
-  static func branchParts(_ branch: String) -> (type: String, slug: String)? {
+  /// The type and slug of a branch named `<type>/<kebab-slug>`, with a type of the project's, or nil
+  static func branchParts(_ branch: String, types: [String]) -> (type: String, slug: String)? {
     let parts = branch.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
     guard parts.count == 2, types.contains(parts[0]), parts[1].wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*/) != nil else {
       return nil
