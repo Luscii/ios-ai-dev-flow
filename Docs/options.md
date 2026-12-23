@@ -74,6 +74,18 @@ A step that fails leaves the worktree, with the steps left as one command line, 
 
 The bootstrap builds the tool in a fresh environment, in every project. It keeps a proxy's and SSH's variables, so a pin by an SSH URL resolves: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, in either case, `SSH_AUTH_SOCK`, `GIT_SSH` and `GIT_SSH_COMMAND`.
 
+## Branch types
+
+| Key | Value | Left out |
+|---|---|---|
+| `branches.types` | A list of the types a branch's name starts with | `feat`, `fix`, `chore`, `refactor`, `docs` and `test` |
+
+```json
+"branches": { "types": ["feature", "bugfix", "chore"] }
+```
+
+A team's own `pre-push` hook or ruleset can allow other types than the flow's. The list replaces the flow's types, so `wt.sh new feature/dark-mode` makes a worktree and `wt.sh new feat/dark-mode` is refused, naming the list. The slug after the type stays kebab-case. `wt.sh new` reads the list from the config of the checkout it runs in. A value that isn't a list, or a list with no type, reads as left out.
+
 ## A PR on the team's side
 
 A project's PRs can read like any colleague's, with no sign of the flow on GitHub. `publish.sh`, `pr-size.sh`, the `pre-push` hook and `merged.sh` read these keys from the config the task started with, or the checkout's where there's no task. The agents' hook reads `pr.noTrace` from the main checkout's.

@@ -1552,6 +1552,16 @@ status=$?
 expect "A worktree whose own config leaves the option out still installs as private" '[ "$status" -eq 0 ] \
   && [ "$("$RACE/Scripts/build.sh")" = "The team builds" ] && [ -z "$(git -C "$RACE" status --porcelain)" ] \
   && [ "$(grep -c "^<!-- dev-flow 1.2.0 -->$" "$RACE/AGENTS.local.md")" = 1 ]'
+# The team's own branch types, which the config lists, take the place of the flow's
+jq '.branches.types = ["feature", "bugfix"]' "$TMP/team-config.json" > "$TEAM/.dev/config.json"
+output="$(cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/wt.sh new feature/laps 2>&1)"
+status=$?
+expect "wt.sh new makes a worktree on a branch of a type the config lists" '[ "$status" -eq 0 ] \
+  && [ "$(git -C "$TEAM/.worktrees/laps" branch --show-current)" = "feature/laps" ]'
+output="$(cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/wt.sh new feat/laps-two 2>&1)"
+status=$?
+expect "and refuses a type of the flow's that the config leaves out, naming the config's" '[ "$status" -eq 1 ] \
+  && [ ! -e "$TEAM/.worktrees/laps-two" ] && grep -qF "with a type of feature, bugfix: wt.sh new feature/dark-mode" <<< "$output"'
 jq '.worktree.generate = "exit 3"' "$TMP/team-config.json" > "$TEAM/.dev/config.json"
 output="$(cd "$TEAM" && DEV_FLOW_PATH="$FW" ./Scripts/wt.sh new feat/pace 2>&1)"
 status=$?

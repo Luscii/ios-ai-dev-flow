@@ -9,12 +9,29 @@ import Testing
 struct StartGatesTests {
   // MARK: Internal
 
+  /// The types of a project whose config lists none
+  static let types = Project(json: .null).branchTypes
+
   @Test func `a branch is a type of the list and a kebab-case slug`() {
-    for type in StartGates.types {
-      #expect(StartGates.branchParts("\(type)/hike-splits")?.slug == "hike-splits")
+    for type in Self.types {
+      #expect(StartGates.branchParts("\(type)/hike-splits", types: Self.types)?.slug == "hike-splits")
     }
-    #expect(StartGates.branchParts("fix/ios-26-crash")?.type == "fix")
-    #expect(StartGates.branchParts("chore/dev-flow-1-3-0")?.slug == "dev-flow-1-3-0")
+    #expect(StartGates.branchParts("fix/ios-26-crash", types: Self.types)?.type == "fix")
+    #expect(StartGates.branchParts("chore/dev-flow-1-3-0", types: Self.types)?.slug == "dev-flow-1-3-0")
+  }
+
+  @Test func `the config's branch types replace the default ones`() {
+    let types = Project(json: ["branches": ["types": ["feature", "bugfix"]]]).branchTypes
+    #expect(types == ["feature", "bugfix"])
+    #expect(StartGates.branchParts("feature/hike-splits", types: types)?.type == "feature")
+    #expect(StartGates.branchParts("feat/hike-splits", types: types) == nil)
+  }
+
+  @Test func `a list with no type, or a value that isn't one, reads as left out`() {
+    #expect(Self.types == ["feat", "fix", "chore", "refactor", "docs", "test"])
+    #expect(Project(json: ["branches": ["types": []]]).branchTypes == Self.types)
+    #expect(Project(json: ["branches": ["types": [""]]]).branchTypes == Self.types)
+    #expect(Project(json: ["branches": ["types": "feature"]]).branchTypes == Self.types)
   }
 
   @Test(arguments: [
@@ -22,7 +39,7 @@ struct StartGatesTests {
     "feat/hike/splits", "feat/", "/hike-splits", "feature/hike-splits", "Feat/hike", "main", "",
   ])
   func `any other name isn't a branch`(name: String) {
-    #expect(StartGates.branchParts(name) == nil)
+    #expect(StartGates.branchParts(name, types: Self.types) == nil)
   }
 
   @Test func `a ticket's reviewer needs a review command this computer can run`() throws {

@@ -64,7 +64,7 @@ A trivial chore has no ticket:
 `main` is the trunk, and it is always releasable: it builds, its tests pass, and unfinished user-facing work is hidden behind a flag.
 
 - Every change goes on a short-lived branch cut from `origin/main` and lands through a pull request. Nobody commits to `main` directly.
-- Name branches `<type>/<kebab-slug>`, where type is one of `feat`, `fix`, `chore`, `refactor`, `docs`, or `test`.
+- Name branches `<type>/<kebab-slug>`, where type is one of `feat`, `fix`, `chore`, `refactor`, `docs`, or `test`, or one the project's `branches.types` lists in their place.
 - Open the PR within 2 days of creating the branch. Review time isn't capped. If the work won't fit in 2 days, land what's done behind a flag and continue on a new branch. `flow.sh` warns of a task two days old without a PR on every run.
 - Rebase onto `origin/main` only when the branch conflicts with it, since squash merge doesn't need an up-to-date branch. Rebase before the candidate, since a rebase makes a new one. `task.sh candidate` and `publish.sh` refuse a branch that conflicts.
 - Don't stack branches. The next slice of a feature starts from `main` after the previous PR merges. While a PR waits for review, pick up an independent ticket.
