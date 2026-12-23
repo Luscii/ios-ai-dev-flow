@@ -260,6 +260,20 @@ TUIST_DUMP="$BIN/dump.json" check "a test target a helper names is read from Tui
   "Project.swift: AKitTests depends on BKit: feature Kits never depend on each other"
 check "a manifest Tuist can't read fails the check, saying why" 1 \
   "Project.swift: tuist dump project couldn't read it, so its test targets can't be checked: The manifest does not compile"
+# The same manifest in the config's folder, whose sources Tuist gives from there
+mkdir App && mv Project.swift App/
+echo '{"project": {"name": "Summit", "folder": "App"}}' > .dev/config.json
+sed 's|"AKit/Tests|"../AKit/Tests|' "$BIN/dump.json" > "$BIN/dump-app.json"
+TUIST_DUMP="$BIN/dump-app.json" check "a manifest in the config's folder is read there, and its test target checked" 1 \
+  "Project.swift: AKitTests depends on BKit: feature Kits never depend on each other"
+output="$(TUIST_DUMP="$BIN/dump-app.json" ./Scripts/kit-deps.sh 2>&1)"
+if grep -q "none of its files import it" <<< "$output"; then
+  echo "FAIL: the imports of a test target in the config's folder are read"
+  failures=$((failures + 1))
+else
+  echo "ok:   the imports of a test target in the config's folder are read"
+fi
+mv App/Project.swift . && rm -r App .dev/config.json
 chmod -x "$BIN/tuist"
 check "without Tuist, a test target whose name isn't a literal fails the check, named" 1 \
   'Project.swift: a unit test target named by "\(kit)Tests", which only Tuist reads'

@@ -204,10 +204,10 @@ public enum FormatCommand {
   static let excludedFolders = ["/SourceryTemplates/", "/Generated/", "/.build/", "/build/"]
   static let tuistManifests = ["Project.swift", "Tuist.swift"]
 
-  /// Whether the checkout is a Tuist app, whose manifests neither formatter formats: a Project.swift at the root, as
+  /// Whether the checkout is a Tuist app, whose manifests neither formatter formats: a Project.swift in the app's folder, as
   /// generate and kit-deps read it
   static func tuist(_ ctx: Context) -> Bool {
-    ctx.fileExists("\(ctx.root)/Project.swift")
+    ctx.fileExists("\(ctx.appRoot)/Project.swift")
   }
 
   /// Every Swift file of the checkout but the ones never formatted, as ./paths

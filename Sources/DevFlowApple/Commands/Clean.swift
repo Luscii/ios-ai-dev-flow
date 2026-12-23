@@ -43,7 +43,7 @@ public enum CleanCommand {
     // Generated Xcode files: the workspace and the project Tuist generates from its Project.swift, and .swiftpm, each
     // only when git tracks nothing in it
     Log.info("Removing generated Xcode files...")
-    let tuist = ctx.fileExists("\(ctx.root)/Project.swift")
+    let tuist = ctx.fileExists("\(ctx.appRoot)/Project.swift")
     for file in (tuist ? [ctx.project.workspace, ctx.project.xcodeproj] : []) + [".swiftpm"]
     where FileManager.default.fileExists(atPath: "\(ctx.root)/\(file)") && untracked(file, ctx) {
       if dryRun {

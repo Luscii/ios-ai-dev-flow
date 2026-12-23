@@ -9,7 +9,7 @@ public enum GenerateCommand {
     let auto = arguments.first == "--auto"
     try Usage.takeNone(arguments.dropFirst(auto ? 1 : 0), usage)
     // A package, such as the framework's own repository, has no Tuist manifest and no workspace to generate
-    if auto, ctx.fileExists("\(ctx.root)/Project.swift") == false {
+    if auto, ctx.fileExists("\(ctx.appRoot)/Project.swift") == false {
       Log.info("No Project.swift here, so there's no workspace to generate")
       return
     }
@@ -20,7 +20,7 @@ public enum GenerateCommand {
       // removed from a globbed target since, which the workspace's targets don't have
       if ctx.directoryExists(workspace) {
         var needsGeneration = false
-        for manifest in manifests(ctx) where isNewer("\(ctx.root)/\(manifest)", than: workspace) {
+        for manifest in manifests(ctx) where isNewer("\(ctx.appRoot)/\(manifest)", than: workspace) {
           needsGeneration = true
           Log.debug("\(manifest) is newer than workspace")
           break
@@ -40,7 +40,7 @@ public enum GenerateCommand {
       Log.step("Generating Xcode workspace...")
     }
     let start = Date()
-    let code = ctx.runTool("tuist", ["generate", "--no-open"])
+    let code = ctx.runTool("tuist", ["generate", "--no-open"], in: ctx.appRoot)
     if code != 0 {
       throw Exit(code)
     }
@@ -87,11 +87,11 @@ public enum GenerateCommand {
       .joined(separator: "\n")
   }
 
-  /// The manifests whose edit changes the workspace: Tuist's own, its package's, and its helpers'
+  /// The manifests whose edit changes the workspace, from the app's folder: Tuist's own, its package's, and its helpers'
   static func manifests(_ ctx: Context) -> [String] {
     var paths = ["Project.swift", "Tuist.swift", "Workspace.swift", "Tuist/Package.swift"]
     let helpers = "Tuist/ProjectDescriptionHelpers"
-    if let enumerator = FileManager.default.enumerator(atPath: "\(ctx.root)/\(helpers)") {
+    if let enumerator = FileManager.default.enumerator(atPath: "\(ctx.appRoot)/\(helpers)") {
       while let path = enumerator.nextObject() as? String {
         if path.hasSuffix(".swift") {
           paths.append("\(helpers)/\(path)")

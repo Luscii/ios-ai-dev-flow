@@ -143,6 +143,22 @@ An agent reads a PR with `gh pr view` and with `gh api` GETs, whose fields are a
 - **The hook reads a command's plain words**, as for its other denials. A call it can't read runs, such as one wrapped in `bash -c` or one that names `gh` through a variable: it guards against an agent's mistake, not an adversary.
 - **The flow's own calls aren't an agent's.** `publish.sh` opens and updates the PR, a return marks it a draft, and `peer-review.sh post` posts a peer's review.
 
+## An app in a subfolder
+
+| Key | Value | Left out |
+|---|---|---|
+| `project.folder` | The folder of the app's workspace, from the root | The workspace is at the root |
+
+```json
+"project": { "name": "Summit", "folder": "App" }
+```
+
+A repository can keep its workspace, or its Xcode project, in a folder of its own, such as `App/Summit.xcworkspace`. The build names stay the project's: `project.name` still names the workspace, the app's process and the simulators.
+
+- **The builds, the tests and `analyze.sh`** take the workspace there, and so do the search for the checkout's DerivedData and the doctor's check of the UI-test schemes.
+- **Tuist runs there**, for `generate.sh`, `graph.sh` and `kit-deps.sh`, which read its `Project.swift`, `Tuist.swift`, `Workspace.swift` and `Tuist/` there. `clean.sh` removes what it generated there, and `format.sh` leaves its manifests alone.
+- **Everything else stays at the root**: `.dev/`, `Scripts/`, the Kits' folders and every path the config gives.
+
 ## A clone's own settings
 
 The main checkout's `.dev/.env`, which git ignores, takes two lines beyond the ones the [process doc](development-process.md) gives it.

@@ -49,6 +49,19 @@ struct CleanTests {
     #expect(fixture.calls.isEmpty)
   }
 
+  @Test func `with a folder in the config, what Tuist generates there goes, and its manifest stays`() throws {
+    let fixture = Fixture()
+    fixture.write(Project.configFile, #"{"project": {"name": "Summit", "folder": "App"}}"#)
+    fixture.write("App/Project.swift", "// The app\n")
+    fixture.repository()
+    fixture.write("App/Summit.xcworkspace/contents.xcworkspacedata", "<Workspace/>\n")
+    fixture.write("App/Summit.xcodeproj/project.pbxproj", "// Generated\n")
+    try Self.clean(fixture)
+    #expect(Self.exists(fixture, "App/Summit.xcworkspace") == false)
+    #expect(Self.exists(fixture, "App/Summit.xcodeproj") == false)
+    #expect(Self.exists(fixture, "App/Project.swift"))
+  }
+
   @Test func `a submodule's files stay, which git asked from the superproject doesn't list`() throws {
     let fixture = Self.checkout(tuist: true)
     fixture.write("Vendor/Lib/.git", "gitdir: ../../.git/modules/Lib\n")

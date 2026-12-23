@@ -13,6 +13,7 @@ public struct Project: Sendable {
   public init(json: JSON) {
     let project = json["project"]
     name = project["name"].string ?? "App"
+    appFolder = (project["folder"].string ?? "").split(separator: "/").filter { $0 != "." }.joined(separator: "/")
     bundleID = project["bundleID"].string ?? "com.example.app"
     appScheme = project["scheme"].string ?? name
     configuration = project["configuration"].string ?? "Debug"
@@ -54,6 +55,9 @@ public struct Project: Sendable {
   /// The app's name, which names the workspace or the Xcode project, the default scheme, the process and the
   /// simulators
   public let name: String
+  /// project.folder, the folder of the workspace, the Xcode project and Tuist's manifests, from the root, or empty
+  /// for the root itself
+  public let appFolder: String
   /// The Prod bundle identifier
   public let bundleID: String
   /// project.scheme, the scheme the app builds with: the app's name by default, as Xcode names a new app's
@@ -111,11 +115,11 @@ public struct Project: Sendable {
   public let kitRules: String
 
   public var workspace: String {
-    "\(name).xcworkspace"
+    inAppFolder("\(name).xcworkspace")
   }
 
   public var xcodeproj: String {
-    "\(name).xcodeproj"
+    inAppFolder("\(name).xcodeproj")
   }
 
   public var testSimulator: String {
@@ -131,6 +135,15 @@ public struct Project: Sendable {
   public static func load(root: String) -> Project {
     let file = URL(fileURLWithPath: "\(root)/\(configFile)")
     return Project(json: (try? JSON.read(file: file)) ?? .null)
+  }
+
+  /// A path in the app's folder, from the root
+  public func inAppFolder(_ path: String) -> String {
+    if appFolder.isEmpty {
+      path
+    } else {
+      "\(appFolder)/\(path)"
+    }
   }
 
   /// Whether a path from the root is a test, or a helper only tests use: a path in a Tests or tests folder, or in
