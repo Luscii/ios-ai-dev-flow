@@ -35,6 +35,24 @@ struct ProjectTests {
     #expect(project.appScheme == "Lantern Dev")
     #expect(project.testScheme == "Lantern Dev")
   }
+
+  @Test func `the workspace and the Xcode project are in the config's folder, or at the root without one`() {
+    let project = Project(json: ["project": ["name": "Lantern", "folder": "Apps/iOS"]])
+    #expect(project.workspace == "Apps/iOS/Lantern.xcworkspace")
+    #expect(project.xcodeproj == "Apps/iOS/Lantern.xcodeproj")
+    #expect(Project(json: ["project": ["name": "Lantern"]]).workspace == "Lantern.xcworkspace")
+  }
+
+  @Test(arguments: ["Apps", "Apps/", "./Apps", "./Apps/"])
+  func `a folder's spelling doesn't change it`(folder: String) {
+    #expect(Project(json: ["project": ["folder": .string(folder)]]).appFolder == "Apps")
+  }
+
+  @Test(arguments: ["", ".", "./"])
+  func `a folder that is the root reads as left out`(folder: String) {
+    let project = Project(json: ["project": ["name": "Lantern", "folder": .string(folder)]])
+    #expect(project.workspace == "Lantern.xcworkspace")
+  }
 }
 
 // MARK: - RemovedKeyWarningsTests

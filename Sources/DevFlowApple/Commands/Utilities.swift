@@ -11,7 +11,7 @@ public enum GraphCommand {
     try Usage.takeNone(arguments, usage)
     Log.step("Generating dependency graph...")
     let start = Date()
-    let code = ctx.runTool("tuist", ["graph"])
+    let code = ctx.runTool("tuist", ["graph"], in: ctx.appRoot)
     if code != 0 {
       throw Exit(code)
     }

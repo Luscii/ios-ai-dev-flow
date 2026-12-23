@@ -30,6 +30,13 @@ public struct Context: Sendable {
     Project.load(root: root)
   }
 
+  /// The folder of the app's workspace and Tuist's manifests, where Tuist runs: the root, or the config's
+  /// project.folder in it
+  public var appRoot: String {
+    let folder = project.appFolder
+    return folder.isEmpty ? root : "\(root)/\(folder)"
+  }
+
   /// The file each clone sets its vault in, which git ignores: the main checkout's .dev/.env, which every
   /// worktree reads, so nothing is synced. This checkout's own when git can't name the main one
   public var vaultFile: String {

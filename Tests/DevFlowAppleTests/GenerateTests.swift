@@ -62,4 +62,30 @@ struct GenerateTests {
 
     #expect(fixture.calls.isEmpty)
   }
+
+  @Test func `with a folder in the config, Tuist's manifests are read there, and it runs there`() throws {
+    let fixture = Fixture()
+    fixture.write(Project.configFile, #"{"project": {"name": "Summit", "folder": "App"}}"#)
+    fixture.write("App/Project.swift", "")
+    fixture.write("App/Tuist/ProjectDescriptionHelpers/Kits.swift", "")
+    fixture.write(".gitignore", "/bin/\n/calls.log\n*.xcworkspace/\n")
+    fixture.repository()
+    fixture.fakeTool("mise", "echo \"$* in ${PWD##*/}\" >> \"\(fixture.root)/calls.log\"\nmkdir -p Summit.xcworkspace")
+    let generate = {
+      try Log.$capture.withValue(Log.Capture()) {
+        try GenerateCommand.run(["--auto"], ctx: fixture.context)
+      }
+    }
+    try generate()
+    #expect(fixture.calls == ["exec -- tuist generate --no-open in App"])
+    #expect(GenerateCommand.manifests(fixture.context).contains("Tuist/ProjectDescriptionHelpers/Kits.swift"))
+    // The workspace it made there is up to date, until a manifest there is newer
+    try generate()
+    #expect(fixture.calls.count == 1)
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date.now.addingTimeInterval(60)], ofItemAtPath: "\(fixture.root)/App/Project.swift",
+    )
+    try generate()
+    #expect(fixture.calls.count == 2)
+  }
 }

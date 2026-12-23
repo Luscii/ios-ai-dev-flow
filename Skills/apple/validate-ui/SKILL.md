@@ -14,7 +14,7 @@ Check a UI change in its previews first, and in the simulator only what previews
 
 The names the steps use:
 
-- `<name>` is `./Scripts/config.sh name`. It names the workspace (`<name>.xcworkspace`, or `<name>.xcodeproj` without one), the app's process and the simulators.
+- `<name>` is `./Scripts/config.sh name`. It names the workspace (`<name>.xcworkspace`, or `<name>.xcodeproj` without one, in the folder the config's `project.folder` names, or at the root when it names none), the app's process and the simulators.
 - `<scheme>` is `./Scripts/config.sh scheme`.
 - `<devBundleID>` is `./Scripts/config.sh devBundleID`.
 

@@ -26,7 +26,7 @@ public struct KitDependencies {
     for manifest in manifests {
       readPackage(manifest)
     }
-    if ctx.fileExists("\(ctx.root)/Project.swift") {
+    if ctx.fileExists("\(ctx.appRoot)/Project.swift") {
       readProject()
     }
     verify()
@@ -239,7 +239,7 @@ public struct KitDependencies {
       break
     }
     // Without Tuist only Project.swift's text is read, so a test target a helper declares can't be: that fails
-    let helpers = "\(ctx.root)/Tuist/ProjectDescriptionHelpers"
+    let helpers = "\(ctx.appRoot)/Tuist/ProjectDescriptionHelpers"
     let declaring = (FileManager.default.enumerator(atPath: helpers)?.allObjects as? [String] ?? []).filter { file in
       file.hasSuffix(".swift") && (ctx.lines(of: "\(helpers)/\(file)") ?? []).contains { $0.contains(".unitTests") }
     }
@@ -248,7 +248,7 @@ public struct KitDependencies {
         "Tuist/ProjectDescriptionHelpers/\(helper) declares unit test targets, which only Tuist reads: install Tuist (mise install)"
       )
     }
-    let text = ((try? String(contentsOfFile: "\(ctx.root)/Project.swift", encoding: .utf8)) ?? "")
+    let text = ((try? String(contentsOfFile: "\(ctx.appRoot)/Project.swift", encoding: .utf8)) ?? "")
       .replacing("\n", with: " ")
     for block in text.components(separatedBy: ".target(").dropFirst().map({ ".target(" + $0 })
     where block.contains("product: .unitTests") {
@@ -281,19 +281,22 @@ public struct KitDependencies {
     for product in products {
       declared.insert(Edge(target: target, module: product))
     }
-    readImports(of: target, under: sources.map { $0.hasSuffix("/**") ? String($0.dropLast(3)) : $0 })
+    // Project.swift gives its sources from its own folder
+    readImports(
+      of: target, under: sources.map { ctx.project.inAppFolder($0.hasSuffix("/**") ? String($0.dropLast(3)) : $0) },
+    )
   }
 
   /// Project.swift's unit test targets as `tuist dump project` evaluates the manifest, every name a helper builds
   /// resolved: through mise when it pins Tuist, or from the PATH
   func dumpedTestTargets() -> Dump {
     let command = ["tuist", "dump", "project"]
-    let viaMise = ctx.which("mise") != nil && ctx.capture(["mise", "which", "tuist"], in: ctx.root).succeeded
+    let viaMise = ctx.which("mise") != nil && ctx.capture(["mise", "which", "tuist"], in: ctx.appRoot).succeeded
     guard viaMise || ctx.which("tuist") != nil else {
       return .unavailable
     }
 
-    let dump = ctx.capture(viaMise ? ["mise", "exec", "--"] + command : command, in: ctx.root)
+    let dump = ctx.capture(viaMise ? ["mise", "exec", "--"] + command : command, in: ctx.appRoot)
     guard dump.succeeded,
       let project = try? JSONSerialization.jsonObject(with: Data(dump.stdout.utf8)) as? [String: Any],
       let targets = project["targets"] as? [[String: Any]]
