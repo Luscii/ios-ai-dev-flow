@@ -4,6 +4,8 @@ The dated decisions behind the rules of `Docs/development-process.md`, newest fi
 
 They come in three parts, since dev-flow-work's code restarted from dev-flow 8.0.1 on 2026-11-24. dev-flow-work's decisions from that restart on come first. Then dev-flow's, up to its 8.0.1: the history of the code this tree runs, where "dev-flow" names the developer's side projects' flow, and its tickets and PRs are that repository's. Then dev-flow-work's own, from before the restart.
 
+- **2026-12-02**: A private layer writes Claude's settings to `.claude/settings.local.json`, as it writes the flow's rules to `AGENTS.local.md`, so a team may track `.claude/settings.json`. Install merges into the file and never overwrites it, since Claude Code saves a developer's permissions there.
+
 - **2026-11-24**: Reviewing a peer's PR is one script with two commands, `peer-review.sh start` and `peer-review.sh post`, and the `reviewing-pr` skill. What a review posted is kept in the main checkout's `.dev/peer-reviews/`, so it outlives the PR's worktree, and the post refuses a text that matches `pr.attribution`, as `publish.sh` refuses a PR's body. The developer chose each over the alternative: the worktree made by `wt.sh`, a record in the PR's own worktree, and a text rule with no check.
 
 - **2026-11-23**: the developer set dev-flow-work's principles and had its code rebuilt on dev-flow's, the day dev-flow released 7.0.0, 8.0.0 and 8.0.1: "Dev flow was simplified a lot today, learn from it, I want the work flow follow the same approach". Since its cut on 2026-11-17, dev-flow-work had 30 commits and three majors in three days, 18 of their tickets from two audits of the process, against 16 product PRs of the one project on it. They chose, one question at a time:
