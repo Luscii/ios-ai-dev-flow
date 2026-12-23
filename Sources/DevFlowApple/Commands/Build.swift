@@ -82,7 +82,9 @@ public enum BuildCommand {
     Usage: build.sh [OPTIONS]
 
     Build the app for the iOS Simulator, a real device, or the Mac: project.scheme in .dev/config.json (the
-    app's name by default), in project.configuration (Debug by default). Any warning the build leaves fails it.
+    app's name by default), in project.configuration (Debug by default). Any warning the build leaves fails it,
+    unless build.warnings says otherwise: "changed-and-new" fails it on a warning in a file the branch
+    changed or added since origin/main, and "none" on no warning, only errors. It counts the ones it ignores.
     A build for a destination other than the app's default, such as a device's, goes into a folder of its own
     beside the build gate's, so one that fails leaves the default destination's build verified.
     --kit <Kit> builds that Kit alone with swift build, for the iOS Simulator at the Kit's own platforms:
@@ -97,7 +99,7 @@ public enum BuildCommand {
     or device build alone doesn't.
     --configuration <name> builds the scheme in another configuration of the project's, such as Release,
     for the same destinations, into a DerivedData of its own beside the build gate's, so the build run.sh
-    installs and --products prints is untouched, whether it passes or fails. Warnings fail it too.
+    installs and --products prints is untouched, whether it passes or fails. Warnings fail it by the same rule.
 
     Options:
       -h, --help               Show this help message
@@ -121,7 +123,7 @@ public enum BuildCommand {
     """
 
   /// The build gate's Build/Products, where build.sh builds, alone on stdout for a snippet to read. It fails while
-  /// the gate holds no build verified clean: none yet, or one whose marker says it wasn't. A source changed after
+  /// the gate holds no build that passed: none yet, or one whose marker says it wasn't. A source changed after
   /// the gate's last verified build is refused by run.sh's rule, since the folder is the other way to an install.
   /// Read under the gate's lock, shared, as run.sh reads it, so a gate build that runs is waited for
   static func printProducts(_ ctx: Context) throws {

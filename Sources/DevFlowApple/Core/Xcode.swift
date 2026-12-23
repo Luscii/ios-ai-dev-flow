@@ -72,11 +72,13 @@ public enum Xcode {
 
   /// run_xcodebuild: builds the scheme, through xcbeautify when it's installed, into the DerivedData folder given,
   /// with its build settings, or into Xcode's own for the checkout, and fails with xcodebuild's code, or on any
-  /// warning the build leaves, since this project builds with none
+  /// warning the gate counts, any unless the config's build.warnings says otherwise. The warnings it ignored, or nil when
+  /// they couldn't be read, which only a gate that fails none lets pass
+  @discardableResult
   public static func build(
     scheme: String, configuration: String, destination: String, derivedData: String?, settings: [String] = [],
-    _ ctx: Context,
-  ) throws {
+    gate: WarningGate, _ ctx: Context,
+  ) throws -> [BuildWarning]? {
     Log.step("Building \(scheme) (\(configuration))...")
     let start = Date()
     let results = "\(NSTemporaryDirectory())dev-flow-build-\(UUID().uuidString).xcresult"
@@ -94,26 +96,25 @@ public enum Xcode {
       code = ctx.run(arguments)
     }
     Log.duration("Build", since: start)
-    switch code {
-    case 0:
-      guard let found = warnings(inResults: results, ctx) else {
-        Log.error("Build failed: its result bundle's warnings couldn't be read, so none can be ruled out")
-        throw Exit(1)
-      }
-      guard found.isEmpty else {
-        Log.error("Build failed: \(found.count) warning(s), and this project builds with none")
-        found.forEach { Log.write("  \($0)") }
-        throw Exit(1)
-      }
-
-      Log.success("Build successful")
-
-    default:
+    guard code == 0 else {
       Log.error(failure(code: code, errors: issues("errors", inResults: results, ctx)))
-    }
-    if code != 0 {
       throw Exit(code)
     }
+
+    let found = warnings(inResults: results, ctx)
+    if found == nil, gate.rule != .none {
+      Log.error("Build failed: its result bundle's warnings couldn't be read, so none can be ruled out")
+      throw Exit(1)
+    }
+    if let found {
+      guard gate.report(found) else {
+        throw Exit(1)
+      }
+    } else {
+      Log.warning("The result bundle's warnings couldn't be read, so they aren't counted")
+    }
+    Log.success("Build successful")
+    return found
   }
 
   /// Xcode's DerivedData folder for this checkout's workspace, or its Xcode project when there's no workspace: the
@@ -195,7 +196,7 @@ public enum Xcode {
 
   // MARK: Internal
 
-  /// The marker a gate build leaves in its folder until it's verified clean: a folder with it is deleted first
+  /// The marker a gate build leaves in its folder until it passes the warnings gate: a folder with it is deleted first
   static let gateMarker = ".dev-flow-gate-unverified"
   /// The file a gate build that passed leaves in its folder, dated at its end, which dates the folder's app: a
   /// build with nothing to rebuild writes no bundle
@@ -220,10 +221,11 @@ public enum Xcode {
     return "\(ctx.home)/Library/Developer/Xcode/DerivedData"
   }
 
-  /// The zero-warnings gate's own DerivedData, one per checkout, by the SHA-256 of its resolved root, outside it.
-  /// It holds only the products of gate builds that left no warning, so a file a gate build doesn't recompile had
-  /// none when it last compiled. Xcode, test.sh and the previews build into the checkout's own, which the gate's
-  /// incremental build would otherwise not see: it lists only the warnings of the files it recompiles
+  /// The warnings gate's own DerivedData, one per checkout, by the SHA-256 of its resolved root, outside it.
+  /// It holds only the products of gate builds that passed, so a file a gate build doesn't recompile had no warning
+  /// when it last compiled, or, under a looser build.warnings, one the folder's record names (WarningGate). Xcode,
+  /// test.sh and the previews build into the checkout's own, which the gate's incremental build would otherwise not
+  /// see: it lists only the warnings of the files it recompiles
   static func gateFolder(_ ctx: Context) -> String {
     let root = URL(fileURLWithPath: ctx.root).resolvingSymlinksInPath().path
     let digest = SHA256.hash(data: Data(root.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12)
@@ -288,17 +290,22 @@ public enum Xcode {
     try? FileManager.default.removeItem(atPath: "\(path).holders")
   }
 
-  /// build.sh's build, the zero-warnings gate: into the gate's folder, or the folder given, under the gate's lock,
-  /// which the cleanup takes too. A folder a build left unverified (failed, warned or interrupted) is deleted
-  /// first, and this build's marker goes only once it passes
+  /// build.sh's build, the warnings gate: into the gate's folder, or the folder given, under the gate's lock,
+  /// which the cleanup takes too. A folder a build left unverified (failed on an error or a warning, or interrupted) is
+  /// deleted first, as is one whose products hold a warning an earlier build ignored and this one wouldn't, and this
+  /// build's marker goes only once it passes
   static func gateBuild(
     scheme: String, configuration: String, destination: String, folder: String? = nil, _ ctx: Context,
   ) throws {
     let gate = folder ?? gateFolder(ctx)
     try withGateLock(ctx, shared: false) {
+      let warningGate = try WarningGate(ctx)
       let marker = "\(gate)/\(gateMarker)"
       if ctx.fileExists(marker) {
         Log.info("The build gate's last build wasn't verified clean, so this one starts from scratch")
+        try FileManager.default.removeItem(atPath: gate)
+      } else if warningGate.distrusts(gate, ctx) {
+        Log.info("An earlier build ignored a warning that counts now, so this one starts from scratch")
         try FileManager.default.removeItem(atPath: gate)
       }
       try FileManager.default.createDirectory(atPath: gate, withIntermediateDirectories: true)
@@ -307,10 +314,11 @@ public enum Xcode {
       }
 
       do {
-        try build(
+        let ignored = try build(
           scheme: scheme, configuration: configuration, destination: destination, derivedData: gate,
-          settings: ["COMPILER_INDEX_STORE_ENABLE=NO"], ctx,
+          settings: ["COMPILER_INDEX_STORE_ENABLE=NO"], gate: warningGate, ctx,
         )
+        try warningGate.record(ignored, in: gate, ctx)
       } catch {
         try? FileManager.default.removeItem(atPath: gate)
         throw error
@@ -426,15 +434,19 @@ public enum Xcode {
   }
 
   /// The warnings a build's result bundle holds, as Xcode's Issue Navigator lists them: each with its file and line,
-  /// relative to the checkout. Nil when the bundle can't be read
-  static func warnings(inResults path: String, _ ctx: Context) -> [String]? {
-    issues("warnings", inResults: path, ctx)?.map { warning in
+  /// relative to the checkout, whichever way through a symlink, such as /tmp, the build spelled its path. Nil when the
+  /// bundle can't be read
+  static func warnings(inResults path: String, _ ctx: Context) -> [BuildWarning]? {
+    let root = URL(fileURLWithPath: ctx.root).resolvingSymlinksInPath().path
+    return issues("warnings", inResults: path, ctx)?.map { warning in
       let message = warning["message"] as? String ?? ""
-      guard let url = (warning["sourceURL"] as? String).flatMap(URLComponents.init(string:)) else {
-        return message
+      guard let url = (warning["sourceURL"] as? String).flatMap(URLComponents.init(string:)), url.path.isEmpty == false
+      else {
+        return BuildWarning(path: nil, text: message)
       }
 
-      let file = url.path.hasPrefix("\(ctx.root)/") ? String(url.path.dropFirst(ctx.root.count + 1)) : url.path
+      let source = URL(fileURLWithPath: url.path).resolvingSymlinksInPath().path
+      let file = source.hasPrefix("\(root)/") ? String(source.dropFirst(root.count + 1)) : url.path
       // Xcode counts lines from 0
       let line =
         url.fragment?
@@ -442,7 +454,7 @@ public enum Xcode {
         .first { $0.hasPrefix("StartingLineNumber=") }
         .flatMap { Int($0.dropFirst("StartingLineNumber=".count)) }
         .map { ":\($0 + 1)" } ?? ""
-      return "\(file)\(line): \(message)"
+      return BuildWarning(path: file, text: "\(file)\(line): \(message)")
     }
   }
 

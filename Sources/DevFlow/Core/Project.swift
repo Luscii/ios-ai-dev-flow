@@ -44,10 +44,21 @@ public struct Project: Sendable {
     worktreeGenerate = json["worktree"]["generate"].string.flatMap { $0.isEmpty ? nil : $0 }
     let types = json["branches"]["types"].elements.compactMap(\.string).filter { $0.isEmpty == false }
     branchTypes = types.isEmpty ? ["feat", "fix", "chore", "refactor", "docs", "test"] : types
+    buildWarnings = json["build"]["warnings"].string.flatMap(BuildWarnings.init) ?? .all
     kitRules = json["kitDependencies"].string ?? ".dev/kit-dependencies.txt"
   }
 
   // MARK: Public
+
+  /// Which of a build's warnings fail it (Docs/options.md)
+  public enum BuildWarnings: String, CaseIterable, Sendable {
+    /// Any warning
+    case all
+    /// A warning in a file the branch changed or added
+    case changedAndNew = "changed-and-new"
+    /// No warning, only errors
+    case none
+  }
 
   /// Where a checkout keeps its config, and the tool its tasks and review material
   public static let folder = ".dev"
@@ -119,6 +130,9 @@ public struct Project: Sendable {
   public let worktreeGenerate: String?
   /// branches.types, the types a branch's name starts with
   public let branchTypes: [String]
+  /// build.warnings, which warnings fail a build: any, unless the config gives another rule. A value that is none of
+  /// them reads as any too, so a typo never loosens the gate, and doctor reports it
+  public let buildWarnings: BuildWarnings
   /// The Kit layer rules, relative to the root
   public let kitRules: String
 

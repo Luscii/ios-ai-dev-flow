@@ -1040,13 +1040,15 @@ The gates run several times a PR, so they skip work the branch doesn't need.
   - It reads them from the result bundle the run leaves in the checkout's DerivedData, where the log names it.
   - A UI run's bundle is in the gate's tests folder beside the gate's, which the run names.
 - **`build.sh`** builds into a DerivedData folder of its own per checkout, the gate's.
-  - It keeps that folder only while its last build left no warning, since an incremental build lists only the warnings of the files it recompiles.
-  - A worktree's first gate build is a full build. So is the one after a build that failed, warned or was interrupted.
+  - It keeps that folder only while its last build passed, since an incremental build lists only the warnings of the files it recompiles.
+  - Any warning fails it, so a passed build has none. A project with warnings of its own can set `build.warnings` in `.dev/config.json`: `"changed-and-new"` fails a build only on a warning in a file the branch changed or added, and `"none"` on no warning. A passed build can then have warnings, which it counts.
+  - It starts from scratch when an earlier build ignored a warning that counts now, so an incremental build never hides one.
+  - A worktree's first gate build is a full build. So is the one after a build that failed, on an error or a warning, or was interrupted.
   - A build for a destination other than the app's default goes into a gate folder of its own beside the gate's. So a device build that fails leaves the default destination's build verified.
   - The app's default destination is the simulator, or the Mac for a Mac-only app.
   - One build runs at a time per checkout.
 - **`build.sh --configuration <name>`** builds another of the project's configurations, such as a Release build a criterion needs, into a DerivedData of its own beside the gate's.
-  - So a build that fails or warns there leaves the gate's build verified, which `run.sh` installs and `--products` prints.
+  - So a build that fails there, on an error or a warning, leaves the gate's build verified, which `run.sh` installs and `--products` prints.
   - `clean.sh` and `clean-derived.sh` delete that DerivedData with the gate's.
 - **`run.sh`** launches the app built last, the gate's or Xcode's.
   - **It refuses an app built before a source of the checkout changed**, before it boots anything. It names the file, both times and `build.sh`.

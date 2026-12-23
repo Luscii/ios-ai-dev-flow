@@ -379,8 +379,8 @@ expect "build.sh builds the app's scheme in Debug from the Xcode project" '[ "$s
 DEBUG=1 run build.sh
 expect "DEBUG=1 prints the xcodebuild line the build runs, to paste: a word with a space goes in quotes" \
   'grep -qE "xcodebuild -project Lantern\.xcodeproj -scheme Lantern -configuration Debug -destination '"'"'platform=iOS Simulator,id=11111111-1111-4111-8111-111111111111'"'"' -resultBundlePath [^ ]+\.xcresult .* build\$" "$TMP/output"'
-# The zero-warnings gate builds into its own DerivedData, which it keeps only while its last build left no
-# warning, since an incremental build lists only the warnings of the files it recompiles
+# The warnings gate builds into its own DerivedData, which it keeps only while its last build passed, with no
+# warning by default, since an incremental build lists only the warnings of the files it recompiles
 GATE="$(ls -d "$TMP/home/Library/Developer/Xcode/DerivedData/dev-flow-gate/Lantern-"* 2> /dev/null | head -n 1)"
 # A tool that made no gate folder leaves the cases a path in the stand-in's folder, so none writes elsewhere
 GATE="${GATE:-$TMP/no-gate}"
@@ -391,6 +391,27 @@ run build.sh
 rm "$TMP/warnings.json"
 expect "A gate build that warns fails, and deletes the gate's folder, so the next one starts clean" \
   '[ "$status" -eq 1 ] && grep -qF "Variable was never used" "$TMP/output" && [ ! -e "$GATE" ]'
+# A project with warnings of its own: under build.warnings, the ones in files the branch didn't change pass. The
+# stand-in's config is a file the branch changed, which no warning is in
+printf '{"project": {"name": "Lantern", "bundleID": "com.example.lantern"}, "build": {"warnings": "changed-and-new"}}\n' \
+  > "$REPO/.dev/config.json"
+echo "{\"warnings\": [{\"message\": \"Old warning\", \"sourceURL\": \"file://$REPO/Lantern/ContentView.swift#StartingLineNumber=3\"}]}" \
+  > "$TMP/warnings.json"
+run build.sh
+expect "With changed-and-new, a warning in a file the branch didn't change passes, counted" '[ "$status" -eq 0 ] \
+  && grep -qF "Ignored 1 warning(s)" "$TMP/output" && ! grep -qF "Old warning" "$TMP/output" && [ -d "$GATE" ]'
+echo '// edited' >> "$REPO/Lantern/ContentView.swift"
+run build.sh
+expect "and fails the build once the branch edits the file" '[ "$status" -eq 1 ] \
+  && grep -qF "Lantern/ContentView.swift:4: Old warning" "$TMP/output" && [ ! -e "$GATE" ]'
+git -C "$REPO" checkout -q -- Lantern/ContentView.swift
+run build.sh
+configure ''
+rm "$TMP/warnings.json"
+touch "$GATE/stale"
+run build.sh
+expect "Back to any warning, a build that lists none starts from scratch, since the last one ignored one" \
+  '[ "$status" -eq 0 ] && grep -qF "ignored a warning that counts now" "$TMP/output" && [ ! -e "$GATE/stale" ]'
 mkdir -p "$GATE" && touch "$GATE/.dev-flow-gate-unverified" "$GATE/stale"
 run build.sh
 expect "A folder an unverified build left, interrupted, is deleted before the next gate build" '[ "$status" -eq 0 ] \
