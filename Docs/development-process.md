@@ -971,7 +971,7 @@ A worktree only behind `origin/main` catches up with `git merge --ff-only origin
 Each checkout has its own simulators, named after the app (`<name>`, which `./Scripts/config.sh name` prints), so two tickets checking UI at once never install over each other.
 
 - A second clone of a package, such as a fork of dev-flow-work, gives its config its own `project.name`, or each clone's simulators would be the other's.
-- An app's clone can't: its workspace, its product and its process are named after `project.name` too. So two clones of one app on a Mac share their simulators.
+- An app's clone can't: its workspace is named after `project.name` too, and so are its product and its process, unless `project.appName` names them. So two clones of one app on a Mac share their simulators.
 
 | Simulator | Main checkout | Worktree | Command |
 |---|---|---|---|

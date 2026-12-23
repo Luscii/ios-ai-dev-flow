@@ -1243,20 +1243,20 @@ done
 # The build names the Apple commands use, which the config leaves out: Xcode's defaults from the app's name and
 # bundle id, the config's once it sets them, and the app's scheme for its tests when it sets no test scheme
 build_names() {
-  output="$(dev config scheme)|$(dev config configuration)|$(dev config testScheme)|$(dev config devBundleID)"
+  output="$(dev config scheme)|$(dev config configuration)|$(dev config testScheme)|$(dev config devBundleID)|$(dev config appName)"
 }
 build_names
 expect "config prints Xcode's defaults for the build names a config leaves out" \
-  '[ "$output" = "$(dev config name)|Debug|$(dev config name)|$(dev config bundleID)" ]'
+  '[ "$output" = "$(dev config name)|Debug|$(dev config name)|$(dev config bundleID)|$(dev config name)" ]'
 cp "$PROJECT/.dev/config.json" "$TMP/current.json"
-jq '.project += {scheme: "Summit Dev", configuration: "Dev-Debug", testScheme: "AllTests", devBundleID: "com.example.summit.dev"}' \
+jq '.project += {scheme: "Summit Dev", configuration: "Dev-Debug", testScheme: "AllTests", devBundleID: "com.example.summit.dev", appName: "Summit Go"}' \
   "$TMP/current.json" > "$PROJECT/.dev/config.json"
 build_names
-expect "config prints the build names a config sets" '[ "$output" = "Summit Dev|Dev-Debug|AllTests|com.example.summit.dev" ]'
+expect "config prints the build names a config sets" '[ "$output" = "Summit Dev|Dev-Debug|AllTests|com.example.summit.dev|Summit Go" ]'
 jq '.project.scheme = "Summit Dev"' "$TMP/current.json" > "$PROJECT/.dev/config.json"
 build_names
 expect "config prints the app's scheme as the test scheme when the config sets none" \
-  '[ "$output" = "Summit Dev|Debug|Summit Dev|$(dev config bundleID)" ]'
+  '[ "$output" = "Summit Dev|Debug|Summit Dev|$(dev config bundleID)|$(dev config name)" ]'
 cp "$TMP/current.json" "$PROJECT/.dev/config.json"
 
 # The thin package's template pins the version the changelog names first, which a release tags
