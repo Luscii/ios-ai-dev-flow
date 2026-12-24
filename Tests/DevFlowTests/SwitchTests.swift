@@ -37,6 +37,24 @@ struct SwitchTests {
     #expect(flow.saved == nil)
   }
 
+  @Test func `branch choices stay separate across punctuation and case`() throws {
+    let fixture = Fixture()
+    let nested = FlowSwitch(main: fixture.root, branch: "feat/login")
+    let flat = FlowSwitch(main: fixture.root, branch: "feat-login")
+    let upper = FlowSwitch(main: fixture.root, branch: "feat/Login")
+    fixture.write(".dev/switch/feat-login", "on")
+    #expect(nested.saved == nil)
+    #expect(flat.anyOn == false)
+    try nested.save(false)
+    #expect(flat.saved == nil)
+    #expect(upper.saved == nil)
+    try flat.save(true)
+    try upper.save(true)
+    try flat.save(nil)
+    #expect(nested.saved == false)
+    #expect(upper.saved == true)
+  }
+
   @Test func `without a branch or worktree identifier the default holds`() {
     let flow = FlowSwitch(main: Fixture().root, branch: nil)
     #expect(throws: Failure.self) { try flow.save(false) }

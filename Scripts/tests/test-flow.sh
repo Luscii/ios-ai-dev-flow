@@ -427,8 +427,9 @@ expect "Its candidate passes S7 without the reviewer" test "$status" -eq 0 -a "$
 # A GPT session, GPT-6.1 Sol at high, on a schema change: Opus 5.5 reviews the design, whose findings block nothing,
 # the session revises the design by them, and S4 waits for the developer's approval of the revision
 reset
-mkdir -p "$MAIN/.dev/switch" && cp "$REPO/.dev/config.json" "$MAIN/.dev/config.json"
-echo off > "$MAIN/.dev/switch/$(git -C "$REPO" branch --show-current | tr / -)"
+mkdir -p "$MAIN/.dev/switch/.branches" && cp "$REPO/.dev/config.json" "$MAIN/.dev/config.json"
+branch="$(git -C "$REPO" branch --show-current)"
+echo off > "$MAIN/.dev/switch/.branches/$(printf %s "$branch" | shasum -a 256 | cut -d' ' -f1)"
 output="$(flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md")"
 status=$?
 expect "A start on a branch DevFlow is off for is refused, naming what the developer types" test "$status" -eq 1 \

@@ -68,7 +68,8 @@ struct FlowSwitch {
   var anyOn: Bool {
     let root = "\(main)/\(Self.folder)"
     return FileManager.default.enumerator(atPath: root)?.contains { entry in
-      guard let path = entry as? String, let text = try? String(contentsOfFile: "\(root)/\(path)", encoding: .utf8)
+      guard let path = entry as? String, path.hasPrefix(".branches/") || path.hasPrefix(".detached/"),
+        let text = try? String(contentsOfFile: "\(root)/\(path)", encoding: .utf8)
       else {
         return false
       }
@@ -112,7 +113,7 @@ struct FlowSwitch {
   private let detached: String?
 
   private var file: String? {
-    branch.map { "\(main)/\(Self.folder)/\($0.replacing("/", with: "-"))" } ?? detached
+    branch.map { "\(main)/\(Self.folder)/.branches/\(Shell.sha256(of: Data($0.utf8)))" } ?? detached
   }
 
   private static func choice(_ text: String) -> Bool? {

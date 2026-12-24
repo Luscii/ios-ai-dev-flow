@@ -5,7 +5,8 @@ Kind: minor
 - Off, DevFlow's hooks refuse nothing on that branch, a merge, an approval, a push to `main` and `--no-verify` included: only the project's own hooks and GitHub's rules hold. The agent is told to leave the flow's rules, and `flow.sh start` refuses.
 - `switch.default` in the config says what a branch with no choice follows. Left out, it's on, as before.
 - The agents' hook also runs before a file edit, to keep an agent from changing the switch.
-- Migration: run `./Scripts/dev install`. In Codex, trust the new hook with `/hooks`. To have DevFlow off until you switch it on, set `"switch": { "default": "off" }`.
+- Each branch uses the SHA-256 digest of its full name so names such as `feat/login` and `feat-login` keep separate choices.
+- Migration: run `./Scripts/dev install`. Reapply any branch choices from earlier drafts of this PR. In Codex, trust the new hook with `/hooks`. To have DevFlow off until you switch it on, set `"switch": { "default": "off" }`.
 
 ## History
 

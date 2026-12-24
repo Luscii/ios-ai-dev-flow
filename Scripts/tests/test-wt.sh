@@ -343,15 +343,18 @@ expect "wt new --help prints the usage, in place of the branch's rule" test "$st
   -a -n "$(grep -F "Usage: wt.sh [<worktree>]" <<< "$output")" -a -z "$(grep -F "Name the worktree's branch" <<< "$output")"
 
 # The developer's switch: a ticket's branch takes the choice made for the branch it's made from
-mkdir -p "$MAIN/.dev/switch" && echo on > "$MAIN/.dev/switch/main" && echo off > "$MAIN/.dev/switch/feat-switched"
+switch_file() {
+  printf '%s/.dev/switch/.branches/%s' "$MAIN" "$(printf %s "$1" | shasum -a 256 | cut -d' ' -f1)"
+}
+mkdir -p "$MAIN/.dev/switch/.branches" && echo on > "$(switch_file main)" && echo off > "$(switch_file feat/switched)"
 output="$(wt new feat/switched)"
 status=$?
 expect "A ticket's branch takes the DevFlow choice of the branch it's made from, over one left by its name" \
-  test "$status" -eq 0 -a "$(cat "$MAIN/.dev/switch/feat-switched")" = on
-rm "$MAIN/.dev/switch/main" && echo off > "$MAIN/.dev/switch/feat-unswitched"
+  test "$status" -eq 0 -a "$(cat "$(switch_file feat/switched)")" = on
+rm "$(switch_file main)" && echo off > "$(switch_file feat/unswitched)"
 output="$(wt new feat/unswitched)"
 status=$?
-expect "and none when that one has none" test "$status" -eq 0 -a ! -e "$MAIN/.dev/switch/feat-unswitched"
+expect "and none when that one has none" test "$status" -eq 0 -a ! -e "$(switch_file feat/unswitched)"
 
 echo ""
 if [ "$failures" -gt 0 ]; then
