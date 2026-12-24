@@ -280,7 +280,7 @@
           <p>The ticket then gets a worktree: a separate folder of the repository on a new branch cut from the latest <code>origin/main</code>, so tickets worked in parallel never touch each other's files. <code>wt.sh new</code> brings the main checkout to that <code>origin/main</code> too, since its tool guards every worktree. Starting the task saves its settings for good: the session's model and effort, the reviewer's, and the project's config as committed.</p>
           <div class="gate"><b>The start refuses</b><span>The main checkout, where the ticket's merge couldn't be recorded, a project that neither supplies nor skips an <code>after-merge</code> step, which the merge would find only once its worktree can take no fix, a <code>.dev/config.json</code> the gates can't read, while an edit to it the commit doesn't hold is warned of and left out, a ticket not marked <code>status: ready-for-agent</code>, and, for a ticket, a reviewer this computer can't run. The rest is the agent's to keep, as rules no script checks: a worktree from <code>wt.sh new</code>, its branch named <code>&lt;type&gt;/&lt;kebab-slug&gt;</code> and fresh from <code>origin/main</code>, with the files the config syncs, the session's own model, and a ticket with its <code>estimate:</code>.</span></div>
           <div class="run"><b>Run</b><pre><code>./Scripts/wt.sh new fix/keep-event-names    # prints the worktree's path
-&lt;worktree&gt;/Scripts/flow.sh start --model claude-opus-5-5 --ticket &lt;ticket note's path&gt;
+&lt;worktree&gt;/Scripts/flow.sh start --model claude-opus-5-6 --ticket &lt;ticket note's path&gt;
                                             # later calls name that path too, never the folder an earlier call left</code></pre></div>
         </article>
 
@@ -617,7 +617,7 @@
     function checklist(id) {
       var lines = ['<span class="cmd">$ ./Scripts/task.sh status</span>'];
       lines.push("fix-keep-event-names (started 2026-11-07T09:12:04Z)");
-      lines.push('<span class="dim">Session: claude-opus-5-5 at high. Reviewer: gpt-6.2-sol at high.</span>');
+      lines.push('<span class="dim">Session: claude-opus-5-6 at high. Reviewer: gpt-6.2-sol at high.</span>');
       var at = id === "start" ? 0 : id === "s10" ? stages.length : stages.findIndex(function (s) { return s[0].toLowerCase() === id; });
       if (at > 0) lines.push('<span class="dim">Classification: ' + (risky ? "design, for schema: The typed name becomes a stored field" : "routine: A fix on the form's existing validation") + "</span>");
       stages.forEach(function (s, i) {
