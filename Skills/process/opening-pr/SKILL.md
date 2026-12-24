@@ -12,7 +12,7 @@ When `.dev/skills/opening-pr.md` exists, read it too: the project's own addition
 ## Through every step
 
 - Work in the branch's own worktree.
-- The task was started with `flow.sh start`, as AGENTS.md says. When it wasn't, start it first, unless the developer said the ticket doesn't use the flow: then this skill doesn't apply, and the branch is pushed with `git push` and its PR opened with `gh pr create`.
+- The task was started with `flow.sh start`, as AGENTS.md says. When it wasn't, start it first.
 - After each step, run `./Scripts/flow.sh` again: it takes every step that needs no one, and says whose turn is next. Show the developer the checklist when a stage changed.
 - When `flow.sh` exits 2, ask the developer what it names, record their answer as it says, and run it again.
 - When the ticket's note changes under the task, read what changed:

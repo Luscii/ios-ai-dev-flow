@@ -427,6 +427,13 @@ expect "Its candidate passes S7 without the reviewer" test "$status" -eq 0 -a "$
 # A GPT session, GPT-6.1 Sol at high, on a schema change: Opus 5.5 reviews the design, whose findings block nothing,
 # the session revises the design by them, and S4 waits for the developer's approval of the revision
 reset
+mkdir -p "$MAIN/.dev/switch" && cp "$REPO/.dev/config.json" "$MAIN/.dev/config.json"
+echo off > "$MAIN/.dev/switch/$(git -C "$REPO" branch --show-current | tr / -)"
+output="$(flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md")"
+status=$?
+expect "A start on a branch DevFlow is off for is refused, naming what the developer types" test "$status" -eq 1 \
+  -a -n "$(grep -F "ask the developer to type dev-flow on" <<< "$output")"
+rm -rf "$MAIN/.dev/switch" "$MAIN/.dev/config.json"
 flow_from other start --model gpt-6.1-sol --effort high --no-ticket --context "$TMP/ticket.md" > /dev/null
 task classify design --risk schema --reason "A new hike goal model" > /dev/null
 output="$(flow_from other)"

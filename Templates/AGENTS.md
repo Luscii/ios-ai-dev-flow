@@ -4,6 +4,8 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 
 dev-flow-work has two flows. Implementing a ticket starts in the ticket's own worktree, with `flow.sh start` (Starting a ticket). Reviewing a peer's PR starts when the developer names a colleague's PR to review, with `peer-review.sh start <PR>` (Reviewing a peer's PR).
 
+The developer switches DevFlow for a branch by typing `dev-flow on` or `dev-flow off`, and each prompt's context gives the state where the project uses the switch. Where it's off, ignore this block, the flow's skills and its scripts, and work by the repository's own rules. `./Scripts/dev switch` prints a checkout's state, for a subagent or another worktree. Never change it yourself.
+
 ### Starting a ticket
 
 - Start a new feature with the `grilling` skill, one question and one topic at a time in place of its rounds, then a plan in the chat (never plan mode), a spec (`writing-spec` skill) and tickets (`writing-tickets` skill). The developer approves the plan and the breakdown. Bug fixes and chores skip this.
@@ -18,8 +20,6 @@ dev-flow-work has two flows. Implementing a ticket starts in the ticket's own wo
 - Start the task: `<worktree>/Scripts/flow.sh start --model <id> [--effort <level>] --ticket <note's path> [--context <spec's path>]`.
   - Give the session's own exact model, and its effort when you can read it: Claude Code's `CLAUDE_EFFORT`, which the start reads, or Codex's config, never a settings file. Otherwise pass `--effort` to a later `flow.sh` once you know it.
   - A chore with no ticket passes `--no-ticket` and, as `--context`, a file outside the worktree with its why and what done looks like.
-- When the developer says a ticket doesn't use the flow, start no task: push its branch with `git push` and open its PR with `gh pr create`, by the project's own rules. Merging, approving and pushing to `main` stay the developer's.
-- Otherwise start the task before any other work on the ticket. The hooks hold a branch to `publish.sh` only once its task is started, so nothing stops an unreviewed PR of a ticket whose start was skipped.
 - Run `./Scripts/flow.sh` again after each step it stopped at, and first thing in a resumed session. Show the developer the checklist it prints at the start and after a run that moves the task on.
 - A review ticket changes no code and runs without `flow.sh`:
   1. Work in a detached worktree at `origin/main`: `git worktree add --detach .worktrees/<slug> origin/main`.

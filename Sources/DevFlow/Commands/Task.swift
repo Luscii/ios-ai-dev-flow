@@ -371,15 +371,6 @@ public struct Task {
     "\(directory)/run.jsonl"
   }
 
-  /// Whether a ticket's task was started on a branch: any worktree of the folder's repository saves one for it, so a
-  /// call from another checkout finds it too
-  static func started(on branch: String, in folder: String) -> Bool {
-    let name = branch.replacing("/", with: "-")
-    return PreToolUseCommand.worktrees(in: folder).contains {
-      FileManager.default.fileExists(atPath: "\($0)/\(Task.folder)/\(name).json")
-    }
-  }
-
   /// The lines of the changes that a ui.detect pattern matches, each once: none for one that isn't a pattern
   static func detectedUI(_ pattern: String, in changes: String) -> [String] {
     guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else {

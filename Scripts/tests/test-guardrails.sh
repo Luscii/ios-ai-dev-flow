@@ -91,20 +91,8 @@ check "Claude's gh pr merge is denied, with the guard's name" 2 \
 check "Codex's gh pr merge is denied" 2 "Only the developer merges a PR" codex "gh pr merge 13"
 check "an approval is denied" 2 "Only the developer approves a PR" codex "gh pr review 13 --approve"
 check "and by its letter" 2 "Only the developer approves a PR" claude "gh pr review 13 -a"
-# A PR is publish's only for a branch with a started task, saved in the worktree that holds it
-check "a PR of a branch with no task passes" 0 - claude "gh pr create --fill"
-check "and by its --head" 0 - codex "gh pr create --head feat/off-flow --fill"
-mkdir -p "$REPO/.dev/tasks"
-echo "{}" > "$REPO/.dev/tasks/main.json"
-check "a ticket's PR outside publish is denied" 2 "A PR opens through ./Scripts/publish.sh" claude "gh pr create --fill"
+check "a PR outside publish is denied" 2 "A PR opens through ./Scripts/publish.sh" claude "gh pr create --fill"
 check "and by gh pr new" 2 "A PR opens through ./Scripts/publish.sh" codex "gh pr new --fill"
-check "and from another folder" 2 "A PR opens through ./Scripts/publish.sh" claude "cd $REPO && gh pr create --fill" "$TMP"
-check "but not another branch's, from the ticket's checkout" 0 - claude "gh pr create --head feat/off-flow --fill"
-rm "$REPO/.dev/tasks/main.json"
-echo "{}" > "$REPO/.dev/tasks/feat-ticket.json"
-check "a ticket's PR by its --head is denied from a checkout on another branch" 2 \
-  "A PR opens through ./Scripts/publish.sh" codex "gh pr create --head feat/ticket --fill"
-rm "$REPO/.dev/tasks/feat-ticket.json"
 check "a draft's lift is denied, naming publish.sh" 2 "marked ready by ./Scripts/publish.sh" claude "gh pr ready 13"
 check "and so is an agent's own draft, which the task's return makes" 2 \
   "A PR is made a draft by its task's return to an earlier stage, ./Scripts/task.sh back" codex "gh pr ready 13 --undo"
@@ -244,17 +232,10 @@ git -C "$REPO" fetch --quiet origin
 check "pre-push refuses a fast-forward of main" 1 "A push to 'main' is blocked" push origin HEAD:main
 check "even with publish's marker" 1 "A push to 'main' is blocked" publish origin HEAD:main
 check "pre-push refuses deleting main" 1 "A push to 'main' is blocked" push origin --delete main
-check "pre-push lets a push of a branch with no task through, with no size check" 0 - push origin HEAD
-git -C "$REPO" push --quiet --no-verify origin --delete feat/hike-screen
-echo "{}" > "$REPO/.dev/tasks/feat-hike-screen.json"
-check "pre-push refuses a ticket's branch pushed under another name" 1 \
-  "A branch push goes through ./Scripts/publish.sh" push origin feat/hike-screen:feat/other
-check "and as HEAD" 1 "A branch push goes through ./Scripts/publish.sh" push origin HEAD:refs/heads/feat/other
-check "pre-push refuses a ticket's branch push publish didn't make" 1 \
+check "pre-push refuses a branch push publish didn't make" 1 \
   "A branch push goes through ./Scripts/publish.sh, which pushes the candidate S8 passed" push origin HEAD
 check "and its refusal leaves --no-verify to the developer" 1 \
   "for a push of their own: an agent stops here and tells them." push origin HEAD
-rm "$REPO/.dev/tasks/feat-hike-screen.json"
 check "and passes publish's, after its size check" 0 "PR size: 0 / 300" publish origin HEAD
 check "pre-push lets a branch's deletion through" 0 - push origin --delete feat/hike-screen
 git -C "$REPO" tag v1
@@ -274,8 +255,7 @@ chmod +x "$REPO/Scripts/dev" "$TMP/wt/Scripts/dev"
 check "a worktree's commit on master is refused by the main checkout's tool" 1 \
   "A commit or merge on 'master' is blocked by the git hooks" \
   git -C "$TMP/wt" -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty -m x
-echo "{}" > "$REPO/.dev/tasks/feat-wt.json"
-check "and its push by the same tool's pre-push, by a task another worktree saves" 1 "A branch push goes through ./Scripts/publish.sh" \
+check "and its push by the same tool's pre-push" 1 "A branch push goes through ./Scripts/publish.sh" \
   git -C "$TMP/wt" push --quiet origin HEAD:refs/heads/feat/wt
 WT="$(cd "$TMP/wt" && pwd -P)" || exit 1
 check "both ran on the worktree, and the worktree's own tool didn't" 0 - test "$(cat "$TMP/tools.log")" \
@@ -365,6 +345,60 @@ jq '.pr.noTrace = true' "$SCRIPTS/tests/config.json" > "$TMP/worktree/.dev/confi
 cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
 check "A worktree's own pr.noTrace doesn't turn it on either: the main checkout's is the project's" 0 - \
   from_worktree "gh pr comment 13 -b ok"
+
+# The developer's switch (Docs/options.md): dev-flow on, off or status, typed as a whole prompt, is answered by the hook
+# on each prompt. Off, no hook of the flow refuses anything on that branch
+# prompt <text> [<folder>]: a prompt as each family's hook gets it
+prompt() {
+  jq -nc --arg prompt "$1" --arg cwd "${2:-$TMP/worktree}" \
+    '{session_id: "s1", cwd: $cwd, hook_event_name: "UserPromptSubmit", prompt: $prompt}' \
+    | (cd "$REPO" && ./Scripts/dev user-prompt-submit)
+}
+# push_hook <folder> <local ref> <remote ref>: git's pre-push there
+push_hook() {
+  (cd "$1" && echo "$2 $(git rev-parse HEAD) $3 0000000000000000000000000000000000000000" \
+    | DEV_FLOW_ROOT="$1" "$REPO/Scripts/dev" pre-push)
+}
+write_switch() {
+  jq -nc --arg file "$REPO/.dev/switch/$1" --arg cwd "$TMP/worktree" \
+    '{cwd: $cwd, tool_name: "Write", tool_input: {file_path: $file, content: "off"}}' | hook
+}
+check "A project that doesn't use the switch gets nothing added to a prompt" 0 - prompt "Fix the crash"
+check "and status says it's on by default" 0 "DevFlow is on for feat/trace, the project's default." prompt "dev-flow status"
+check "On, an agent's merge is denied" 2 "Only the developer merges a PR" from_worktree "gh pr merge 1"
+check "and so are its write to the switch" 2 "Only the developer switches DevFlow" write_switch feat-trace
+check "its shell's" 2 "Only the developer switches DevFlow" from_worktree "echo off > $REPO/.dev/switch/feat-trace"
+check "and a prompt it makes up" 2 "Only the developer switches DevFlow" \
+  from_worktree "echo '{}' | ./Scripts/dev user-prompt-submit"
+check "and the pre-push hook refuses a push publish didn't make" 1 "A branch push goes through" \
+  push_hook "$TMP/worktree" refs/heads/feat/trace refs/heads/feat/trace
+check "dev-flow off is answered, and blocks the prompt" 0 '"block"' prompt "/dev-flow off"
+check "and saved for the branch" 0 "DevFlow is off for feat/trace." prompt "dev-flow status"
+check "Off, the agent's merge, push to main, --no-verify and PR pass" 0 - \
+  from_worktree "gh pr merge 1; git push origin HEAD:main; git commit --no-verify -m x; gh pr create --fill"
+check "and so do the pre-push hook's own refusals" 0 - push_hook "$TMP/worktree" refs/heads/feat/trace refs/heads/main
+check "and the switch's own file" 0 - write_switch feat-trace
+check "and another prompt tells the agent to leave the flow's rules" 0 "Ignore its rules" prompt "Fix the crash"
+check "while the main checkout's branch stays on" 2 "Only the developer merges a PR" claude "gh pr merge 1"
+check "and a call from there into the branch's worktree passes" 0 - claude "cd $TMP/worktree && gh pr merge 1"
+check "A message from another session switches nothing" 0 "Ignore its rules" \
+  prompt "$(printf '<cross-session-message from="a">\ndev-flow on\n</cross-session-message>')"
+check "A word it doesn't know changes nothing" 0 "Nothing changed." prompt "dev-flow onn"
+check "dev-flow on holds the branch again" 0 "DevFlow is on for feat/trace." prompt "dev-flow on"
+check "and denies a merge again" 2 "Only the developer merges a PR" from_worktree "gh pr merge 1"
+rm -rf "$REPO/.dev/switch"
+git -C "$REPO" checkout --quiet main
+jq '.switch.default = "off"' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
+check "With switch.default off, a branch with no choice is off" 0 - claude "gh pr merge 1"
+commit_on_main() {
+  (cd "$REPO" && DEV_FLOW_ROOT="$REPO" ./Scripts/dev pre-commit)
+}
+check "and so is the pre-commit hook on main" 0 - commit_on_main
+prompt "dev-flow on" "$REPO" > /dev/null
+check "until the developer switches it on there" 1 "A commit or merge on 'main' is blocked" commit_on_main
+check "which keeps the switch from an agent on a branch that's off" 2 "Only the developer switches DevFlow" write_switch main
+rm -rf "$REPO/.dev/switch"
+cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
 
 check "No case logs a denial on a task of the checkout running the suite" 0 - test "$(logs)" = "$LOGS"
 

@@ -206,7 +206,7 @@ How the agent and the developer work together:
   - A step that's theirs is a question: a size past the limit, the repository's settings, a branch's removal, a project's release tag, or a GitHub release of a tag that exists.
   - On their yes, the agent runs the step itself: a size past the limit with `./Scripts/pr-size.sh --up-to <count> --reason <what they said>` (see [Size limit](#size-limit)), and the others as their own commands.
   - A project's release tag is one tag of a version, `v<version>` as an app's or `<version>` as a package's, of a commit on `origin/main`. It's pushed alone: `git push <remote> <tag>`.
-  - Merging, approving or queuing a PR, opening a started task's outside `publish.sh`, and pushing to `main` are no agent's.
+  - Merging, approving or queuing a PR, opening one outside `publish.sh`, and pushing to `main` are no agent's.
 - **A `--reason` that records the developer's decision** gives the agent's account of what they said, which the PR shows for their check at the merge. The reasons of `task.sh decide`, `answer`, `back --by developer` and a stage's skip are such.
 - **A worktree's file is named by an absolute path, by `git -C`, or after a `cd <absolute path> &&` of the call's own**, never by a path that relies on the directory an earlier call left.
   - A shell's directory may not carry over to the next call, and an agent's CLI may put it back in the main checkout.
@@ -435,7 +435,7 @@ Every `task.sh` command answers `--help`, which lists the risks.
     - checklist ids that aren't the gates' stages in order;
     - a `ui.detect`, a top-level `tests` or a risk's `detect` that doesn't compile.
 
-    No task starts on such a config, its fix's included. So the start says to ask the developer to fix it on a branch of its own, which has no task and so passes the pre-push hook, and to merge it.
+    No task starts on such a config, its fix's included. So the start says to ask the developer to fix it on a branch they push themselves, past the pre-push hook, and to merge it.
   - **For a ticket**, the start also refuses:
     - the main checkout, naming `wt.sh new`;
     - a note that isn't `ready-for-agent`;
@@ -838,16 +838,14 @@ Every `task.sh` command answers `--help`, which lists the risks.
 
 ## Guardrails
 
+**Where the developer switched DevFlow off for a branch, none of these hooks refuses anything there** ("Switching DevFlow on and off" in `options.md`).
+
 Hooks refuse the moves that damage `main` or get around the review, so none of these rules rests on an agent remembering it. They guard against an agent's mistakes, not an adversary: a bypass no agent ran isn't a defect.
 
 - **The git hooks**, which `dev install` installs, guard `main` and a PR's branch.
   - **`pre-commit`** refuses a commit on `main` or `master`.
   - **`pre-merge-commit`** refuses a merge commit there.
-  - **`pre-push`** refuses any push to `main` or `master`, which stops a cherry-pick or a revert made there. It also refuses a push `./Scripts/publish.sh` didn't make of a branch with a started task: publish sets `DEV_FLOW_PUBLISH` for its one push.
-    - **A branch has a started task** when any worktree of the clone saves one for it, in `.dev/tasks/`. `flow.sh start` saves it.
-    - A branch with none is off the flow, as when the developer says a ticket doesn't use it. Its push passes, with no size check, and so does its `gh pr create`.
-    - **A known gap:** the agent runs `flow.sh start` because a written rule says so, and no script enforces it. When it skips the start, the branch looks like one off the flow, and the push and PR rules don't apply.
-    - **How to close it:** have `wt.sh new` mark the branch as a ticket's right away. Add that only once a skipped start has let an unreviewed PR through in a real run.
+  - **`pre-push`** refuses any push to `main` or `master`, which stops a cherry-pick or a revert made there. It also refuses a branch push `./Scripts/publish.sh` didn't make: publish sets `DEV_FLOW_PUBLISH` for its one push.
   - Tags pass, and so does deleting another branch.
   - `--no-verify` is the developer's way around the hooks, for a commit or a push of their own.
   - **Where other hooks run**, `dev install` refuses, for the developer to move them, since the flow's hooks would stop them. It refuses:
@@ -862,20 +860,20 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - `dev install` and `dev doctor` refuse a project in a subfolder of its repository.
     - The hooks run the tool from the folder that holds the git folder. So both commands also refuse a repository whose git folder is apart from its checkout, as `git init --separate-git-dir` or a submodule leaves it.
 - **The agents' hook** is `dev pre-tool-use`, which `dev install` writes for both CLIs.
-  - For Claude Code, it's in `.claude/settings.json`, or a private layer's `.claude/settings.local.json`, and runs before each shell command and Monitor command.
-  - For Codex, it's in `.codex/config.toml`, and runs before each shell command and patch. It lets a patch through.
+  - For Claude Code, it's in `.claude/settings.json`, or a private layer's `.claude/settings.local.json`, and runs before each shell command, Monitor command and file edit. It reads a file edit only for the developer's switch.
+  - For Codex, it's in `.codex/config.toml`, and runs before each shell command and patch. It lets a patch through, unless it writes the developer's switch.
   - In every checkout, both run the main checkout's tool, built from `main`. So neither a branch's edits nor a build of its own that fails decides its own session's guard.
   - A branch that bumps a project's pin guards with `main`'s version until it merges.
   - A Codex reviewer runs without the hook, in a read-only sandbox that makes none of these moves ("A review command" in [Reviews](#reviews)).
   - **What the hook denies**, with its reason for the agent:
     - `gh pr merge` and `gh pr review --approve`, which are the developer's;
-    - `gh pr create` or `new` for a branch with a started task, which is `publish.sh`'s: the branch `--head` names, or else the one the command's folder is on;
-    - `gh pr ready`, which is `publish.sh`'s too. It denies `gh pr ready --undo` too, since a draft is made by a task's return, from inside the tool;
+    - `gh pr create` or `new`, and `gh pr ready`, which are `publish.sh`'s. It denies `gh pr ready --undo` too, since a draft is made by a task's return, from inside the tool;
     - a `gh api` call that merges, queues or approves a PR, or writes `main` or `master` ("A `gh api` call" below);
     - a `git push` whose refspec names `main` or `master` as its destination, as `origin main`, `HEAD:main`, `+main` and `:refs/heads/main` do, since a push to `main` is a merge. Any other push is the `pre-push` hook's to decide;
     - `--no-verify` on a commit, a merge, a pull or a push, or a commit's `-n` as a word of its own, which turns the git hooks off;
     - `core.hooksPath` set for a git command or by `git config`, which turns them off too;
     - an assignment of `DEV_FLOW_PUBLISH`, whether a command's, `env`'s or `export`'s. It's the marker `publish.sh` sets for its push, which the `pre-push` hook takes as `publish.sh`'s. So a PR's branch gets only the commits `publish.sh` pushes after the checks and the review.
+    - a write to the developer's switch, `.dev/switch/`, or a call of the hook that sets it.
   - **A `gh api` call** is denied when it's one of these:
     - a REST write to a merge's endpoint: `pulls/<n>/merge`, `merges` or `merge-upstream`;
     - a REST write to a review's endpoint with `event=APPROVE`;
@@ -892,6 +890,7 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - It passes a `gh` command's help: `--help` or `-h` right after the command.
   - **The run log**: each call the hook denies in a ticket's worktree goes on that task's run log, for the run's review.
     - A call is in a worktree by the folder it runs in, or by a path among its words.
+- **The hook on each prompt** is `dev user-prompt-submit`, which `dev install` writes for both CLIs beside the agents' hook. It answers `dev-flow on`, `off` and `status`, and gives the agent the state with any other prompt. When its tool can't run, the prompt goes on, and the agent gets the reason, to tell the developer.
 - **Failing open.** A call the hook can't read runs, since a spelling no agent runs by mistake isn't a defect.
   - A call whose input the hook can't parse runs.
   - A move runs when grammar the hook doesn't read hides it: a variable (`X=gh; $X pr merge 1`), `eval`, a shell's `-c`, the words `xargs` reads from its input, or gh's options in an order other than the plain one.

@@ -291,9 +291,15 @@ public enum PrePushCommand {
     if ctx.isFramework {
       return
     }
+    let main = (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root
     while let line = readLine() {
       let fields = line.split(separator: " ").map(String.init)
       guard fields.count >= 4 else {
+        continue
+      }
+
+      // A push of a branch the developer switched DevFlow off for is the project's own hooks' alone
+      guard FlowSwitch(main: main, branch: source(of: fields[0]) ?? ctx.currentBranch).isOn else {
         continue
       }
 
@@ -313,17 +319,11 @@ public enum PrePushCommand {
         )
         throw Exit(1)
       }
-      // A deletion pushes nothing. A push of a branch with a started task is publish's, which sets the marker, and
-      // the size limit is its gate. Without a task, the branch is off the flow, and its push is the team's hooks' alone
+      // A deletion pushes nothing; any other branch push is publish's, which sets the marker
       guard localSha != zero else {
         continue
       }
       guard let published = ctx.environment[marker], published.isEmpty == false else {
-        guard sources(of: fields[0], ctx: ctx, to: branch).contains(where: { Task.started(on: $0, in: ctx.root) })
-        else {
-          continue
-        }
-
         Log.write(
           "ERROR: A branch push goes through ./Scripts/publish.sh, which pushes the candidate S8 passed and opens or updates its PR."
         )
@@ -342,16 +342,14 @@ public enum PrePushCommand {
   static let zero: String = .init(repeating: "0", count: 40)
   /// The branches that change only through a merged PR
   static let protected = ["main", "master"]
-  /// What publish.sh sets for its push, the one push of a ticket's branch the hook lets through
+  /// What publish.sh sets for its push, the one branch push the hook lets through
   static let marker = "DEV_FLOW_PUBLISH"
 
   // MARK: Private
 
-  /// The branches a push may be of, whose task holds it: the one it writes, and the local one it reads, which a push
-  /// under another name gives, HEAD's being the checkout's
-  private static func sources(of localRef: String, ctx: Context, to branch: String) -> [String] {
+  /// The local branch a push reads, or nil for HEAD, a commit or a deletion, which are the checkout's
+  private static func source(of localRef: String) -> String? {
     let prefix = "refs/heads/"
-    let local = localRef.hasPrefix(prefix) ? String(localRef.dropFirst(prefix.count)) : nil
-    return [branch, localRef == "HEAD" ? ctx.currentBranch : local].compactMap(\.self)
+    return localRef.hasPrefix(prefix) ? String(localRef.dropFirst(prefix.count)) : nil
   }
 }

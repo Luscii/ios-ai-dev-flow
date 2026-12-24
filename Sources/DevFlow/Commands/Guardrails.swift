@@ -5,8 +5,8 @@ import TaskEngine
 
 /// The agents' hook before each shell command, Claude Code's and Codex's alike, and Monitor command: it reads the
 /// tool call on stdin and denies, with exit 2 and the reason on stderr, a command that would get around main or the
-/// review gate: merging or approving a PR, a push or a gh api write to main, a way around the git hooks, marking a PR
-/// ready, and opening the PR of a branch with a started task outside publish.sh. It guards against an agent's mistakes, not an adversary: it reads a
+/// review gate, where the developer has DevFlow on: merging or approving a PR, a push or a gh api write to main, a way around the git hooks, and opening
+/// a PR, marking it ready or pushing its branch outside publish.sh. It guards against an agent's mistakes, not an adversary: it reads a
 /// command's plain words, and a call it can't read runs. Every checkout's hook runs the main checkout's tool, and when
 /// that tool can't run, the families let the command run, as the developer decided on 2026-11-05: the bootstrap tells
 /// the agent so.
@@ -18,13 +18,18 @@ public enum PreToolUseCommand {
     // Claude Code gives a Monitor command as a Bash call under a Bash matcher, and as its own call under one that
     // includes Monitor, as `.*` does. A WebSocket watch runs no shell, and a call the hook can't read runs
     let tool = call?["tool_name"].string
+    let cwd = call?["cwd"].string ?? ctx.callerDirectory
+    // The file tools and Codex's patches are read for one thing: the developer's switch, which no agent writes
+    let edited = editedPaths(tool, call?["tool_input"] ?? .null).map { resolve($0, from: cwd, home: ctx.home) }
+    if edited.contains(where: { namesSwitch($0) && inFramework($0) == false }), holdsSwitch(cwd, ctx) {
+      throw deny(switchReason)
+    }
     guard tool == nil || tool == "Bash" || tool == "Monitor" && call?["tool_input"]["ws"] == .null,
       let command = call?["tool_input"]["command"].string
     else {
       return
     }
 
-    let cwd = call?["cwd"].string ?? ctx.callerDirectory
     let places = places(of: command, cwd: cwd, home: ctx.home)
     // dev-flow-work's own checkout runs no guard, so a call in it passes, unless it names a project's checkout too
     if inFramework(cwd), places.allSatisfy({ inFramework($0) || root(of: $0) == nil }) {
@@ -34,9 +39,16 @@ public enum PreToolUseCommand {
     // command that names gh reads it
     let noTrace =
       command.contains("gh") && Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root).prNoTrace
-    let reason = denial(of: command, noTrace: noTrace, cwd: cwd, home: ctx.home) { head, folder in
-      (head ?? currentBranch(in: folder)).map { Task.started(on: $0, in: folder) } ?? false
-    }
+    let writesSwitch =
+      places.contains(where: namesSwitch)
+      || ShellCommands(command).commands.contains { $0.contains("user-prompt-submit") }
+    let reason =
+      writesSwitch && holdsSwitch(cwd, ctx)
+      ? switchReason
+      : denial(of: command, noTrace: noTrace, cwd: cwd, home: ctx.home) { head, folder in
+        let flow = FlowSwitch(at: folder) ?? FlowSwitch(at: cwd) ?? FlowSwitch(at: ctx.root)
+        return flow.map { FlowSwitch(main: $0.main, branch: head ?? $0.branch).isOn } ?? true
+      }
     if let reason {
       // Each denial goes on the run's log of the task of each worktree the call runs in or names, for the run's review
       logDenial(command, reason: reason, places: [cwd] + places, ctx: ctx)
@@ -47,21 +59,47 @@ public enum PreToolUseCommand {
   // MARK: Internal
 
   /// Why the flow denies an agent the command, or nil: from the simple commands it runs, its substitutions' included.
-  /// With noTrace, the project's pr.noTrace, the traces an agent leaves on GitHub are denied too. hasTask says whether
-  /// a PR's branch, its --head or else the one the command's folder is on, has a started task, which opens its PR by
-  /// publish.sh alone
+  /// With noTrace, the project's pr.noTrace, the traces an agent leaves on GitHub are denied too. isOn says whether
+  /// DevFlow holds the branch a command is about, the one gh pr create's --head names or else its folder's: where the
+  /// developer switched it off, nothing is denied
   static func denial(
     of command: String, noTrace: Bool = false, cwd: String = "/", home: String = "/",
-    hasTask: (_ head: String?, _ folder: String) -> Bool = { _, _ in true },
+    isOn: (_ head: String?, _ folder: String) -> Bool = { _, _ in true },
   ) -> String? {
     var folder = cwd
     for words in ShellCommands(command).commands {
       folder = moved(by: words, from: folder, home: home)
-      if let reason = denial(of: words, noTrace: noTrace, hasTask: { hasTask($0, folder) }) {
+      if let reason = denial(of: words, noTrace: noTrace),
+        isOn(head(in: words), gitFolder(of: words, from: folder, home: home))
+      {
         return reason
       }
     }
     return nil
+  }
+
+  /// The files a file tool or a Codex patch writes, as the call gives them
+  static func editedPaths(_ tool: String?, _ input: JSON) -> [String] {
+    switch tool {
+    case "Edit",
+      "MultiEdit",
+      "NotebookEdit",
+      "Write":
+      [input["file_path"].string, input["notebook_path"].string].compactMap(\.self)
+
+    case "apply_patch":
+      (input["command"].string ?? "").split(separator: "\n").compactMap { line in
+        line.wholeMatch(of: /\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*/).map { String($0.output.1) }
+      }
+
+    default:
+      []
+    }
+  }
+
+  /// Whether a path is the folder of the developer's switch or in it
+  static func namesSwitch(_ path: String) -> Bool {
+    "\(path)/".contains("/\(FlowSwitch.folder)/")
   }
 
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
@@ -162,27 +200,40 @@ public enum PreToolUseCommand {
     ["pr", "comment"], ["pr", "review"], ["issue", "comment"], ["issue", "create"], ["issue", "new"],
   ]
 
-  /// The branch a folder's checkout is on, or nil on a detached HEAD or outside a repository
-  private static func currentBranch(in folder: String) -> String? {
-    let branch = Shell.capture(
-      ["git", "-C", folder, "branch", "--show-current"], environment: ProcessInfo.processInfo.environment,
-    )
-    .lines
-    .first
-    return branch?.isEmpty == false ? branch : nil
+  private static let switchReason =
+    "Only the developer switches DevFlow, by typing dev-flow on or dev-flow off in the chat. ./Scripts/dev switch prints the state."
+
+  /// Whether the guard keeps the switch from an agent: DevFlow is on for the folder's branch, or saved on for another
+  private static func holdsSwitch(_ folder: String, _ ctx: Context) -> Bool {
+    (FlowSwitch(at: folder) ?? FlowSwitch(at: ctx.root)).map { $0.isOn || $0.anyOn } ?? true
   }
 
-  /// The branch gh pr create's --head or -H names, without the owner's prefix a fork's has, or nil
-  private static func head(in options: [String]) -> String? {
-    var head: String?
-    for (index, option) in options.enumerated() {
-      if ["--head", "-H"].contains(option), index + 1 < options.count {
-        head = options[index + 1]
-      } else if option.hasPrefix("--head=") {
-        head = String(option.dropFirst("--head=".count))
+  /// The folder git works in for a command: its -C's, or the one it runs in
+  private static func gitFolder(of words: [String], from folder: String, home: String) -> String {
+    guard let git = words.firstIndex(where: { ($0 as NSString).lastPathComponent == "git" }),
+      words.dropFirst(git + 1).first == "-C", git + 2 < words.count
+    else {
+      return folder
+    }
+
+    return resolve(words[git + 2], from: folder, home: home)
+  }
+
+  /// The branch gh pr create's --head or -H names, without the owner a fork's has, or nil
+  private static func head(in words: [String]) -> String? {
+    guard words.contains("pr"), words.contains("create") || words.contains("new") else {
+      return nil
+    }
+
+    for (index, word) in words.enumerated() {
+      if ["--head", "-H"].contains(word), index + 1 < words.count {
+        return words[index + 1].split(separator: ":").last.map(String.init)
+      }
+      if word.hasPrefix("--head=") {
+        return word.dropFirst("--head=".count).split(separator: ":").last.map(String.init)
       }
     }
-    return head?.split(separator: ":").last.map(String.init)
+    return nil
   }
 
   private static func deny(_ reason: String) -> Exit {
@@ -192,7 +243,7 @@ public enum PreToolUseCommand {
 
   /// Why the flow denies a simple command, from its words: gh or git as any word naming it, so a wrapper such as env
   /// or sudo doesn't hide it, while a quoted mention is a word of its own, spaces and all
-  private static func denial(of words: [String], noTrace: Bool, hasTask: (_ head: String?) -> Bool) -> String? {
+  private static func denial(of words: [String], noTrace: Bool) -> String? {
     // publish.sh's marker tells the pre-push hook a branch's push is its own, of a candidate the checks and the
     // review passed, so an agent's assignment of it, a command's, env's or export's, is a push past the review
     let marker = PrePushCommand.marker
@@ -234,10 +285,8 @@ public enum PreToolUseCommand {
         case "merge":
           return "Only the developer merges a PR. Stop at S9 and tell them it's ready for their review."
 
-        // Only a ticket's: a branch no task was started on, as one the developer keeps off the flow, opens its PR as
-        // any colleague's does
-        case "create" where hasTask(head(in: Array(options))),
-          "new" where hasTask(head(in: Array(options))):
+        case "create",
+          "new":
           return
             "A PR opens through ./Scripts/publish.sh once the final local gate (S8) passes: it pushes the candidate and opens the PR with its report."
 
@@ -390,7 +439,8 @@ public enum PreCommitCommand {
   public static func run(_: [String], ctx: Context) throws {
     // dev-flow-work's own checkout runs no guard: only the projects on the flow are held to it
     guard ctx.isFramework == false, let branch = ctx.git(["symbolic-ref", "--short", "-q", "HEAD"]),
-      PrePushCommand.protected.contains(branch)
+      PrePushCommand.protected.contains(branch),
+      FlowSwitch(main: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root, branch: branch).isOn
     else {
       return
     }

@@ -1,6 +1,6 @@
 #!/bin/bash
-# The pre-push hook: it refuses any push to main or master and, once a branch's task is started, a push of it
-# publish.sh didn't make, and checks a publish's PR size limit (`dev pre-push`, in Scripts/Tool), reading the refs git gives it on stdin. --no-verify is the
+# The pre-push hook: it refuses any push to main or master and a branch push publish.sh didn't make, and checks
+# the PR size limit (`dev pre-push`, in Scripts/Tool), reading the refs git gives it on stdin. --no-verify is the
 # developer's way around it. ./Scripts/dev install installs it. It runs the tool pre-commit runs, on the
 # checkout it's in, whose task holds the size the developer approved.
 TOP="$(git rev-parse --show-toplevel)"

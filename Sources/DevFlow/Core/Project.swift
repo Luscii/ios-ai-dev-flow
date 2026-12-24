@@ -45,6 +45,7 @@ public struct Project: Sendable {
     let types = json["branches"]["types"].elements.compactMap(\.string).filter { $0.isEmpty == false }
     branchTypes = types.isEmpty ? ["feat", "fix", "chore", "refactor", "docs", "test"] : types
     buildWarnings = json["build"]["warnings"].string.flatMap(BuildWarnings.init) ?? .all
+    switchDefault = ["on": true, "off": false][json["switch"]["default"].string ?? ""]
     kitRules = json["kitDependencies"].string ?? ".dev/kit-dependencies.txt"
   }
 
@@ -111,6 +112,9 @@ public struct Project: Sendable {
   /// pr.noTrace: the agents' hook denies an agent's comment, review, issue and gh api write, read from the main
   /// checkout's config
   public let prNoTrace: Bool
+  /// switch.default: whether the flow holds a branch the developer made no choice for, read from the main checkout's
+  /// config. Nil unless the config says, which is on
+  public let switchDefault: Bool?
   /// tests, a pattern over the paths of tests, or of helpers only tests use, beyond Tests, tests and KitTests
   /// folders
   public let tests: String?
