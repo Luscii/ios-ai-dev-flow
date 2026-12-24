@@ -1082,10 +1082,19 @@ public enum InstallCommand {
         Log.write("  \(path)")
       }
       Log.success("Set up for dev-flow-work \(setup.version): \(written.count) changed")
+      if ctx.isFramework == false {
+        Log.write(switchHint)
+      }
     }
   }
 
   // MARK: Internal
+
+  /// What a developer who starts with the flow is told: how to switch it
+  static let switchHint = """
+    Switch DevFlow in Claude Code or Codex by sending one of these alone, as the whole message: devflow on, devflow off or devflow status
+    With any other word in the message, nothing is switched. In Codex, trust its hooks first (/hooks)
+    """
 
   static let usage = """
     Usage: install.sh

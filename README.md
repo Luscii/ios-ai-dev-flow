@@ -8,6 +8,20 @@ This repository holds the flow for every project that uses it. A project pins a 
 
 **New here?** Open [`Docs/development-flow.html`](Docs/development-flow.html) in a browser. It follows one ticket through the flow, stop by stop.
 
+## Switch it on or off
+
+Type one of these in Claude Code or Codex, as the whole message and without a slash:
+
+| Message | What it does |
+|---|---|
+| `devflow on` | Every rule applies, in every branch and worktree of the repository |
+| `devflow off` | DevFlow blocks nothing and the agent ignores its rules, in every branch and worktree |
+| `devflow status` | Shows whether it's on |
+
+> **Send the command alone.** With any other word in the message, such as `devflow off please`, nothing is switched: it goes to the agent as a normal message. When it works, the answer comes at once, as "DevFlow is off for this repository."
+
+In Codex, trust DevFlow's hooks first, with `/hooks` in the terminal or in the desktop app's **Settings > Hooks**. More in [Docs/options.md](Docs/options.md#switching-devflow-on-and-off).
+
 ## Why it exists
 
 Agents are fast, but they forget instructions, skip steps once a conversation gets long, and can't see their own blind spots. dev-flow-work answers each of those:
@@ -66,7 +80,7 @@ Two kinds of hooks refuse the moves that would damage `main` or skip the review:
 
 - **The developer's steps**, a size past the limit, the repository's settings, a branch's removal, a project's release tag, and a release of a tag that exists, are questions: once they say yes in the chat, the agent runs the step, and a size past the limit with `pr-size.sh --up-to <count> --reason <what they said>`, which the task records and the PR's report shows. So the developer steps in only to answer, decide, and review and merge, and never types a command the flow hands them.
 
-The developer switches all of this off or on for the whole repository by typing `devflow off` or `devflow on` in the session ([Docs/options.md](Docs/options.md)).
+The developer switches all of this off or on for the whole repository ([Switch it on or off](#switch-it-on-or-off)).
 
 The hooks catch an agent's mistake, not an agent set on getting around them. The full list, with the rules no hook checks, is under "Guardrails" in [`Docs/development-process.md`](Docs/development-process.md).
 

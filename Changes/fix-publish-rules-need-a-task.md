@@ -1,6 +1,6 @@
 Kind: minor
 
-- The developer switches DevFlow for the whole repository by typing `devflow on`, `devflow off` or `devflow status` in Claude Code or Codex. A hook on each prompt answers it, so it never reaches the agent.
+- The developer switches DevFlow for the whole repository by typing `devflow on`, `devflow off` or `devflow status` in Claude Code or Codex. It has to be the whole message, which the README and `dev install` say. A hook on each prompt answers it, so it never reaches the agent.
 - Off, DevFlow's hooks refuse nothing, a merge, an approval, a push to `main` and `--no-verify` included: only the project's own hooks and GitHub's rules hold. The agent is told to leave the flow's rules, and `flow.sh start` refuses.
 - `switch.default` in the config says what holds until the developer types a choice. Left out, it's on, as before.
 - The agents' hook also runs before a file edit, to keep an agent from changing the switch.

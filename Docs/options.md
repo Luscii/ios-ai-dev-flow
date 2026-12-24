@@ -116,10 +116,12 @@ An incremental build lists only the warnings of the files it recompiles. So the 
 
 ## Switching DevFlow on and off
 
-The developer types one of these as a whole prompt, in Claude Code or Codex, in a terminal or the desktop app. A hook on each prompt answers it, and the agent never sees it:
+The developer types one of these as the whole message, in Claude Code or Codex, in a terminal or the desktop app. A hook on each prompt answers it, and the agent never sees it:
 
 - `devflow on` and `devflow off` switch DevFlow for the whole repository, every worktree and branch included.
 - `devflow status` shows the current state.
+
+**With any other word in the message, nothing is switched**: `devflow off please` goes to the agent as a normal message.
 
 Type them without a slash: Codex's terminal refuses a slash command it doesn't know. Claude Code takes them either way.
 

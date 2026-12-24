@@ -176,6 +176,8 @@ expect "install sets an empty project up, with no shim for changes, since only t
   && [ ! -e "$PROJECT/Scripts/changes.sh" ] \
   && [ -x "$PROJECT/Scripts/hooks/pre-commit" ] && [ -x "$PROJECT/Scripts/hooks/pre-push" ] && [ -x "$PROJECT/Scripts/hooks/pre-merge-commit" ] \
   && [ "$(git -C "$PROJECT" config core.hooksPath)" = "Scripts/hooks" ]'
+expect "and tells the developer how to switch the flow" \
+  'grep -qF "sending one of these alone, as the whole message: devflow on, devflow off or devflow status" <<< "$output"'
 expect "The shims run the bootstrap's command" \
   'grep -q '"'"'exec "$(dirname "$0")/dev" task "$@"'"'"' "$PROJECT/Scripts/task.sh"'
 expect "The skills of both sets link through the framework link, for both agents" \
