@@ -209,7 +209,7 @@ expect "The block has the Apple rules, since the project's skills list apple, an
 expect "Each row of the block's commands table has a space before its #, the longest names' included" \
   '[ "$(grep -c "^\./Scripts/[a-z-]*\.sh  *# " "$PROJECT/AGENTS.md")" -gt 20 ] && ! grep -qE "^\./Scripts/[^ ]+#" "$PROJECT/AGENTS.md"'
 expect "The runtime state, a peer's reviews, the framework link and the clone's vault file are ignored" \
-  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\npeer-reviews/\nswitch/\nframework\n.env")" ] \
+  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\npeer-reviews/\nswitch\nframework\n.env")" ] \
   && git -C "$PROJECT" check-ignore --quiet .dev/.env'
 
 # A second run changes nothing

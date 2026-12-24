@@ -1,6 +1,6 @@
 tasks/
 review/
 peer-reviews/
-switch/
+switch
 framework
 .env

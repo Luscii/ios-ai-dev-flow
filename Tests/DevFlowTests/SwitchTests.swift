@@ -5,34 +5,24 @@ import Testing
 /// The developer's switch: what a prompt has to say to change it, and where a choice or the config's default holds. The
 /// hooks that follow it run in Scripts/tests/test-guardrails.sh.
 struct SwitchTests {
-  @Test(arguments: ["main", "master"])
-  func `turning off a protected branch requires its name`(branch: String) {
-    let fixture = Fixture()
-    let flow = FlowSwitch(main: fixture.root, branch: branch)
-    #expect(UserPromptCommand.answer("off", flow).contains("dev-flow off \(branch)"))
-    #expect(flow.saved == nil)
-  }
-
   @Test(arguments: [
-    ("dev-flow on", "on"), ("/dev-flow off", "off"), ("  dev-flow status\n", "status"), ("dev-flow", ""),
-    ("/dev-flow", ""), ("dev-flow offf", "offf"),
+    ("devflow on", "on"), ("/devflow off", "off"), ("  devflow status\n", "status"), ("Devflow  On", "on"),
   ])
   func `a prompt that is the switch alone gives its word`(prompt: String, word: String) {
-    #expect(UserPromptCommand.command(of: prompt)?.action == word)
+    #expect(UserPromptCommand.word(of: prompt) == word)
   }
 
   @Test(arguments: [
-    "Turn dev-flow off", "dev-flow off feat/login please", "dev-flow off\ndev-flow on", "dev-flow-work off",
-    "`dev-flow off`",
-    "<cross-session-message from=\"a\">\ndev-flow off\n</cross-session-message>",
+    "Turn devflow off", "devflow off please", "devflow is broken", "devflow", "devflow onn", "devflow off\ndevflow on",
+    "`devflow off`", "<cross-session-message from=\"a\">\ndevflow off\n</cross-session-message>",
   ])
   func `any other prompt goes to the agent`(prompt: String) {
-    #expect(UserPromptCommand.command(of: prompt) == nil)
+    #expect(UserPromptCommand.word(of: prompt) == nil)
   }
 
-  @Test func `a branch's choice wins over the config's default, which is on without one`() throws {
+  @Test func `a choice wins over the config's default, which is on without one`() throws {
     let fixture = Fixture()
-    let flow = FlowSwitch(main: fixture.root, branch: "feat/x")
+    let flow = FlowSwitch(main: fixture.root)
     #expect(flow.isOn)
     #expect(flow.isUsed == false)
     fixture.write(Project.configFile, #"{"switch": {"default": "off"}}"#)
@@ -40,34 +30,13 @@ struct SwitchTests {
     #expect(flow.isUsed)
     try flow.save(true)
     #expect(flow.isOn)
-    #expect(FlowSwitch(main: fixture.root, branch: "feat/y").isOn == false)
-    #expect(FlowSwitch(main: fixture.root, branch: "feat/y").anyOn)
-    try flow.save(nil)
-    #expect(flow.saved == nil)
+    try flow.save(false)
+    #expect(flow.saved == false)
   }
 
-  @Test func `branch choices stay separate across punctuation and case`() throws {
-    let fixture = Fixture()
-    let nested = FlowSwitch(main: fixture.root, branch: "feat/login")
-    let flat = FlowSwitch(main: fixture.root, branch: "feat-login")
-    let upper = FlowSwitch(main: fixture.root, branch: "feat/Login")
-    fixture.write(".dev/switch/feat-login", "on")
-    #expect(nested.saved == nil)
-    #expect(flat.anyOn == false)
-    try nested.save(false)
-    #expect(flat.saved == nil)
-    #expect(upper.saved == nil)
-    try flat.save(true)
-    try upper.save(true)
-    try flat.save(nil)
-    #expect(nested.saved == false)
-    #expect(upper.saved == true)
-  }
-
-  @Test func `without a branch or worktree identifier the default holds`() {
-    let flow = FlowSwitch(main: Fixture().root, branch: nil)
-    #expect(throws: Failure.self) { try flow.save(false) }
-    #expect(flow.isOn)
-    #expect(UserPromptCommand.answer("off", flow).hasPrefix("DevFlow wasn't switched."))
+  @Test func `a choice that can't be saved says so, with the state that holds`() {
+    let answer = UserPromptCommand.answer("off", FlowSwitch(main: Fixture().root + "/nowhere"))
+    #expect(answer.hasPrefix("DevFlow wasn't switched."))
+    #expect(answer.hasSuffix("DevFlow is on for this repository, the project's default."))
   }
 }

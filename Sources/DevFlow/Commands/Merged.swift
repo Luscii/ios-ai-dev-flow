@@ -120,9 +120,6 @@ public enum MergedCommand {
     // A branch git doesn't delete is left, and the main checkout is pulled and set up all the same, since the
     // worktree that would run merged.sh again is gone
     let branchKept = ctx.gitOutput(["branch", "-D", branch], in: main, errorOutput: .terminal).succeeded == false
-    if branchKept == false {
-      try? FlowSwitch(main: main, branch: branch).save(nil)
-    }
     pull(main, ctx)
     Log.success(
       "PR #\(number)'s merge is recorded\(note == nil ? "" : ", its ticket is done"), and its worktree\(branchKept ? " is" : " and branch are") removed. The worktree's folder is gone: go on from \(main)."

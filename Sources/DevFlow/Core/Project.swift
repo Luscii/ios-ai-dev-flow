@@ -112,7 +112,7 @@ public struct Project: Sendable {
   /// pr.noTrace: the agents' hook denies an agent's comment, review, issue and gh api write, read from the main
   /// checkout's config
   public let prNoTrace: Bool
-  /// switch.default: whether the flow holds a branch the developer made no choice for, read from the main checkout's
+  /// switch.default: whether the flow holds a repository the developer made no choice for, read from the main checkout's
   /// config. Nil unless the config says, which is on
   public let switchDefault: Bool?
   /// tests, a pattern over the paths of tests, or of helpers only tests use, beyond Tests, tests and KitTests

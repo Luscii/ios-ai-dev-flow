@@ -70,11 +70,11 @@ public enum Tool {
       PreToolUseCommand.run,
     ),
     hook(
-      "user-prompt-submit", "The agents' hook on each prompt: dev-flow on, off or status, and the state for the agent",
+      "user-prompt-submit", "The agents' hook on each prompt: devflow on, off or status, and the state for the agent",
       UserPromptCommand.run,
     ),
     Command(
-      name: "switch", summary: "Print whether DevFlow is on for this checkout's branch", run: SwitchCommand.run,
+      name: "switch", summary: "Print whether DevFlow is on for this repository", run: SwitchCommand.run,
     ),
     Command(
       name: "suites", summary: "Run the process scripts' bash suites and the tool's Swift tests",

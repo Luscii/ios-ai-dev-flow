@@ -13,7 +13,7 @@ type = "command"
 command = '"$(git rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev" pre-tool-use'
 statusMessage = "Checking the command against the flow's guardrails"
 
-# The developer's dev-flow on, off or status, and whether the flow holds the branch, on each prompt
+# The developer's devflow on, off or status, and whether the flow holds the repository, on each prompt
 [[hooks.UserPromptSubmit]]
 
 [[hooks.UserPromptSubmit.hooks]]

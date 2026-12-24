@@ -237,26 +237,26 @@ struct GuardrailsTests {
     #expect(ShellCommands("W=/x; rm -rf $W > out.txt").writes == ["out.txt"])
   }
 
-  @Test func `the switch is asked about the branch a denied command is for`() {
+  @Test func `the switch is asked about the folder a denied command runs in`() {
     var asked: [String] = []
     let command =
       "cd /work && gh pr merge 1; git -C ../other push --no-verify; gh pr create --head me:feat/x; gh pr view 2"
-    let denied = PreToolUseCommand.denial(of: command, cwd: "/") { head, folder in
-      asked.append("\(head ?? "-") \(folder)")
+    let denied = PreToolUseCommand.denial(of: command, cwd: "/") { folder in
+      asked.append(folder)
       return false
     }
     #expect(denied == nil)
-    #expect(asked == ["- /work", "- /other", "feat/x /work"])
+    #expect(asked == ["/work", "/other", "/work"])
   }
 
   @Test func `the file tools and a patch give the files they write`() {
-    #expect(PreToolUseCommand.editedPaths("Write", ["file_path": "/a/.dev/switch/main"]) == ["/a/.dev/switch/main"])
+    #expect(PreToolUseCommand.editedPaths("Write", ["file_path": "/a/.dev/switch"]) == ["/a/.dev/switch"])
     #expect(
       PreToolUseCommand.editedPaths(
-        "apply_patch", ["command": "*** Begin Patch\n*** Update File: .dev/switch/main\n+off\n*** End Patch"],
-      ) == [".dev/switch/main"]
+        "apply_patch", ["command": "*** Begin Patch\n*** Update File: .dev/switch\n+off\n*** End Patch"],
+      ) == [".dev/switch"]
     )
-    #expect(PreToolUseCommand.editedPaths("Read", ["file_path": "/a/.dev/switch/main"]) == [])
+    #expect(PreToolUseCommand.editedPaths("Read", ["file_path": "/a/.dev/switch"]) == [])
     #expect(PreToolUseCommand.namesSwitch("/a/.dev/switch"))
     #expect(PreToolUseCommand.namesSwitch("/a/.dev/switches") == false)
   }

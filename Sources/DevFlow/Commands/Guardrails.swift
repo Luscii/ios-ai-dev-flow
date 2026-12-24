@@ -45,13 +45,8 @@ public enum PreToolUseCommand {
     let reason =
       writesSwitch && holdsSwitch(cwd, ctx)
       ? switchReason
-      : denial(of: command, noTrace: noTrace, cwd: cwd, home: ctx.home) { head, folder in
-        let flow = FlowSwitch(at: folder) ?? FlowSwitch(at: cwd) ?? FlowSwitch(at: ctx.root)
-        guard let flow else {
-          return true
-        }
-
-        return head.map { FlowSwitch(main: flow.main, branch: $0).isOn } ?? flow.isOn
+      : denial(of: command, noTrace: noTrace, cwd: cwd, home: ctx.home) { folder in
+        (FlowSwitch(at: folder) ?? FlowSwitch(at: cwd) ?? FlowSwitch(at: ctx.root))?.isOn ?? true
       }
     if let reason {
       // Each denial goes on the run's log of the task of each worktree the call runs in or names, for the run's review
@@ -64,17 +59,17 @@ public enum PreToolUseCommand {
 
   /// Why the flow denies an agent the command, or nil: from the simple commands it runs, its substitutions' included.
   /// With noTrace, the project's pr.noTrace, the traces an agent leaves on GitHub are denied too. isOn says whether
-  /// DevFlow holds the branch a command is about, the one gh pr create's --head names or else its folder's: where the
-  /// developer switched it off, nothing is denied
+  /// DevFlow holds the repository of the folder a command runs in: where the developer switched it off, nothing is
+  /// denied
   static func denial(
     of command: String, noTrace: Bool = false, cwd: String = "/", home: String = "/",
-    isOn: (_ head: String?, _ folder: String) -> Bool = { _, _ in true },
+    isOn: (_ folder: String) -> Bool = { _ in true },
   ) -> String? {
     var folder = cwd
     for words in ShellCommands(command).commands {
       folder = moved(by: words, from: folder, home: home)
       if let reason = denial(of: words, noTrace: noTrace),
-        isOn(head(in: words), gitFolder(of: words, from: folder, home: home))
+        isOn(gitFolder(of: words, from: folder, home: home))
       {
         return reason
       }
@@ -101,9 +96,9 @@ public enum PreToolUseCommand {
     }
   }
 
-  /// Whether a path is the folder of the developer's switch or in it
+  /// Whether a path is the file of the developer's switch
   static func namesSwitch(_ path: String) -> Bool {
-    "\(path)/".contains("/\(FlowSwitch.folder)/")
+    path.hasSuffix("/\(FlowSwitch.file)")
   }
 
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
@@ -205,11 +200,11 @@ public enum PreToolUseCommand {
   ]
 
   private static let switchReason =
-    "Only the developer switches DevFlow, by typing dev-flow on or dev-flow off in the chat. ./Scripts/dev switch prints the state."
+    "Only the developer switches DevFlow, by typing devflow on or devflow off in the chat. ./Scripts/dev switch prints the state."
 
-  /// Whether the guard keeps the switch from an agent: DevFlow is on for the folder's branch, or saved on for another
+  /// Whether the guard keeps the switch from an agent: DevFlow is on for the folder's repository
   private static func holdsSwitch(_ folder: String, _ ctx: Context) -> Bool {
-    (FlowSwitch(at: folder) ?? FlowSwitch(at: ctx.root)).map { $0.isOn || $0.anyOn } ?? true
+    (FlowSwitch(at: folder) ?? FlowSwitch(at: ctx.root))?.isOn ?? true
   }
 
   /// The folder git works in for a command: its -C's, or the one it runs in
@@ -221,23 +216,6 @@ public enum PreToolUseCommand {
     }
 
     return resolve(words[git + 2], from: folder, home: home)
-  }
-
-  /// The branch gh pr create's --head or -H names, without the owner a fork's has, or nil
-  private static func head(in words: [String]) -> String? {
-    guard words.contains("pr"), words.contains("create") || words.contains("new") else {
-      return nil
-    }
-
-    for (index, word) in words.enumerated() {
-      if ["--head", "-H"].contains(word), index + 1 < words.count {
-        return words[index + 1].split(separator: ":").last.map(String.init)
-      }
-      if word.hasPrefix("--head=") {
-        return word.dropFirst("--head=".count).split(separator: ":").last.map(String.init)
-      }
-    }
-    return nil
   }
 
   private static func deny(_ reason: String) -> Exit {

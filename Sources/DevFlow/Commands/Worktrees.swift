@@ -117,9 +117,6 @@ public enum WorktreeCommand {
       throw Failure("Couldn't add the worktree \(path) on \(branch)")
     }
 
-    // The ticket's branch takes the choice the developer made for the one it's made from, and none a branch of the
-    // same name left
-    try FlowSwitch(main: main, branch: branch).save(FlowSwitch(at: ctx.root)?.saved)
     let worktree = try setUp(path, main: main, ctx)
     Log.success(
       "Worktree \(path) on \(branch), from origin/main at \(worktree.git(["rev-parse", "--short", "HEAD"]) ?? "")"

@@ -838,7 +838,7 @@ Every `task.sh` command answers `--help`, which lists the risks.
 
 ## Guardrails
 
-**Where the developer switched DevFlow off for a branch, none of these hooks refuses anything there** ("Switching DevFlow on and off" in `options.md`).
+**While the developer has DevFlow switched off, none of these hooks refuses anything** ("Switching DevFlow on and off" in `options.md`).
 
 Hooks refuse the moves that damage `main` or get around the review, so none of these rules rests on an agent remembering it. They guard against an agent's mistakes, not an adversary: a bypass no agent ran isn't a defect.
 
@@ -873,7 +873,7 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - `--no-verify` on a commit, a merge, a pull or a push, or a commit's `-n` as a word of its own, which turns the git hooks off;
     - `core.hooksPath` set for a git command or by `git config`, which turns them off too;
     - an assignment of `DEV_FLOW_PUBLISH`, whether a command's, `env`'s or `export`'s. It's the marker `publish.sh` sets for its push, which the `pre-push` hook takes as `publish.sh`'s. So a PR's branch gets only the commits `publish.sh` pushes after the checks and the review.
-    - a write to the developer's switch, `.dev/switch/`, or a call of the hook that sets it.
+    - a write to the developer's switch, `.dev/switch`, or a call of the hook that sets it.
   - **A `gh api` call** is denied when it's one of these:
     - a REST write to a merge's endpoint: `pulls/<n>/merge`, `merges` or `merge-upstream`;
     - a REST write to a review's endpoint with `event=APPROVE`;
@@ -890,7 +890,7 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - It passes a `gh` command's help: `--help` or `-h` right after the command.
   - **The run log**: each call the hook denies in a ticket's worktree goes on that task's run log, for the run's review.
     - A call is in a worktree by the folder it runs in, or by a path among its words.
-- **The hook on each prompt** is `dev user-prompt-submit`, which `dev install` writes for both CLIs beside the agents' hook. It answers `dev-flow on`, `off` and `status`, each with an optional local branch name, and gives the agent the session checkout’s state with any other prompt. When its tool can't run, the prompt goes on, and the agent gets the reason, to tell the developer.
+- **The hook on each prompt** is `dev user-prompt-submit`, which `dev install` writes for both CLIs beside the agents' hook. It answers `devflow on`, `off` and `status`, and gives the agent the state with any other prompt. When its tool can't run, the prompt goes on, and the agent gets the reason, to tell the developer.
 - **Failing open.** A call the hook can't read runs, since a spelling no agent runs by mistake isn't a defect.
   - A call whose input the hook can't parse runs.
   - A move runs when grammar the hook doesn't read hides it: a variable (`X=gh; $X pr merge 1`), `eval`, a shell's `-c`, the words `xargs` reads from its input, or gh's options in an order other than the plain one.

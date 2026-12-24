@@ -287,21 +287,13 @@ public enum PrePushCommand {
   // MARK: Public
 
   public static func run(_: [String], ctx: Context) throws {
-    // dev-flow-work's own checkout runs no guard: only the projects on the flow are held to it
-    if ctx.isFramework {
+    // dev-flow-work's own checkout runs no guard: only the projects on the flow are held to it, while DevFlow is on
+    if ctx.isFramework || FlowSwitch(at: ctx.root)?.isOn == false {
       return
     }
-    let main = (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root
-    let checkout = FlowSwitch(at: ctx.root) ?? FlowSwitch(main: main, branch: ctx.currentBranch)
     while let line = readLine() {
       let fields = line.split(separator: " ").map(String.init)
       guard fields.count >= 4 else {
-        continue
-      }
-
-      // A push of a branch the developer switched DevFlow off for is the project's own hooks' alone
-      let flow = source(of: fields[0]).map { FlowSwitch(main: main, branch: $0) } ?? checkout
-      guard flow.isOn else {
         continue
       }
 
@@ -346,12 +338,4 @@ public enum PrePushCommand {
   static let protected = ["main", "master"]
   /// What publish.sh sets for its push, the one branch push the hook lets through
   static let marker = "DEV_FLOW_PUBLISH"
-
-  // MARK: Private
-
-  /// The local branch a push reads, or nil for HEAD, a commit or a deletion, which are the checkout's
-  private static func source(of localRef: String) -> String? {
-    let prefix = "refs/heads/"
-    return localRef.hasPrefix(prefix) ? String(localRef.dropFirst(prefix.count)) : nil
-  }
 }

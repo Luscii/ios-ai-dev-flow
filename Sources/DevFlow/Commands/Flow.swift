@@ -83,7 +83,7 @@ public enum FlowCommand {
     if starting {
       if let flow = FlowSwitch(at: ctx.root), flow.isOn == false {
         throw Failure(
-          "\(flow.status) To run this ticket through it, ask the developer to type dev-flow on in this branch"
+          "\(flow.status) To run this ticket through it, ask the developer to type devflow on"
         )
       }
 

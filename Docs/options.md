@@ -116,29 +116,28 @@ An incremental build lists only the warnings of the files it recompiles. So the 
 
 ## Switching DevFlow on and off
 
-The developer types one of these as a whole prompt, with or without a slash before it. A hook on each prompt answers it, and the agent never sees it:
+The developer types one of these as a whole prompt, in Claude Code or Codex, in a terminal or the desktop app. A hook on each prompt answers it, and the agent never sees it:
 
-- `dev-flow on` and `dev-flow off` switch DevFlow for the branch the session's folder is on.
-- `dev-flow status` shows the current choice.
-- Append an existing local branch name to any command, for example `dev-flow off feat/login` or `dev-flow status feat/login`. This works from another worktree. An unknown name changes nothing.
-- To turn DevFlow off on `main` or `master`, type `dev-flow off main` or `dev-flow off master` even when that branch is checked out.
+- `devflow on` and `devflow off` switch DevFlow for the whole repository, every worktree and branch included.
+- `devflow status` shows the current state.
+
+Type them without a slash: Codex's terminal refuses a slash command it doesn't know. Claude Code takes them either way.
 
 | Key | Value | Left out |
 |---|---|---|
-| `switch.default` | `"on"` or `"off"`, for a branch with no choice of its own | On |
+| `switch.default` | `"on"` or `"off"`, until the developer first types a choice | On |
 
 ```json
 "switch": { "default": "off" }
 ```
 
-- **Off, DevFlow refuses nothing on that branch**: no merge, approval, push to `main`, `--no-verify`, `core.hooksPath`, `gh pr create`, `pr.noTrace` or size limit is checked by its hooks. Only the project's own hooks and GitHub's rules hold. `flow.sh start` refuses, and asks for `dev-flow on`.
+- **Off, DevFlow refuses nothing**: no merge, approval, push to `main`, `--no-verify`, `core.hooksPath`, `gh pr create`, `pr.noTrace` or size limit is checked by its hooks. Only the project's own hooks and GitHub's rules hold. `flow.sh start` refuses, and asks for `devflow on`.
 - **On, every rule holds**, whether or not a task was started.
-- **The agent knows the state.** Where the config has the key or the branch has a choice, the hook adds a line with it to every other prompt, since the flow's rules are in the agent's context either way.
-- **A choice is a branch's**, kept in the main checkout's `.dev/switch/`, which git ignores, and read from every worktree. The config's default is the main checkout's too.
-  - `wt.sh new` gives a ticket's branch the choice made for the branch it's run from, and `merged.sh` removes it with the branch.
-  - On a detached HEAD, the choice applies only to that worktree. The next time DevFlow sees a branch there, it clears the detached choice and carries it over only if the branch was created since the choice and has no override. Protected branches `main` and `master` never inherit a detached choice.
-- **Which branch a command is about**: the one checked out in the folder it runs in, after its `cd` or in `git -C`'s, or the one `gh pr create --head` names. `gh pr merge 12` goes by its folder's branch, not the PR's. A push goes by the local branch it pushes.
-- **Only the developer switches it.** While DevFlow is on for the session's branch, or was switched on for any other, the agents' hook refuses an agent's write to the choices. A message from another session arrives inside a tag, so it never reads as the developer's.
+- **It holds for every session at once.** Switching it off for one ticket also takes the guard from a ticket on the flow in another worktree, until it's on again.
+- **The agent knows the state.** Where the config has the key or the developer made a choice, the hook adds a line with it to every other prompt, since the flow's rules are in the agent's context either way.
+- **The choice is one file**, the main checkout's `.dev/switch`, which git ignores and every worktree reads. The config's default is the main checkout's too. A clone has its own.
+- **Only the developer switches it.** While DevFlow is on, the agents' hook refuses an agent's write to the choice. A message from another session arrives inside a tag, so it never reads as the developer's.
+- **Codex runs the hook once the developer trusts it**: with `/hooks` in a terminal, or **Settings > Hooks** in the desktop app. Until then, `devflow off` goes to the agent as a plain prompt.
 
 ## A PR on the team's side
 

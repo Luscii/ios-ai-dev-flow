@@ -116,7 +116,7 @@ struct Setup {
     let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
     // The framework's own checkout has its sources in their place: the bootstrap, the git hooks and the doc
     var items: [Item] = [
-      .file(".dev/.gitignore", content: "tasks/\nreview/\npeer-reviews/\nswitch/\nframework\n.env\n")
+      .file(".dev/.gitignore", content: "tasks/\nreview/\npeer-reviews/\nswitch\nframework\n.env\n")
     ]
     try items +=
       isFramework
@@ -241,7 +241,7 @@ struct Setup {
     "\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev\" pre-tool-use"
   /// What tells a shim install wrote: its exec line, of any version
   static let shimMark = #"exec "$(dirname "$0")/dev""#
-  /// The hook on each prompt, which takes the developer's dev-flow on, off or status: the main checkout's tool too
+  /// The hook on each prompt, which takes the developer's devflow on, off or status: the main checkout's tool too
   static let promptCommand = guardCommand.replacing("pre-tool-use", with: "user-prompt-submit")
   /// The tools the guardrails read: shell commands, Monitor's, and the file tools, which could write the developer's
   /// switch
@@ -923,7 +923,7 @@ struct Setup {
         "\(settingsFile) doesn't run the main checkout's guardrails alone before each shell command, Monitor command and file edit (dev pre-tool-use): run ./Scripts/dev install"
       },
       Self.prompted(settings).map { _ in
-        "\(settingsFile) doesn't run the main checkout's hook on each prompt, which takes dev-flow on, off and status (dev user-prompt-submit): run ./Scripts/dev install"
+        "\(settingsFile) doesn't run the main checkout's hook on each prompt, which takes devflow on, off and status (dev user-prompt-submit): run ./Scripts/dev install"
       },
       settings["autoMemoryEnabled"].bool == false
         ? nil
