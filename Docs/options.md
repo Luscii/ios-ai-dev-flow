@@ -115,6 +115,33 @@ With `"changed-and-new"`:
 
 An incremental build lists only the warnings of the files it recompiles. So the gate's folder keeps a record of the files whose warnings it ignored, and `build.sh` starts from scratch when one of them counts now, as after the rule is tightened or a rebase. That build is a full one.
 
+## Switching DevFlow on and off
+
+The developer types one of these as the whole message, in Claude Code or Codex, in a terminal or the desktop app. A hook on each prompt answers it, and the agent never sees it:
+
+- `devflow on` and `devflow off` switch DevFlow for the whole repository, every worktree and branch included.
+- `devflow status` shows the current state.
+
+**With any other word in the message, nothing is switched**: `devflow off please` goes to the agent as a normal message.
+
+Type them without a slash: Codex's terminal refuses a slash command it doesn't know. Claude Code takes them either way.
+
+| Key | Value | Left out |
+|---|---|---|
+| `switch.default` | `"on"` or `"off"`, until the developer first types a choice | On |
+
+```json
+"switch": { "default": "off" }
+```
+
+- **Off, DevFlow refuses nothing**: no merge, approval, push to `main`, `--no-verify`, `core.hooksPath`, `gh pr create`, `pr.noTrace` or size limit is checked by its hooks. Only the project's own hooks and GitHub's rules hold. `flow.sh start` refuses, and asks for `devflow on`.
+- **On, every rule holds**, whether or not a task was started.
+- **It holds for every session at once.** Switching it off for one ticket also takes the guard from a ticket on the flow in another worktree, until it's on again.
+- **The agent knows the state.** Where the config has the key or the developer made a choice, the hook adds a line with it to every other prompt, since the flow's rules are in the agent's context either way.
+- **The choice is one file**, the main checkout's `.dev/switch`, which git ignores and every worktree reads. The config's default is the main checkout's too. A clone has its own.
+- **Only the developer switches it.** While DevFlow is on, the agents' hook refuses an agent's write to the choice. A message from another session arrives inside a tag, so it never reads as the developer's.
+- **Codex runs the hook once the developer trusts it**: with `/hooks` in a terminal, or **Settings > Hooks** in the desktop app. Until then, `devflow off` goes to the agent as a plain prompt.
+
 ## A PR on the team's side
 
 A project's PRs can read like any colleague's, with no sign of the flow on GitHub. `publish.sh`, `pr-size.sh`, the `pre-push` hook and `merged.sh` read these keys from the config the task started with, or the checkout's where there's no task. The agents' hook reads `pr.noTrace` from the main checkout's.

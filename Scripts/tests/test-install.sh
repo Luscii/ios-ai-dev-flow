@@ -92,7 +92,7 @@ cat > "$TMP/guarded.jq" <<'JQ'
   and .autoMemoryEnabled == false
   and (.hooks.PreToolUse | length) == 2
   and .hooks.PreToolUse[0].matcher == "Edit"
-  and .hooks.PreToolUse[1] == {matcher: "Bash|Monitor", hooks: [{type: "command", command: $guard, timeout: 600}]}
+  and .hooks.PreToolUse[1] == {matcher: "Bash|Monitor|Edit|Write|NotebookEdit", hooks: [{type: "command", command: $guard, timeout: 600}]}
 JQ
 
 # dev <command>...: the project's bootstrap, on the stand-in framework as a path override
@@ -176,6 +176,8 @@ expect "install sets an empty project up, with no shim for changes, since only t
   && [ ! -e "$PROJECT/Scripts/changes.sh" ] \
   && [ -x "$PROJECT/Scripts/hooks/pre-commit" ] && [ -x "$PROJECT/Scripts/hooks/pre-push" ] && [ -x "$PROJECT/Scripts/hooks/pre-merge-commit" ] \
   && [ "$(git -C "$PROJECT" config core.hooksPath)" = "Scripts/hooks" ]'
+expect "and tells the developer how to switch the flow" \
+  'grep -qF "sending one of these alone, as the whole message: devflow on, devflow off or devflow status" <<< "$output"'
 expect "The shims run the bootstrap's command" \
   'grep -q '"'"'exec "$(dirname "$0")/dev" task "$@"'"'"' "$PROJECT/Scripts/task.sh"'
 expect "The skills of both sets link through the framework link, for both agents" \
@@ -209,7 +211,7 @@ expect "The block has the Apple rules, since the project's skills list apple, an
 expect "Each row of the block's commands table has a space before its #, the longest names' included" \
   '[ "$(grep -c "^\./Scripts/[a-z-]*\.sh  *# " "$PROJECT/AGENTS.md")" -gt 20 ] && ! grep -qE "^\./Scripts/[^ ]+#" "$PROJECT/AGENTS.md"'
 expect "The runtime state, a peer's reviews, the framework link and the clone's vault file are ignored" \
-  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\npeer-reviews/\nframework\n.env")" ] \
+  '[ "$(cat "$PROJECT/.dev/.gitignore")" = "$(printf "tasks/\nreview/\npeer-reviews/\nswitch\nframework\n.env")" ] \
   && git -C "$PROJECT" check-ignore --quiet .dev/.env'
 
 # A second run changes nothing
@@ -372,7 +374,7 @@ jq 'del(.hooks.PreToolUse[1])' "$PROJECT/.claude/settings.json" > "$TMP/settings
   && mv "$TMP/settings.json" "$PROJECT/.claude/settings.json"
 output="$(dev doctor)"
 status=$?
-missing=".claude/settings.json doesn't run the main checkout's guardrails alone before each shell command and Monitor command (dev pre-tool-use): run ./Scripts/dev install"
+missing=".claude/settings.json doesn't run the main checkout's guardrails alone before each shell command, Monitor command and file edit (dev pre-tool-use): run ./Scripts/dev install"
 expect "doctor names Claude's settings without the guardrails' hook, which install fixes" \
   '[ "$status" -eq 1 ] && grep -qF "$missing" <<< "$output" && grep -qF "1 problem(s), which ./Scripts/dev install fixes" <<< "$output"'
 git -C "$PROJECT" checkout --quiet .claude/settings.json
@@ -414,7 +416,7 @@ git -C "$PROJECT" checkout --quiet .claude/settings.json
 
 # Claude's settings that aren't JSON, or whose hooks aren't the shape Claude reads: install stops before it writes
 # anything, a missing shim included, and doctor names them
-unreadable=".claude/settings.json isn't a JSON object with its hooks an object and their PreToolUse a list, so the agents' guardrails can't be added to it: fix it, then install again"
+unreadable=".claude/settings.json isn't a JSON object with its hooks an object and their PreToolUse and UserPromptSubmit lists, so the agents' guardrails can't be added to it: fix it, then install again"
 echo "not json" > "$PROJECT/.claude/settings.json"
 rm "$PROJECT/Scripts/flow.sh"
 output="$(dev install)"
@@ -1304,7 +1306,7 @@ output="$(cd "$SELF/.worktrees/hooks" && CLAUDE_PROJECT_DIR="$SELF/.worktrees/ho
 status=$?
 expect "Claude's hook there runs the main checkout's tool, which denies a merge in a project's checkout" \
   '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
-hook="$(sed -n "s/^command = '\(.*\)'$/\1/p" "$SELF/.codex/config.toml")"
+hook="$(sed -n "s/^command = '\(.*pre-tool-use\)'$/\1/p" "$SELF/.codex/config.toml")"
 output="$(cd "$SELF/.worktrees/hooks" && bash -c "$hook" <<< "$merge" 2>&1)"
 status=$?
 expect "and so does Codex's" '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
@@ -1317,7 +1319,7 @@ output="$(cd "$PROJECT/.worktrees/hooks" && CLAUDE_PROJECT_DIR="$PROJECT/.worktr
 status=$?
 expect "A project's Claude hook in a worktree runs the main checkout's tool, which denies a merge" \
   '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
-hook="$(sed -n "s/^command = '\(.*\)'$/\1/p" "$PROJECT/.codex/config.toml")"
+hook="$(sed -n "s/^command = '\(.*pre-tool-use\)'$/\1/p" "$PROJECT/.codex/config.toml")"
 output="$(cd "$PROJECT/.worktrees/hooks" && bash -c "$hook" <<< "$merge" 2>&1)"
 status=$?
 expect "and so does its Codex hook" '[ "$status" -eq 2 ] && grep -q "Denied by the flow'"'"'s guardrails" <<< "$output"'
@@ -1448,7 +1450,7 @@ expect "and install ignores it again" '[ "$status" -eq 0 ] && [ -z "$(git -C "$T
 # Claude's settings: the layer's go in .claude/settings.local.json, which git doesn't track, so a team may track its
 # .claude/settings.json. Install merges the flow's entries with the permissions Claude Code saves there
 expect "The flow's Claude settings go in .claude/settings.local.json, with auto memory off, and none in settings.json" \
-  '[ ! -e "$TEAM/.claude/settings.json" ] && jq -e "(.hooks.PreToolUse | length) == 1 and .autoMemoryEnabled == false" \
+  '[ ! -e "$TEAM/.claude/settings.json" ] && jq -e "(.hooks.PreToolUse | length) == 1 and (.hooks.UserPromptSubmit | length) == 1 and .autoMemoryEnabled == false" \
     "$TEAM/.claude/settings.local.json" > /dev/null'
 echo '{"permissions": {"deny": ["Read(.env)"]}}' > "$TEAM/.claude/settings.json"
 git -C "$TEAM" add -f .claude/settings.json
@@ -1458,7 +1460,7 @@ jq 'del(.autoMemoryEnabled) | .permissions = {allow: ["Bash(make test)"]}' "$TEA
 cat > "$TMP/local.jq" <<'JQ'
 .permissions.allow == ["Bash(make test)"]
   and .autoMemoryEnabled == false
-  and .hooks.PreToolUse == [{matcher: "Bash|Monitor", hooks: [{type: "command", command: $guard, timeout: 600}]}]
+  and .hooks.PreToolUse == [{matcher: "Bash|Monitor|Edit|Write|NotebookEdit", hooks: [{type: "command", command: $guard, timeout: 600}]}]
 JQ
 output="$(team install)"
 status=$?

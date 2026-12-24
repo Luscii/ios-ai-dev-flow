@@ -8,6 +8,20 @@ This repository holds the flow for every project that uses it. A project pins a 
 
 **New here?** Open [`Docs/development-flow.html`](Docs/development-flow.html) in a browser. It follows one ticket through the flow, stop by stop.
 
+## Switch it on or off
+
+Type one of these in Claude Code or Codex, as the whole message and without a slash:
+
+| Message | What it does |
+|---|---|
+| `devflow on` | Every rule applies, in every branch and worktree of the repository |
+| `devflow off` | DevFlow blocks nothing and the agent ignores its rules, in every branch and worktree |
+| `devflow status` | Shows whether it's on |
+
+> **Send the command alone.** With any other word in the message, such as `devflow off please`, nothing is switched: it goes to the agent as a normal message. When it works, the answer comes at once, as "DevFlow is off for this repository."
+
+In Codex, trust DevFlow's hooks first, with `/hooks` in the terminal or in the desktop app's **Settings > Hooks**. More in [Docs/options.md](Docs/options.md#switching-devflow-on-and-off).
+
 ## Why it exists
 
 Agents are fast, but they forget instructions, skip steps once a conversation gets long, and can't see their own blind spots. dev-flow-work answers each of those:
@@ -66,6 +80,8 @@ Two kinds of hooks refuse the moves that would damage `main` or skip the review:
 
 - **The developer's steps**, a size past the limit, the repository's settings, a branch's removal, a project's release tag, and a release of a tag that exists, are questions: once they say yes in the chat, the agent runs the step, and a size past the limit with `pr-size.sh --up-to <count> --reason <what they said>`, which the task records and the PR's report shows. So the developer steps in only to answer, decide, and review and merge, and never types a command the flow hands them.
 
+The developer switches all of this off or on for the whole repository ([Switch it on or off](#switch-it-on-or-off)).
+
 The hooks catch an agent's mistake, not an agent set on getting around them. The full list, with the rules no hook checks, is under "Guardrails" in [`Docs/development-process.md`](Docs/development-process.md).
 
 ## What's in this repository
@@ -112,7 +128,7 @@ What a developer needs before `dev install`, which `dev doctor` then checks wher
 - The reviewers' command-line tools, signed in: `codex` (`codex login`) and `claude` (`claude auth login`), since each family's work is reviewed by the other's by default. `dev doctor` checks the sign-in, and each ticket's start asks the reviewer for one word with the model the config names, so an account that can't run that model stops the start. A family another CLI runs needs two lines in the main checkout's `.dev/.env`, `DEV_FLOW_SHELL_<FAMILY>` and `DEV_FLOW_REVIEW_<FAMILY>` (see "Reviews" in `Docs/development-process.md`).
 - Anything a reviewer's CLI needs beyond the clean environment a review runs it in, such as a proxy or a token: the variables' names in the main checkout's `.dev/.env`, separated by spaces or commas, such as `DEV_FLOW_REVIEWER_ENV="HTTPS_PROXY NO_PROXY"`. The config folders the CLIs sign in under, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, need no line: a review takes them from the session's shell whenever it sets them. A `NAME=value` in the line gives the reviewer that value whatever the session has ([Docs/options.md](Docs/options.md)). `dev doctor` checks the reviewers' sign-in in that environment.
 - The CLI `wt.sh` starts a picked worktree's session in, when it isn't Claude Code: `DEV_FLOW_SESSION=<command>` in the main checkout's `.dev/.env`, such as `DEV_FLOW_SESSION=codex`. It runs with `bash -c` in the worktree, with the session's name in `DEV_FLOW_SESSION_NAME`.
-- Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use`. Codex runs no project hook until you do, and asks again after the hook's entry changes; until then, nothing guards its session's commands. Claude Code runs the hook from the project's settings.
+- Codex's trust of each project's guardrails hook: run `/hooks` in a Codex session in the project and trust `dev pre-tool-use` and `dev user-prompt-submit`, or in the desktop app's **Settings > Hooks**. Codex runs no project hook until you do, and asks again after the hook's entry changes; until then, nothing guards its session's commands. Claude Code runs the hook from the project's settings.
 - The `grilling` skill, from github.com/mattpocock/skills, which a feature starts with.
 - Each clone's vault, the folder of the project's notes, as a line in its main checkout's `.dev/.env`, which git ignores and every worktree reads: `DEV_FLOW_VAULT=~/Notes/summit`, a whole path from `/` or `~/`.
 - Optionally, dev-flow-work's own vault folder, where a run's review logs dev-flow-work's findings from any project, once per computer in `~/.config/dev-flow/settings`: `DEV_FLOW_FRAMEWORK_VAULT=~/Notes/dev-flow-work`, a whole path from `/` or `~/`. Without it, those findings go in the project's backlog. The same line in a clone's `.dev/.env` wins over the computer's. `dev config frameworkVault` prints it, and `dev doctor` notes when it's missing.

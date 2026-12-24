@@ -69,6 +69,13 @@ public enum Tool {
       "pre-tool-use", "The agents' hook before each shell command: the moves only the developer or publish makes",
       PreToolUseCommand.run,
     ),
+    hook(
+      "user-prompt-submit", "The agents' hook on each prompt: devflow on, off or status, and the state for the agent",
+      UserPromptCommand.run,
+    ),
+    Command(
+      name: "switch", summary: "Print whether DevFlow is on for this repository", run: SwitchCommand.run,
+    ),
     Command(
       name: "suites", summary: "Run the process scripts' bash suites and the tool's Swift tests",
       run: SuitesCommand.run,

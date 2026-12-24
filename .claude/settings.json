@@ -10,7 +10,18 @@
             "type": "command"
           }
         ],
-        "matcher": "Bash|Monitor"
+        "matcher": "Bash|Monitor|Edit|Write|NotebookEdit"
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev\" user-prompt-submit",
+            "timeout": 600,
+            "type": "command"
+          }
+        ]
       }
     ]
   }

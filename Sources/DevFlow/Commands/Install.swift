@@ -111,10 +111,13 @@ struct Setup {
     }
     // No shim for the hooks' commands, nor in a project for changes, since only the framework's own checkout keeps
     // changelog files
-    let unshimmed = ["pre-commit", "pre-push", "pre-tool-use"] + (isFramework ? [] : ["changes"])
+    let unshimmed =
+      ["pre-commit", "pre-push", "pre-tool-use", "user-prompt-submit", "switch"] + (isFramework ? [] : ["changes"])
     let commands = Tool.registered.filter { unshimmed.contains($0.name) == false }
     // The framework's own checkout has its sources in their place: the bootstrap, the git hooks and the doc
-    var items: [Item] = [.file(".dev/.gitignore", content: "tasks/\nreview/\npeer-reviews/\nframework\n.env\n")]
+    var items: [Item] = [
+      .file(".dev/.gitignore", content: "tasks/\nreview/\npeer-reviews/\nswitch\nframework\n.env\n")
+    ]
     try items +=
       isFramework
       ? []
@@ -232,14 +235,17 @@ struct Setup {
   static let codexFile = ".codex/config.toml"
   /// The line every chain hook carries, which tells one install generated from the framework's own and a project's
   static let chainMarker = "# dev-flow chains this hook with the project's own: install.hooks in .dev/config.json"
-  /// The agents' guardrails, as Claude Code runs them before each shell command and Monitor command, in every checkout: the main checkout's tool, the common git folder's parent's, built from main, so a branch's
+  /// The agents' guardrails, as Claude Code runs them before each command and file edit, in every checkout: the main checkout's tool, the common git folder's parent's, built from main, so a branch's
   /// edits, or a build of its own that fails, never decide its own session's guard
   static let guardCommand =
     "\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --path-format=absolute --git-common-dir)/../Scripts/dev\" pre-tool-use"
   /// What tells a shim install wrote: its exec line, of any version
   static let shimMark = #"exec "$(dirname "$0")/dev""#
-  /// The tools the guardrails read: shell commands and Monitor's
-  static let guardedTools = ["Bash", "Monitor"]
+  /// The hook on each prompt, which takes the developer's devflow on, off or status: the main checkout's tool too
+  static let promptCommand = guardCommand.replacing("pre-tool-use", with: "user-prompt-submit")
+  /// The tools the guardrails read: shell commands, Monitor's, and the file tools, which could write the developer's
+  /// switch
+  static let guardedTools = ["Bash", "Monitor", "Edit", "Write", "NotebookEdit"]
 
   let ctx: Context
   let framework: String
@@ -310,22 +316,7 @@ struct Setup {
       return nil
     }
 
-    // The project's own entries without the guard's hook, and none it leaves empty
-    let own = entries.compactMap { entry -> JSON? in
-      let hooks = entry["hooks"].elements
-      guard hooks.contains(where: isGuard) else {
-        return entry
-      }
-
-      let kept = hooks.filter { isGuard($0) == false }
-      guard kept.isEmpty == false else {
-        return nil
-      }
-
-      var mine = entry
-      mine["hooks"] = .array(kept)
-      return mine
-    }
+    let own = without(isGuard, entries)
     // Codex's default timeout, so a version's first call, which builds the tool, finishes the build
     var guarded = settings
     guarded["hooks"]["PreToolUse"] = .array(
@@ -337,6 +328,40 @@ struct Setup {
       ]
     )
     return guarded
+  }
+
+  /// The settings with the hook on each prompt after the project's own, or nil when they run it already, once
+  static func prompted(_ settings: JSON) -> JSON? {
+    let entries = settings["hooks"]["UserPromptSubmit"].array ?? []
+    let isPrompt = { (hook: JSON) in (hook["command"].string ?? "").hasSuffix(#"/Scripts/dev" user-prompt-submit"#) }
+    // The guard's timeout, so a version's first prompt, which builds the tool, finishes the build
+    let entry: JSON = ["hooks": [["type": "command", "command": .string(promptCommand), "timeout": 600]]]
+    guard entries.filter({ $0["hooks"].elements.contains(where: isPrompt) }) != [entry] else {
+      return nil
+    }
+
+    var prompted = settings
+    prompted["hooks"]["UserPromptSubmit"] = .array(without(isPrompt, entries) + [entry])
+    return prompted
+  }
+
+  /// The project's own hook entries without the flow's hook, and none it leaves empty
+  static func without(_ isFlows: (JSON) -> Bool, _ entries: [JSON]) -> [JSON] {
+    entries.compactMap { entry in
+      let hooks = entry["hooks"].elements
+      guard hooks.contains(where: isFlows) else {
+        return entry
+      }
+
+      let kept = hooks.filter { isFlows($0) == false }
+      guard kept.isEmpty == false else {
+        return nil
+      }
+
+      var mine = entry
+      mine["hooks"] = .array(kept)
+      return mine
+    }
   }
 
   /// Whether the checkout is a private layer's: install.private in the main checkout's config, which a worktree has
@@ -867,10 +892,12 @@ struct Setup {
     }
     guard let read = try? JSON.read(file: URL(fileURLWithPath: path)), read.object != nil,
       read["hooks"].isNull || read["hooks"].object != nil,
-      read["hooks"]["PreToolUse"].isNull || read["hooks"]["PreToolUse"].array != nil
+      ["PreToolUse", "UserPromptSubmit"].allSatisfy({
+        read["hooks"][$0].isNull || read["hooks"][$0].array != nil
+      })
     else {
       throw Failure(
-        "\(settingsFile) isn't a JSON object with its hooks an object and their PreToolUse a list, so the agents' guardrails can't be added to it: fix it, then install again"
+        "\(settingsFile) isn't a JSON object with its hooks an object and their PreToolUse and UserPromptSubmit lists, so the agents' guardrails can't be added to it: fix it, then install again"
       )
     }
 
@@ -889,6 +916,7 @@ struct Setup {
     // Claude's auto memory off, so no agent keeps the flow's rules in its private memory, as the developer decided
     // on 2026-11-15, in every checkout
     var flow = Self.guarded(settings) ?? settings
+    flow = Self.prompted(flow) ?? flow
     flow["autoMemoryEnabled"] = false
     return flow == settings ? ("", false) : try (flow.text() + "\n", true)
   }
@@ -898,7 +926,10 @@ struct Setup {
     let settings = try claudeSettings()
     return [
       Self.guarded(settings).map { _ in
-        "\(settingsFile) doesn't run the main checkout's guardrails alone before each shell command and Monitor command (dev pre-tool-use): run ./Scripts/dev install"
+        "\(settingsFile) doesn't run the main checkout's guardrails alone before each shell command, Monitor command and file edit (dev pre-tool-use): run ./Scripts/dev install"
+      },
+      Self.prompted(settings).map { _ in
+        "\(settingsFile) doesn't run the main checkout's hook on each prompt, which takes devflow on, off and status (dev user-prompt-submit): run ./Scripts/dev install"
       },
       settings["autoMemoryEnabled"].bool == false
         ? nil
@@ -1057,10 +1088,19 @@ public enum InstallCommand {
         Log.write("  \(path)")
       }
       Log.success("Set up for dev-flow-work \(setup.version): \(written.count) changed")
+      if ctx.isFramework == false {
+        Log.write(switchHint)
+      }
     }
   }
 
   // MARK: Internal
+
+  /// What a developer who starts with the flow is told: how to switch it
+  static let switchHint = """
+    Switch DevFlow in Claude Code or Codex by sending one of these alone, as the whole message: devflow on, devflow off or devflow status
+    With any other word in the message, nothing is switched. In Codex, trust its hooks first (/hooks)
+    """
 
   static let usage = """
     Usage: install.sh

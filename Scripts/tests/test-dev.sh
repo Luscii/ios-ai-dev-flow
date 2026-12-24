@@ -135,6 +135,12 @@ error: broken
 ❌ The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log.
 {\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"dev-flow-work's guardrails didn't check this call, which runs unguarded: The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log. Tell the developer.\"}}"
 
+dev "$WORKTREE" user-prompt-submit
+expect "and lets a prompt go on, saying the switch wasn't read" $? 0 5 "$BUILDING
+error: broken
+❌ The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log.
+{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"DevFlow's switch couldn't be read or changed for this prompt: The tool, Scripts/Tool, didn't build. Its log: $WORKTREE/Scripts/Tool/.build/build.log. Tell the developer.\"}}"
+
 # Twenty versions built before any of these, the oldest first
 for minute in $(seq 10 29); do
   mkdir -p "$BUILDS/old$minute"
@@ -142,7 +148,7 @@ for minute in $(seq 10 29); do
 done
 set_version "$WORKTREE" v3
 dev "$WORKTREE" hello
-expect "a new version builds" $? 0 5 "$BUILDING
+expect "a new version builds" $? 0 6 "$BUILDING
 v3 hello"
 kept="$(ls "$BUILDS" | wc -l | tr -d ' ')"
 gone="$(for minute in 10 11 12 13; do [ -e "$BUILDS/old$minute" ] || echo "$minute"; done | paste -sd ' ' -)"
@@ -150,7 +156,7 @@ gone="$(for minute in 10 11 12 13; do [ -e "$BUILDS/old$minute" ] || echo "$minu
   || fail "and only the 20 versions built last are kept" "kept $kept, gone: $gone"
 
 dev "$MAIN" hello
-expect "the ones built last among them" $? 0 5 "v1 hello"
+expect "the ones built last among them" $? 0 6 "v1 hello"
 
 # A build in use stays among the 20 kept, which go by when each was last used: v1, built long ago, runs between
 # new builds and stays, while builds no run used since go
@@ -190,18 +196,18 @@ mkdir -p "$TMP/framework/Sources"
 echo "// the framework" > "$TMP/framework/Package.swift"
 echo "f1" > "$TMP/framework/Sources/Tool.swift"
 DEV_FLOW_PATH="$TMP/framework" dev "$MAIN" hello
-expect "an override builds the sources against the framework's folder" $? 0 9 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
+expect "an override builds the sources against the framework's folder" $? 0 10 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
 v1 hello"
 [ "$(tail -n 1 "$TMP/overrides.log")" = "$TMP/framework" ] && pass "which the build reads from DEV_FLOW_PATH" \
   || fail "which the build reads from DEV_FLOW_PATH" "built with: $(tail -n 1 "$TMP/overrides.log")"
 echo "f2" > "$TMP/framework/Sources/Tool.swift"
 DEV_FLOW_PATH="$TMP/framework" dev "$MAIN" hello
-expect "a change in the framework's sources builds again" $? 0 10 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
+expect "a change in the framework's sources builds again" $? 0 11 "🔄 Building the tool, Scripts/Tool on $TMP/framework...
 v1 hello"
 dev "$MAIN" hello
-expect "while the pinned build stays" $? 0 10 "v1 hello"
+expect "while the pinned build stays" $? 0 11 "v1 hello"
 DEV_FLOW_PATH="$TMP/nowhere" dev "$MAIN" hello
-expect "an override that names no folder is refused" $? 1 10 "❌ DEV_FLOW_PATH names no folder: $TMP/nowhere."
+expect "an override that names no folder is refused" $? 1 11 "❌ DEV_FLOW_PATH names no folder: $TMP/nowhere."
 # No md5 on the PATH, which the sources' hash needs: the bootstrap stops, where it would cache one build under an empty
 # key for every version of the sources
 mkdir -p "$TMP/nomd5"

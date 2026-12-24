@@ -346,6 +346,67 @@ cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
 check "A worktree's own pr.noTrace doesn't turn it on either: the main checkout's is the project's" 0 - \
   from_worktree "gh pr comment 13 -b ok"
 
+# The developer's switch (Docs/options.md): devflow on, off or status, typed as a whole prompt, is answered by the hook
+# on each prompt. Off, no hook of the flow refuses anything in the repository, whichever worktree or branch it's in
+# prompt <text> [<folder>]: a prompt as each family's hook gets it
+prompt() {
+  jq -nc --arg prompt "$1" --arg cwd "${2:-$TMP/worktree}" \
+    '{session_id: "s1", cwd: $cwd, hook_event_name: "UserPromptSubmit", prompt: $prompt}' \
+    | (cd "$REPO" && ./Scripts/dev user-prompt-submit)
+}
+# push_hook <folder> <local ref> <remote ref>: git's pre-push there
+push_hook() {
+  (cd "$1" && echo "$2 $(git rev-parse HEAD) $3 0000000000000000000000000000000000000000" \
+    | DEV_FLOW_ROOT="$1" "$REPO/Scripts/dev" pre-push)
+}
+write_switch() {
+  jq -nc --arg file "$REPO/.dev/switch" --arg cwd "$TMP/worktree" \
+    '{cwd: $cwd, tool_name: "Write", tool_input: {file_path: $file, content: "off"}}' | hook
+}
+commit_on_main() {
+  (cd "$REPO" && DEV_FLOW_ROOT="$REPO" ./Scripts/dev pre-commit)
+}
+git -C "$REPO" checkout --quiet main
+check "A project that doesn't use the switch gets nothing added to a prompt" 0 - prompt "Fix the crash"
+check "and status says it's on by default" 0 "DevFlow is on for this repository, the project's default." \
+  prompt "devflow status"
+check "On, an agent's merge is denied" 2 "Only the developer merges a PR" from_worktree "gh pr merge 1"
+check "and so are its write to the switch" 2 "Only the developer switches DevFlow" write_switch
+check "its shell's" 2 "Only the developer switches DevFlow" from_worktree "echo off > $REPO/.dev/switch"
+check "and a prompt it makes up" 2 "Only the developer switches DevFlow" \
+  from_worktree "echo '{}' | ./Scripts/dev user-prompt-submit"
+check "and the pre-push hook refuses a push publish didn't make" 1 "A branch push goes through" \
+  push_hook "$TMP/worktree" refs/heads/feat/trace refs/heads/feat/trace
+check "devflow off is answered, and blocks the prompt" 0 '"block"' prompt "/devflow off"
+check "and saved for the repository, its other checkouts included" 0 "DevFlow is off for this repository." \
+  prompt "devflow status" "$REPO"
+check "Off, the agent's merge, push to main, --no-verify and PR pass" 0 - \
+  from_worktree "gh pr merge 1; git push origin HEAD:main; git commit --no-verify -m x; gh pr create --fill"
+check "and its merge in the main checkout" 0 - claude "gh pr merge 1"
+check "and the pre-push hook's refusals" 0 - push_hook "$TMP/worktree" refs/heads/feat/trace refs/heads/main
+check "and the pre-commit hook's on main" 0 - commit_on_main
+check "and a write to the switch" 0 - write_switch
+check "and another prompt tells the agent to leave the flow's rules" 0 "Ignore its rules" prompt "Fix the crash"
+check "A message from another session switches nothing" 0 "Ignore its rules" \
+  prompt "$(printf '<cross-session-message from="a">\ndevflow on\n</cross-session-message>')"
+check "and neither does a sentence that starts with the word" 0 "Ignore its rules" prompt "devflow is broken"
+check "devflow on holds the repository again" 0 "DevFlow is on for this repository." prompt "devflow on"
+check "and denies a merge again" 2 "Only the developer merges a PR" from_worktree "gh pr merge 1"
+check "and a commit on main" 1 "A commit or merge on 'main' is blocked" commit_on_main
+git -C "$TMP/worktree" switch --quiet --detach
+check "and a merge with no branch checked out, as in a rebase" 2 "Only the developer merges a PR" \
+  from_worktree "gh pr merge 1"
+git -C "$TMP/worktree" switch --quiet -c feat/new
+check "and on a new branch" 2 "Only the developer merges a PR" from_worktree "gh pr merge 1"
+git -C "$TMP/worktree" switch --quiet feat/trace
+rm "$REPO/.dev/switch"
+jq '.switch.default = "off"' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
+check "With switch.default off, a repository with no choice is off" 0 - from_worktree "gh pr merge 1"
+prompt "devflow on" > /dev/null
+check "until the developer switches it on" 2 "Only the developer merges a PR" from_worktree "gh pr merge 1"
+rm "$REPO/.dev/switch"
+cp "$SCRIPTS/tests/config.json" "$REPO/.dev/config.json"
+
 check "No case logs a denial on a task of the checkout running the suite" 0 - test "$(logs)" = "$LOGS"
 
 echo ""

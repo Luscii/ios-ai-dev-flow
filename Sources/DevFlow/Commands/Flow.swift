@@ -81,6 +81,12 @@ public enum FlowCommand {
     try lock(ctx, as: "flow.sh")
     let task = try Task.current(ctx)
     if starting {
+      if let flow = FlowSwitch(at: ctx.root), flow.isOn == false {
+        throw Failure(
+          "\(flow.status) To run this ticket through it, ask the developer to type devflow on"
+        )
+      }
+
       // The ticket the task works, ready for an agent, or a chore's word that it has none, before anything is saved
       guard (ticket != nil) != noTicket else {
         throw Failure(

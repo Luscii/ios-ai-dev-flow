@@ -5,7 +5,7 @@ import TaskEngine
 
 /// The agents' hook before each shell command, Claude Code's and Codex's alike, and Monitor command: it reads the
 /// tool call on stdin and denies, with exit 2 and the reason on stderr, a command that would get around main or the
-/// review gate: merging or approving a PR, a push or a gh api write to main, a way around the git hooks, and opening
+/// review gate, where the developer has DevFlow on: merging or approving a PR, a push or a gh api write to main, a way around the git hooks, and opening
 /// a PR, marking it ready or pushing its branch outside publish.sh. It guards against an agent's mistakes, not an adversary: it reads a
 /// command's plain words, and a call it can't read runs. Every checkout's hook runs the main checkout's tool, and when
 /// that tool can't run, the families let the command run, as the developer decided on 2026-11-05: the bootstrap tells
@@ -18,13 +18,18 @@ public enum PreToolUseCommand {
     // Claude Code gives a Monitor command as a Bash call under a Bash matcher, and as its own call under one that
     // includes Monitor, as `.*` does. A WebSocket watch runs no shell, and a call the hook can't read runs
     let tool = call?["tool_name"].string
+    let cwd = call?["cwd"].string ?? ctx.callerDirectory
+    // The file tools and Codex's patches are read for one thing: the developer's switch, which no agent writes
+    let edited = editedPaths(tool, call?["tool_input"] ?? .null).map { resolve($0, from: cwd, home: ctx.home) }
+    if edited.contains(where: { namesSwitch($0) && inFramework($0) == false }), holdsSwitch(cwd, ctx) {
+      throw deny(switchReason)
+    }
     guard tool == nil || tool == "Bash" || tool == "Monitor" && call?["tool_input"]["ws"] == .null,
       let command = call?["tool_input"]["command"].string
     else {
       return
     }
 
-    let cwd = call?["cwd"].string ?? ctx.callerDirectory
     let places = places(of: command, cwd: cwd, home: ctx.home)
     // dev-flow-work's own checkout runs no guard, so a call in it passes, unless it names a project's checkout too
     if inFramework(cwd), places.allSatisfy({ inFramework($0) || root(of: $0) == nil }) {
@@ -34,7 +39,16 @@ public enum PreToolUseCommand {
     // command that names gh reads it
     let noTrace =
       command.contains("gh") && Project.load(root: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root).prNoTrace
-    if let reason = denial(of: command, noTrace: noTrace) {
+    let writesSwitch =
+      places.contains(where: namesSwitch)
+      || ShellCommands(command).commands.contains { $0.contains("user-prompt-submit") }
+    let reason =
+      writesSwitch && holdsSwitch(cwd, ctx)
+      ? switchReason
+      : denial(of: command, noTrace: noTrace, cwd: cwd, home: ctx.home) { folder in
+        (FlowSwitch(at: folder) ?? FlowSwitch(at: cwd) ?? FlowSwitch(at: ctx.root))?.isOn ?? true
+      }
+    if let reason {
       // Each denial goes on the run's log of the task of each worktree the call runs in or names, for the run's review
       logDenial(command, reason: reason, places: [cwd] + places, ctx: ctx)
       throw deny(reason)
@@ -44,9 +58,47 @@ public enum PreToolUseCommand {
   // MARK: Internal
 
   /// Why the flow denies an agent the command, or nil: from the simple commands it runs, its substitutions' included.
-  /// With noTrace, the project's pr.noTrace, the traces an agent leaves on GitHub are denied too
-  static func denial(of command: String, noTrace: Bool = false) -> String? {
-    ShellCommands(command).commands.lazy.compactMap { denial(of: $0, noTrace: noTrace) }.first
+  /// With noTrace, the project's pr.noTrace, the traces an agent leaves on GitHub are denied too. isOn says whether
+  /// DevFlow holds the repository of the folder a command runs in: where the developer switched it off, nothing is
+  /// denied
+  static func denial(
+    of command: String, noTrace: Bool = false, cwd: String = "/", home: String = "/",
+    isOn: (_ folder: String) -> Bool = { _ in true },
+  ) -> String? {
+    var folder = cwd
+    for words in ShellCommands(command).commands {
+      folder = moved(by: words, from: folder, home: home)
+      if let reason = denial(of: words, noTrace: noTrace),
+        isOn(gitFolder(of: words, from: folder, home: home))
+      {
+        return reason
+      }
+    }
+    return nil
+  }
+
+  /// The files a file tool or a Codex patch writes, as the call gives them
+  static func editedPaths(_ tool: String?, _ input: JSON) -> [String] {
+    switch tool {
+    case "Edit",
+      "MultiEdit",
+      "NotebookEdit",
+      "Write":
+      [input["file_path"].string, input["notebook_path"].string].compactMap(\.self)
+
+    case "apply_patch":
+      (input["command"].string ?? "").split(separator: "\n").compactMap { line in
+        line.wholeMatch(of: /\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*/).map { String($0.output.1) }
+      }
+
+    default:
+      []
+    }
+  }
+
+  /// Whether a path is the file of the developer's switch
+  static func namesSwitch(_ path: String) -> Bool {
+    path.hasSuffix("/\(FlowSwitch.file)")
   }
 
   /// Where a denied command runs, and what it names, for the task whose worktree holds one: the folder each of its
@@ -57,14 +109,21 @@ public enum PreToolUseCommand {
     var folder = cwd
     var places = shell.writes.map { resolve($0, from: cwd, home: home) }
     for words in shell.commands {
-      if ["cd", "pushd"].contains(words.first ?? ""),
-        let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false })
-      {
-        folder = resolve(target, from: folder, home: home)
-      }
+      folder = moved(by: words, from: folder, home: home)
       places += [folder] + words.map { resolve($0, from: folder, home: home) }
     }
     return places
+  }
+
+  /// The folder a simple command leaves the shell in: a cd's or a pushd's target, or the one it runs in
+  static func moved(by words: [String], from folder: String, home: String) -> String {
+    guard ["cd", "pushd"].contains(words.first ?? ""),
+      let target = words.dropFirst().first(where: { $0.hasPrefix("-") == false })
+    else {
+      return folder
+    }
+
+    return resolve(target, from: folder, home: home)
   }
 
   /// Logs a denial on the run's log of the task of each checkout a place is in, its nearest folder with the flow's
@@ -139,6 +198,25 @@ public enum PreToolUseCommand {
   private static let traces = [
     ["pr", "comment"], ["pr", "review"], ["issue", "comment"], ["issue", "create"], ["issue", "new"],
   ]
+
+  private static let switchReason =
+    "Only the developer switches DevFlow, by typing devflow on or devflow off in the chat. ./Scripts/dev switch prints the state."
+
+  /// Whether the guard keeps the switch from an agent: DevFlow is on for the folder's repository
+  private static func holdsSwitch(_ folder: String, _ ctx: Context) -> Bool {
+    (FlowSwitch(at: folder) ?? FlowSwitch(at: ctx.root))?.isOn ?? true
+  }
+
+  /// The folder git works in for a command: its -C's, or the one it runs in
+  private static func gitFolder(of words: [String], from folder: String, home: String) -> String {
+    guard let git = words.firstIndex(where: { ($0 as NSString).lastPathComponent == "git" }),
+      words.dropFirst(git + 1).first == "-C", git + 2 < words.count
+    else {
+      return folder
+    }
+
+    return resolve(words[git + 2], from: folder, home: home)
+  }
 
   private static func deny(_ reason: String) -> Exit {
     Log.write("Denied by the flow's guardrails (dev pre-tool-use): \(reason)", to: .stderr)
@@ -343,7 +421,8 @@ public enum PreCommitCommand {
   public static func run(_: [String], ctx: Context) throws {
     // dev-flow-work's own checkout runs no guard: only the projects on the flow are held to it
     guard ctx.isFramework == false, let branch = ctx.git(["symbolic-ref", "--short", "-q", "HEAD"]),
-      PrePushCommand.protected.contains(branch)
+      PrePushCommand.protected.contains(branch),
+      FlowSwitch(at: ctx.root)?.isOn ?? true
     else {
       return
     }

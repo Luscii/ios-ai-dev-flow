@@ -287,8 +287,8 @@ public enum PrePushCommand {
   // MARK: Public
 
   public static func run(_: [String], ctx: Context) throws {
-    // dev-flow-work's own checkout runs no guard: only the projects on the flow are held to it
-    if ctx.isFramework {
+    // dev-flow-work's own checkout runs no guard: only the projects on the flow are held to it, while DevFlow is on
+    if ctx.isFramework || FlowSwitch(at: ctx.root)?.isOn == false {
       return
     }
     while let line = readLine() {

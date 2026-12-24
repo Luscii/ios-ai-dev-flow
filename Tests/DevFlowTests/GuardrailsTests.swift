@@ -237,6 +237,39 @@ struct GuardrailsTests {
     #expect(ShellCommands("W=/x; rm -rf $W > out.txt").writes == ["out.txt"])
   }
 
+  @Test func `the switch is asked about the folder a denied command runs in`() {
+    var asked: [String] = []
+    let command =
+      "cd /work && gh pr merge 1; git -C ../other push --no-verify; gh pr create --head me:feat/x; gh pr view 2"
+    let denied = PreToolUseCommand.denial(of: command, cwd: "/") { folder in
+      asked.append(folder)
+      return false
+    }
+    #expect(denied == nil)
+    #expect(asked == ["/work", "/other", "/work"])
+  }
+
+  @Test func `the file tools and a patch give the files they write`() {
+    #expect(PreToolUseCommand.editedPaths("Write", ["file_path": "/a/.dev/switch"]) == ["/a/.dev/switch"])
+    #expect(
+      PreToolUseCommand.editedPaths(
+        "apply_patch", ["command": "*** Begin Patch\n*** Update File: .dev/switch\n+off\n*** End Patch"],
+      ) == [".dev/switch"]
+    )
+    #expect(PreToolUseCommand.editedPaths("Read", ["file_path": "/a/.dev/switch"]) == [])
+    #expect(PreToolUseCommand.namesSwitch("/a/.dev/switch"))
+    #expect(PreToolUseCommand.namesSwitch("/a/.dev/switches") == false)
+  }
+
+  @Test func `install adds the hook on each prompt once, after the project's own`() {
+    let own: JSON = ["hooks": [["type": "command", "command": "./log.sh"]]]
+    let prompted = Setup.prompted(["hooks": ["UserPromptSubmit": [own]]])
+    #expect(prompted?["hooks"]["UserPromptSubmit"].array?.count == 2)
+    #expect(prompted?["hooks"]["UserPromptSubmit"][0] == own)
+    #expect(prompted?["hooks"]["UserPromptSubmit"][1]["hooks"][0]["command"].string == Setup.promptCommand)
+    #expect(prompted.flatMap { Setup.prompted($0) } == nil)
+  }
+
   @Test func `install adds the Claude hook once, after the project's own keys and hooks`() {
     let settings: JSON = [
       "permissions": ["deny": ["Edit(.env)"]],
@@ -253,7 +286,7 @@ struct GuardrailsTests {
     #expect(
       guarded?["hooks"]["PreToolUse"][1]
         == [
-          "matcher": "Bash|Monitor",
+          "matcher": "Bash|Monitor|Edit|Write|NotebookEdit",
           "hooks": [["type": "command", "command": .string(Setup.guardCommand), "timeout": 600]],
         ]
     )
@@ -265,7 +298,7 @@ struct GuardrailsTests {
 
   @Test func `a synchronous command hook under the guarded tools' matcher is the guard`() {
     let entry: JSON = [
-      "matcher": "Bash|Monitor",
+      "matcher": "Bash|Monitor|Edit|Write|NotebookEdit",
       "hooks": [["type": "command", "command": .string(Setup.guardCommand), "timeout": 600]],
     ]
     #expect(Setup.guarded(["hooks": ["PreToolUse": [entry]]]) == nil)
@@ -300,7 +333,7 @@ struct GuardrailsTests {
   func `the guard's hook elsewhere gives way to the guard's entry`(entry: JSON) {
     let guarded = Setup.guarded(["hooks": ["PreToolUse": [entry]]])
     #expect(guarded?["hooks"]["PreToolUse"].array?.count == 1)
-    #expect(guarded?["hooks"]["PreToolUse"][0]["matcher"] == "Bash|Monitor")
+    #expect(guarded?["hooks"]["PreToolUse"][0]["matcher"] == "Bash|Monitor|Edit|Write|NotebookEdit")
   }
 
   @Test func `a 2.2.0 entry under Bash gives way to the guarded tools' entry, and the project's own hooks stay`() {
@@ -320,7 +353,7 @@ struct GuardrailsTests {
         == [
           ["matcher": "Write", "hooks": [lint]],
           ["matcher": "Bash", "hooks": [["type": "command", "command": "./check.sh"]]],
-          ["matcher": "Bash|Monitor", "hooks": [guardHook]],
+          ["matcher": "Bash|Monitor|Edit|Write|NotebookEdit", "hooks": [guardHook]],
         ]
     )
     #expect(guarded.flatMap { Setup.guarded($0) } == nil)

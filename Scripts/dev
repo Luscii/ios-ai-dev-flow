@@ -18,7 +18,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 COMMAND="${1:-}"
 
-# A tool that can't run: exit 1, but for the agents' hook, whose call runs unguarded, as the developer decided on
+# A tool that can't run: exit 1, but for the agents' hooks, whose call or prompt goes on, as the developer decided on
 # 2026-11-05, with the reason in its context, which both CLIs give the agent from a hook's additionalContext
 fail() {
   echo "❌ $1" >&2
@@ -26,6 +26,12 @@ fail() {
     local reason="dev-flow-work's guardrails didn't check this call, which runs unguarded: $1 Tell the developer."
     reason="${reason//\\/\\\\}"
     printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "%s"}}\n' "${reason//\"/\\\"}"
+    exit 0
+  fi
+  if [ "$COMMAND" = "user-prompt-submit" ]; then
+    local reason="DevFlow's switch couldn't be read or changed for this prompt: $1 Tell the developer."
+    reason="${reason//\\/\\\\}"
+    printf '{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "%s"}}\n' "${reason//\"/\\\"}"
     exit 0
   fi
   exit 1

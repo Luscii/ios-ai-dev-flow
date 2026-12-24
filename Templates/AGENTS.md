@@ -4,6 +4,8 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 
 dev-flow-work has two flows. Implementing a ticket starts in the ticket's own worktree, with `flow.sh start` (Starting a ticket). Reviewing a peer's PR starts when the developer names a colleague's PR to review, with `peer-review.sh start <PR>` (Reviewing a peer's PR).
 
+The developer switches DevFlow for the whole repository by typing `devflow on` or `devflow off`, and each prompt's context gives the state where the project uses the switch. Where it's off, ignore this block, the flow's skills and its scripts, and work by the repository's own rules. `./Scripts/dev switch` prints the state, for a subagent. Never change it yourself.
+
 ### Starting a ticket
 
 - Start a new feature with the `grilling` skill, one question and one topic at a time in place of its rounds, then a plan in the chat (never plan mode), a spec (`writing-spec` skill) and tickets (`writing-tickets` skill). The developer approves the plan and the breakdown. Bug fixes and chores skip this.
