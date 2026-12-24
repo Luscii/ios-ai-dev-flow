@@ -66,7 +66,7 @@ Two kinds of hooks refuse the moves that would damage `main` or skip the review:
 
 - **The developer's steps**, a size past the limit, the repository's settings, a branch's removal, a project's release tag, and a release of a tag that exists, are questions: once they say yes in the chat, the agent runs the step, and a size past the limit with `pr-size.sh --up-to <count> --reason <what they said>`, which the task records and the PR's report shows. So the developer steps in only to answer, decide, and review and merge, and never types a command the flow hands them.
 
-The developer switches all of this off or on for a branch or detached worktree by typing `dev-flow off` or `dev-flow on` in the session ([Docs/options.md](Docs/options.md)).
+The developer switches all of this off or on for a branch or detached worktree by typing `dev-flow off` or `dev-flow on` in the session. Append a local branch name to target it from another checkout. Disabling DevFlow on `main` or `master` requires its name ([Docs/options.md](Docs/options.md)).
 
 The hooks catch an agent's mistake, not an agent set on getting around them. The full list, with the rules no hook checks, is under "Guardrails" in [`Docs/development-process.md`](Docs/development-process.md).
 

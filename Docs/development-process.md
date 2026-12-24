@@ -890,7 +890,7 @@ Hooks refuse the moves that damage `main` or get around the review, so none of t
     - It passes a `gh` command's help: `--help` or `-h` right after the command.
   - **The run log**: each call the hook denies in a ticket's worktree goes on that task's run log, for the run's review.
     - A call is in a worktree by the folder it runs in, or by a path among its words.
-- **The hook on each prompt** is `dev user-prompt-submit`, which `dev install` writes for both CLIs beside the agents' hook. It answers `dev-flow on`, `off` and `status`, and gives the agent the state with any other prompt. When its tool can't run, the prompt goes on, and the agent gets the reason, to tell the developer.
+- **The hook on each prompt** is `dev user-prompt-submit`, which `dev install` writes for both CLIs beside the agents' hook. It answers `dev-flow on`, `off` and `status`, each with an optional local branch name, and gives the agent the session checkout’s state with any other prompt. When its tool can't run, the prompt goes on, and the agent gets the reason, to tell the developer.
 - **Failing open.** A call the hook can't read runs, since a spelling no agent runs by mistake isn't a defect.
   - A call whose input the hook can't parse runs.
   - A move runs when grammar the hook doesn't read hides it: a variable (`X=gh; $X pr merge 1`), `eval`, a shell's `-c`, the words `xargs` reads from its input, or gh's options in an order other than the plain one.

@@ -365,6 +365,14 @@ write_switch() {
 }
 check "A project that doesn't use the switch gets nothing added to a prompt" 0 - prompt "Fix the crash"
 check "and status says it's on by default" 0 "DevFlow is on for feat/trace, the project's default." prompt "dev-flow status"
+git -C "$REPO" branch feat-trace
+check "A prompt from another checkout can target a local branch" 0 "off for feat/trace." prompt "/dev-flow off feat/trace" "$REPO"
+check "Explicit status sees that choice" 0 "off for feat/trace." prompt "dev-flow status feat/trace" "$REPO"
+check "The flattened name keeps its default" 0 "on for feat-trace," prompt "dev-flow status feat-trace" "$REPO"
+check "The session's checkout stays on" 2 "Only the developer merges a PR" claude "gh pr merge 1"
+check "An unknown branch never falls back to the checkout" 0 "No local branch" prompt "dev-flow on missing"
+check "The original choice survives" 0 "off for feat/trace." prompt "dev-flow status"
+check "Explicit on restores the branch" 0 "on for feat/trace." prompt "dev-flow on feat/trace" "$REPO"
 check "On, an agent's merge is denied" 2 "Only the developer merges a PR" from_worktree "gh pr merge 1"
 check "and so are its write to the switch" 2 "Only the developer switches DevFlow" write_switch feat-trace
 check "its shell's" 2 "Only the developer switches DevFlow" from_worktree "echo off > $REPO/.dev/switch/feat-trace"
@@ -410,6 +418,10 @@ check "A saved on choice protects the switch" 2 "Only the developer switches Dev
 git -C "$TMP/worktree" switch -q feat/trace
 rm -rf "$REPO/.dev/switch"
 git -C "$REPO" checkout --quiet main
+check "Main requires an explicit target" 0 "type dev-flow off main" prompt "dev-flow off" "$REPO"
+check "Main remains protected" 2 "Only the developer merges a PR" claude "gh pr merge 1"
+check "Naming main explicitly works" 0 "off for main." prompt "dev-flow off main" "$REPO"
+rm -rf "$REPO/.dev/switch"
 jq '.switch.default = "off"' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
 check "With switch.default off, a branch with no choice is off" 0 - claude "gh pr merge 1"
 commit_on_main() {

@@ -4,7 +4,7 @@ Trunk-based: `main` is always releasable. These are the hard rules; `Docs/develo
 
 dev-flow-work has two flows. Implementing a ticket starts in the ticket's own worktree, with `flow.sh start` (Starting a ticket). Reviewing a peer's PR starts when the developer names a colleague's PR to review, with `peer-review.sh start <PR>` (Reviewing a peer's PR).
 
-The developer switches DevFlow for a branch by typing `dev-flow on` or `dev-flow off`, and each prompt's context gives the state where the project uses the switch. Where it's off, ignore this block, the flow's skills and its scripts, and work by the repository's own rules. `./Scripts/dev switch` prints a checkout's state, for a subagent or another worktree. Never change it yourself.
+The developer switches DevFlow for a branch by typing `dev-flow on` or `dev-flow off`, and each prompt's context gives the state where the project uses the switch. The developer can append a local branch name to `on`, `off` or `status` and must name `main` or `master` to turn it off there. Where it's off, ignore this block, the flow's skills and its scripts, and work by the repository's own rules. `./Scripts/dev switch` prints a checkout's state, for a subagent or another worktree. Never change it yourself.
 
 ### Starting a ticket
 

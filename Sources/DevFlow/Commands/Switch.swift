@@ -83,6 +83,15 @@ struct FlowSwitch {
     return "DevFlow is \(isOn ? "on" : "off") \(place)\(saved == nil ? ", the project's default" : "")."
   }
 
+  func targeting(_ name: String) -> FlowSwitch? {
+    let refs = localBranches
+    guard refs.succeeded, refs.lines.contains(where: { $0.utf8.elementsEqual(name.utf8) }) else {
+      return nil
+    }
+
+    return FlowSwitch(main: main, branch: name)
+  }
+
   /// Saves the choice, or removes it with nil
   func save(_ on: Bool?) throws {
     guard let file else {
@@ -95,7 +104,7 @@ struct FlowSwitch {
       )
       var text = on ? "on\n" : "off\n"
       if branch == nil {
-        let refs = Self.git(["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"], in: main)
+        let refs = localBranches
         guard refs.succeeded else {
           throw Failure("Could not list existing branches")
         }
@@ -112,6 +121,10 @@ struct FlowSwitch {
 
   private let detached: String?
 
+  private var localBranches: Output {
+    Self.git(["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"], in: main)
+  }
+
   private var file: String? {
     branch.map { "\(main)/\(Self.folder)/.branches/\(Shell.sha256(of: Data($0.utf8)))" } ?? detached
   }
@@ -126,7 +139,8 @@ struct FlowSwitch {
 
   private func inheritChoice(from path: String, for current: String) throws {
     let text = try String(contentsOfFile: path, encoding: .utf8)
-    if saved == nil, text.split(separator: "\n").dropFirst().contains(Substring(current)) == false,
+    if saved == nil, PrePushCommand.protected.contains(current) == false,
+      text.split(separator: "\n").dropFirst().contains(Substring(current)) == false,
       let choice = Self.choice(text)
     {
       try save(choice)
@@ -158,7 +172,7 @@ public enum SwitchCommand {
   static let usage = """
     Usage: dev switch
 
-    Prints whether DevFlow is on for this checkout's branch. The developer switches it in the chat: dev-flow on|off|status
+    Prints whether DevFlow is on for this checkout's branch. The developer switches it in the chat: dev-flow on|off|status [branch]
     """
 }
 
@@ -177,7 +191,7 @@ public enum UserPromptCommand {
     }
 
     let flow = FlowSwitch(at: input?["cwd"].string ?? ctx.callerDirectory) ?? FlowSwitch(at: ctx.root)
-    guard let word = word(of: prompt) else {
+    guard let command = command(of: prompt) else {
       if let flow, flow.isUsed {
         try print([
           "hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": .string(note(flow))]
@@ -186,22 +200,34 @@ public enum UserPromptCommand {
       return
     }
 
-    try print(["decision": "block", "reason": .string(answer(word, flow))])
+    try print(["decision": "block", "reason": .string(answer(command.action, flow, target: command.branch))])
   }
 
   // MARK: Internal
 
-  /// The word after dev-flow in a prompt that is those two alone, empty without one, or nil for any other prompt. A
-  /// message from another session comes inside a tag of its own, so it never reads as the developer's
-  static func word(of prompt: String) -> String? {
+  static func command(of prompt: String) -> (action: String, branch: String?)? {
     prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-      .wholeMatch(of: /\/?dev-flow(?:[ \t]+(\S+))?/)
-      .map { $0.output.1.map(String.init) ?? "" }
+      .wholeMatch(of: /\/?dev-flow(?:[ \t]+(\S+)(?:[ \t]+(\S+))?)?/)
+      .map { ($0.output.1.map(String.init) ?? "", $0.output.2.map(String.init)) }
   }
 
-  static func answer(_ word: String, _ flow: FlowSwitch?) -> String {
-    guard let flow else {
+  static func answer(_ word: String, _ checkout: FlowSwitch?, target: String? = nil) -> String {
+    guard let checkout else {
       return "DevFlow isn't set up here."
+    }
+
+    let flow: FlowSwitch
+    if let target {
+      guard let selected = checkout.targeting(target) else {
+        return "Nothing changed. No local branch named \(target) was found."
+      }
+
+      flow = selected
+    } else {
+      if word == "off", let branch = checkout.branch, PrePushCommand.protected.contains(branch) {
+        return "Nothing changed. To disable DevFlow on \(branch), type dev-flow off \(branch). \(checkout.status)"
+      }
+      flow = checkout
     }
 
     switch word {

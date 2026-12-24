@@ -1,7 +1,8 @@
 Kind: minor
 
 - The developer switches DevFlow for a branch by typing `dev-flow on`, `dev-flow off` or `dev-flow status` in Claude Code or Codex. A hook on each prompt answers it, so it never reaches the agent.
-- A detached worktree keeps its own choice. A new branch there inherits it unless it already has a choice.
+- Append a local branch name to any switch command to target it from another checkout. Turning DevFlow off on `main` or `master` requires naming the branch.
+- A detached worktree keeps its own choice. A new unprotected branch there inherits it unless it already has a choice.
 - Off, DevFlow's hooks refuse nothing on that branch, a merge, an approval, a push to `main` and `--no-verify` included: only the project's own hooks and GitHub's rules hold. The agent is told to leave the flow's rules, and `flow.sh start` refuses.
 - `switch.default` in the config says what a branch with no choice follows. Left out, it's on, as before.
 - The agents' hook also runs before a file edit, to keep an agent from changing the switch.
