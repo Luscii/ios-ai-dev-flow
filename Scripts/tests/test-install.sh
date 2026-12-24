@@ -1505,6 +1505,25 @@ expect "The flow's pre-commit refuses a commit on main, and the team's hook neve
 team_git reset --quiet
 rm "$TEAM/NOTES.md"
 
+# A worktree another tool made has none of the layer, since git ignores .dev, and may name the main checkout's hooks by
+# their path. The chain hooks find the flow's in the main checkout, so its commits and pushes run both hooks
+BARE="$TMP/bare"
+team_git worktree add --quiet -b feat/bare "$BARE" feat/layer
+bare_git() {
+  git -C "$BARE" -c user.name=Test -c user.email=test@example.com -c core.hooksPath="$TEAM/Scripts/hooks" "$@"
+}
+: > "$TMP/team-hooks.log"
+output="$(bare_git commit --allow-empty -m "From another tool's worktree" 2>&1)"
+status=$?
+expect "A commit in a worktree without the layer runs the flow's pre-commit and the team's" \
+  '[ ! -e "$BARE/.dev" ] && [ "$status" -eq 0 ] && grep -qx "pre-commit" "$TMP/team-hooks.log"'
+output="$(bare_git push origin HEAD:main 2>&1)"
+status=$?
+expect "and its push to main is refused by the flow's pre-push" '[ "$status" -ne 0 ] \
+  && grep -qF "A push to '"'"'main'"'"' is blocked by the pre-push hook" <<< "$output"'
+team_git worktree remove --force "$BARE"
+team_git branch --quiet -D feat/bare
+
 # A core.hooksPath of the folder install.hooks names, as a team's own setup leaves it: install takes it over, since its
 # chain hooks go on running the folder's, and finds the chain hooks an earlier install wrote its own
 git -C "$TEAM" config core.hooksPath hooks

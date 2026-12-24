@@ -48,6 +48,7 @@ Install writes and removes no file git tracks, and keeps what it writes out of `
 Install sets `core.hooksPath` to `Scripts/hooks`, which stops a team's own hooks. With this option, install writes a chain hook there for each of the flow's three and for each executable hook in the project's folder:
 
 - The flow's hook runs first. When it refuses, the project's doesn't run.
+- The flow's hook is the main checkout's, so a worktree without `.dev/`, as one another tool made, runs both hooks too.
 - The project's hook runs next, with the same arguments, and `pre-push` with the same input. Its exit status is the hook's.
 - A hook only the project has, such as `post-checkout` or `post-merge`, is passed through.
 - The folder is a plain path from the root, such as `hooks`, of letters, digits, `.`, `_`, `-` and `/`, and not `Scripts/hooks`.

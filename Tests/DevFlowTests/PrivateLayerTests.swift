@@ -37,7 +37,8 @@ struct PrivateLayerTests {
         # pre-push: the flow's hook, then the project's own, hooks/pre-push
         root="$(git rev-parse --show-toplevel)"
         input="$(cat)"
-        "$root/.dev/framework/Scripts/hooks/pre-push" "$@" <<< "$input" || exit $?
+        main="$(git rev-parse --path-format=absolute --git-common-dir)/.."
+        "$main/.dev/framework/Scripts/hooks/pre-push" "$@" <<< "$input" || exit $?
         [ -x "$root/hooks/pre-push" ] || exit 0
         exec "$root/hooks/pre-push" "$@" <<< "$input"
 
@@ -47,7 +48,7 @@ struct PrivateLayerTests {
 
   @Test func `another of the flow's hooks leaves stdin alone, and a hook of the project's alone only passes through`() {
     let commit = Setup.chainHook("pre-commit", folder: "team/git-hooks", flow: true)
-    #expect(commit.contains("\"$root/.dev/framework/Scripts/hooks/pre-commit\" \"$@\" || exit $?\n"))
+    #expect(commit.contains("\"$main/.dev/framework/Scripts/hooks/pre-commit\" \"$@\" || exit $?\n"))
     #expect(commit.hasSuffix("exec \"$root/team/git-hooks/pre-commit\" \"$@\"\n"))
     #expect(commit.contains("input") == false)
     let merge = Setup.chainHook("post-merge", folder: "hooks", flow: false)

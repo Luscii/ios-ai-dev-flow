@@ -390,7 +390,9 @@ struct Setup {
   }
 
   /// A chain hook: the flow's hook, the framework's own file, when it has one of the name, then the project's, whose
-  /// status is the hook's. The flow's refusal stops it. Only pre-push reads its input, which both then get
+  /// status is the hook's. The flow's refusal stops it. Only pre-push reads its input, which both then get. The
+  /// framework's file is read through the main checkout's link: git ignores .dev in a private layer, so a worktree
+  /// wt.sh didn't make, as another tool's, has none
   static func chainHook(_ name: String, folder: String, flow: Bool) -> String {
     let input = name == "pre-push" ? " <<< \"$input\"" : ""
     let lines =
@@ -399,7 +401,11 @@ struct Setup {
         "# \(name): \(flow ? "the flow's hook, then " : "")the project's own, \(folder)/\(name)",
         "root=\"$(git rev-parse --show-toplevel)\"",
       ] + (input.isEmpty ? [] : ["input=\"$(cat)\""])
-      + (flow ? ["\"$root/.dev/framework/\(hooks)/\(name)\" \"$@\"\(input) || exit $?"] : [])
+      + (flow
+        ? [
+          "main=\"$(git rev-parse --path-format=absolute --git-common-dir)/..\"",
+          "\"$main/.dev/framework/\(hooks)/\(name)\" \"$@\"\(input) || exit $?",
+        ] : [])
       + ["[ -x \"$root/\(folder)/\(name)\" ] || exit 0", "exec \"$root/\(folder)/\(name)\" \"$@\"\(input)"]
     return lines.joined(separator: "\n") + "\n"
   }
