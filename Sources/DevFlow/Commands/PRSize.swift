@@ -292,6 +292,7 @@ public enum PrePushCommand {
       return
     }
     let main = (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root
+    let checkout = FlowSwitch(at: ctx.root) ?? FlowSwitch(main: main, branch: ctx.currentBranch)
     while let line = readLine() {
       let fields = line.split(separator: " ").map(String.init)
       guard fields.count >= 4 else {
@@ -299,7 +300,8 @@ public enum PrePushCommand {
       }
 
       // A push of a branch the developer switched DevFlow off for is the project's own hooks' alone
-      guard FlowSwitch(main: main, branch: source(of: fields[0]) ?? ctx.currentBranch).isOn else {
+      let flow = source(of: fields[0]).map { FlowSwitch(main: main, branch: $0) } ?? checkout
+      guard flow.isOn else {
         continue
       }
 

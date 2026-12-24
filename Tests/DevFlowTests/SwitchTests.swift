@@ -37,7 +37,7 @@ struct SwitchTests {
     #expect(flow.saved == nil)
   }
 
-  @Test func `on no branch, nothing is saved and the default holds`() {
+  @Test func `without a branch or worktree identifier the default holds`() {
     let flow = FlowSwitch(main: Fixture().root, branch: nil)
     #expect(throws: Failure.self) { try flow.save(false) }
     #expect(flow.isOn)

@@ -47,7 +47,11 @@ public enum PreToolUseCommand {
       ? switchReason
       : denial(of: command, noTrace: noTrace, cwd: cwd, home: ctx.home) { head, folder in
         let flow = FlowSwitch(at: folder) ?? FlowSwitch(at: cwd) ?? FlowSwitch(at: ctx.root)
-        return flow.map { FlowSwitch(main: $0.main, branch: head ?? $0.branch).isOn } ?? true
+        guard let flow else {
+          return true
+        }
+
+        return head.map { FlowSwitch(main: flow.main, branch: $0).isOn } ?? flow.isOn
       }
     if let reason {
       // Each denial goes on the run's log of the task of each worktree the call runs in or names, for the run's review
@@ -440,7 +444,7 @@ public enum PreCommitCommand {
     // dev-flow-work's own checkout runs no guard: only the projects on the flow are held to it
     guard ctx.isFramework == false, let branch = ctx.git(["symbolic-ref", "--short", "-q", "HEAD"]),
       PrePushCommand.protected.contains(branch),
-      FlowSwitch(main: (try? WorktreeCommand.mainCheckout(ctx)) ?? ctx.root, branch: branch).isOn
+      FlowSwitch(at: ctx.root)?.isOn ?? true
     else {
       return
     }

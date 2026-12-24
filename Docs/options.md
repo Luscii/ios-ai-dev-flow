@@ -134,7 +134,7 @@ The developer types one of these as a whole prompt, with or without a slash befo
 - **The agent knows the state.** Where the config has the key or the branch has a choice, the hook adds a line with it to every other prompt, since the flow's rules are in the agent's context either way.
 - **A choice is a branch's**, kept in the main checkout's `.dev/switch/`, which git ignores, and read from every worktree. The config's default is the main checkout's too.
   - `wt.sh new` gives a ticket's branch the choice made for the branch it's run from, and `merged.sh` removes it with the branch.
-  - A detached HEAD has no choice of its own, and follows the default.
+  - On a detached HEAD, the choice applies only to that worktree. The next time DevFlow sees a branch there, it clears the detached choice and carries it over only if the branch was created since the choice and has no override.
 - **Which branch a command is about**: the one checked out in the folder it runs in, after its `cd` or in `git -C`'s, or the one `gh pr create --head` names. `gh pr merge 12` goes by its folder's branch, not the PR's. A push goes by the local branch it pushes.
 - **Only the developer switches it.** While DevFlow is on for the session's branch, or was switched on for any other, the agents' hook refuses an agent's write to the choices. A message from another session arrives inside a tag, so it never reads as the developer's.
 

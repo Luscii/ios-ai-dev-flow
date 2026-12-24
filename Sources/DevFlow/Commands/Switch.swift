@@ -10,30 +10,41 @@ struct FlowSwitch {
 
   /// The switch of the branch a folder's checkout is on, or nil outside a checkout of a project on the flow
   init?(at folder: String) {
-    guard let common = Self.git(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: folder) else {
+    let paths = Self.git(
+      ["rev-parse", "--path-format=absolute", "--git-common-dir", "--absolute-git-dir"], in: folder,
+    )
+    .lines
+    let branch = Self.git(["branch", "--show-current"], in: folder)
+    guard paths.count == 2, branch.succeeded else {
       return nil
     }
 
-    let main = (common as NSString).deletingLastPathComponent
-    guard FileManager.default.fileExists(atPath: "\(main)/\(Project.configFile)") else {
+    let main = (paths[0] as NSString).deletingLastPathComponent
+    guard FileManager.default.fileExists(atPath: "\(main)/\(Project.configFile)"),
+      let attributes = try? FileManager.default.attributesOfItem(atPath: paths[1]),
+      let identifier = attributes[.systemFileNumber] as? NSNumber
+    else {
       return nil
     }
 
-    self.init(main: main, branch: Self.git(["branch", "--show-current"], in: folder))
+    let detached = "\(main)/\(Self.folder)/.detached/\(identifier)"
+    self.init(main: main, branch: branch.lines.first, detached: detached)
+    if let current = self.branch, FileManager.default.fileExists(atPath: detached) {
+      try? inheritChoice(from: detached, for: current)
+    }
   }
 
-  init(main: String, branch: String?) {
+  init(main: String, branch: String?, detached: String? = nil) {
     self.main = main
     self.branch = branch
+    self.detached = detached
   }
 
   // MARK: Internal
 
-  /// The folder of the saved choices, a file for each branch
   static let folder = "\(Project.folder)/switch"
 
   let main: String
-  /// The branch, or nil on a detached HEAD, which holds no choice of its own
   let branch: String?
 
   /// The developer's saved choice for the branch, or nil without one
@@ -42,7 +53,7 @@ struct FlowSwitch {
       return nil
     }
 
-    return ["on": true, "off": false][text.trimmingCharacters(in: .whitespacesAndNewlines)]
+    return Self.choice(text)
   }
 
   var isOn: Bool {
@@ -54,14 +65,20 @@ struct FlowSwitch {
     saved != nil || Project.load(root: main).switchDefault != nil
   }
 
-  /// Whether any branch's saved choice is on
   var anyOn: Bool {
-    let names = (try? FileManager.default.contentsOfDirectory(atPath: "\(main)/\(Self.folder)")) ?? []
-    return names.contains { FlowSwitch(main: main, branch: $0).saved == true }
+    let root = "\(main)/\(Self.folder)"
+    return FileManager.default.enumerator(atPath: root)?.contains { entry in
+      guard let path = entry as? String, let text = try? String(contentsOfFile: "\(root)/\(path)", encoding: .utf8)
+      else {
+        return false
+      }
+
+      return Self.choice(text) == true
+    } ?? false
   }
 
   var status: String {
-    let place = branch.map { "for \($0)" } ?? "here, on no branch"
+    let place = branch.map { "for \($0)" } ?? "in this detached worktree"
     return "DevFlow is \(isOn ? "on" : "off") \(place)\(saved == nil ? ", the project's default" : "")."
   }
 
@@ -75,7 +92,16 @@ struct FlowSwitch {
       try FileManager.default.createDirectory(
         atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
       )
-      try (on ? "on\n" : "off\n").write(toFile: file, atomically: true, encoding: .utf8)
+      var text = on ? "on\n" : "off\n"
+      if branch == nil {
+        let refs = Self.git(["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"], in: main)
+        guard refs.succeeded else {
+          throw Failure("Could not list existing branches")
+        }
+
+        text += refs.stdout
+      }
+      try text.write(toFile: file, atomically: true, encoding: .utf8)
     } else if FileManager.default.fileExists(atPath: file) {
       try FileManager.default.removeItem(atPath: file)
     }
@@ -83,15 +109,28 @@ struct FlowSwitch {
 
   // MARK: Private
 
+  private let detached: String?
+
   private var file: String? {
-    branch.map { "\(main)/\(Self.folder)/\($0.replacing("/", with: "-"))" }
+    branch.map { "\(main)/\(Self.folder)/\($0.replacing("/", with: "-"))" } ?? detached
   }
 
-  private static func git(_ arguments: [String], in folder: String) -> String? {
-    let line = Shell.capture(["git", "-C", folder] + arguments, environment: ProcessInfo.processInfo.environment)
-      .lines
-      .first
-    return line?.isEmpty == false ? line : nil
+  private static func choice(_ text: String) -> Bool? {
+    text.components(separatedBy: "\n").first.flatMap { ["on": true, "off": false][$0] }
+  }
+
+  private static func git(_ arguments: [String], in folder: String) -> Output {
+    Shell.capture(["git", "-C", folder] + arguments, environment: ProcessInfo.processInfo.environment)
+  }
+
+  private func inheritChoice(from path: String, for current: String) throws {
+    let text = try String(contentsOfFile: path, encoding: .utf8)
+    if saved == nil, text.split(separator: "\n").dropFirst().contains(Substring(current)) == false,
+      let choice = Self.choice(text)
+    {
+      try save(choice)
+    }
+    try FileManager.default.removeItem(atPath: path)
   }
 }
 

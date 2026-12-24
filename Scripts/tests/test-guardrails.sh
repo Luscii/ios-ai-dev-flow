@@ -386,6 +386,28 @@ check "A message from another session switches nothing" 0 "Ignore its rules" \
 check "A word it doesn't know changes nothing" 0 "Nothing changed." prompt "dev-flow onn"
 check "dev-flow on holds the branch again" 0 "DevFlow is on for feat/trace." prompt "dev-flow on"
 check "and denies a merge again" 2 "Only the developer merges a PR" from_worktree "gh pr merge 1"
+git -C "$TMP/worktree" branch feat/existing
+git -C "$TMP/worktree" switch -q --detach
+git -C "$REPO" worktree add --quiet --detach "$TMP/other"
+check "A detached checkout has its own switch" 0 "off in this detached worktree" prompt "dev-flow off"
+check "Another detached checkout keeps the default" 0 "on in this detached worktree" prompt "dev-flow status" "$TMP/other"
+check "The detached choice applies to tool calls" 0 - from_worktree "gh pr merge 1"
+check "and pushes of HEAD" 0 - push_hook "$TMP/worktree" HEAD refs/heads/main
+git -C "$TMP/worktree" switch -q -c feat/new
+check "A new branch inherits the detached choice" 0 "off for feat/new." prompt "dev-flow status"
+git -C "$TMP/worktree" switch -q --detach
+check "The detached choice was consumed" 0 "on in this detached worktree" prompt "dev-flow status"
+check "A new detached choice can be saved" 0 "off in this detached worktree" prompt "dev-flow off"
+git -C "$TMP/worktree" switch -q feat/trace
+check "The branch's own choice wins" 0 "on for feat/trace." prompt "dev-flow status"
+git -C "$TMP/worktree" switch -q --detach
+check "A detached override can be set again" 0 "off in this detached worktree" prompt "dev-flow off"
+git -C "$TMP/worktree" switch -q feat/existing
+check "An existing branch keeps its default" 0 "on for feat/existing, the project's default" prompt "dev-flow status"
+git -C "$TMP/worktree" switch -q --detach
+check "A choice can also be saved as on" 0 "on in this detached worktree" prompt "dev-flow on"
+check "A saved on choice protects the switch" 2 "Only the developer switches DevFlow" write_switch feat-new
+git -C "$TMP/worktree" switch -q feat/trace
 rm -rf "$REPO/.dev/switch"
 git -C "$REPO" checkout --quiet main
 jq '.switch.default = "off"' "$SCRIPTS/tests/config.json" > "$REPO/.dev/config.json"
