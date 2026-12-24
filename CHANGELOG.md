@@ -2,6 +2,27 @@
 
 Versions a project pins by tag. Every change that a project will see waits in its PR's file in `Changes/`, until its release gathers the files here: a fix that changes no contract is a patch; a stricter gate, or an optional config key whose absence keeps the old behavior, a minor version; and a change a project must migrate (a renamed, removed or required config key, a default a project may rely on, the `.dev/` layout, a step's contract, the engine's public API, or a removed skill) a major one, whose entry writes out the migration: the commands and config edits, with those that must run on the version before, such as copying a removed skill while its link still resolves, as commands to run before the bump. The changelog rule in `AGENTS.md` says how a file is written, and how a release gathers them.
 
+## 9.2.0
+
+The developer can switch DevFlow off and on for a repository, with the three PRs merged since 9.1.0, #54 to #56. They type `devflow off` or `devflow on` in the chat, and off, the flow refuses nothing. A private layer's git hooks also run in a worktree the flow didn't make, such as one Claude Code makes, and a new project's config names Claude Opus 5.6. It comes a day after 9.1.0, an exception to one release a month, since the first two held up product work.
+
+A project's pin becomes `exact: "9.2.0"`, and one `./Scripts/dev install` writes the rest. A project that never switches DevFlow off is guarded as before.
+
+- With `install.hooks`, the chain hooks run the flow's hook from the main checkout. A worktree without `.dev/`, such as one Claude Code made in a private layer, refused every commit and push with "No such file or directory".
+- The developer switches DevFlow for the whole repository by typing `devflow on`, `devflow off` or `devflow status` in Claude Code or Codex. It has to be the whole message, which the README and `dev install` say. A hook on each prompt answers it, so it never reaches the agent.
+- Off, DevFlow's hooks refuse nothing, a merge, an approval, a push to `main` and `--no-verify` included: only the project's own hooks and GitHub's rules hold. The agent is told to leave the flow's rules, and `flow.sh start` refuses.
+- `switch.default` in the config says what holds until the developer types a choice. Left out, it's on, as before.
+- The agents' hook also runs before a file edit, to keep an agent from changing the switch.
+- A new project's config has Claude Opus 5.6 review what a GPT session builds, in place of Opus 5.5.
+- A new project's config no longer takes `minimal` effort for a GPT session, since no current GPT model has it. `max` stays refused, by the developer's decision.
+
+### Migration
+
+- Run `./Scripts/dev install` in the main checkout. It adds the hook on each prompt, and in a private layer writes the chain hooks again.
+- In Codex, trust the new hook with `/hooks`, or in the desktop app's **Settings > Hooks**.
+- To have DevFlow off until you switch it on, set `"switch": { "default": "off" }` in `.dev/config.json`.
+- Install doesn't change a project's `.dev/config.json`. To take the new model settings, edit `families.gpt` there: remove `minimal` from `efforts`, and set the `reviewer`'s `model` to `claude-opus-5-6`. Without them, the project works as before.
+
 ## 9.1.0
 
 What a private layer needs to run over a team's app that wasn't made for the flow, with the six PRs merged since 9.0.0, #47 to #52. Install no longer writes over a team's script tracked in another case, and leaves a team's tracked `.claude/settings.json` as it is. Four optional config keys fit the flow to the app: `branches.types`, `project.folder`, `project.appName` and `build.warnings`. A project that gives none of them builds, runs and names its branches as before.
